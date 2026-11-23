@@ -55,8 +55,8 @@ class CudaLowering(Lowering):
     `InsertSlice`, fill and instruction visits exist only here: the core
     visitor refuses those nodes ([passes §7.1](../../../../../../docs/spec/passes.md#71-converthirtotir)).
   - For `Group.CP_ASYNC` a commit is `cp_async_commit` and a wait
-    `cp_async_wait(n=0)`; for `Group.WGMMA` a commit is `wgmma_commit_group`,
-    a wait `wgmma_wait_group(n=0)` and a fence `wgmma_fence`. A
+    `cp_async_wait(n)`; for `Group.WGMMA` a commit is `wgmma_commit_group`,
+    a wait `wgmma_wait_group(n)` and a fence `wgmma_fence`. `n` is the step's. A
     `StepKind.PROXY_FENCE` is `fence_proxy_async` over the step's `storage` and
     a `StepKind.BARRIER` `T.sync` over the step's mesh.
   - `CopyAsyncTensor` and `CopyReduceAsyncTensor` register no asynchronous

@@ -20,11 +20,11 @@ from tilefoundry_nvidia.cuda.ir.tir import memory as cuda_memory
 from tilefoundry_nvidia.cuda.ir.tir import sync
 
 STEPS = MappingProxyType({
-    (analysis.StepKind.COMMIT, analysis.Group.CP_ASYNC): tir.async_copy.CpAsyncCommit,
-    (analysis.StepKind.COMMIT, analysis.Group.WGMMA): sync.WgmmaCommitGroup,
-    (analysis.StepKind.WAIT, analysis.Group.CP_ASYNC): lambda: tir.async_copy.CpAsyncWait(n=0),
-    (analysis.StepKind.WAIT, analysis.Group.WGMMA): lambda: sync.WgmmaWaitGroup(n=0),
-    (analysis.StepKind.FENCE, analysis.Group.WGMMA): sync.WgmmaFence,
+    (analysis.StepKind.COMMIT, analysis.Group.CP_ASYNC): lambda step: tir.async_copy.CpAsyncCommit(),
+    (analysis.StepKind.COMMIT, analysis.Group.WGMMA): lambda step: sync.WgmmaCommitGroup(),
+    (analysis.StepKind.WAIT, analysis.Group.CP_ASYNC): lambda step: tir.async_copy.CpAsyncWait(n=step.n),
+    (analysis.StepKind.WAIT, analysis.Group.WGMMA): lambda step: sync.WgmmaWaitGroup(n=step.n),
+    (analysis.StepKind.FENCE, analysis.Group.WGMMA): lambda step: sync.WgmmaFence(),
 })
 
 
@@ -72,7 +72,7 @@ class CudaLowering(transforms.Lowering):
             elif step.kind is analysis.StepKind.PROXY_FENCE:
                 ctx.builder.add(core.Evaluate(sync.FenceProxyAsync(storage=step.storage), ()))
             else:
-                ctx.builder.add(core.Evaluate(STEPS[step.kind, step.group](), ()))
+                ctx.builder.add(core.Evaluate(STEPS[step.kind, step.group](step), ()))
 
     def visit_MeshRegion(self, region: core.MeshRegion, ctx):
         self.emit_steps(region, None, ctx)

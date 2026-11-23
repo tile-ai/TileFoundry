@@ -147,6 +147,11 @@ class SyncPlanMetadata(IRMetadata):
     kernel parameters and their captures, and induction variables of such
     loops. It also accepts coordinates of topologies that its mesh does not
     span.
+  - **Groups in flight.** A committed group access counts the commits of its
+    group that followed its own, up to `AGE_LIMIT` (7). A wait with `n`
+    completes the accesses whose count is at least `n` (PTX
+    `cp.async.wait_group`, `wgmma.wait_group`). The family plans every wait
+    with `n = 0`.
   - **Loops.** The family analyses loops to a fixed point. The head state joins
     every body end until it repeats.
   - **Callees.** The family plans callees before their callers. Each Function

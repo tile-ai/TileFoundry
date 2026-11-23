@@ -41,6 +41,7 @@ from .threads import refuse_thread_overlaps
 DONE = -1
 UNCOMMITTED = -2
 LOOP_LIMIT = 64
+AGE_LIMIT = 7
 
 
 class StepKind(Enum):
@@ -59,13 +60,14 @@ class SyncStep:
 
     A commit, a wait or a fence is for one completion ``group``; a barrier runs
     over ``mesh``; a proxy fence publishes accesses to ``storage``, None for
-    shared memory.
+    shared memory. A wait leaves the ``n`` groups committed last in flight.
     """
 
     kind: StepKind
     mesh: types.Mesh | None = None
     group: Group | None = None
     storage: expr.StorageKind | None = None
+    n: int = 0
 
 
 @dataclass(frozen=True)
@@ -142,12 +144,13 @@ class Action:
 class Access:
     """One access a later one may have to follow.
 
-    ``ordered`` holds ``(mesh chain, published)`` for each barrier that ordered it;
-    it orders the access only for threads inside that scope, and ``published``
-    says a proxy fence ran before the barrier. ``fenced`` says the executing threads
-    ran the proxy fence after it, and ``group_fenced`` that its group's fence ran
-    since this register access. ``execution_mesh`` and ``unit`` are the threads that execute
-    the issue and the collective unit whose steps they run together, if any.
+    ``state`` is ``UNCOMMITTED``, ``DONE``, or once committed its group's commits since its own,
+    up to ``AGE_LIMIT``. ``ordered`` holds ``(mesh chain, published)`` for each barrier that
+    ordered it; it orders the access only for threads inside that scope, and ``published`` says
+    a proxy fence ran before the barrier. ``fenced`` says the executing threads ran the proxy
+    fence after it, and ``group_fenced`` that its group's fence ran since this register access.
+    ``execution_mesh`` and ``unit`` are the threads that execute the issue and the collective
+    unit whose steps they run together, if any.
     """
 
     position: tuple[int, int]
@@ -1019,9 +1022,9 @@ class Planner:
         for access, seq in state:
             issued = seq < limit and access.meshes[: len(meshes)] == meshes
             grouped = access.group == step.group
-            if issued and step.kind is StepKind.COMMIT and grouped and access.state == UNCOMMITTED:
-                access = replace(access, state=0)
-            elif issued and step.kind is StepKind.WAIT and grouped and access.state >= 0:
+            if issued and step.kind is StepKind.COMMIT and grouped and access.state != DONE:
+                access = replace(access, state=min(access.state + 1, AGE_LIMIT) if access.state >= 0 else 0)
+            elif issued and step.kind is StepKind.WAIT and grouped and access.state >= step.n:
                 access = replace(access, state=DONE)
             elif (
                 issued
