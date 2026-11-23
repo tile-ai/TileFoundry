@@ -12,4 +12,4 @@ from .emission import (
     result_param,
     tensor_map_load,
 )
-from .sync import StepKind, SyncMetadata, SyncPlanMetadata, analyze_sync
+from .sync import PipelineMetadata, StepKind, SyncMetadata, SyncPlanMetadata, analyze_sync

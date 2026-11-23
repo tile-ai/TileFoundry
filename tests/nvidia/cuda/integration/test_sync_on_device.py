@@ -23,9 +23,10 @@ FIXTURES = Path(__file__).parents[1] / "fixtures"
 
 def _gemm(function):
     """Integer-valued e4m3 operands, whose partial sums are exact."""
+    k = function.params[0].type.shape[1]
     generator = torch.Generator().manual_seed(0)
-    a = torch.randint(-4, 5, (16, 128), generator=generator).float().to(torch.float8_e4m3fn)
-    weight = torch.randint(-4, 5, (8, 128), generator=generator).float().to(torch.float8_e4m3fn)
+    a = torch.randint(-4, 5, (16, k), generator=generator).float().to(torch.float8_e4m3fn)
+    weight = torch.randint(-4, 5, (8, k), generator=generator).float().to(torch.float8_e4m3fn)
     return (a, weight.t()), a.float() @ weight.float().t()
 
 
@@ -58,6 +59,13 @@ def _poisoned(param):
     ("path", "reference"),
     [
         ("schedule/hir/sm89_e4m3_gemm.py", _gemm),
+        ("passes/sync_staged_ahead.py:OneSlice", _gemm),
+        ("passes/sync_staged_ahead.py:FourSlices", _gemm),
+        ("passes/sync_staged_kept.py:RowsAhead", _identity),
+        ("passes/sync_staged_kept.py:WrittenAfterCopy", _identity),
+        ("passes/sync_staged_kept.py:SharedSeed", _identity),
+        ("passes/sync_staged_kept.py:TwoCopiesOneRing", _identity),
+        ("passes/sync_staged_kept.py:WrittenBeforeCopy", _identity),
         ("schedule/hir/submesh_slice_in_sibling.py", _evaluated),
         ("analysis/sync_nested_subsets.py", _evaluated),
         ("passes/sync_row_windows.py", _identity),

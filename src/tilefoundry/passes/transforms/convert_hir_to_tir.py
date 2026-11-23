@@ -215,6 +215,12 @@ class TirScope:
         """Keep the Var that materialized *view* in this scope."""
         self.views[id(view)] = (view, var)
 
+    def take(self, start: int) -> tuple:
+        """Remove and return this scope's entries from index *start* on."""
+        taken = tuple(self.entries[start:])
+        del self.entries[start:]
+        return taken
+
     def yield_value(self, value) -> None:
         """Record what this scope's region evaluates to."""
         self.result = value

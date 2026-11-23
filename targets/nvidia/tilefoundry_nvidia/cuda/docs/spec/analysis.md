@@ -9,7 +9,7 @@ A Target that does not add it refuses the selector. See
 
 | Selector | Requires | Owns | Attaches to | Rests on | Text summary adds | Annotates equations |
 |---|---|---|---|---|---|---|
-| `sync` | `memory` | `SyncPlanMetadata`, `SyncMetadata` | `SyncPlanMetadata` on the Function; `SyncMetadata` on each Call, `MeshRegion` or `LoopRegion` whose statements need steps | the memory family's records and the completion registry ([§2](#2-completion-registry)) | - | - |
+| `sync` | `memory` | `SyncPlanMetadata`, `SyncMetadata`, `PipelineMetadata` | `SyncPlanMetadata` on the Function; `SyncMetadata` on each Call, `MeshRegion` or `LoopRegion` whose statements need steps; `PipelineMetadata` on each `LoopRegion` whose staged copies run ahead | the memory family's records and the completion registry ([§2](#2-completion-registry)) | - | - |
 
 The `sync` family decides where lowering emits commits, waits, proxy fences,
 barriers and fences. These steps make each access to shared memory or to a
@@ -32,6 +32,7 @@ class SyncStep:
     mesh: Mesh | None = None   # the thread mesh a barrier runs over
     group: Group | None = None # the completion group a commit, a wait or a fence is for
     storage: StorageKind | None = None   # the memory a proxy fence publishes: GMEM, or None for smem
+    n: int = 0                 # the groups committed last that a wait leaves in flight
 
 class SyncMetadata(IRMetadata):
     steps: tuple[tuple[object, tuple[SyncStep, ...]], ...] = ()   # (tag, steps)
@@ -42,6 +43,12 @@ class SyncPlanMetadata(IRMetadata):
     barriers: tuple[int, int] | None = None   # (offset, count) of the per-warp mbarrier words
     global_async: bool = False # whether any of its actions reaches gmem through the async proxy
     errors: tuple[str, ...] = ()   # non-fatal: the mbarrier words ending above capacity
+
+class PipelineMetadata(IRMetadata):
+    regions: tuple[MeshRegion, ...] = ()   # the body's regions that hold the copies
+    copies: tuple[Call, ...] = ()          # the copies, one per region, in order
+    anchor: Expr | None = None             # the read after whose statements the copies run ahead
+    lead: int = 0                          # how many iterations ahead
 ```
 
 - constraints:
@@ -58,6 +65,7 @@ class SyncPlanMetadata(IRMetadata):
     | `"after"` | `Call` | right after the issues of its instruction, in the region that issues them |
     | `"base"`, `"update"` | `InsertSlice` | before the base or the update copy that lowering adds |
     | `("entry", slot)`, `("backedge", slot)` | `LoopRegion` | before the entry or the backedge copy that lowering adds for the carried `slot` |
+    | `("prologue", batch)`, `"ahead"` | a copy a `PipelineMetadata` names | before its issue in prologue `batch`, or before the check around its issue ahead |
   - **Actions.** The actions of a node are what lowering emits for it. The
     `visit_*` methods of the family MUST correspond one to one with the visits
     that `CudaLowering` has or inherits. A change to one MUST change the other.
@@ -96,7 +104,8 @@ class SyncPlanMetadata(IRMetadata):
     stage, for all stages. For a Tuple result, they span the leaf's own offset
     and size. A leaf owns unknown bytes when it has no placed offset or when
     the Function returns its allocation. Unknown bytes overlap all bytes. The
-    plan orders whole allocations, not stages or windows.
+    plan orders whole allocations, not stages or windows, except the slots of
+    a pipeline's ring (**Pipelines** below).
   - **Global memory roots.** An access to global memory touches the
     allocation root of its value. A Function other than the entry touches an
     unknown root for a value it returns. Any Function touches an unknown root
@@ -150,8 +159,26 @@ class SyncPlanMetadata(IRMetadata):
   - **Groups in flight.** A committed group access counts the commits of its
     group that followed its own, up to `AGE_LIMIT` (7). A wait with `n`
     completes the accesses whose count is at least `n` (PTX
-    `cp.async.wait_group`, `wgmma.wait_group`). The family plans every wait
-    with `n = 0`.
+    `cp.async.wait_group`, `wgmma.wait_group`). The family plans a wait with
+    `n = 0`, except for an access to a pipeline's ring: there `n` is the least
+    count that access has on any path to the wait.
+  - **Pipelines.** A loop runs its staged copies `lead = S - 1` iterations
+    ahead, `S` the fewest slots of their rings, when every condition holds:
+    its bounds are constants and the CTA is one warp; each `cp.async` action in
+    it is the only action of a `MeshRegion` child of its body and writes one
+    `buffers=S` allocation that this loop and no outer one turns, and that no
+    earlier action of the body accesses; each reads
+    only global roots that no action writes, and its region uses no value the
+    loop computes but its ring and the induction variable; every other access to those rings
+    is an action of the body itself. The family then removes the copies from
+    their places. It issues them `lead` times before the loop and after its
+    entry copies, as lowering does, batch `b` at slot `b`, and once per
+    iteration after the anchor, the first such access after
+    the last region, at slot `lead`. It commits one group after each batch. An
+    access to a ring carries its slot relative to the current iteration, which
+    each backedge lowers by one modulo `S`. Two accesses to one ring at
+    different slots do not conflict, and the steps between two ring accesses go
+    before the later one in its own scope.
   - **Loops.** The family analyses loops to a fixed point. The head state joins
     every body end until it repeats.
   - **Callees.** The family plans callees before their callers. Each Function
