@@ -19,7 +19,7 @@ The ANE TIR Ops are the tasks that one Apple Neural Engine runs. Each Op is one 
   `load` and `store` also admit an `[R, C]` matrix opposite the `[1, R / H, H, C]` map of its rows:
   row `m` is row `m % H` of channel `m // H`, and the value written is the source in row-major order.
 - `weight` and `bias` are in `gmem`. The kernel height and width of a `weight` are at most 32.
-- The public nonlinear modes are `NONE`, `RELU`, `SIGMOID` and `SILU` ([Nonlinear](#nonlinear)).
+- The public nonlinear modes are `NONE`, `RELU`, `SIGMOID`, `SILU`, `GELU` and `TANH` ([Nonlinear](#nonlinear)).
   Pairing gives SiLU, sigmoid and tanh no `T.ane` candidate.
 - Single-operator runs on `apple.m2_pro.ane` checked the value ranges of this page. Its architecture is `apple.h14`.
   No other ANE generation is checked.
@@ -97,18 +97,26 @@ class Nonlinear(Enum):
     RELU = "relu"
     SIGMOID = "sigmoid"
     SILU = "silu"
+    GELU = "gelu"
+    TANH = "tanh"
 ```
 
 - constraints:
   - The DSL name is `T.ane.Nonlinear`.
   - NONE keeps the value. RELU gives `max(x, 0)`. Neither rounds.
-  - SIGMOID and SILU look `x` up in the 128-byte table the engine holds for each (`TABLES` in `ir/tir/ne/nonlinear.py`).
-    The table has 33 fp16 samples at `x * 2 + 16 == i` for `i` in 0..32. Between two samples the value is
-    interpolated linearly and rounded once to fp16. Below and above the samples a line gives
-    `f16(f16(slope * x) + offset)`. At or below `x_lo`, and at or above `x_hi`, the table's fixed outputs apply.
+  - SIGMOID, SILU, GELU and TANH look `x` up in the 128-byte table Apple's compiler emits for each (`TABLES` in
+    `ir/tir/ne/nonlinear.py`; GELU's is the table Apple emits for both the exact and the tanh form). The table has
+    33 fp16 samples, a shift and a mode. In the centred mode of SIGMOID, SILU and GELU sample `i` sits at
+    `x * 2**shift + 16 == i`; in the odd mode of TANH it sits at `|x| * 2**shift == i` and the result takes the sign of
+    `x`. Between two samples the value steps from the sample nearer the origin, `A`, toward the other, `B`, by the
+    fraction `g` of the step: `f16(A + r(f16(B - A) * g))`, where `r` keeps 11 significant bits even below the
+    smallest normal fp16. Below and above the samples a line gives `f16(f16(slope * a) + offset)` for the looked-up
+    `a`. At or below `x_lo`, and at or above `x_hi`, the table's fixed outputs apply. Each rounding takes a tie away
+    from zero. This reproduces every element of Apple's device runs of the five tables it emits for these four
+    functions and erf, from `-3e4` to `3e4`.
   - A table approximates its function: SILU is within `2**-6` of `x * sigmoid(x)` and gives `-0.0017` at 0;
-    SIGMOID is within `2**-8` of `sigmoid(x)`.
-  - The last bit of a value interpolated between two samples is not decoded. Samples, lines and fixed outputs are.
+    SIGMOID is within `2**-8` of `sigmoid(x)`; GELU is within `2**-7` of the exact GELU; TANH is within `2**-9` of
+    `tanh(x)`.
 
 #### Conv
 

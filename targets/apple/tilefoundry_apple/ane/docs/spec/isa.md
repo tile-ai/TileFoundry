@@ -237,7 +237,7 @@ and reserves no lookup-table bytes in the coefficient stream. A lookup-table
 nonlinear selects the listed mode `0x0D04[17:16] = 2`, leaves `0x0D00`, the LUT
 enable `0x19E4` and its size and bases at reset, and reads the 128-byte table at
 the start of every coefficient lane, so the lane offsets and buffer sizes cover
-the table and the weights.
+the table, the bias words and the weights.
 
 ## 9. Verified transfer validation
 

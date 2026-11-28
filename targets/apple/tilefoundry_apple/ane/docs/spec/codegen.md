@@ -113,7 +113,8 @@ the matrix in `gmem`: the other operand of the transfer states the `[1, M / H, H
 which gives the DMA descriptor, and `tensor_desc_of` reads a matrix only through that map.
 
 Conv with a bias operand selects the bias mode `0x0D04[4] = 1` and reads the bias
-from its coefficient lanes; the bias MUST be a direct constant parameter. Bypass MUST emit only
+from its coefficient lanes. The weight and the bias MUST be constant parameters or windows of
+their leading axis. Bypass MUST emit only
 identity, `perm=(2, 1, 0)` or `perm=(1, 2, 0)` and MUST check the resulting shape. The two
 permutations program the same task words; `(1, 2, 0)` exchanges the row and channel pitches
 of its result. Other valid permutations are not decoded yet. Bypass with a lookup-table nonlinear is not
@@ -261,16 +262,18 @@ A lane computes at most 16 of its output channels in a pass: each pass gives eve
 lane an equal share of the next `lanes × 16` output channels, the last pass an equal
 share of what remains. Each pass walks input channels, kernel height, kernel width,
 then its outputs; each lane starts on a 64-byte boundary. A lane stride above 64 KiB
-is not decoded yet: Apple splits such a convolution over its output channels into
-several descriptors. Blocks follow their first consumption
-order in one section, with byte bases computed from the preceding blocks' sizes. Repeated consumption of a direct
-constant reuses its block. Each convolution uses its own pass index, block base
-and lane stride. Weight parameters must be contiguous OIHW fp16 tensors.
+is not decoded yet. Apple splits such a convolution over its output channels into
+several descriptors when its result covers more than 128 positions (9×16, 8×32,
+16×16) and keeps one descriptor for 4×16, 8×16, 16×8 and 1×64 results; a schedule
+splits it with windows of the weight and bias constants. Each window of a constant is
+a block of its own; blocks follow their first consumption order in one section, with
+byte bases computed from the preceding blocks' sizes. Repeated consumption of a window
+reuses its block. Each convolution uses its own pass index, block base
+and lane stride. Weight windows must be contiguous OIHW fp16 tensors.
 A convolution with a bias leads every pass's weights with one fp16 bias word per
-pass output, in output order; the bias is a contiguous fp16 vector consumed with
-one weight only. A depthwise convolution gives output channel `slot * lanes + lane` to
+pass output, in output order; a bias window is a contiguous fp16 vector consumed with
+one weight window only. A depthwise convolution gives output channel `slot * lanes + lane` to
 slot `slot` of lane `lane`; each slot holds its bias word, if any, and then its kernel.
-A lookup table together with a bias is not decoded yet.
 
 `CoefficientLayout` owns the shape, section base and actual LUT bytes. Its
 `packing` gives one loop nest per run of equal passes: each loop extent and
@@ -283,11 +286,10 @@ checks. `Coefficient` binds values to that layout; `Image.coefficients` is the s
 image coefficient representation. The loop nests have one definition.
 
 A convolution with a lookup-table nonlinear leads every lane with the complete
-128-byte table of [tir Nonlinear](./tir.md#nonlinear); its weights start at the
-weight offset 128 and the lane stride is `align_up(128 + lane bytes, 64)`. The
+128-byte table of [tir Nonlinear](./tir.md#nonlinear), followed by the lane's passes,
+and the lane stride is `align_up(128 + bias bytes + weight bytes, 64)`. The
 descriptor selects the listed nonlinear mode and reads the table through the
-coefficient stream; it enables no separate lookup-table DMA. A lane over 128 weight
-bytes with a table is not decoded yet and is rejected before packing. One constant
+coefficient stream; it enables no separate lookup-table DMA. One constant window
 consumed under different tables is not decoded yet.
 
 Coefficient slot addresses and relocation widths come from
@@ -382,7 +384,8 @@ zero-valued weight tensors. It retains an internal `AneEntry` containing the ske
 coefficient segment file offset, I/O descriptors and `{name, writer}` table.
 The coefficient offset is read from the validated container's segment command.
 Lookup tables remain in the skeleton. Each consuming Op owns generation of its
-weight writer; convolution generates a contiguous CPU fp16 OIHW writer using
+weight writer; convolution generates one writer per weight or bias constant, which
+reads the contiguous CPU fp16 tensor and fills the block of each of its windows using
 `CoefficientLayout.packing` from `hwx/coefficients.py`.
 
 `function_image(fn, constants)` remains the offline reference assembler. Omitting

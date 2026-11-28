@@ -17,6 +17,8 @@ NONLINEAR = MappingProxyType(
         tir.Nonlinear.RELU: isa.NENonlinear.RELU,
         tir.Nonlinear.SIGMOID: isa.NENonlinear.LUT,
         tir.Nonlinear.SILU: isa.NENonlinear.LUT,
+        tir.Nonlinear.GELU: isa.NENonlinear.LUT,
+        tir.Nonlinear.TANH: isa.NENonlinear.LUT,
     }
 )
 
@@ -87,16 +89,22 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
     )
 
 
-def weight_writer(symbol: str, layout: hwx.CoefficientLayout, bias: bool = False) -> str:
-    """Render the OIHW weight writer, or its bias writer, with validated CPU fp16 geometry."""
-    dims = (layout.shape[0],) if bias else layout.shape
+def weight_writer(
+    symbol: str, constant: expr.Var, blocks: list[tuple[hwx.CoefficientLayout, int, bool]]
+) -> str:
+    """Render the writer of one OIHW weight or bias constant with validated CPU fp16 geometry.
+
+    It fills each ``(layout, offset, bias)`` block from the window at byte ``offset``.
+    """
+    dims = tuple(expr.static_dim_value(n) for n in constant.type.shape)
     shape = ", ".join(map(str, dims))
+    body = "\n".join(layout.writer_body(bias, offset) for layout, offset, bias in blocks)
     return (
         f"static int {symbol}(uint8_t *coefficients, const DLTensor *tensor) {{\n"
         f"  static const int64_t shape[] = {{{shape}}};\n"
         f"  if (!ane_check_tensor(tensor, shape, {len(dims)}, 16, true)) return ANE_BAD_ARGUMENT;\n"
         "  const auto *source = static_cast<const uint8_t *>(tensor->data) + tensor->byte_offset;\n"
-        f"{layout.writer_body(bias)}\n  return ANE_OK;\n}}\n"
+        f"{body}\n  return ANE_OK;\n}}\n"
     )
 
 

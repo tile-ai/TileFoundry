@@ -366,6 +366,55 @@ class ConvWide(AneCase):
 
 
 @case
+class ConvSplit(AneCase):
+    """Each task reads its window of one weight and one bias constant."""
+
+    path: Path = ROOT / "scheduled" / "conv_split.py"
+    runs: bool = True
+
+    def inputs(self):
+        return small((1, 64, 16, 16), 30), small((1024, 64, 3, 3), 31), small((1024,), 32, -3, 3)
+
+    def guard(self, state, problems):
+        x, w, b = (value.float() for value in self.inputs())
+        expected = utils.F.conv2d(x, w, b, padding=1)
+        assert utils.torch.equal(state.result, expected.to(utils.torch.float16))
+        assert issued(state.lowered) == [
+            "T.ane.load(x, t0)", "T.ane.conv(t0, t1, t2, t3, padding=(1, 1))", "T.ane.store(t2, t4)",
+            "T.ane.conv(t0, t5, t6, t7, padding=(1, 1))", "T.ane.store(t6, t8)",
+        ]
+
+
+@case
+class ConvTables(AneCase):
+    """The GELU, tanh, SiLU and sigmoid tables stay within 2**-7, 2**-9, 2**-6 and 2**-8."""
+
+    path: Path = ROOT / "scheduled" / "conv_tables.py"
+    runs: bool = True
+
+    def inputs(self):
+        x = utils.torch.linspace(-12, 12, 8192).reshape(1, 32, 16, 16).to(utils.torch.float16)
+        identity = utils.torch.eye(32).reshape(32, 32, 1, 1).to(utils.torch.float16)
+        return (x, identity, identity, identity, identity, small((640, 32, 1, 1), 40) / 8, small((640,), 41, -3, 3) / 4)
+
+    def guard(self, state, problems):
+        x, *_, wide, b = (value.float() for value in self.inputs())
+        h = tir.evaluation.f16(utils.F.conv2d(x, wide, b))
+        expected = (utils.F.gelu(x), x.tanh(), utils.F.silu(x), x.sigmoid(), utils.F.gelu(h))
+        bounds = (2**-7, 2**-9, 2**-6, 2**-8, 2**-7)
+        results = state.result.float().split((32, 32, 32, 32, 640), dim=1)
+        for result, value, bound in zip(results, expected, bounds, strict=True):
+            assert (result - value).abs().max() <= bound
+        assert issued(state.lowered) == [
+            "T.ane.load(x, t0)", "T.ane.conv(t0, gelu, t1, nonlinear=GELU)", "T.ane.store(t1, t2)",
+            "T.ane.conv(t0, tanh, t3, nonlinear=TANH)", "T.ane.store(t3, t4)",
+            "T.ane.conv(t0, silu, t5, nonlinear=SILU)", "T.ane.store(t5, t6)",
+            "T.ane.conv(t0, sigmoid, t7, nonlinear=SIGMOID)", "T.ane.store(t7, t8)",
+            "T.ane.conv(t0, wide, t9, b, nonlinear=GELU)", "T.ane.store(t9, t10)",
+        ]
+
+
+@case
 class MixedChain(AneCase):
     """Each engine reads the other's results from L2; a planar sum reads one result of each."""
 

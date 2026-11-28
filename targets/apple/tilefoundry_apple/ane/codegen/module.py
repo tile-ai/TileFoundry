@@ -11,7 +11,7 @@ from tilefoundry_apple.ane import isa, runtime
 from tilefoundry_apple.ane import target as ane_target
 from tilefoundry_apple.ane.codegen.tir.ne import conv
 
-from . import hwx, program, tir
+from . import context, hwx, program, tir
 
 PREAMBLE = '#include "tilefoundry/runtime/ane/launcher.h"'
 LAUNCHER = "ane_launcher.cpp"
@@ -68,23 +68,24 @@ def function_image(
         if register not in isa.COEFFICIENT_RELOCATIONS
     )
 
-    def supplied(constant: expr.Expr, size: int) -> bytes:
+    def supplied(window: context.Window, size: int) -> bytes:
         if constants is None:
             return bytes(size)
-        if constant.name not in constants:
-            raise ValueError(f"{fn.name}: no bytes supplied for constant {constant.name}")
-        return constants[constant.name]
+        name = window.constant.name
+        if name not in constants:
+            raise ValueError(f"{fn.name}: no bytes supplied for constant {name}")
+        return constants[name][window.offset : window.offset + size]
 
     coefficients = []
-    for weight, layout in ctx.coefficients.items():
-        bias = ctx.biases.get(weight)
+    for window, layout in ctx.coefficients.items():
+        bias = ctx.biases.get(window)
         coefficients.append(hwx.Coefficient(
             layout,
-            supplied(weight, layout.lanes * layout.lane_bytes),
+            supplied(window, layout.lanes * layout.lane_bytes),
             b"" if bias is None else supplied(bias, layout.lanes * layout.bias_bytes),
         ))
     consumers = {
-        index: tuple(ctx.coefficients).index(weight) for weight, index, _ in ctx.weight_uses
+        index: tuple(ctx.coefficients).index(window) for window, index, _ in ctx.weight_uses
     }
     return hwx.Image(
         stream,
@@ -123,15 +124,17 @@ def emit_function(
     payload = image.to_bytes()
     symbol = sig.name
     ctx = tir.build_context(fn)
+    fills: dict[expr.Var, list[tuple[hwx.CoefficientLayout, int, bool]]] = {}
+    for window, layout in ctx.coefficients.items():
+        fills.setdefault(window.constant, []).append((layout, window.offset, False))
+        if window in ctx.biases:
+            bias = ctx.biases[window]
+            fills.setdefault(bias.constant, []).append((layout, bias.offset, True))
     writers, weights = [], []
-    for index, (weight, layout) in enumerate(ctx.coefficients.items()):
+    for index, (constant, blocks) in enumerate(fills.items()):
         writer = f"{symbol}_weight_{index}"
-        writers.append(conv.weight_writer(writer, layout))
-        weights.append(f"  {{{json.dumps(weight.name)}, {writer}}},")
-        if weight in ctx.biases:
-            writer = f"{symbol}_bias_{index}"
-            writers.append(conv.weight_writer(writer, layout, bias=True))
-            weights.append(f"  {{{json.dumps(ctx.biases[weight].name)}, {writer}}},")
+        writers.append(conv.weight_writer(writer, constant, blocks))
+        weights.append(f"  {{{json.dumps(constant.name)}, {writer}}},")
     offset = hwx.coefficient_offset(payload) if weights else 0
     params = ", ".join(f"DLTensor *arg_{index}" for index in range(len(sig.params)))
     declaration = f"void {symbol}(int64_t token, {params})"

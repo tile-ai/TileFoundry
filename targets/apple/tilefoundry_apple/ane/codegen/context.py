@@ -9,7 +9,7 @@ produced an L2 source and whether a result is written out.
 """
 
 from collections.abc import Mapping
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 from tilefoundry import codegen, dispatch
 from tilefoundry.ir import expr, types
@@ -25,6 +25,15 @@ SOURCE = isa.TileDMASrc.tile_dma_src_base_addr_lo.addr
 RESULT = isa.TileDMADst.tile_dma_dst_base_addr_lo.addr
 
 
+@dataclass(frozen=True)
+class Window:
+    """A constant parameter, or the window of its leading axis that an operand views."""
+
+    constant: expr.Var
+    offset: int
+    shape: tuple[int, ...]
+
+
 class Context:
     """The tasks of one entry, the GMEM tensors their DMA moves and its bound view addresses."""
 
@@ -33,9 +42,9 @@ class Context:
         self.transfers: list[Mapping[int, expr.Expr]] = []
         self.addresses: dict[expr.Expr, int] = {}
         self.symbols: dict[expr.Expr, expr.Expr] = {}
-        self.coefficients: dict[expr.Expr, hwx.CoefficientLayout] = {}
-        self.biases: dict[expr.Expr, expr.Expr] = {}
-        self.weight_uses: list[tuple[expr.Expr, int, hwx.CoefficientLayout]] = []
+        self.coefficients: dict[Window, hwx.CoefficientLayout] = {}
+        self.biases: dict[Window, Window] = {}
+        self.weight_uses: list[tuple[Window, int, hwx.CoefficientLayout]] = []
         self.producers: dict[expr.Expr, expr.Call] = {}
         self.stores: dict[expr.Expr, expr.Expr] = {}
         self.views: dict[expr.Expr, tuple[int, ...]] = {}
@@ -45,6 +54,16 @@ class Context:
         """Whether no pass ran yet, so the next one programs every register it reads."""
         return not self.passes
 
+    def window(self, operand: expr.Expr) -> Window:
+        """The constant parameter that *operand* is or views, with the view's byte offset."""
+        constant = self.symbols.get(operand, operand)
+        if not getattr(constant, "is_const", False):
+            raise ValueError(
+                "convolution weights and biases must be constant parameters or windows of them"
+            )
+        shape = tuple(expr.static_dim_value(n) for n in operand.type.shape)
+        return Window(constant, self.address_of(operand), shape)
+
     def coefficient_use(
         self,
         weight: expr.Expr,
@@ -52,37 +71,37 @@ class Context:
         bias: expr.Expr | None = None,
         depthwise: bool = False,
     ) -> hwx.CoefficientLayout:
-        """Plan a constant's first use, its lanes led by *lut* and *bias*, and retain its passes."""
-        for constant in (weight,) if bias is None else (weight, bias):
-            source = self.symbols.get(constant, constant)
-            if source is not constant or not getattr(source, "is_const", False):
-                raise ValueError("convolution weights and biases must be direct constant parameters")
-        layout = self.coefficients.get(weight)
+        """Plan a constant window's first use, its lanes led by *lut* and *bias*; retain its passes.
+
+        Each window of a constant is a block of its own; consuming a window again reuses it.
+        """
+        window = self.window(weight)
+        biased = None if bias is None else self.window(bias)
+        layout = self.coefficients.get(window)
         if layout is None:
-            shape = tuple(expr.static_dim_value(n) for n in weight.type.shape)
             base = sum(item.size for item in self.coefficients.values())
-            layout = hwx.CoefficientLayout(shape, base, lut, bias is not None, depthwise)
+            layout = hwx.CoefficientLayout(window.shape, base, lut, bias is not None, depthwise)
             _, inputs, kh, kw = layout.shape
             expected = (inputs * kh * kw, kh * kw, kw, 1)
             if not tir.layout.strided(weight.type, expected):
                 raise ValueError("convolution coefficients require contiguous OIHW weights")
-            if bias is not None:
-                if any(other is bias for other in self.biases.values()):
+            if biased is not None:
+                if biased in self.biases.values():
                     raise ValueError("a bias consumed with different weights is not decoded yet")
                 if not tir.layout.strided(bias.type, (1,)):
                     raise ValueError("convolution biases require contiguous vectors")
-                self.biases[weight] = bias
-            self.coefficients[weight] = layout
+                self.biases[window] = biased
+            self.coefficients[window] = layout
         elif (
             layout.lut != lut
             or layout.depthwise != depthwise
-            or self.biases.get(weight) is not bias
+            or self.biases.get(window) != biased
         ):
             raise ValueError(
                 "a constant consumed under different lookup tables, biases or group forms "
                 "is not decoded yet"
             )
-        self.weight_uses.append((weight, len(self.passes), layout))
+        self.weight_uses.append((window, len(self.passes), layout))
         return layout
 
     def bind(self, var: expr.Expr, source: expr.Expr, address: int) -> None:
@@ -280,4 +299,6 @@ def raster_patch(desc: isa.TensorDesc, patch: tuple | None = None) -> tuple[int,
     return expected
 
 
-__all__ = ["RESULT", "SOURCE", "Context", "operands", "raster_patch", "tensor_desc_of", "written"]
+__all__ = [
+    "RESULT", "SOURCE", "Context", "Window", "operands", "raster_patch", "tensor_desc_of", "written",
+]

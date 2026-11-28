@@ -7,7 +7,6 @@ from tilefoundry_apple.ane.isa import arith, intrinsic, rules
 
 MAX_COEFF_LANES = 16
 COEFF_LANE_ALIGN = 64
-LUT_WEIGHT_BYTES = 0x80
 LANE_PASS_OUTPUTS = 1 << rules.OCG_MAX
 LANE_MEMORY = 0x10000
 
@@ -62,12 +61,6 @@ class CoefficientLayout:
             )
         if self.lut and len(self.lut) != intrinsic.NE_LUT_BYTES:
             raise ValueError(f"lookup table must hold {intrinsic.NE_LUT_BYTES} bytes")
-        if self.lut and self.lane_bytes > LUT_WEIGHT_BYTES:
-            raise ValueError(
-                f"lookup-table lane over {LUT_WEIGHT_BYTES} weight bytes is not decoded yet"
-            )
-        if self.lut and self.bias:
-            raise ValueError("lookup-table lane with a bias is not decoded yet")
         if self.stride > LANE_MEMORY:
             raise ValueError(
                 f"coefficient lane of {self.stride} bytes above {LANE_MEMORY} is not decoded yet"
@@ -168,8 +161,11 @@ class CoefficientLayout:
             offset += count * block
         return tuple(nests)
 
-    def writer_body(self, bias: bool = False) -> str:
-        """Generate constant-bound C++ loops from the same nests as offline packing."""
+    def writer_body(self, bias: bool = False, offset: int = 0) -> str:
+        """Generate constant-bound C++ loops from the same nests as offline packing.
+
+        The loops read the window that starts *offset* bytes into the source tensor.
+        """
         lines = []
         for nest in self.packing(bias):
             for index, axis in enumerate(nest.axes):
@@ -184,7 +180,7 @@ class CoefficientLayout:
             )
             lines.append(
                 f"    std::memcpy(coefficients + {self.base + nest.destination} + {destination}, "
-                f"source + {nest.source} + {source}, 2);"
+                f"source + {offset + nest.source} + {source}, 2);"
             )
             lines.extend("  }" for _ in nest.axes)
         return "\n".join(lines)

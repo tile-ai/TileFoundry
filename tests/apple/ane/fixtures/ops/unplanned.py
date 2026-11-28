@@ -71,10 +71,10 @@ class LaneOverflow:
 
     @func
     def main(
-        x: Tensor[(1, 64, 8, 16), "f16", ((1, 64, 8, 16), (16384, 256, 32, 1)), "gmem"],
+        x: Tensor[(1, 64, 16, 16), "f16", ((1, 64, 16, 16), (32768, 512, 32, 1)), "gmem"],
         w: ConstTensor[(1024, 64, 3, 3), "f16", ((1024, 64, 3, 3), (576, 9, 3, 1)), "gmem"],
     ):
         with Mesh(("engine",), layout=(1,), names=("engine",)) as _engine:
-            xs = tf.schedule((x, tf.empty(Tensor[(1, 64, 8, 16), "f16", ((1, 64, 8, 16), (8192, 128, 16, 1)), "smem"])), op=T.ane.load())
-            y = tf.schedule((xs, w, tf.empty(Tensor[(1, 1024, 8, 16), "f16", ((1, 1024, 8, 16), (131072, 128, 16, 1)), "smem"])), op=T.ane.conv(padding=(1, 1)))
-            return tf.schedule((y, tf.empty(Tensor[(1, 1024, 8, 16), "f16", ((1, 1024, 8, 16), (262144, 256, 32, 1)), "gmem"])), op=T.ane.store())
+            xs = tf.schedule((x, tf.empty(Tensor[(1, 64, 16, 16), "f16", ((1, 64, 16, 16), (16384, 256, 16, 1)), "smem"])), op=T.ane.load())
+            y = tf.schedule((xs, w, tf.empty(Tensor[(1, 1024, 16, 16), "f16", ((1, 1024, 16, 16), (262144, 256, 16, 1)), "smem"])), op=T.ane.conv(padding=(1, 1)))
+            return tf.schedule((y, tf.empty(Tensor[(1, 1024, 16, 16), "f16", ((1, 1024, 16, 16), (524288, 512, 32, 1)), "gmem"])), op=T.ane.store())
