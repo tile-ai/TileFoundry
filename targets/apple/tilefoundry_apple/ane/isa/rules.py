@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from . import dma, fields
 
 NE_CHANNEL_GROUP = 16
+OCG_MAX = 4
 SHIFT_MAX = 4
 UNICAST_MAX = 8
 
@@ -17,6 +18,14 @@ def ceil_log2(x: int) -> int:
 def channel_groups(channels: int) -> int:
     groups = -(-channels // NE_CHANNEL_GROUP)
     return 0 if groups <= 1 else (groups - 1).bit_length()
+
+
+def convolution_groups(channels: int) -> int:
+    """The OCG code of a convolution: ``channel_groups`` of its outputs, at most ``OCG_MAX``.
+
+    A coefficient lane computes ``2**code`` of its output channels in each pass.
+    """
+    return min(channel_groups(channels), OCG_MAX)
 
 
 def unicast_channels(channels: int) -> int:
@@ -75,12 +84,14 @@ def check(image: Mapping[int, int]) -> None:
 __all__ = [
     "CheckError",
     "NE_CHANNEL_GROUP",
+    "OCG_MAX",
     "SHIFT_MAX",
     "UNICAST_MAX",
     "active_nodes",
     "ceil_log2",
     "channel_groups",
     "check",
+    "convolution_groups",
     "read",
     "shift",
     "unicast_channels",

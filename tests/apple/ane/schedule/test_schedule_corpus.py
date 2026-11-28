@@ -341,6 +341,31 @@ class ConvVariants(AneCase):
 
 
 @case
+class ConvWide(AneCase):
+    """A lane computes at most 16 outputs a pass: 640 outputs take three passes, 128 one."""
+
+    path: Path = ROOT / "scheduled" / "conv_wide.py"
+    runs: bool = True
+
+    def inputs(self):
+        return (
+            small((1, 32, 16, 16), 20), small((640, 32, 1, 1), 21), small((640,), 22, -3, 3),
+            small((32, 640, 1, 1), 23), small((128, 32, 3, 3), 24),
+        )
+
+    def guard(self, state, problems):
+        x, wide, b, down, padded = (value.float() for value in self.inputs())
+        y = utils.F.conv2d(x, wide, b)
+        expected = utils.torch.cat((y, utils.F.conv2d(y, down), utils.F.conv2d(x, padded, padding=1)), dim=1)
+        assert utils.torch.equal(state.result, expected.to(utils.torch.float16))
+        assert issued(state.lowered) == [
+            "T.ane.load(x, t0)", "T.ane.conv(t0, wide, t1, b)", "T.ane.conv(t1, down, t2)", "T.ane.store(t2, t3)",
+            "T.ane.conv(t0, wide, t4, b)", "T.ane.store(t4, t5)",
+            "T.ane.conv(t0, padded, t6, padding=(1, 1))", "T.ane.store(t6, t7)",
+        ]
+
+
+@case
 class MixedChain(AneCase):
     """Each engine reads the other's results from L2; a planar sum reads one result of each."""
 
@@ -797,6 +822,13 @@ class StoredTwice(OpCase):
     path: Path = UNPLANNED
     name: str | None = "StoredTwice"
     emit_refusal: str = "an L2 tensor is written out once"
+
+
+@case
+class LaneOverflow(OpCase):
+    path: Path = UNPLANNED
+    name: str | None = "LaneOverflow"
+    emit_refusal: str = "coefficient lane of 73728 bytes above 65536 is not decoded yet"
 
 
 @case

@@ -53,7 +53,8 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
         raise ValueError(f"T.ane.bypass: ocg_size {op.ocg_size!r} contradicts channels; expected {ocg_size}")
     if type(op.omit_ocg) is not bool:
         raise ValueError("T.ane.bypass: omit_ocg must be a boolean")
-    if op.omit_ocg and (op.ocg_size is not None or ocg_size != 0):
+    reset = isa.rules.read(isa.RESET_IMAGE, isa.Common.ne_ocg_size)
+    if op.omit_ocg and (op.ocg_size is not None or ocg_size != reset):
         raise ValueError("T.ane.bypass: omit_ocg for this channel grouping is not decoded yet")
     unicast = isa.rules.unicast_channels(src.channels) if permuted else 1
     if op.unicast_channels is not None:

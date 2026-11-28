@@ -477,6 +477,7 @@ RESET_IMAGE: Mapping[int, int] = MappingProxyType(
         Common.cin.addr: 0x00000010,
         Common.cout.addr: 0x00000010,
         Common.dout.addr: 0x00000001,
+        Common.ne_ocg_size.addr: 0x00000003,
         L2.pe_src1_re_lu.addr: 0x00000000,
         L2.l2_src_base_address.addr: 0x00000000,
         PE.op.addr: 0x00000000,

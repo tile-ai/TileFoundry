@@ -92,14 +92,13 @@ final scale `0x090C`, so a mean is a sum scaled by the reciprocal of its count; 
 selects the sum-of-squares operation `0x0900[4:2] = 4` and is admitted for SUM. A
 scale with MAX or MIN, `square` with MAX or MIN, and `post` are not decoded yet.
 OCG MUST equal `rules.channel_groups` for the relevant channels, except that an
-identity Bypass programs OCG zero; an identity Bypass over more than 32 channels
-is not decoded yet. Conv MUST reject
-an explicit OCG above 64 output channels because that field is omitted in that mode.
+identity Bypass programs OCG zero and Conv programs `rules.convolution_groups`, which
+caps it at 4; an identity Bypass over more than 32 channels is not decoded yet.
 Bypass unicast MUST be 1 for identity and `rules.unicast_channels` of the source
 channels for C/W transpose: the 16-channel groups rounded up to a power of two, at
 most 8. A transpose fills the lower nodes first exactly when that count exceeds 1.
 Zero is an error.
-Bypass MAY omit OCG only when the inferred value equals its reset value of zero
+Bypass MAY omit OCG only when the inferred value equals its reset value of three
 and no explicit OCG is given. Other omission combinations are not decoded yet.
 
 Every L2 source and result base MUST be the framework offset of its SMEM tensor.
@@ -258,25 +257,30 @@ validation; derived byte strides and storage retain complete padded inner blocks
 ## 5. Coefficients, relocations and symbols
 
 A coefficient tensor has at most 16 lanes, evenly divided by output channels.
-Each lane walks input channels, kernel height, kernel width, then its output
-channels, and starts on a 64-byte boundary. Blocks follow their first consumption
+A lane computes at most 16 of its output channels in a pass: each pass gives every
+lane an equal share of the next `lanes × 16` output channels, the last pass an equal
+share of what remains. Each pass walks input channels, kernel height, kernel width,
+then its outputs; each lane starts on a 64-byte boundary. A lane stride above 64 KiB
+is not decoded yet: Apple splits such a convolution over its output channels into
+several descriptors. Blocks follow their first consumption
 order in one section, with byte bases computed from the preceding blocks' sizes. Repeated consumption of a direct
 constant reuses its block. Each convolution uses its own pass index, block base
 and lane stride. Weight parameters must be contiguous OIHW fp16 tensors.
-A convolution with a bias leads every lane's weights with one fp16 bias word per
-lane output, in output order; the bias is a contiguous fp16 vector consumed with
+A convolution with a bias leads every pass's weights with one fp16 bias word per
+pass output, in output order; the bias is a contiguous fp16 vector consumed with
 one weight only. A depthwise convolution gives output channel `slot * lanes + lane` to
 slot `slot` of lane `lane`; each slot holds its bias word, if any, and then its kernel.
 A lookup table together with a bias is not decoded yet.
 
 `CoefficientLayout` owns the shape, section base and actual LUT bytes. Its
-`weight_axes` records each loop extent and source/destination byte stride in
-lane, input channel, kernel row, kernel column and lane-output order, and `bias_axes`
-in lane and lane-output order; Python packing and the generated C++ weight and bias
-writer loops consume these rules directly. Lane count, stride and weight offset are
-derived by the same layout used by emitters, symbols and relocation checks.
-`Coefficient` binds values to that layout; `Image.coefficients` is the sole image
-coefficient representation. The loop axes, source/destination strides and weight offset have one definition.
+`packing` gives one loop nest per run of equal passes: each loop extent and
+source/destination byte stride in pass, lane, input channel, kernel row, kernel
+column and pass-output order for the weights, and in pass, lane and pass-output order
+for the bias words, with the first source and lane byte; Python packing and the
+generated C++ weight and bias writer loops consume these nests directly. Lane count
+and stride are derived by the same layout used by emitters, symbols and relocation
+checks. `Coefficient` binds values to that layout; `Image.coefficients` is the sole
+image coefficient representation. The loop nests have one definition.
 
 A convolution with a lookup-table nonlinear leads every lane with the complete
 128-byte table of [tir Nonlinear](./tir.md#nonlinear); its weights start at the
@@ -379,7 +383,7 @@ coefficient segment file offset, I/O descriptors and `{name, writer}` table.
 The coefficient offset is read from the validated container's segment command.
 Lookup tables remain in the skeleton. Each consuming Op owns generation of its
 weight writer; convolution generates a contiguous CPU fp16 OIHW writer using
-`CoefficientLayout.weight_axes` and `weight_offset` from `hwx/coefficients.py`.
+`CoefficientLayout.packing` from `hwx/coefficients.py`.
 
 `function_image(fn, constants)` remains the offline reference assembler. Omitting
 `constants` constructs the skeleton; supplying a mapping requires every weight.

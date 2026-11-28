@@ -3,11 +3,13 @@
 from dataclasses import dataclass
 from itertools import product
 
-from tilefoundry_apple.ane.isa import arith, intrinsic
+from tilefoundry_apple.ane.isa import arith, intrinsic, rules
 
 MAX_COEFF_LANES = 16
 COEFF_LANE_ALIGN = 64
 LUT_WEIGHT_BYTES = 0x80
+LANE_PASS_OUTPUTS = 1 << rules.OCG_MAX
+LANE_MEMORY = 0x10000
 
 
 @dataclass(frozen=True)
@@ -20,13 +22,25 @@ class PackingAxis:
 
 
 @dataclass(frozen=True)
+class PackingNest:
+    """Packing axes and the source and destination bytes their first iteration copies."""
+
+    axes: tuple[PackingAxis, ...]
+    source: int
+    destination: int
+
+
+@dataclass(frozen=True)
 class CoefficientLayout:
     """One OIHW tensor's byte range within the coefficient section.
 
-    Each lane holds the optional lookup table, then one fp16 bias word per lane output
-    when the convolution adds a bias, then the weights. A depthwise layout gives output
-    channel ``slot * lanes + lane`` to slot ``slot`` of lane ``lane``, and each slot holds its
-    bias word, if any, directly before its kernel.
+    Each lane holds the optional lookup table, then its passes. A lane computes at most
+    ``LANE_PASS_OUTPUTS`` output channels in a pass: each pass gives every lane an equal
+    share of the next ``lanes * LANE_PASS_OUTPUTS`` channels, the last pass what remains.
+    A pass holds one fp16 bias word per output when the convolution adds a bias, then
+    its weights. A depthwise layout gives output channel ``slot * lanes + lane`` to slot
+    ``slot`` of lane ``lane``, and each slot holds its bias word, if any, directly before
+    its kernel.
     """
 
     shape: tuple[int, int, int, int]
@@ -54,6 +68,10 @@ class CoefficientLayout:
             )
         if self.lut and self.bias:
             raise ValueError("lookup-table lane with a bias is not decoded yet")
+        if self.stride > LANE_MEMORY:
+            raise ValueError(
+                f"coefficient lane of {self.stride} bytes above {LANE_MEMORY} is not decoded yet"
+            )
 
     @property
     def lanes(self) -> int:
@@ -84,70 +102,91 @@ class CoefficientLayout:
     @property
     def slot_bytes(self) -> int:
         """The bytes of one depthwise slot: its bias word, if any, and its kernel."""
-        return self.weight_offset - len(self.lut) + self.shape[2] * self.shape[3] * 2
+        return (self.bias + self.shape[2] * self.shape[3]) * 2
 
     @property
-    def weight_offset(self) -> int:
-        """The first weight byte within each lane, after its lookup table and bias."""
-        return len(self.lut) + (2 * self.bias if self.depthwise else self.bias_bytes)
+    def passes(self) -> tuple[tuple[int, int], ...]:
+        """Runs of equal passes in output order, as ``(passes, outputs per lane)``."""
+        full, rest = divmod(self.shape[0] // self.lanes, LANE_PASS_OUTPUTS)
+        return tuple(run for run in ((full, LANE_PASS_OUTPUTS), (1, rest)) if all(run))
 
-    @property
-    def weight_axes(self) -> tuple[PackingAxis, ...]:
-        """Loop rules in lane, input, kernel row, kernel column, lane-output order.
-
-        A depthwise layout runs lane, slot, kernel row, kernel column.
-        """
-        outputs, inputs, kh, kw = self.shape
-        per_lane = outputs // self.lanes
-        if self.depthwise:
-            return (
-                PackingAxis(self.lanes, kh * kw * 2, self.stride),
-                PackingAxis(per_lane, self.lanes * kh * kw * 2, self.slot_bytes),
-                PackingAxis(kh, kw * 2, kw * 2),
-                PackingAxis(kw, 2, 2),
-            )
-        return (
-            PackingAxis(self.lanes, per_lane * inputs * kh * kw * 2, self.stride),
-            PackingAxis(inputs, kh * kw * 2, kh * kw * per_lane * 2),
-            PackingAxis(kh, kw * 2, kw * per_lane * 2),
-            PackingAxis(kw, 2, per_lane * 2),
-            PackingAxis(per_lane, inputs * kh * kw * 2, 2),
-        )
-
-    @property
-    def bias_axes(self) -> tuple[PackingAxis, ...]:
-        """Loop rules in lane, lane-output order for the bias words; empty without a bias."""
-        if self.depthwise:
+    def depthwise_axes(self, bias: bool) -> tuple[PackingAxis, ...]:
+        """Loop rules in lane, slot, kernel row, kernel column order, or lane, slot for the bias."""
+        _, _, kh, kw = self.shape
+        per_lane = self.shape[0] // self.lanes
+        if bias:
             return (
                 PackingAxis(self.lanes, 2, self.stride),
-                PackingAxis(self.bias_bytes // 2, self.lanes * 2, self.slot_bytes),
+                PackingAxis(per_lane, self.lanes * 2, self.slot_bytes),
             )
         return (
-            PackingAxis(self.lanes, self.bias_bytes, self.stride),
-            PackingAxis(self.bias_bytes // 2, 2, 2),
+            PackingAxis(self.lanes, kh * kw * 2, self.stride),
+            PackingAxis(per_lane, self.lanes * kh * kw * 2, self.slot_bytes),
+            PackingAxis(kh, kw * 2, kw * 2),
+            PackingAxis(kw, 2, 2),
         )
 
-    def packing(self, bias: bool = False) -> tuple[tuple[PackingAxis, ...], int]:
-        """The loop rules and first lane byte of the weights, or of the bias words."""
-        return (self.bias_axes, len(self.lut)) if bias else (self.weight_axes, self.weight_offset)
+    def packing(self, bias: bool = False) -> tuple[PackingNest, ...]:
+        """The weights' or bias words' loop nests, one per run of equal passes.
+
+        A weight nest runs pass, lane, input, kernel row, kernel column and pass output; a
+        bias nest runs pass, lane and pass output. A depthwise layout has one nest of its
+        ``depthwise_axes``; a layout without a bias has no bias nest.
+        """
+        if bias and not self.bias:
+            return ()
+        if self.depthwise:
+            first = len(self.lut) if bias else len(self.lut) + 2 * self.bias
+            return (PackingNest(self.depthwise_axes(bias), 0, first),)
+        _, inputs, kh, kw = self.shape
+        taps = inputs * kh * kw
+        span = 1 if bias else taps
+        nests, first, offset = [], 0, len(self.lut)
+        for count, outputs in self.passes:
+            block = outputs * (taps + self.bias) * 2
+            axes = (
+                PackingAxis(count, self.lanes * outputs * span * 2, block),
+                PackingAxis(self.lanes, outputs * span * 2, self.stride),
+            )
+            if bias:
+                nests.append(
+                    PackingNest((*axes, PackingAxis(outputs, 2, 2)), first * 2, offset)
+                )
+            else:
+                kernel = (
+                    PackingAxis(inputs, kh * kw * 2, kh * kw * outputs * 2),
+                    PackingAxis(kh, kw * 2, kw * outputs * 2),
+                    PackingAxis(kw, 2, outputs * 2),
+                    PackingAxis(outputs, taps * 2, 2),
+                )
+                nests.append(
+                    PackingNest(
+                        (*axes, *kernel), first * taps * 2, offset + outputs * 2 * self.bias
+                    )
+                )
+            first += count * self.lanes * outputs
+            offset += count * block
+        return tuple(nests)
 
     def writer_body(self, bias: bool = False) -> str:
-        """Generate constant-bound C++ loops from the same axes as offline packing."""
-        axes, offset = self.packing(bias)
+        """Generate constant-bound C++ loops from the same nests as offline packing."""
         lines = []
-        for index, axis in enumerate(axes):
-            lines.append(f"  for (size_t i{index} = 0; i{index} < {axis.extent}; ++i{index}) {{")
-        source = " + ".join(
-            f"i{index} * {axis.source_step}" for index, axis in enumerate(axes)
-        )
-        destination = " + ".join(
-            f"i{index} * {axis.destination_step}" for index, axis in enumerate(axes)
-        )
-        lines.append(
-            f"    std::memcpy(coefficients + {self.base + offset} + {destination}, "
-            f"source + {source}, 2);"
-        )
-        lines.extend("  }" for _ in axes)
+        for nest in self.packing(bias):
+            for index, axis in enumerate(nest.axes):
+                lines.append(
+                    f"  for (size_t i{index} = 0; i{index} < {axis.extent}; ++i{index}) {{"
+                )
+            source = " + ".join(
+                f"i{index} * {axis.source_step}" for index, axis in enumerate(nest.axes)
+            )
+            destination = " + ".join(
+                f"i{index} * {axis.destination_step}" for index, axis in enumerate(nest.axes)
+            )
+            lines.append(
+                f"    std::memcpy(coefficients + {self.base + nest.destination} + {destination}, "
+                f"source + {nest.source} + {source}, 2);"
+            )
+            lines.extend("  }" for _ in nest.axes)
         return "\n".join(lines)
 
 
@@ -174,16 +213,17 @@ class Coefficient:
         for lane in range(layout.lanes):
             out[lane * layout.stride : lane * layout.stride + len(layout.lut)] = layout.lut
         for values, bias in ((self.values, False), (self.bias, True)):
-            axes, offset = layout.packing(bias)
-            for indices in product(*(range(axis.extent) for axis in axes)):
-                source = sum(
-                    index * axis.source_step for index, axis in zip(indices, axes, strict=True)
-                )
-                destination = offset + sum(
-                    index * axis.destination_step
-                    for index, axis in zip(indices, axes, strict=True)
-                )
-                out[destination : destination + 2] = values[source : source + 2]
+            for nest in layout.packing(bias):
+                for indices in product(*(range(axis.extent) for axis in nest.axes)):
+                    source = nest.source + sum(
+                        index * axis.source_step
+                        for index, axis in zip(indices, nest.axes, strict=True)
+                    )
+                    destination = nest.destination + sum(
+                        index * axis.destination_step
+                        for index, axis in zip(indices, nest.axes, strict=True)
+                    )
+                    out[destination : destination + 2] = values[source : source + 2]
         return bytes(out)
 
 

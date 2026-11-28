@@ -63,3 +63,18 @@ class Copied:
         with Mesh(("engine",), layout=(1,), names=("engine",)) as _engine:
             out = tf.empty(Tensor[(1, 8, 6, 16), "f16", ((1, 8, 6, 16), (1536, 192, 32, 1)), "gmem"])
             return tf.insert_slice(out, x, (0, 4, 0, 0))
+
+
+@module(entry="main", target=ane.Target("apple.m2_pro.ane"), topologies=(Topology("engine", 1),))
+class LaneOverflow:
+    """A convolution whose coefficient lanes hold 72 KiB each; Apple splits above 64 KiB."""
+
+    @func
+    def main(
+        x: Tensor[(1, 64, 8, 16), "f16", ((1, 64, 8, 16), (16384, 256, 32, 1)), "gmem"],
+        w: ConstTensor[(1024, 64, 3, 3), "f16", ((1024, 64, 3, 3), (576, 9, 3, 1)), "gmem"],
+    ):
+        with Mesh(("engine",), layout=(1,), names=("engine",)) as _engine:
+            xs = tf.schedule((x, tf.empty(Tensor[(1, 64, 8, 16), "f16", ((1, 64, 8, 16), (8192, 128, 16, 1)), "smem"])), op=T.ane.load())
+            y = tf.schedule((xs, w, tf.empty(Tensor[(1, 1024, 8, 16), "f16", ((1, 1024, 8, 16), (131072, 128, 16, 1)), "smem"])), op=T.ane.conv(padding=(1, 1)))
+            return tf.schedule((y, tf.empty(Tensor[(1, 1024, 8, 16), "f16", ((1, 1024, 8, 16), (262144, 256, 32, 1)), "gmem"])), op=T.ane.store())

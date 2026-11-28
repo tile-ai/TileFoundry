@@ -414,7 +414,7 @@ def convolution(
                     ),
                 }
             ),
-            **({} if destination.channels > NE_CHANNEL_GROUP * 4 else {"ne_ocg_size": ocg_size}),
+            ne_ocg_size=ocg_size,
             source_routing=1,
             task_type=fields.TaskType.NE,
             active_nodes=active_nodes,
