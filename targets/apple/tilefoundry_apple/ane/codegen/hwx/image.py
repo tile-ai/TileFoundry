@@ -27,7 +27,6 @@ from .records import DEFAULT_RECORD_COUNT, TOOL_NAME, commands, symbols
 from .relocations import CoefficientReloc, Reloc, relocation_table
 from .validation import validate
 
-TEXT_VM_SIZE = 0x8000
 TEXT_CONST_SIZE = 0x4000
 TEXT_CONST_ALIGN = 0x40
 KERNEL_SEGMENT = b"__KERN_0"
@@ -72,10 +71,11 @@ class Image:
         """Validate the image, then lay out and encode the container.
 
         Virtual memory holds the surfaces from ``VM_BASE``, the text reservation and the
-        coefficients. The file holds the header, load commands, symbols, strings and
-        relocations, then the text and kernel reservations from the first page that clears
-        them, so a mapped segment's file offset is its address plus one slide. The kernel
-        reservation is kept even without coefficients, and its section is the last one.
+        coefficients. The text reservation holds the stream and the const section, in whole
+        pages. The file holds the header, load commands, symbols, strings and relocations,
+        then the text and kernel reservations from the first page that clears them, so a
+        mapped segment's file offset is its address plus one slide. The kernel reservation
+        is kept even without coefficients, and its section is the last one.
         """
         validate(self)
         bindings = self.bindings()
@@ -83,11 +83,10 @@ class Image:
         kernel = coefficient_section(self.coefficients)
         text_address = VM_BASE + sum(binding.size for binding in bindings)
         const_address = text_address + arith.align_up(len(text), TEXT_CONST_ALIGN)
-        kernel_address = text_address + TEXT_VM_SIZE
+        text_span = arith.align_up(const_address + TEXT_CONST_SIZE - text_address, PAGE)
+        kernel_address = text_address + text_span
         kernel_span = max(2 * PAGE, arith.align_up(len(kernel), PAGE))
-        if const_address + TEXT_CONST_SIZE > kernel_address:
-            raise ValueError("__TEXT cannot hold its const section")
-        text_segment = Segment(b"__TEXT", text_address, TEXT_VM_SIZE, 5, (
+        text_segment = Segment(b"__TEXT", text_address, text_span, 5, (
             Section(b"__text", text_address, len(text), PAGE, 0x28, len(self.coefficient_relocs)),
             Section(b"__const", const_address, TEXT_CONST_SIZE, TEXT_CONST_ALIGN, 0x26),
         ), mapped=True)
@@ -123,7 +122,7 @@ class Image:
         ))
         return (
             metadata.ljust(text_offset, b"\0")
-            + text.ljust(TEXT_VM_SIZE, b"\0")
+            + text.ljust(text_span, b"\0")
             + kernel.ljust(kernel_span, b"\0")
         )
 

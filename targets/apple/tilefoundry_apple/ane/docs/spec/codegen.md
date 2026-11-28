@@ -233,14 +233,16 @@ type 2. Its ordered segment commands are:
 |---|---|---|
 | `__PAGEZERO` | None | 16 KiB guard, protection 0/0 |
 | `__FVMLIB` per I/O | Output `__data` or input `__const` | Loader-bound, output 2/2, input 1/1 |
-| `__TEXT` | `__text`, `__const` | 32 KiB, protection 5/5 |
+| `__TEXT` | `__text`, `__const` | The stream and the const section in 16 KiB pages, at least 32 KiB, protection 5/5 |
 | Optional `__KERN_0` | `__kern_0` | At least two 16 KiB pages, protection 1/1 |
 
 Virtual allocation begins at `0x30000000`. Nonzero `scratch_bytes` MUST be
 rejected because its mapping is not decoded yet.
 Output surfaces precede inputs; each reserves its storage size rounded to 16 KiB.
 The text const section starts after the stream on a 64-byte boundary and occupies
-16 KiB. The kernel section follows the complete text reservation.
+16 KiB; the text reservation ends on the next 16 KiB page, as Apple's compiler sizes it
+(140 descriptors, a 56,068-byte stream: an 80 KiB `__TEXT`). The kernel section follows
+the complete text reservation.
 
 The load commands continue with buffer references (`0x40`), a segment record
 (`0x04`), input then output binding records (`0x04`), compiler metadata (`0x08`),
