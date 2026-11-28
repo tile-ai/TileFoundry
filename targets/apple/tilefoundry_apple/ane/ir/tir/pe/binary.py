@@ -19,9 +19,33 @@ KINDS = MappingProxyType(
 )
 
 
+CHANNELS, HEIGHT, WIDTH = (pattern.Wildcard(f"dst.shape[{axis}]") for axis in (1, 2, 3))
+RHS_CHANNELS = pattern.Wildcard("rhs.shape[1]")
+RHS_STEP = pattern.Wildcard("rhs.strides[3]")
+RHS = pattern.Tensor(
+    shape=(
+        1,
+        pattern.Wildcard(
+            "rhs.shape[1]", predicates=((RHS_CHANNELS == 1) | (RHS_CHANNELS == CHANNELS),)
+        ),
+        HEIGHT,
+        WIDTH,
+    ),
+    dtype=layout.one_of("dtype", layout.FLOATS),
+    storage=layout.stored("rhs", layout.SMEM_ONLY),
+    layout=pattern.Layout(
+        strides=(*(pattern.Wildcard() for _ in range(3)), RHS_STEP),
+        predicates=((WIDTH == 1) | (RHS_STEP == 1),),
+    ),
+)
+
+
 @expr.register_op(dialect="T", category="pe", namespace="ane", name="binary")
 class Binary(expr.Op):
-    """dst = lhs <kind> rhs, rounded to fp16; the three operands have one shape."""
+    """dst = lhs <kind> rhs, rounded to fp16; rhs has the shape of lhs and dst, or one channel.
+
+    A one-channel rhs applies to every channel of lhs.
+    """
 
     capability = expr.OpCapability("pe.binary")
     execution_mesh = layout.ENGINE
@@ -41,12 +65,9 @@ class Binary(expr.Op):
     ocg_size = expr.ParamDef(kind="attribute", annotation=int, optional=True, default=None)
     omit_ocg = expr.ParamDef(kind="attribute", annotation=bool, optional=True, default=False)
     lhs = expr.ParamDef(kind="input", effect=expr.MemoryEffect.READ, pattern=layout.feature("lhs", layout.SMEM_ONLY))
-    rhs = expr.ParamDef(kind="input", effect=expr.MemoryEffect.READ, pattern=layout.feature("rhs", layout.SMEM_ONLY))
+    rhs = expr.ParamDef(kind="input", effect=expr.MemoryEffect.READ, pattern=RHS)
     dst = expr.ParamDef(kind="input", effect=expr.MemoryEffect.WRITE, pattern=layout.feature("dst", layout.SMEM_ONLY))
-    between = (
-        pattern.SameConstraint("shape", "lhs", "dst"),
-        pattern.SameConstraint("shape", "rhs", "dst"),
-    )
+    between = (pattern.SameConstraint("shape", "lhs", "dst"),)
 
 
 @typeinfer.register(Binary)

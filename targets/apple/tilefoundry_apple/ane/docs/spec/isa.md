@@ -258,7 +258,11 @@ geometry comes from the common block alone.
 An L2 result MUST disable destination DMA and buffer mode; an L2 source MUST omit
 source DMA. Its channel and row pitches MUST be explicit; depth/group pitches
 and source DMA format MUST stay at reset zero, matching the decoded
-`load_chained` form. Other access/routing combinations are rejected as not decoded yet.
+`load_chained` form. Two exceptions follow Apple's layer-normalization tasks: a
+reduction of a one-row map with `0x0034[10]` set keeps its result as one L2 row of
+`cout` values and programs no result pitches, and a resident binary with `0x0034[7]`
+set reads a one-channel second source with a row pitch and no channel pitch.
+Other access/routing combinations are rejected as not decoded yet.
 
 The verified transfer format is fp16, N=1, depth=1, common formats 2 and tile format
 `(format_mode, trunc, shift, memory_format, offset_ch, interleave, cmp_vec)` equal to

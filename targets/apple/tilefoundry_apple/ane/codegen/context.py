@@ -283,13 +283,19 @@ def written(desc: isa.TensorDesc, stored: expr.Expr | None) -> isa.TensorDesc:
     return desc if stored is None else tensor_desc_of(stored.type, "dst", strided=True, view=desc.shape)
 
 
-def raster_patch(desc: isa.TensorDesc, patch: tuple | None = None) -> tuple[int, int]:
+def raster_patch(
+    desc: isa.TensorDesc, patch: tuple | None = None, *, reduction: bool = False
+) -> tuple[int, int]:
     """The rasterization patch of a whole feature map; a stated *patch* must equal it.
 
     A feature map wider than the 16 columns of the base patch needs the horizontal
-    field ``ceil(log2(width))``.
+    field ``ceil(log2(width))``. A *reduction*'s patch covers the rows of its source,
+    ``min(ceil(log2(height)), 4)``, as Apple's reductions program it.
     """
-    expected = (isa.rules.ceil_log2(max(desc.width, PATCH_COLUMNS)), FULL_PLANE_PATCH[1])
+    rows = isa.rules.ceil_log2(desc.height) if reduction else FULL_PLANE_PATCH[1]
+    expected = (
+        isa.rules.ceil_log2(max(desc.width, PATCH_COLUMNS)), min(rows, FULL_PLANE_PATCH[1])
+    )
     if patch is not None:
         patch = tuple(patch)
         if len(patch) != 2 or any(type(n) is not int or not 0 <= n <= 15 for n in patch):

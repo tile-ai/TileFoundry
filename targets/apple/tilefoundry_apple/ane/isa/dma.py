@@ -36,12 +36,13 @@ class Transfer:
 def geometry(image: Mapping[int, int]) -> tuple[Transfer, ...]:
     """Decode active readers and writers, refusing modes with undetermined footprints.
 
-    A descriptor without DMA that programs L2 pitches keeps its source and result in
-    L2; the common block alone gives their geometry. A zero-padded convolution encodes
-    only its top and left padding and its source DMA reads the unpadded map; the result
-    geometry implies equal bottom and right padding. ``PADDED_CONV`` is the one decoded
-    padded window: kernel, stride and padding as (kh, kw, sy, sx, top, left). A pool
-    pads the same way; its emitter limits the windows it admits.
+    A descriptor without DMA that programs L2 pitches keeps its source and result in L2;
+    the common block gives their geometry. A one-row reduction may lay its results along
+    one L2 row; a resident binary may apply a one-channel second source to every channel.
+    A zero-padded convolution or pool encodes its top and left padding, its source DMA
+    reads the unpadded map and its result geometry implies equal bottom and right
+    padding. ``PADDED_CONV`` is the one decoded padded convolution window: kernel,
+    stride and padding as (kh, kw, sy, sx, top, left).
     """
     common, l2 = fields.Common, fields.L2
     access = value(image, l2.l2_src_type)
@@ -67,9 +68,16 @@ def geometry(image: Mapping[int, int]) -> tuple[Transfer, ...]:
             raise ValueError("L2 continuation access mapping is not decoded yet")
     elif access != fields.L2Access.DMA_READ or not enabled:
         raise ValueError("tile DMA access mapping is not decoded yet")
-    for field in (common.pe_src1_transpose, common.pe_src2_transpose,
-                  common.pe_output_cto_w, common.small_source_mode, l2.l2_src_dependent):
-        if value(image, field):
+    along_row = value(image, common.pe_output_cto_w)
+    broadcast = value(image, common.pe_src2_broadcast)
+    for field, admitted in (
+        (common.pe_src1_transpose, False), (common.pe_src2_transpose, False),
+        (common.pe_output_cto_w, reduce and result_access == fields.L2Access.L2_READ
+         and value(image, common.hin) == 1),
+        (common.pe_src2_broadcast, resident_binary),
+        (common.small_source_mode, False), (l2.l2_src_dependent, False),
+    ):
+        if value(image, field) and not admitted:
             raise ValueError(f"tile DMA mode at {field.addr:#x}[{field.hi}:{field.lo}] is not decoded yet")
     if (result_access == fields.L2Access.DMA_READ and not value(image, l2.l2_result_buffer_mode)
             or result_access == fields.L2Access.L2_READ and value(image, l2.l2_result_buffer_mode)):
@@ -112,7 +120,7 @@ def geometry(image: Mapping[int, int]) -> tuple[Transfer, ...]:
                   fields.TaskType.PE_EW_REDUCE_UNARY) and source != result:
         raise ValueError("elementwise and reduction declared output geometry must equal input")
     if task == fields.TaskType.PE_EW_REDUCE_UNARY:
-        result = result[0], 1, 1
+        result = (1, 1, result[0]) if along_row else (result[0], 1, 1)
     if task in (fields.TaskType.PE_POOL_UNARY, fields.TaskType.NE):
         neural_op = value(image, fields.NE.op)
         if task == fields.TaskType.NE and neural_op not in (fields.NEOp.CONV, fields.NEOp.BYPASS):
@@ -144,7 +152,8 @@ def geometry(image: Mapping[int, int]) -> tuple[Transfer, ...]:
         decode(image, "dst", result) if enabled else staged("dst", result),
     ]
     if binary:
-        decoded.insert(1, decode(image, "src2", source) if second else staged("src2", source))
+        second_shape = (1, *source[1:]) if broadcast else source
+        decoded.insert(1, decode(image, "src2", second_shape) if second else staged("src2", second_shape))
     return tuple(decoded)
 
 
@@ -228,13 +237,16 @@ def check_l2(image: Mapping[int, int], decoded: tuple[Transfer, ...]) -> tuple[t
     so any row stride that covers that depth is valid. A DMA result that leaves its row
     stride zero occupies the depth, or one source row for a reduction. A planar unary
     that reads its source by DMA and keeps its result in L2 may write the result over
-    exactly the interval its source lands in.
+    exactly the interval its source lands in. A result laid along one row programs no
+    pitches, and a broadcast second source no channel pitch.
     """
     if not decoded:
         return ()
     common, l2 = fields.Common, fields.L2
     task = value(image, common.task_type)
     tile = value(image, common.tile_height)
+    along_row = value(image, common.pe_output_cto_w)
+    broadcast = value(image, common.pe_src2_broadcast)
     source_rows = tile
     if task == fields.TaskType.PE_POOL_UNARY or task == fields.TaskType.NE and value(image, common.kh) > 1:
         source_rows = (tile - 1) * value(image, common.sy) + value(image, common.kh)
@@ -255,11 +267,17 @@ def check_l2(image: Mapping[int, int], decoded: tuple[Transfer, ...]) -> tuple[t
             rows = transfer.height
         if name == "result" and not row and transfer.register:
             row = source_row if task == fields.TaskType.PE_EW_REDUCE_UNARY else depth
+        if name == "result" and along_row:
+            if row:
+                raise ValueError("a result laid along one row programs no row pitch")
+            row = depth
         if row < depth:
             raise ValueError(f"{prefix}row_stride {row} does not cover the {depth} byte staged depth")
         for suffix, expected in (("channel_stride", channel), ("depth_stride", depth), ("group_stride", depth)):
             actual = value(image, l2.fields[prefix + pitch.get(suffix, suffix)]) * 16
-            if name == "result" and not actual:
+            if name == "result" and along_row or name == "src2" and broadcast and suffix == "channel_stride":
+                expected = 0
+            elif name == "result" and not actual:
                 if not transfer.register and suffix == "channel_stride":
                     raise ValueError("l2_result_channel_stride must explicitly match the allocated L2 layout")
                 continue

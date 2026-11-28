@@ -204,16 +204,19 @@ def load_chained(
     )
 
 
-def load_second_chained(source: TensorDesc, *, address: int) -> dict[int, int]:
+def load_second_chained(
+    source: TensorDesc, *, address: int, broadcast: bool = False
+) -> dict[int, int]:
     """Read the second source from the L2 buffer an earlier descriptor filled.
 
     Like ``load_chained`` it programs no DMA; the second stream stays off and only
-    the buffer base and its channel and row pitches are set.
+    the buffer base and its channel and row pitches are set. A one-channel source that
+    a *broadcast* applies to every channel has no channel pitch.
     """
     require_row_width(source, PLANAR_MIN_ROW_BYTES)
     return L2.pack(
         l2_src2_base_address=l2_units(address),
-        l2_src2_channel_stride=l2_units(source.l2_channel),
+        **({} if broadcast else {"l2_src2_channel_stride": l2_units(source.l2_channel)}),
         l2_src2_row_stride=l2_units(source.l2_row),
     )
 
@@ -230,11 +233,13 @@ def store(
     second: Engine | None = None,
     to_dram: bool = True,
     swap_pitches: bool = False,
+    pitched: bool = True,
 ) -> dict[int, int]:
     """Program writing one feature map: the L2 result buffer at *result_base* and the result DMA.
 
     A transposing pass that makes the height of its source the outer axis of the result
-    programs *swap_pitches*: its row and channel pitches name the other two axes.
+    programs *swap_pitches*: its row and channel pitches name the other two axes. A
+    result that is not *pitched* lies along one row of L2 and programs no pitches.
     """
     destination.validate_feature()
     if declared is not None:
@@ -266,7 +271,7 @@ def store(
             l2_result_dma_fmt=fields.TensorFormatMode.COMPRESSED,
             l2_result_interleave=INTERLEAVE,
             **(
-                {} if to_dram else {
+                {} if to_dram or not pitched else {
                     "l2_result_channel_stride": l2_units(l2_channel),
                     "l2_result_row_stride": l2_units(l2_row),
                 }
@@ -753,11 +758,17 @@ def compute_pe(
     clamp: tuple[float, float] | None = None,
     source_relu: bool = False,
     final_scale: float = 1.0,
+    post: fields.PENonlinear = fields.PENonlinear.NONE,
+    epsilon: float = 0.0,
+    to_width: bool = False,
+    broadcast: bool = False,
 ) -> dict[int, int]:
     """Program one planar engine pass over an already loaded feature map.
 
     A reduction multiplies its result by the fp32 ``final_scale``, whose word is
-    left unwritten at one.
+    left unwritten at one, adds the fp16 *epsilon* and applies *post*; *to_width* lays
+    the results of its channels along one row. A *broadcast* applies a one-channel
+    second source to every channel.
     """
     output.validate_feature()
     geometry_in = output if declared_in is None else declared_in
@@ -798,6 +809,8 @@ def compute_pe(
             common_src2_in_fmt=COMMON_FORMAT_F16,
             common_out_fmt=COMMON_FORMAT_F16,
             tile_height=output.height if tile_height is None else tile_height,
+            **({"pe_src2_broadcast": 1} if broadcast else {}),
+            **({"pe_output_cto_w": 1} if to_width else {}),
             source_routing=source_routing,
             task_type=kind,
             node_id=0,
@@ -817,6 +830,8 @@ def compute_pe(
             bias=fp16(bias, "bias"),
             clamp_low=fp16(low, "clamp_low"),
             clamp_high=fp16(high, "clamp_high"),
+            nl_mode=post,
+            reduction_epsilon=fp16(epsilon, "epsilon"),
             **({} if final_scale == 1.0 else {"final_scale": fp32(final_scale, "final_scale")}),
         ),
     )

@@ -10,7 +10,6 @@ from tilefoundry.ir import expr
 from tilefoundry_apple.ane.ir.tir import evaluation
 
 SAMPLES = 33
-SIGNIFICANT_BITS = 11
 CENTRED = 1
 ODD = 0x60
 ORIGINS = MappingProxyType({CENTRED: 16, ODD: 0})
@@ -58,15 +57,6 @@ TABLES = MappingProxyType(
 )
 
 
-def significant(value):
-    """Round to fp16's 11 significant bits, a tie away from zero, at any binary exponent."""
-    torch = utils.torch
-    mantissa, exponent = torch.frexp(value)
-    scaled = mantissa * 2**SIGNIFICANT_BITS
-    rounded = torch.copysign(torch.floor(scaled.abs() + 0.5), scaled)
-    return torch.ldexp(rounded, (exponent - SIGNIFICANT_BITS).to(value.dtype))
-
-
 def lookup(table: bytes, x):
     """Evaluate a lookup table at x as the engine does.
 
@@ -97,7 +87,7 @@ def lookup(table: bytes, x):
     )
     start = samples[near]
     step = evaluation.f16(samples[far] - start)
-    y = evaluation.f16(start + significant(step * (steps - whole)))
+    y = evaluation.f16(start + evaluation.significant(step * (steps - whole)))
     y = torch.where(position <= 0, evaluation.f16(evaluation.f16(left * a) + left_offset), y)
     y = torch.where(
         position > SAMPLES - 1, evaluation.f16(evaluation.f16(right * a) + right_offset), y

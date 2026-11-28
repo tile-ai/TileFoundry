@@ -38,6 +38,23 @@ def inside_average(x, *window, **options):
     return tir.evaluation.f16(sums * tir.evaluation.f16(1 / inside)).to(utils.torch.float16)
 
 
+def centred(channels, tokens, deviations, means):
+    """A [1, channels, 1, tokens] map whose token t is an integer mean plus opposite deviations.
+
+    Token t takes ``means[t % len(means)]`` and the (count, value) pairs of
+    ``deviations[t % len(deviations)]``: count channels at +value and count at -value, the
+    rest at zero, rolled by t.
+    """
+    columns = []
+    for token in range(tokens):
+        deviation = []
+        for count, value in deviations[token % len(deviations)]:
+            deviation += [value] * count + [-value] * count
+        column = utils.torch.tensor(deviation + [0] * (channels - len(deviation))).roll(token)
+        columns.append(column + means[token % len(means)])
+    return utils.torch.stack(columns, 1).reshape(1, channels, 1, tokens).to(utils.torch.float16)
+
+
 @dataclass(frozen=True)
 class AneCase(Case):
     """One ANE fixture; a field names the error its stage must raise.
@@ -415,6 +432,54 @@ class ConvTables(AneCase):
 
 
 @case
+class LayerNorm(AneCase):
+    """Random tokens of mean within 2 and deviation from 1/4 to 4.
+
+    The result stays within 2**-7 of the exact normalization, relative above 1: the fp16
+    centring loses most of it, the engine's reciprocal square root at most 1.5 units.
+    """
+
+    path: Path = ROOT / "scheduled" / "layer_norm.py"
+    runs: bool = True
+
+    def inputs(self):
+        generator = utils.torch.Generator().manual_seed(50)
+        spread = 2.0 ** (utils.torch.rand((1, 1, 1, 64), generator=generator) * 4 - 2)
+        centre = utils.torch.rand((1, 1, 1, 64), generator=generator) * 4 - 2
+        x = utils.torch.randn((1, 32, 1, 64), generator=generator) * spread + centre
+        return (x.to(utils.torch.float16),)
+
+    def guard(self, state, problems):
+        (x,) = self.inputs()
+        expected = utils.F.layer_norm(x.float().transpose(1, 3), (x.shape[1],), eps=1e-5).transpose(1, 3)
+        assert ((state.result.float() - expected).abs() <= 2**-7 * expected.abs().clamp(min=1)).all()
+        scale = 1 / x.shape[1]
+        assert issued(state.lowered) == [
+            "T.ane.load(x, t0)", "T.ane.bypass(t0, t1, perm=(2, 1, 0))",
+            f"T.ane.reduce(t1, t2, axes=(3,), keepdim=True, kind=SUM, scale={scale}, to_width=True)",
+            "T.ane.binary(t0, t2, t3, kind=SUB)", "T.ane.bypass(t3, t4, perm=(2, 1, 0))",
+            f"T.ane.reduce(t4, t5, axes=(3,), keepdim=True, kind=SUM, square=True, scale={scale}, post=RSQRT, "
+            "epsilon=1e-05, to_width=True)",
+            "T.ane.binary(t3, t5, t6, kind=MUL)", "T.ane.store(t6, out)",
+        ]
+
+
+@case
+class LayerNormWide(LayerNorm):
+    """Integer tokens over 1280 channels whose sums fp16 holds exactly.
+
+    Whether the engine rounds a sum before the scale 1/1280 is not decoded, so the sums stay
+    exact: every token has an integer mean within one and deviations of one in 5j pairs.
+    """
+
+    path: Path = ROOT / "scheduled" / "layer_norm_wide.py"
+
+    def inputs(self):
+        pairs = (15, 20, 25, 40, 60, 70, 80, 105, 130, 160, 225, 320, 445, 510)
+        return (centred(1280, 64, tuple(((count, 1),) for count in pairs), (-1, 0, 1)),)
+
+
+@case
 class MixedChain(AneCase):
     """Each engine reads the other's results from L2; a planar sum reads one result of each."""
 
@@ -759,15 +824,18 @@ class ReduceDropped(OpCase):
 
 @case
 class ReduceNorm(OpCase):
+    """The engine's reciprocal square root is within 1.5 units in the last place of the exact."""
+
     path: Path = VALUES
     name: str | None = "ReduceNorm"
 
     def inputs(self):
         return (grid((1, 2, 3, 4), 5, 1),)
 
-    def expected(self):
+    def guard(self, state, problems):
         (x,) = self.inputs()
-        return tir.evaluation.f16((x.float() ** 2).sum((1, 3), keepdim=True).rsqrt())
+        exact = (x.double() ** 2).sum((1, 3), keepdim=True).rsqrt()
+        assert ((state.result.double() - exact).abs() <= 1.5 * 2.0 ** (exact.log2().floor() - 10)).all()
 
 
 @case

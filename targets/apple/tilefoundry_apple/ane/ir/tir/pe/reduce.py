@@ -1,7 +1,8 @@
 """dst = a reduction of src over feature-map axes on the processing engine."""
 
-from enum import Enum
 from types import MappingProxyType
+
+import isl
 
 from tilefoundry import utils
 from tilefoundry.interfaces import access, evaluator, schedule, typeinfer, verify
@@ -9,16 +10,7 @@ from tilefoundry.ir import expr, pattern, types
 from tilefoundry.ir.hir import tensor
 from tilefoundry_apple.ane.ir.tir import evaluation, layout
 
-
-@expr.register_type(dialect="T", namespace="ane")
-class Post(Enum):
-    """What the engine applies to a reduction result: identity, 1/x, sqrt(x) or 1/sqrt(x)."""
-
-    NONE = "none"
-    INVERSE = "inverse"
-    SQRT = "sqrt"
-    RSQRT = "rsqrt"
-
+from .post import Post, apply
 
 AXES = ((2, 3), (3,), (1, 2, 3), (1, 3))
 KINDS = (expr.ReduceKind.SUM, expr.ReduceKind.MAX, expr.ReduceKind.MIN)
@@ -29,14 +21,8 @@ REDUCTIONS = MappingProxyType(
         expr.ReduceKind.MIN: lambda value, axes, keepdim: value.amin(axes, keepdim),
     }
 )
-POSTS = MappingProxyType(
-    {
-        Post.NONE: lambda value: value,
-        Post.INVERSE: lambda value: value.reciprocal(),
-        Post.SQRT: lambda value: value.sqrt(),
-        Post.RSQRT: lambda value: value.rsqrt(),
-    }
-)
+UNIT = 8
+FP16_SIGNIFICAND = 2**11
 KEEPDIM = pattern.Wildcard(
     "keepdim",
     predicates=(
@@ -45,14 +31,17 @@ KEEPDIM = pattern.Wildcard(
     ),
 )
 RESULT = layout.feature("dst", layout.SMEM_ONLY)
+TO_WIDTH = access.Relation(isl.map("{ [n, c, h, w] -> [n, w, h, c] }"))
 BOUND = MappingProxyType({name: pattern.Wildcard(name) for name in ("axes", "keepdim", "kind")})
 
 
 @expr.register_op(dialect="T", category="pe", namespace="ane", name="reduce")
 class Reduce(expr.Op):
-    """dst = post(scale * reduce(square(src))) over axes, each step rounded to fp16.
+    """dst = post(scale * reduce(square(src)) + epsilon) over axes, each step rounded to fp16.
 
-    keepdim=False drops the axes (2, 3); the other axes forms keep them as 1.
+    keepdim=False drops the axes (2, 3); the other axes forms keep them as 1. With
+    to_width a reduction over the width (3,) lays the results of the channels of each row
+    along the width of one channel: src [1, C, H, W] gives dst [1, 1, H, C].
     """
 
     capability = expr.OpCapability("pe.reduce")
@@ -71,6 +60,10 @@ class Reduce(expr.Op):
     )
     scale = expr.ParamDef(kind="attribute", annotation=float, default=1.0)
     post = expr.ParamDef(kind="attribute", annotation=Post, default=Post.NONE)
+    epsilon = expr.ParamDef(kind="attribute", annotation=float, default=0.0)
+    to_width = expr.ParamDef(
+        kind="attribute", annotation=bool, pattern=pattern.Or(False, True), default=False
+    )
     patch = expr.ParamDef(kind="attribute", annotation=tuple, optional=True, default=None)
     width_code = expr.ParamDef(kind="attribute", annotation=int, optional=True, default=None)
     ocg_size = expr.ParamDef(kind="attribute", annotation=int, optional=True, default=None)
@@ -103,11 +96,18 @@ def _(call, ctx):
     read, written = access.relations_of(
         expr.Call(hir, call.args[:1], type=types.TupleType.Void), ctx
     )
+    if op.to_width:
+        written = written.compose(TO_WIDTH)
     return read, written, written
 
 
 def reduced_shape(op, shape) -> tuple:
-    """The shape of *shape* reduced over axes; keepdim leaves the reduced axes as 1."""
+    """The shape of *shape* reduced over axes; keepdim leaves the reduced axes as 1.
+
+    to_width moves the channels of a reduction over the width to the width.
+    """
+    if op.to_width:
+        return (1, 1, shape[2], shape[1])
     return tuple(
         1 if axis in op.axes else extent
         for axis, extent in enumerate(shape)
@@ -118,20 +118,92 @@ def reduced_shape(op, shape) -> tuple:
 @verify.register(Reduce)
 def _(call, ctx) -> None:
     src, dst = (ctx.type_of(arg) for arg in call.args)
-    expected = reduced_shape(call.target, src.shape)
+    op = call.target
+    if op.to_width and (tuple(op.axes) != (3,) or not op.keepdim):
+        ctx.error(call, f"to_width needs axes (3,) and keepdim, got {tuple(op.axes)} {op.keepdim}")
+    expected = reduced_shape(op, src.shape)
     if tuple(dst.shape) != expected:
         ctx.error(call, f"dst shape {tuple(dst.shape)} differs from the reduced shape {expected}")
+
+
+def exact(value, axes) -> bool:
+    """Whether every partial sum over axes is an fp16 value, whatever the order.
+
+    It is when the magnitudes add up to at most 2**11 of the finest step all the values share.
+    """
+    torch = utils.torch
+    mantissa, exponent = torch.frexp(value.abs())
+    significand = (mantissa * FP16_SIGNIFICAND).long()
+    step = torch.ldexp((significand & -significand).double(), (exponent - 11).double())
+    step = torch.where(value == 0, torch.inf, step).amin(axes)
+    return bool(((value.abs().sum(axes) <= FP16_SIGNIFICAND * step) | step.isinf()).all())
+
+
+def row_sums(value):
+    """The engine's sums along the width, the units of a row added exactly.
+
+    A unit of 8 adds as ((x0 + x1) + x2) + ((x3 + x4) + x5), then + (x6 + x7), each step
+    rounded to fp16.
+    """
+    f = evaluation.f16
+    x = value.unflatten(-1, (-1, UNIT))
+    first = f(f(x[..., 0] + x[..., 1]) + x[..., 2])
+    second = f(f(x[..., 3] + x[..., 4]) + x[..., 5])
+    return f(f(first + second) + f(x[..., 6] + x[..., 7])).sum(-1)
+
+
+def summed(value, op):
+    """The engine's sum over op.axes before its rounding; outside the decoded cases, an error."""
+    total = value.sum(op.axes, keepdim=op.keepdim)
+    if exact(value, op.axes):
+        return total
+    along_rows = tuple(op.axes) == (3,) or tuple(op.axes) == (2, 3) and value.shape[2] == 1
+    if not along_rows or value.shape[3] % UNIT:
+        raise evaluator.EvalError(
+            "T.ane.reduce: a sum fp16 does not hold exactly, over more than one row or a width "
+            f"that is not a multiple of {UNIT}, is not decoded yet"
+        )
+    return row_sums(value).reshape(total.shape)
+
+
+def finished(total, op):
+    """scale, epsilon and post applied to the sum, each result rounded as the engine does.
+
+    The engine scales by the fp32 scale. Whether it rounds the sum to fp16 first is not
+    decoded, so both are computed and a difference is an error; so is rounding to 11
+    significant bits before fp16. With a post, its input keeps 11 significant bits at any
+    exponent: ``significant(significant(scale * sum) + epsilon)``.
+    """
+    torch = utils.torch
+    scale = torch.tensor(op.scale, dtype=torch.float32).item()
+    epsilon = torch.tensor(op.epsilon, dtype=torch.float16).item()
+    results = []
+    for value in (total, evaluation.f16(total)):
+        scaled = value * scale
+        if op.post is Post.NONE:
+            results += [evaluation.f16(scaled), evaluation.f16(evaluation.significant(scaled))]
+        else:
+            pre = evaluation.significant(evaluation.significant(scaled) + epsilon)
+            results.append(apply(op.post, pre))
+    first = results[0]
+    if not all(bool(((first == other) | (first.isnan() & other.isnan())).all()) for other in results):
+        raise evaluator.EvalError("T.ane.reduce: the rounding of this sum before its scale is not decoded yet")
+    return first
 
 
 @evaluator.register(Reduce)
 def _(ctx):
     op = ctx.op
     src, dst = ctx.args
-    value = src.data.to(utils.torch.float32)
+    value = src.data.double()
     if op.square:
         value = evaluation.f16(value * value)
-    reduced = evaluation.f16(REDUCTIONS[op.kind](value, op.axes, op.keepdim))
-    return evaluation.write(dst, evaluation.f16(POSTS[op.post](evaluation.f16(op.scale * reduced))))
+    if op.kind is expr.ReduceKind.SUM:
+        total = summed(value, op)
+    else:
+        total = REDUCTIONS[op.kind](value, op.axes, op.keepdim)
+    result = finished(total, op)
+    return evaluation.write(dst, result.transpose(1, 3) if op.to_width else result)
 
 
 __all__ = ["Post", "Reduce"]

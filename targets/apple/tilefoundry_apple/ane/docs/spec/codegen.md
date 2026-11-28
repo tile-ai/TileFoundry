@@ -74,7 +74,9 @@ then clamp, with fp16 rounding after each arithmetic step.
 | Conv | `ocg_size` | `patch`, `width_code`, `omit_ocg` |
 
 A patch MUST have exactly two integer values in 0–15 and match the derived raster
-patch: `(ceil(log2(max(width, 16))), 4)`, or for Pool `(4, ceil_log2(result rows))`.
+patch: `(ceil(log2(max(width, 16))), 4)`, or for Pool `(4, ceil_log2(result rows))`. A Reduce
+takes the patch of its source with the vertical field `min(ceil_log2(source rows), 4)`, as
+Apple's reductions over 1–16 rows and 16–1280 columns program it.
 A Pool result wider than 16 is not decoded yet. Other patch combinations are not
 decoded yet.
 
@@ -89,11 +91,19 @@ an AVG that leaves padding out of its count (pool mode 0); `ceil_mode` with padd
 an AVG that counts padding, is not decoded yet.
 Reduce programs a SUM `scale` other than 1 as the fp32
 final scale `0x090C`, so a mean is a sum scaled by the reciprocal of its count; `square`
-selects the sum-of-squares operation `0x0900[4:2] = 4` and is admitted for SUM. A
-scale with MAX or MIN, `square` with MAX or MIN, and `post` are not decoded yet.
+selects the sum-of-squares operation `0x0900[4:2] = 4` and is admitted for SUM. INVERSE,
+RSQRT and SQRT select `0x0900[13:12]` = 1, 2 and 3, as Apple's reductions do, and `epsilon` is
+the fp16 `0x0908[15:0]` added before RSQRT; an `epsilon` without RSQRT, a scale with MAX or
+MIN, and `square` with MAX or MIN are not decoded yet. `to_width` reduces the width of a one-row
+map and sets `0x0034[10] = 1`: the result of channel `c` is element `c` of one L2 row,
+programmed with no result pitches and kept in L2; over more than one row, or written
+out, it is not decoded yet. A Binary SUB or MUL whose rhs has one channel sets
+`0x0034[7] = 1` and programs the rhs row pitch without a channel pitch; another kind
+over a one-channel rhs is not decoded yet.
 OCG MUST equal `rules.channel_groups` for the relevant channels, except that an
-identity Bypass programs OCG zero and Conv programs `rules.convolution_groups`, which
-caps it at 4; an identity Bypass over more than 32 channels is not decoded yet.
+identity Bypass programs OCG zero, a C/W transpose programs `log2` of its unicast
+count, and Conv programs `rules.convolution_groups`, which caps it at 4; an identity
+Bypass over more than 32 channels is not decoded yet.
 Bypass unicast MUST be 1 for identity and `rules.unicast_channels` of the source
 channels for C/W transpose: the 16-channel groups rounded up to a power of two, at
 most 8. A transpose fills the lower nodes first exactly when that count exceeds 1.

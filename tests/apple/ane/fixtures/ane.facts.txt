@@ -171,11 +171,10 @@ T.ane.binary
     omit_ocg    any value (type bool) or None (default False)
   operands
     lhs  Tensor(shape=(1, any value where lhs.shape[1] <= 65536, any value where lhs.shape[2] <= 16384, any value where lhs.shape[3] <= 16384), dtype=dtype where one of {f16}, storage=any value where one of {smem}, layout=Layout(lhs.layout, (_, _, _, lhs.strides[3])) where (lhs.shape[3] == 1) | (lhs.strides[3] == 1))
-    rhs  Tensor(shape=(1, any value where rhs.shape[1] <= 65536, any value where rhs.shape[2] <= 16384, any value where rhs.shape[3] <= 16384), dtype=dtype where one of {f16}, storage=any value where one of {smem}, layout=Layout(rhs.layout, (_, _, _, rhs.strides[3])) where (rhs.shape[3] == 1) | (rhs.strides[3] == 1))
+    rhs  Tensor(shape=(1, any value where (rhs.shape[1] == 1) | (rhs.shape[1] == dst.shape[1]), dst.shape[2], dst.shape[3]), dtype=dtype where one of {f16}, storage=any value where one of {smem}, layout=Layout(rhs.layout, (_, _, _, rhs.strides[3])) where (dst.shape[3] == 1) | (rhs.strides[3] == 1))
     dst  Tensor(shape=(1, any value where dst.shape[1] <= 65536, any value where dst.shape[2] <= 16384, any value where dst.shape[3] <= 16384), dtype=dtype where one of {f16}, storage=any value where one of {smem}, layout=Layout(dst.layout, (_, _, _, dst.strides[3])) where (dst.shape[3] == 1) | (dst.strides[3] == 1))
   between operands
     lhs.shape = dst.shape
-    rhs.shape = dst.shape
 
 T.ane.pool
   target             apple.m2_pro.ane
@@ -207,6 +206,8 @@ T.ane.reduce
     square      one of {False; True} (type bool) (default False)
     scale       any value (type float) (default 1.0)
     post        any value in {T.ane.Post.NONE, T.ane.Post.INVERSE, T.ane.Post.SQRT, T.ane.Post.RSQRT} (default T.ane.Post.NONE)
+    epsilon     any value (type float) (default 0.0)
+    to_width    one of {False; True} (type bool) (default False)
     patch       any value (type tuple) or None (default None)
     width_code  any value (type int) or None (default None)
     ocg_size    any value (type int) or None (default None)

@@ -328,8 +328,9 @@ class Binary(Op):
 - constraints:
   - `kind` MUST be ADD, SUB, MUL, MIN or MAX.
   - The Op computes `dst = f16(lhs <kind> rhs)`.
-  - `dst`, `lhs` and `rhs` MUST have one shape.
-  - Broadcasting and division are not one instruction. Pairing refuses them.
+  - `dst` and `lhs` MUST have one shape. `rhs` MUST have that shape, or one channel and the
+    height and width of `dst`; a one-channel `rhs` applies to every channel.
+  - Other broadcasting and division are not one instruction. Pairing refuses them.
 
 #### Post
 
@@ -345,13 +346,22 @@ class Post(Enum):
 
 - constraints:
   - The DSL name is `T.ane.Post`.
-  - NONE gives `x`. INVERSE gives `1 / x`. SQRT gives `sqrt(x)`. RSQRT gives `1 / sqrt(x)`.
+  - NONE gives `x`. INVERSE gives `1 / x`. SQRT gives `sqrt(x)`. RSQRT gives `1 / sqrt(x)`, each as the engine
+    computes it (`TABLES` in `ir/tir/pe/post.py`): for `x = m * 2**e` with `m` in `[1, 2)`, `e mod period` picks a
+    binade and the top bits of `m`'s 10-bit fraction a segment, whose line gives
+    `floor((start + step * j) / 32 + 1/2)` units of `2**-bits` at the segment's j-th input, scaled by
+    `2**(direction * (e - e mod period) / period)` and rounded to 11 significant bits, then to fp16. RSQRT has 16
+    segments of 64 inputs per binade over two binades, SQRT 32 of 32 over two, INVERSE 32 of 32 over one; each is
+    within 1.5 units in the last place of the exact function. 0 gives inf for RSQRT and INVERSE and 0 for SQRT; a
+    negative input gives 0, except INVERSE, which is odd. These reproduce every output of the device probes: all
+    8,067 inputs of ten settings.
+  - An input below `2**-30` in magnitude, or infinite, is not decoded yet.
 
 #### Reduce
 
 ```python
 class Reduce(Op):
-    """Effect form; dst = post(scale * reduce(square(src))) over axes.
+    """Effect form; dst = post(scale * reduce(square(src)) + epsilon) over axes.
 
     Attributes:
         axes: attribute; the reduced axes of the feature map.
@@ -360,6 +370,8 @@ class Reduce(Op):
         square: attribute; square each element before the reduction.
         scale: attribute; the factor applied to the reduction.
         post: attribute; the step after the scale.
+        epsilon: attribute; the value added before post.
+        to_width: attribute; lay the results of the channels along the width.
         src: input; R; feature map.
         dst: input; W; feature map, or `[1, C]`.
     """
@@ -370,26 +382,36 @@ class Reduce(Op):
     square: bool = False
     scale: float = 1.0
     post: Post = Post.NONE
+    epsilon: float = 0.0
+    to_width: bool = False
     src: Tensor
     dst: Tensor
 ```
 
 - constraints:
-  - The Op applies these steps in order:
+  - The Op applies these steps in order, `scale` being fp32 and `epsilon` fp16:
 
     ```text
     v = f16(src * src) when square, else src
-    r = f16(reduce_kind(v, axes))
-    s = f16(scale * r)
-    dst = f16(post(s))
+    r = reduce_kind(v, axes)                                  # a sum as below
+    dst = f16(scale * r)                                      when post is NONE
+    dst = post(significant(significant(scale * r) + epsilon))  otherwise
     ```
 
+  - `significant` rounds to 11 significant bits at any exponent, a tie away from zero. A sum along one row adds its
+    values in units of 8 as `((x0 + x1) + x2) + ((x3 + x4) + x5)` and then `+ (x6 + x7)`, each step rounded to fp16, and
+    adds the units of the row exactly; 26,000 random, block and structured rows of 16 to 256 on the device agree. A sum
+    over more than one row, or along a width that is not a multiple of 8, is not decoded yet: the evaluator MUST
+    reject it unless every partial sum is an fp16 value whatever the order, which holds when the magnitudes add up to
+    at most `2**11` of the finest step the values share.
+  - Whether the engine rounds `r` to fp16 before `scale`, and whether `dst` takes 11 significant bits before fp16
+    below the smallest normal, is not decoded: the evaluator MUST reject a sum where the candidates differ.
+  - With `to_width`, `axes` MUST be `(3,)` and `keepdim` true, and `dst` is `[1, 1, H, C]` for a
+    `[1, C, H, W]` `src`: the result of channel `c` of row `h` is `dst[0, 0, h, c]`.
   - `axes` MUST be one of `(2, 3)`, `(3,)`, `(1, 2, 3)` and `(1, 3)`.
   - `keepdim` MUST be true, unless `axes` is `(2, 3)`.
   - With `keepdim`, each reduced axis of `dst` has extent 1. Without it, `dst` is `[1, C]`.
   - `kind` MUST be SUM, MAX or MIN.
-  - The last-bit rounding of the `post` step is not verified against hardware. It can differ by one unit in the last place.
-  - Rounding `r` before `scale` is not verified against hardware for a sum that fp16 does not hold exactly.
   - A reduction over only the height or only the channel axis is not one instruction. Pairing refuses it.
   - Pairing refuses the kinds MEAN and ABS_MAX.
   - Pairing leaves `square`, `scale` and `post` at their defaults.

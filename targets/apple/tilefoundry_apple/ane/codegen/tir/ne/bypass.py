@@ -48,7 +48,8 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
     declared = src if permuted else None
     if not permuted and src.channels > IDENTITY_CHANNELS:
         raise ValueError(f"T.ane.bypass: identity over {src.channels} channels is not decoded yet")
-    ocg_size = isa.rules.channel_groups(src.channels) if permuted else 0
+    unicast = isa.rules.unicast_channels(src.channels) if permuted else 1
+    ocg_size = unicast.bit_length() - 1
     if op.ocg_size is not None and (type(op.ocg_size) is not int or op.ocg_size != ocg_size):
         raise ValueError(f"T.ane.bypass: ocg_size {op.ocg_size!r} contradicts channels; expected {ocg_size}")
     if type(op.omit_ocg) is not bool:
@@ -56,7 +57,6 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
     reset = isa.rules.read(isa.RESET_IMAGE, isa.Common.ne_ocg_size)
     if op.omit_ocg and (op.ocg_size is not None or ocg_size != reset):
         raise ValueError("T.ane.bypass: omit_ocg for this channel grouping is not decoded yet")
-    unicast = isa.rules.unicast_channels(src.channels) if permuted else 1
     if op.unicast_channels is not None:
         if type(op.unicast_channels) is not int or not 1 <= op.unicast_channels <= 65535:
             raise ValueError("T.ane.bypass: unicast_channels must be within [1, 65535]")

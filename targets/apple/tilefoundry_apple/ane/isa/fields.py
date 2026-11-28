@@ -242,6 +242,7 @@ class Common(Block, base=0x0000, end=0x004C, pipeline_rank=1):
     tile_height = BitField(0x002C, 14, 0)
     patch_width = BitField(0x0030, 3, 0)
     patch_height = BitField(0x0030, 7, 4)
+    pe_src2_broadcast = BitField(0x0034, 7, 7)
     pe_src1_transpose = BitField(0x0034, 8, 8)
     pe_src2_transpose = BitField(0x0034, 9, 9)
     pe_output_cto_w = BitField(0x0034, 10, 10)
