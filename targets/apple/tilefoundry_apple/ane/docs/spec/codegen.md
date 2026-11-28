@@ -288,7 +288,16 @@ reuses its block. Each convolution uses its own pass index, block base
 and lane stride. Weight windows must be contiguous OIHW fp16 tensors.
 A convolution with a bias leads every pass's weights with one fp16 bias word per
 pass output, in output order; a bias window is a contiguous fp16 vector consumed with
-one weight window only. Without a bias, more than one pass is not decoded yet: on the
+one weight window only. A convolution with `palette_bits` stores, after the lookup
+table if any, the window's distinct fp16 values in ascending order (−0 before +0),
+padded to 64 bytes, in every lane, and then each weight as the 4-bit index of its
+value, two to a byte with the first in the low half, in the order of the fp16
+weights. The generated writer builds the palette when the program loads and refuses
+a window of more than 16 values; offline packing refuses it too. This is the layout
+Apple's compiler gives `constexpr_lut_to_dense` weights, checked byte for byte against
+its fc1 kernel of Whisper turbo and against compiled 1x1 and 3x3 convolutions with
+and without GELU. A pass whose indices end inside a byte, a depthwise convolution and
+other widths are not decoded yet. Without a bias, more than one pass is not decoded yet: on the
 device, 320 outputs over 640 or 1280 inputs give the first pass's 256 right and the
 last pass's 64 wrong. A depthwise convolution gives output channel `slot * lanes + lane` to
 slot `slot` of lane `lane`; each slot holds its bias word, if any, and then its kernel.

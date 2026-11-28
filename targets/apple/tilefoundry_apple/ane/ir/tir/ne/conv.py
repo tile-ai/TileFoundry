@@ -26,20 +26,21 @@ ACCUMULATOR_EXPONENT = -16
 ACCUMULATOR_STEP = 2.0**ACCUMULATOR_EXPONENT
 FP16_MIN_EXPONENT = -14
 ACCUMULATOR_LIMIT = 2.0**15
+PALETTE_BITS = (1, 2, 4, 6, 8)
 
 
 @expr.register_op(dialect="T", category="ne", namespace="ane", name="conv")
 class Conv(expr.Op):
     """dst = nonlinear(conv2d(src, weight) + bias), the result rounded once to fp16.
 
-    The sum is held in signed 16.16 fixed point: each product is rounded to 2**-16, a
-    product whose operands' exponents sum below -16 is dropped, and a partial sum
-    outside [-2**15, 2**15) makes the result infinite. The bias joins the sum rounded
-    to 2**-16.
+    The sum is held in signed 16.16 fixed point: products rounded to 2**-16, those whose
+    operands' exponents sum below -16 dropped, the bias rounded to 2**-16; a partial sum
+    outside [-2**15, 2**15) makes the result infinite.
 
     The feature form convolves [1, C, H, W] with [O, C / groups, KH, KW] weights. The
     matrix form multiplies the channel-outer [M, K] src (K channels, M wide) by the
     row-major [K, N] weight, with stride (1, 1), no padding and one group.
+    palette_bits stores the weights as indices into a palette of their values.
     """
 
     capability = expr.OpCapability("ne.conv")
@@ -76,6 +77,13 @@ class Conv(expr.Op):
     width_code = expr.ParamDef(kind="attribute", annotation=int, optional=True, default=None)
     ocg_size = expr.ParamDef(kind="attribute", annotation=int, optional=True, default=None)
     omit_ocg = expr.ParamDef(kind="attribute", annotation=bool, optional=True, default=False)
+    palette_bits = expr.ParamDef(
+        kind="attribute",
+        annotation=int,
+        pattern=layout.one_of("palette_bits", PALETTE_BITS),
+        optional=True,
+        default=None,
+    )
     src = expr.ParamDef(kind="input", effect=expr.MemoryEffect.READ, pattern=SRC)
     weight = expr.ParamDef(
         kind="input",

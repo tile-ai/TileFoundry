@@ -238,6 +238,14 @@ nonlinear selects the listed mode `0x0D04[17:16] = 2`, leaves `0x0D00`, the LUT
 enable `0x19E4` and its size and bases at reset, and reads the 128-byte table at
 the start of every coefficient lane, so the lane offsets and buffer sizes cover
 the table, the bias words and the weights.
+`0x0D00` selects the kernel format in `[1:0]`, a palette in `[2]` and the stored
+index width in `[7:4]`. Dense fp16 weights leave the word at reset. A 4-bit palette
+programs `0x46`, as Apple's compiler does for `constexpr_lut_to_dense` weights; its
+1, 2, 6 and 8-bit palettes program `0x16`, `0x26`, `0x66` and `0x86`. Apple's int8
+weights program `0x81` (format 1, width 8): a per-tensor scale goes to the post scale
+`0x0D10` with binary point 0, a per-channel scale sets `0x0D04[14]` and leads each
+lane with one fp16 scale word per output, then bias words divided by the scale, then
+the int8 weights. Only the 4-bit palette is encoded.
 
 ## 9. Verified transfer validation
 

@@ -506,7 +506,8 @@ void ane_token_set_weight(int64_t token, tvm::ffi::String name,
             << "weight " << name
             << " must name a compiled weight of an unloaded instance "
                "and be a contiguous CPU fp16 tensor with the compiled "
-               "OIHW or bias shape and bounded offsets";
+               "OIHW or bias shape and bounded offsets, of at most "
+               "2**palette_bits distinct values when palettized";
     ane_check_status(status, "ane_set_weight");
 }
 

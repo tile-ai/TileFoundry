@@ -327,7 +327,8 @@ class NE(Block, base=0x0D00, end=0x0D14, pipeline_rank=5):
     """Neural engine operation, kernel format and activation fields."""
 
     kernel_format = BitField(0x0D00, 1, 0, KernelFormat)
-    ne_lut_select = BitField(0x0D00, 7, 7)
+    kernel_palettized = BitField(0x0D00, 2, 2)
+    kernel_palette_bits = BitField(0x0D00, 7, 4)
     kernel_sparse_fmt = BitField(0x0D00, 8, 8)
     ne_lut_mode = BitField(0x0D00, 16, 16)
     op = BitField(0x0D04, 2, 0, NEOp)

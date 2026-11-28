@@ -375,6 +375,7 @@ def convolution(
     nonlinear: fields.NENonlinear = fields.NENonlinear.NONE,
     bias: bool = False,
     depthwise: bool = False,
+    palette_bits: int = 0,
     armed: bool | None = None,
     staged_source: bool = False,
     to_dram: bool = True,
@@ -389,7 +390,8 @@ def convolution(
     and no source relocation are programmed.  Its result lands one channel slab
     after the staged source. With ``bias`` every coefficient lane leads its weights
     with one fp16 bias word per lane output. A ``depthwise`` pass convolves each channel
-    on its own and programs unicast.
+    on its own and programs unicast. ``palette_bits`` selects weights stored as indices
+    into a palette of fp16 values, as Apple's palettized kernels program ``0x0D00``.
     """
     source.validate_feature()
     destination.validate_feature()
@@ -475,6 +477,12 @@ def convolution(
             ),
         ),
         NE.pack(
+            **(
+                {"kernel_format": fields.KernelFormat.FP16, "kernel_palettized": 1,
+                 "kernel_palette_bits": palette_bits}
+                if palette_bits
+                else {}
+            ),
             op=fields.NEOp.CONV,
             ne_bias=int(bias),
             ne_binary_point=NE_BINARY_POINT,
@@ -580,7 +588,7 @@ def activation(
         ),
         NE.pack(
             kernel_format=fields.KernelFormat.FP16,
-            ne_lut_select=1,
+            kernel_palette_bits=8,
             ne_lut_mode=1,
             op=fields.NEOp.BYPASS,
             kernel_mode=1,

@@ -549,6 +549,40 @@ class FfnTile(AneCase):
         ]
 
 
+def palettized(generator, shape):
+    """Weights N(0, 1/fan-in) rounded to the nearest of 16 values at the normal's quantiles."""
+    sigma = shape[1] ** -0.5
+    levels = utils.torch.distributions.Normal(0.0, sigma).icdf((utils.torch.arange(16) + 0.5) / 16)
+    values = utils.torch.randn(shape, generator=generator) * sigma
+    return levels[(values[..., None] - levels).abs().argmin(-1)]
+
+
+@case
+class FfnTilePalette(FfnTile):
+    """The feed-forward tile with weights of 16 values each, the engine reading 4-bit indices."""
+
+    path: Path = ROOT / "scheduled" / "ffn_tile_palette.py"
+
+    def inputs(self):
+        generator = utils.torch.Generator().manual_seed(53)
+        x = utils.torch.randn((1, 1280, 1, 128), generator=generator)
+        w1 = palettized(generator, (5120, 1280, 1, 1))
+        b1 = utils.torch.randn((5120,), generator=generator) / 64
+        w2 = palettized(generator, (1280, 5120, 1, 1))
+        b2 = utils.torch.randn((1280,), generator=generator) / 64
+        return tuple(value.to(utils.torch.float16) for value in (x, w1, b1, w2, b2))
+
+    def guard(self, state, problems):
+        x, w1, b1, w2, b2 = (value.double() for value in self.inputs())
+        expected = x + utils.F.conv2d(utils.F.gelu(utils.F.conv2d(x, w1, b1)), w2, b2)
+        assert ((state.result.double() - expected).abs() <= 2**-6 * expected.abs().clamp(min=1)).all()
+        fc1 = [f"T.ane.conv(t0, t{k}, t{k + 1}, t{k + 2}, nonlinear=GELU, palette_bits=4)" for k in range(1, 13, 3)]
+        fc2 = [f"T.ane.conv(t13, t{k}, t{k + 1}, t{k + 2}, palette_bits=4)" for k in range(14, 26, 3)]
+        assert issued(state.lowered) == [
+            "T.ane.load(x, t0)", *fc1, *fc2, "T.ane.binary(t26, t0, t27, kind=ADD)", "T.ane.store(t27, out)",
+        ]
+
+
 @case
 class ConvRelu(AneCase):
     path: Path = ROOT / "scheduled" / "conv_relu.py"

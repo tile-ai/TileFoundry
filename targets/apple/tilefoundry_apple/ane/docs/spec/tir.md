@@ -130,6 +130,7 @@ class Conv(Op):
         dilation: attribute; (height, width) spacing of the kernel taps.
         groups: attribute; number of channel groups.
         nonlinear: attribute; the step after the sum.
+        palette_bits: attribute; store the weights as indices into a palette of their values.
         src: input; R; feature map, or channel-outer matrix.
         weight: input; R; kernel, or row-major matrix.
         dst: input; W; feature map, or matrix.
@@ -141,6 +142,7 @@ class Conv(Op):
     dilation: tuple[int, int] = (1, 1)
     groups: int = 1
     nonlinear: Nonlinear = Nonlinear.NONE
+    palette_bits: int | None = None
     src: Tensor
     weight: Tensor
     dst: Tensor
@@ -152,6 +154,7 @@ class Conv(Op):
   - The sum is held in signed 16.16 fixed point: each product is rounded to a multiple of `2**-16`, a tie away from zero, and the rounded products add exactly. A product whose operands' binary exponents sum below -16 contributes nothing; an fp16 subnormal carries the exponent -14. The products add in channel order; the first partial sum outside `[-2**15, 2**15)` makes the result infinite with that sum's sign. A single product of magnitude `2**15` or more MUST be rejected by the evaluator as not decoded yet. The bias joins the sum rounded to a multiple of `2**-16`, a tie away from zero, whatever its exponent: 57,344 sums of the device probes for 64 to 5,120 input channels and the 163,840 results of `ffn_tile`, whose two biases in `[2**-17, 2**-16)` round to `±2**-16`, agree. A bias that moves a finite sum outside `[-2**15, 2**15)` is not decoded yet.
   - The Op rounds once, after it adds `bias`. `nonlinear` applies to the rounded value; a table rounds again.
   - `bias` is optional and part of the instruction. Its shape MUST be `(O,)` in the feature form and `(N,)` in the matrix form.
+  - `palette_bits` MUST be one of `1, 2, 4, 6, 8` or absent. With it the engine stores each weight as the index of its value in a palette of the weight's distinct values, of which there MUST be at most `2**palette_bits`; the result is that of the same fp16 weights. Code generation emits 4-bit palettes only; the loaded weights are checked when the program loads.
   - In the feature form, `src` is `[1, C, H, W]`, `weight` is `[O, C / groups, KH, KW]` and `dst` is `[1, O, H', W']`.
   - `H'` is `(H + 2 * padding[0] - KH) // stride[0] + 1`. `W'` is the same rule with the width values.
   - `stride` MUST be in `STRIDES`. Each element is 1 or 2.

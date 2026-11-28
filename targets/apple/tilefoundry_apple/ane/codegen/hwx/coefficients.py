@@ -1,5 +1,6 @@
 """H14 coefficient layouts and lane packing shared by every container consumer."""
 
+import struct
 from dataclasses import dataclass
 from itertools import product
 
@@ -9,6 +10,7 @@ MAX_COEFF_LANES = 16
 COEFF_LANE_ALIGN = 64
 LANE_PASS_OUTPUTS = 1 << rules.OCG_MAX
 LANE_MEMORY = 0x10000
+PALETTE_BITS = 4
 
 
 @dataclass(frozen=True)
@@ -33,13 +35,13 @@ class PackingNest:
 class CoefficientLayout:
     """One OIHW tensor's byte range within the coefficient section.
 
-    Each lane holds the optional lookup table, then its passes. A lane computes at most
-    ``LANE_PASS_OUTPUTS`` output channels in a pass: each pass gives every lane an equal
-    share of the next ``lanes * LANE_PASS_OUTPUTS`` channels, the last pass what remains.
-    A pass holds one fp16 bias word per output when the convolution adds a bias, then
-    its weights. A depthwise layout gives output channel ``slot * lanes + lane`` to slot
-    ``slot`` of lane ``lane``, and each slot holds its bias word, if any, directly before
-    its kernel.
+    Each lane holds the optional lookup table and palette, then its passes. A lane computes
+    at most ``LANE_PASS_OUTPUTS`` outputs a pass: each pass gives every lane an equal share
+    of the next ``lanes * LANE_PASS_OUTPUTS`` channels, the last pass what remains. A pass
+    holds one fp16 bias word per output when the convolution adds a bias, then its weights.
+    A depthwise layout gives output ``slot * lanes + lane`` to slot ``slot`` of lane
+    ``lane``, each slot its bias word, if any, then its kernel. A palette, padded to 64
+    bytes, holds the window's distinct values in ascending order; weights are 4-bit indices.
     """
 
     shape: tuple[int, int, int, int]
@@ -47,6 +49,7 @@ class CoefficientLayout:
     lut: bytes = b""
     bias: bool = False
     depthwise: bool = False
+    palette_bits: int = 0
 
     def __post_init__(self) -> None:
         if len(self.shape) != 4 or any(type(n) is not int or n <= 0 for n in self.shape):
@@ -67,6 +70,15 @@ class CoefficientLayout:
             )
         if not self.bias and not self.depthwise and sum(count for count, _ in self.passes) > 1:
             raise ValueError("coefficients of more than one pass without a bias are not decoded yet")
+        taps = self.shape[1] * self.shape[2] * self.shape[3]
+        if self.palette_bits and (
+            self.palette_bits != PALETTE_BITS or self.depthwise
+            or any(outputs * taps * PALETTE_BITS % 8 for _, outputs in self.passes)
+        ):
+            raise ValueError(
+                f"a {self.palette_bits}-bit palette over {self.shape} coefficients"
+                f"{' of a depthwise convolution' if self.depthwise else ''} is not decoded yet"
+            )
 
     @property
     def lanes(self) -> int:
@@ -80,9 +92,21 @@ class CoefficientLayout:
         return outputs // self.lanes * inputs * kh * kw * 2
 
     @property
+    def stored_bytes(self) -> int:
+        """The bytes one lane stores its weights in: fp16 values, or palette indices."""
+        return self.lane_bytes * (self.palette_bits or 16) // 16
+
+    @property
+    def palette_bytes(self) -> int:
+        """The bytes of one lane's palette of ``2**palette_bits`` fp16 values, padded."""
+        return arith.align_up(2 << self.palette_bits, COEFF_LANE_ALIGN) if self.palette_bits else 0
+
+    @property
     def stride(self) -> int:
         """The aligned byte stride between consecutive lanes."""
-        return arith.align_up(len(self.lut) + self.bias_bytes + self.lane_bytes, COEFF_LANE_ALIGN)
+        return arith.align_up(
+            len(self.lut) + self.palette_bytes + self.bias_bytes + self.stored_bytes, COEFF_LANE_ALIGN
+        )
 
     @property
     def size(self) -> int:
@@ -126,7 +150,8 @@ class CoefficientLayout:
 
         A weight nest runs pass, lane, input, kernel row, kernel column and pass output; a
         bias nest runs pass, lane and pass output. A depthwise layout has one nest of its
-        ``depthwise_axes``; a layout without a bias has no bias nest.
+        ``depthwise_axes``; a layout without a bias has no bias nest. The destinations of a
+        palette's weight nest count indices, not bytes.
         """
         if bias and not self.bias:
             return ()
@@ -136,12 +161,14 @@ class CoefficientLayout:
         _, inputs, kh, kw = self.shape
         taps = inputs * kh * kw
         span = 1 if bias else taps
-        nests, first, offset = [], 0, len(self.lut)
+        unit = 1 if bias or not self.palette_bits else 8 // self.palette_bits
+        element = 2 if unit == 1 else 1
+        nests, first, offset = [], 0, len(self.lut) + self.palette_bytes
         for count, outputs in self.passes:
-            block = outputs * (taps + self.bias) * 2
+            block = outputs * (taps * (self.palette_bits or 16) // 8 + 2 * self.bias)
             axes = (
-                PackingAxis(count, self.lanes * outputs * span * 2, block),
-                PackingAxis(self.lanes, outputs * span * 2, self.stride),
+                PackingAxis(count, self.lanes * outputs * span * 2, block * unit),
+                PackingAxis(self.lanes, outputs * span * 2, self.stride * unit),
             )
             if bias:
                 nests.append(
@@ -149,14 +176,14 @@ class CoefficientLayout:
                 )
             else:
                 kernel = (
-                    PackingAxis(inputs, kh * kw * 2, kh * kw * outputs * 2),
-                    PackingAxis(kh, kw * 2, kw * outputs * 2),
-                    PackingAxis(kw, 2, outputs * 2),
-                    PackingAxis(outputs, taps * 2, 2),
+                    PackingAxis(inputs, kh * kw * 2, kh * kw * outputs * element),
+                    PackingAxis(kh, kw * 2, kw * outputs * element),
+                    PackingAxis(kw, 2, outputs * element),
+                    PackingAxis(outputs, taps * 2, element),
                 )
                 nests.append(
                     PackingNest(
-                        (*axes, *kernel), first * taps * 2, offset + outputs * 2 * self.bias
+                        (*axes, *kernel), first * taps * 2, (offset + outputs * 2 * self.bias) * unit
                     )
                 )
             first += count * self.lanes * outputs
@@ -166,9 +193,33 @@ class CoefficientLayout:
     def writer_body(self, bias: bool = False, offset: int = 0) -> str:
         """Generate constant-bound C++ loops from the same nests as offline packing.
 
-        The loops read the window that starts *offset* bytes into the source tensor.
+        The loops read the window that starts *offset* bytes into the source tensor. A
+        palette's weights first collect the window's distinct values in ascending order,
+        refusing more than ``2**palette_bits``, copy them to every lane and store indices.
         """
+        indexed = self.palette_bits and not bias
         lines = []
+        if indexed:
+            lines += [
+                "  {",
+                "  auto order = [](unsigned v) { return v & 0x8000u ? ~v & 0xFFFFu : v | 0x8000u; };",
+                f"  uint16_t palette[{1 << self.palette_bits}] = {{0}};",
+                "  size_t count = 0;",
+                f"  for (size_t i = 0; i < {self.lanes * self.lane_bytes // 2}; ++i) {{",
+                "    uint16_t value;",
+                f"    std::memcpy(&value, source + {offset} + 2 * i, 2);",
+                "    size_t at = 0;",
+                "    while (at < count && palette[at] != value) ++at;",
+                "    if (at < count) continue;",
+                f"    if (count == {1 << self.palette_bits}) return ANE_BAD_ARGUMENT;",
+                "    for (at = count++; at > 0 && order(palette[at - 1]) > order(value); --at)",
+                "      palette[at] = palette[at - 1];",
+                "    palette[at] = value;",
+                "  }",
+                f"  for (size_t lane = 0; lane < {self.lanes}; ++lane)",
+                f"    std::memcpy(coefficients + {self.base + len(self.lut)} + lane * {self.stride}, "
+                "palette, 2 * count);",
+            ]
         for nest in self.packing(bias):
             for index, axis in enumerate(nest.axes):
                 lines.append(
@@ -180,11 +231,25 @@ class CoefficientLayout:
             destination = " + ".join(
                 f"i{index} * {axis.destination_step}" for index, axis in enumerate(nest.axes)
             )
-            lines.append(
-                f"    std::memcpy(coefficients + {self.base + nest.destination} + {destination}, "
-                f"source + {offset + nest.source} + {source}, 2);"
-            )
+            if indexed:
+                lines += [
+                    "    uint16_t value;",
+                    f"    std::memcpy(&value, source + {offset + nest.source} + {source}, 2);",
+                    "    unsigned at = 0;",
+                    "    while (palette[at] != value) ++at;",
+                    f"    size_t bit = ({nest.destination} + {destination}) * {self.palette_bits};",
+                    f"    uint8_t &byte = coefficients[{self.base} + bit / 8];",
+                    f"    byte = static_cast<uint8_t>((byte & ~({(1 << self.palette_bits) - 1}u << bit % 8)) "
+                    "| at << bit % 8);",
+                ]
+            else:
+                lines.append(
+                    f"    std::memcpy(coefficients + {self.base + nest.destination} + {destination}, "
+                    f"source + {offset + nest.source} + {source}, 2);"
+                )
             lines.extend("  }" for _ in nest.axes)
+        if indexed:
+            lines.append("  }")
         return "\n".join(lines)
 
 
@@ -204,12 +269,19 @@ class Coefficient:
             raise ValueError("bias bytes do not match the layout's output channels")
 
     def pack(self) -> bytes:
-        """Reorder little-endian fp16 values into aligned lane streams led by the table and bias."""
+        """Reorder little-endian fp16 values into aligned lane streams led by the table and bias.
+
+        A palette layout leads each lane's passes with ``palette`` of the values and stores
+        each weight as its index there.
+        """
         self.validate()
         layout = self.layout
+        bits = layout.palette_bits
+        table = palette(self.values, bits) if bits else ()
+        head = layout.lut + struct.pack(f"<{len(table)}H", *table)
         out = bytearray(layout.size)
         for lane in range(layout.lanes):
-            out[lane * layout.stride : lane * layout.stride + len(layout.lut)] = layout.lut
+            out[lane * layout.stride : lane * layout.stride + len(head)] = head
         for values, bias in ((self.values, False), (self.bias, True)):
             for nest in layout.packing(bias):
                 for indices in product(*(range(axis.extent) for axis in nest.axes)):
@@ -221,8 +293,26 @@ class Coefficient:
                         index * axis.destination_step
                         for index, axis in zip(indices, nest.axes, strict=True)
                     )
-                    out[destination : destination + 2] = values[source : source + 2]
+                    if bits and not bias:
+                        byte, shift = divmod(destination * bits, 8)
+                        out[byte] |= table.index(int.from_bytes(values[source : source + 2], "little")) << shift
+                    else:
+                        out[destination : destination + 2] = values[source : source + 2]
         return bytes(out)
+
+
+def palette(values: bytes, bits: int) -> tuple[int, ...]:
+    """The distinct fp16 bit patterns of *values* in ascending order, -0 before +0.
+
+    More than ``2**bits`` of them is an error: the weights do not fit the palette.
+    """
+    patterns = sorted(
+        set(struct.unpack(f"<{len(values) // 2}H", values)),
+        key=lambda value: ~value & 0xFFFF if value & 0x8000 else value | 0x8000,
+    )
+    if len(patterns) > 1 << bits:
+        raise ValueError(f"{len(patterns)} distinct weights do not fit a {bits}-bit palette")
+    return tuple(patterns)
 
 
 def coefficient_section(coefficients: tuple[Coefficient, ...]) -> bytes:

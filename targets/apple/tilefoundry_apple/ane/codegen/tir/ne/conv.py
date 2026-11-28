@@ -56,7 +56,8 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
             f"T.ane.conv: ocg_size {op.ocg_size!r} contradicts channels; expected {ocg_size}"
         )
     layout = ctx.coefficient_use(
-        weight, tir.ne.nonlinear.TABLES.get(op.nonlinear, b""), held[0] if held else None, depthwise
+        weight, tir.ne.nonlinear.TABLES.get(op.nonlinear, b""), held[0] if held else None, depthwise,
+        op.palette_bits or 0,
     )
     isa.dma.check_coefficient_lanes(
         layout.lanes, min(src.channels, len(isa.KernelDMA.kernel_dma_src_coeff_dma_en))
@@ -82,6 +83,7 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
             nonlinear=NONLINEAR[op.nonlinear],
             bias=layout.bias,
             depthwise=depthwise,
+            palette_bits=layout.palette_bits,
             staged_source=False,
             to_dram=stored is not None,
             address=ctx.address_of(stored),
