@@ -76,7 +76,16 @@ Loaded instances reject weight mutation.
 Python `Status` retains the numeric `AneStatus` values from the launcher header.
 `ane_load` returns `ANE_NOT_PROVISIONED` when the daemon has no matching cache entry.
 A successful load retains its model and client until destruction.
-`ane_launch` allocates requests, copies host tensors and evaluates the retained model.
+`ane_launch` evaluates the retained model. The first launch of an instance creates its input
+and output surfaces, clears the input surfaces and creates the request; every launch copies the
+host tensors into the same surfaces and the results out of them, and the instance releases them
+when it is destroyed. A dense host tensor moves a row per copy when the surface keeps the width
+contiguous, and the whole map in one copy when the surface is dense too; any other host layout
+moves element by element. The result is copied into the caller's tensor, so a later launch never
+changes a tensor an earlier launch returned. Launches of all instances of a library are
+serialized by the token table's lock, so the shared surfaces never see two launches at once.
+When `TILEFOUNDRY_ANE_STAGE_LOG` names a file at the first launch, each launch appends one line
+of nanoseconds to it: the copies into the surfaces, the evaluation and the copies out.
 
 ## 3. Validation boundary
 
@@ -84,7 +93,12 @@ Device tests MUST compare the assembled native image to the complete validated
 `hwx.Image.to_bytes()` result before provisioning. Generated writers are also
 compiled and exercised on CPU for single convolution, ReLU convolution and multiple
 weight layouts, including complete-image equality through FFI and cache hash checks.
-Device tests MUST compare auto-allocated and caller-provided outputs from two
-successive calls to the same instance against the evaluator element by element.
+Device tests MUST compare auto-allocated, strided and caller-provided outputs from three
+successive calls to the same instance against the evaluator element by element; the strided
+call passes every activation and output through a view with no dense axis, so it takes the
+element-by-element copy, and the first result MUST be unchanged after the third call.
+The copies are also compiled with the launcher and run on CPU surfaces: for padded rows, a
+dense map, one element per row and a matrix host tensor, the row or single copy MUST give the
+surface bytes and host values of the element-by-element copy.
 The supported transfer and convolution geometries remain those in
 [isa §9](./isa.md#9-verified-transfer-validation).

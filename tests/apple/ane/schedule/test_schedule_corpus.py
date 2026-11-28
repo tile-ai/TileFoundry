@@ -227,7 +227,7 @@ def _scheduled(case, problems):
         if device.available():
             compiled = problems.run("compile", tilefoundry.compile, lowered)
             ran = problems.run("run", device.run, compiled, lowered, case.inputs())
-            problems.expect("device result", utils.torch.equal, ran, result)
+            problems.expect("device results", lambda results: all(utils.torch.equal(r, result) for r in results), ran)
     if case.emit_refusal is not None:
         problems.run("emit refusal", _unemitted, case, lowered)
     problems.run("guard", case.guard, ScheduledState(module, result, lowered), problems)

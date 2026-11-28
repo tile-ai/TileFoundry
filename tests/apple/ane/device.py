@@ -35,11 +35,21 @@ def emit(lowered: core.Module) -> str:
     return fn.target.resolve(codegen.LinkableModule, lowered, (fn,), ctx).source
 
 
-def run(module, lowered: core.Module, inputs: tuple):
-    """Load *module*, provisioning the image when asked, call it on *inputs* and close it.
+def strided(tensor):
+    """The values of *tensor* in a view whose rows skip one element, so no axis is dense."""
+    wide = tensor.new_zeros((*tensor.shape[:-1], tensor.shape[-1] + 1))
+    wide[..., :-1] = tensor
+    return wide[..., :-1]
+
+
+def run(module, lowered: core.Module, inputs: tuple) -> tuple:
+    """Load *module*, provisioning the image when asked, call it three times and close it.
 
     The inputs whose parameter is constant are the weights; the rest are call arguments.
-    The trailing parameters are the outputs, which have no input.
+    The trailing parameters are the outputs, which have no input. The first call allocates
+    its output; the second passes strided arguments and output, which the launcher copies
+    element by element; the third writes into a provided output. The calls reuse the
+    instance's surfaces, so the first result must be unchanged after the last call.
     """
     bound = tuple(zip(lowered.entry_function().params, inputs, strict=False))
     weights = {param.name: value for param, value in bound if param.is_const}
@@ -56,7 +66,15 @@ def run(module, lowered: core.Module, inputs: tuple):
                 subprocess.run(["sudo", "-n", "mkdir", "-p", str(cached.parent)], check=True)
                 subprocess.run(["sudo", "-n", "cp", str(staged), str(cached)], check=True)
             module.load(runtime.DictResource(weights))
-        return module(*arguments)
+        first = module(*arguments)
+        kept = first.clone()
+        through = strided(first.new_empty(first.shape))
+        module(*map(strided, arguments), through)
+        provided = first.new_empty(first.shape)
+        module(*arguments, provided)
+        if not first.equal(kept):
+            raise AssertionError("a later call changed the result of an earlier one")
+        return first, through, provided
     finally:
         module.close()
         if cached is not None:

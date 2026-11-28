@@ -7,6 +7,8 @@
 #include <map>
 #include <mutex>
 #include <algorithm>
+#include <chrono>
+#include <cstdlib>
 #include <IOSurface/IOSurface.h>
 #include <Security/Security.h>
 #include <cstdio>
@@ -127,18 +129,30 @@ bool matches(const TensorDesc &desc, const DLTensor *tensor) {
                             8 * element_bytes(desc), false);
 }
 
-/** Copy every element between a DLPack tensor and its declared surface. */
+/** Whether a host tensor holds its elements densely in row-major order. */
+bool dense(const TensorDesc &desc, const DLTensor &tensor) {
+    int64_t step = 1;
+    for (int axis = tensor.ndim - 1; axis >= 0; --axis) {
+        if (tensor.strides && desc.host_shape[axis] > 1 &&
+            tensor.strides[axis] != step)
+            return false;
+        step *= desc.host_shape[axis];
+    }
+    return true;
+}
+
+/** Copy every element between a DLPack tensor and its declared surface.
+ *
+ * A dense host tensor moves one row of W elements per copy when the surface
+ * keeps W contiguous, and the whole map in one copy when the surface is dense
+ * too; any other host layout moves element by element. Padding between surface
+ * rows is left as it is.
+ */
 bool transfer(const TensorDesc &desc, DLTensor &tensor, IOSurfaceRef surface,
               bool to_surface) {
     const size_t width = element_bytes(desc);
-    int64_t count = 1;
-    for (int axis = 0; axis < 4; ++axis)
-        count *= desc.shape[axis];
-    int64_t dense[4], step = 1;
-    for (int axis = tensor.ndim - 1; axis >= 0; --axis) {
-        dense[axis] = tensor.strides ? tensor.strides[axis] : step;
-        step *= desc.host_shape[axis];
-    }
+    const int64_t *shape = desc.shape, *strides = desc.strides;
+    const int64_t count = shape[0] * shape[1] * shape[2] * shape[3];
     auto *host = (uint8_t *)tensor.data + tensor.byte_offset;
     if (IOSurfaceLock(surface, to_surface ? 0 : kIOSurfaceLockReadOnly,
                       nullptr) != kIOReturnSuccess)
@@ -149,38 +163,62 @@ bool transfer(const TensorDesc &desc, DLTensor &tensor, IOSurfaceRef surface,
                         nullptr);
         return false;
     }
-    if (to_surface)
-        std::memset(device, 0, IOSurfaceGetAllocSize(surface));
-    for (int64_t index = 0; index < count; ++index) {
-        int64_t from = 0, to = 0, rest = index;
-        for (int axis = tensor.ndim - 1; axis >= 0; --axis) {
-            from += rest % desc.host_shape[axis] * dense[axis];
-            rest /= desc.host_shape[axis];
-        }
-        rest = index;
-        for (int axis = 3; axis >= 0; --axis) {
-            to += rest % desc.shape[axis] * desc.strides[axis];
-            rest /= desc.shape[axis];
-        }
+    auto copy = [&](int64_t from, int64_t to, int64_t elements) {
         uint8_t *a = host + from * width, *b = device + to * width;
-        std::memcpy(to_surface ? b : a, to_surface ? a : b, width);
+        std::memcpy(to_surface ? b : a, to_surface ? a : b, elements * width);
+    };
+    if (dense(desc, tensor) && strides[3] == 1) {
+        const bool flat =
+            (shape[2] == 1 || strides[2] == shape[3]) &&
+            (shape[1] == 1 || strides[1] == shape[2] * shape[3]) &&
+            (shape[0] == 1 || strides[0] == count / shape[0]);
+        if (flat)
+            copy(0, 0, count);
+        else
+            for (int64_t row = 0; row < count / shape[3]; ++row)
+                copy(row * shape[3],
+                     row / (shape[1] * shape[2]) * strides[0] +
+                         row / shape[2] % shape[1] * strides[1] +
+                         row % shape[2] * strides[2],
+                     shape[3]);
+    } else {
+        int64_t step = 1, dense_strides[4];
+        for (int axis = tensor.ndim - 1; axis >= 0; --axis) {
+            dense_strides[axis] = tensor.strides ? tensor.strides[axis] : step;
+            step *= desc.host_shape[axis];
+        }
+        for (int64_t index = 0; index < count; ++index) {
+            int64_t from = 0, to = 0, rest = index;
+            for (int axis = tensor.ndim - 1; axis >= 0; --axis) {
+                from += rest % desc.host_shape[axis] * dense_strides[axis];
+                rest /= desc.host_shape[axis];
+            }
+            rest = index;
+            for (int axis = 3; axis >= 0; --axis) {
+                to += rest % shape[axis] * strides[axis];
+                rest /= shape[axis];
+            }
+            copy(from, to, 1);
+        }
     }
     return IOSurfaceUnlock(surface, to_surface ? 0 : kIOSurfaceLockReadOnly,
                            nullptr) == kIOReturnSuccess;
 }
 
-struct Request {
+/** @brief The surfaces of one side of a request and their engine objects. */
+struct Surfaces {
     std::vector<IOSurfaceRef> surfaces;
     CFMutableArrayRef objects =
         CFArrayCreateMutable(nullptr, 0, &kCFTypeArrayCallBacks);
     CFMutableArrayRef indices =
         CFArrayCreateMutable(nullptr, 0, &kCFTypeArrayCallBacks);
 
-    Request() = default;
-    Request(const Request &) = delete;
-    Request &operator=(const Request &) = delete;
+    Surfaces() = default;
+    Surfaces(const Surfaces &) = delete;
+    Surfaces &operator=(const Surfaces &) = delete;
 
-    bool add(const TensorDesc &desc) {
+    /** Add a surface for *desc*, every byte zero when *cleared*. */
+    bool add(const TensorDesc &desc, bool cleared) {
         if (!objects || !indices || !desc.storage_bytes ||
             desc.storage_bytes > static_cast<size_t>(INT64_MAX) - SURFACE_ALIGN)
             return false;
@@ -190,6 +228,14 @@ struct Request {
         if (!surface.ref ||
             IOSurfaceGetAllocSize(surface.ref) < desc.storage_bytes)
             return false;
+        if (cleared) {
+            if (IOSurfaceLock(surface.ref, 0, nullptr) != kIOReturnSuccess)
+                return false;
+            std::memset(IOSurfaceGetBaseAddress(surface.ref), 0,
+                        IOSurfaceGetAllocSize(surface.ref));
+            if (IOSurfaceUnlock(surface.ref, 0, nullptr) != kIOReturnSuccess)
+                return false;
+        }
         Owned<CFNumberRef> index(number((int64_t)surfaces.size()));
         id object = send<id>(class_named("_ANEIOSurfaceObject"),
                              "objectWithIOSurface:", surface.ref);
@@ -202,7 +248,7 @@ struct Request {
         return true;
     }
 
-    ~Request() {
+    ~Surfaces() {
         for (IOSurfaceRef surface : surfaces)
             CFRelease(surface);
         if (objects)
@@ -216,15 +262,37 @@ std::string cache_key(const char *image_hash) {
     return std::string(image_hash) + KEY_SUFFIX;
 }
 
+/** The file TILEFOUNDRY_ANE_STAGE_LOG names, opened once, or null. */
+FILE *stage_log() {
+    static FILE *log = [] {
+        const char *path = std::getenv("TILEFOUNDRY_ANE_STAGE_LOG");
+        return path ? std::fopen(path, "a") : nullptr;
+    }();
+    return log;
 }
 
-/** @brief One owned image and its optionally loaded model. */
+/** Monotonic nanoseconds. */
+int64_t now() {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(
+               std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
+
+}
+
+/** @brief One owned image, its optionally loaded model and its request.
+ *
+ * The first launch creates the input and output surfaces and the request; every
+ * later launch copies into and out of the same surfaces.
+ */
 struct AneProgram {
     const AneEntry *entry;
     std::vector<uint8_t> image;
     id client = nullptr;
     id model = nullptr;
     bool loaded = false;
+    std::unique_ptr<Surfaces> sources, results;
+    id request = nullptr;
     CFDictionaryRef options = CFDictionaryCreate(
         nullptr, nullptr, nullptr, 0, &kCFTypeDictionaryKeyCallBacks,
         &kCFTypeDictionaryValueCallBacks);
@@ -243,8 +311,38 @@ struct AneProgram {
         return ok ? ANE_OK : ANE_UNLOAD_FAILED;
     }
 
+    /** Create the surfaces and the request once, the inputs zeroed. */
+    bool prepare() {
+        if (request)
+            return true;
+        auto inputs = std::make_unique<Surfaces>(),
+             outputs = std::make_unique<Surfaces>();
+        for (int i = 0; i < entry->n_inputs; ++i)
+            if (!inputs->add(entry->io[i], true))
+                return false;
+        for (int i = 0; i < entry->n_outputs; ++i)
+            if (!outputs->add(entry->io[entry->n_inputs + i], false))
+                return false;
+        Owned<CFNumberRef> procedure(number(0));
+        id made = send<id>(class_named("_ANERequest"),
+                           "requestWithInputs:inputIndices:outputs:"
+                           "outputIndices:weightsBuffer:perfStats:"
+                           "procedureIndex:",
+                           inputs->objects, inputs->indices, outputs->objects,
+                           outputs->indices, (id) nullptr, (id) nullptr,
+                           procedure.ref);
+        if (!made || !procedure.ref)
+            return false;
+        sources = std::move(inputs);
+        results = std::move(outputs);
+        request = (id)CFRetain(made);
+        return true;
+    }
+
     ~AneProgram() {
         unload();
+        if (request)
+            CFRelease(request);
         if (options)
             CFRelease(options);
         if (model)
@@ -418,31 +516,29 @@ int ane_launch(AneProgram *program, DLTensor **inputs, int n_inputs,
         if (!matches(io[n_inputs + i], outputs[i]))
             return ANE_BAD_ARGUMENT;
     Pool pool;
-    Request sources, results;
-    for (int i = 0; i < n_inputs; ++i)
-        if (!sources.add(io[i]) ||
-            !transfer(io[i], *inputs[i], sources.surfaces[i], true))
-            return ANE_EVALUATE_FAILED;
-    for (int i = 0; i < n_outputs; ++i)
-        if (!results.add(io[n_inputs + i]))
-            return ANE_EVALUATE_FAILED;
-    Owned<CFNumberRef> procedure(number(0));
-    id request =
-        send<id>(class_named("_ANERequest"),
-                 "requestWithInputs:inputIndices:outputs:outputIndices:"
-                 "weightsBuffer:perfStats:procedureIndex:",
-                 sources.objects, sources.indices, results.objects,
-                 results.indices, (id) nullptr, (id) nullptr, procedure.ref);
-    CFErrorRef error = nullptr;
-    if (!request ||
-        !send<BOOL>(program->client,
-                    "evaluateWithModel:options:request:qos:error:",
-                    program->model, program->options, request, QOS, &error))
+    if (!program->prepare())
         return ANE_EVALUATE_FAILED;
-    for (int i = 0; i < n_outputs; ++i)
-        if (!transfer(io[n_inputs + i], *outputs[i], results.surfaces[i],
-                      false))
+    const int64_t start = now();
+    for (int i = 0; i < n_inputs; ++i)
+        if (!transfer(io[i], *inputs[i], program->sources->surfaces[i], true))
             return ANE_EVALUATE_FAILED;
+    const int64_t copied = now();
+    CFErrorRef error = nullptr;
+    if (!send<BOOL>(
+            program->client, "evaluateWithModel:options:request:qos:error:",
+            program->model, program->options, program->request, QOS, &error))
+        return ANE_EVALUATE_FAILED;
+    const int64_t evaluated = now();
+    for (int i = 0; i < n_outputs; ++i)
+        if (!transfer(io[n_inputs + i], *outputs[i],
+                      program->results->surfaces[i], false))
+            return ANE_EVALUATE_FAILED;
+    if (FILE *log = stage_log()) {
+        std::fprintf(log, "%lld %lld %lld\n", (long long)(copied - start),
+                     (long long)(evaluated - copied),
+                     (long long)(now() - evaluated));
+        std::fflush(log);
+    }
     return ANE_OK;
 } catch (...) {
     return ANE_EVALUATE_FAILED;
