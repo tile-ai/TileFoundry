@@ -149,7 +149,7 @@ class Conv(Op):
 
 - constraints:
   - The feature form is `dst = nonlinear(f16(conv2d(src, weight) + bias))`. The matrix form is `dst = nonlinear(f16(src @ weight + bias))`.
-  - The sum is held in signed 16.16 fixed point: each product is rounded to a multiple of `2**-16`, a tie away from zero, and the rounded products add exactly. A product whose operands' binary exponents sum below -16 contributes nothing; an fp16 subnormal carries the exponent -14. The products add in channel order; the first partial sum outside `[-2**15, 2**15)` makes the result infinite with that sum's sign. A single product of magnitude `2**15` or more MUST be rejected by the evaluator as not decoded yet.
+  - The sum is held in signed 16.16 fixed point: each product is rounded to a multiple of `2**-16`, a tie away from zero, and the rounded products add exactly. A product whose operands' binary exponents sum below -16 contributes nothing; an fp16 subnormal carries the exponent -14. The products add in channel order; the first partial sum outside `[-2**15, 2**15)` makes the result infinite with that sum's sign. A single product of magnitude `2**15` or more MUST be rejected by the evaluator as not decoded yet. The bias joins the sum rounded to a multiple of `2**-16`, a tie away from zero, whatever its exponent: 57,344 sums of the device probes for 64 to 5,120 input channels and the 163,840 results of `ffn_tile`, whose two biases in `[2**-17, 2**-16)` round to `±2**-16`, agree. A bias that moves a finite sum outside `[-2**15, 2**15)` is not decoded yet.
   - The Op rounds once, after it adds `bias`. `nonlinear` applies to the rounded value; a table rounds again.
   - `bias` is optional and part of the instruction. Its shape MUST be `(O,)` in the feature form and `(N,)` in the matrix form.
   - In the feature form, `src` is `[1, C, H, W]`, `weight` is `[O, C / groups, KH, KW]` and `dst` is `[1, O, H', W']`.
@@ -392,20 +392,22 @@ class Reduce(Op):
   - The Op applies these steps in order, `scale` being fp32 and `epsilon` fp16:
 
     ```text
-    v = f16(src * src) when square, else src
+    v = significant(src * src) when square, else src
     r = reduce_kind(v, axes)                                  # a sum as below
-    dst = f16(scale * r)                                      when post is NONE
+    dst = f16(significant(scale * r))                         when post is NONE
     dst = post(significant(significant(scale * r) + epsilon))  otherwise
     ```
 
-  - `significant` rounds to 11 significant bits at any exponent, a tie away from zero. A sum along one row adds its
-    values in units of 8 as `((x0 + x1) + x2) + ((x3 + x4) + x5)` and then `+ (x6 + x7)`, each step rounded to fp16, and
-    adds the units of the row exactly; 26,000 random, block and structured rows of 16 to 256 on the device agree. A sum
-    over more than one row, or along a width that is not a multiple of 8, is not decoded yet: the evaluator MUST
-    reject it unless every partial sum is an fp16 value whatever the order, which holds when the magnitudes add up to
-    at most `2**11` of the finest step the values share.
-  - Whether the engine rounds `r` to fp16 before `scale`, and whether `dst` takes 11 significant bits before fp16
-    below the smallest normal, is not decoded: the evaluator MUST reject a sum where the candidates differ.
+  - `significant` rounds to 11 significant bits at any exponent, a tie away from zero. A sum adds units of 8
+    columns. Along one row a unit adds as `((x0 + x1) + x2) + ((x3 + x4) + x5)` and then `+ (x6 + x7)`; a sum over
+    `(2, 3)` of 2 or 4 rows adds the unit's 8 columns of every row in the order `FOLDS` in `ir/tir/pe/reduce.py`
+    gives. Each step keeps 11 significant bits. The units then go in column order alternately into two fp32
+    accumulators, which add in fp32 at the end; `r` is not rounded before `scale`. These reproduce every output of
+    the device probes that the evaluator accepts: 307,784 random, block, structured and ordering sums of 1 row of
+    16 to 256 columns, 2 rows of 16 to 256 and 4 rows of 16 and 64, and 80,667 post probe inputs.
+  - A sum over channels, over a height other than 1, 2 and 4, or along a width that is not a multiple of 8 or
+    exceeds 256, is not decoded yet: the evaluator MUST reject it unless every partial sum is an fp16 value whatever
+    the order, which holds when the magnitudes add up to at most `2**11` of the finest step the values share.
   - With `to_width`, `axes` MUST be `(3,)` and `keepdim` true, and `dst` is `[1, 1, H, C]` for a
     `[1, C, H, W]` `src`: the result of channel `c` of row `h` is `dst[0, 0, h, c]`.
   - `axes` MUST be one of `(2, 3)`, `(3,)`, `(1, 2, 3)` and `(1, 3)`.

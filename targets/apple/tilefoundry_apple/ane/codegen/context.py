@@ -45,7 +45,8 @@ class Context:
         self.coefficients: dict[Window, hwx.CoefficientLayout] = {}
         self.biases: dict[Window, Window] = {}
         self.weight_uses: list[tuple[Window, int, hwx.CoefficientLayout]] = []
-        self.producers: dict[expr.Expr, expr.Call] = {}
+        self.producers: dict[expr.Expr, list[expr.Call]] = {}
+        self.windows: dict[expr.Expr, list[tuple[int, int]]] = {}
         self.stores: dict[expr.Expr, expr.Expr] = {}
         self.views: dict[expr.Expr, tuple[int, ...]] = {}
 
@@ -120,19 +121,19 @@ class Context:
             self.addresses[var] = address
             self.symbols[var] = var
             return
-        if var.type.storage is expr.StorageKind.SMEM and address:
-            raise ValueError("offset SMEM view continuation is not decoded yet")
         self.addresses[var] = address + self.address_of(source)
         self.symbols[var] = self.symbols.get(source, source)
 
     def plan(self, calls: list[expr.Call]) -> None:
-        """Record each SMEM tensor's producer, the store that writes it out and each task's DMA.
+        """Record each SMEM tensor's producers, the store that writes it out and each task's DMA.
 
         A load moves a GMEM source into its destination; any other task that produces a
         stored tensor writes it out to the store's GMEM destination, so that tensor has
-        no other reader.
+        no other reader. A tensor is produced whole by one task, or in disjoint channel
+        windows by several, every window written before it is read and none written out.
         """
         read = set()
+        produced = []
         for call in calls:
             sources, destination = operands(call)
             roots = tuple(self.symbols.get(operand, operand) for operand in sources)
@@ -141,24 +142,43 @@ class Context:
                     raise ValueError("L2 source requires a preceding producer")
                 if root.type != operand.type:
                     raise ValueError("L2 source must match producer geometry and layout")
+                if root in self.windows and sum(end - start for start, end in self.windows[root]) != (
+                    tensor_desc_of(root.type, root.name).l2_extent
+                ):
+                    raise ValueError("an L2 source written in channel windows is read before every window")
             if isinstance(call.target, tir.Store):
                 (root,) = roots
-                if isinstance(self.producers[root].target, tir.Load):
+                if isinstance(self.producers[root][0].target, tir.Load):
                     raise ValueError("T.ane.store: its source must be the result of a computation; "
                                      "write T.ane.unary() between them")
+                if root in self.windows:
+                    raise ValueError("an L2 tensor written in channel windows is not written out")
                 if root in self.stores:
                     raise ValueError("an L2 tensor is written out once")
                 self.stores[root] = destination
                 continue
             read.update(roots)
             root = self.symbols.get(destination, destination)
-            if root in self.producers:
+            if root in self.producers and (destination is root or root in read or root not in self.windows):
                 raise ValueError("L2 tensor must have exactly one producer")
-            self.producers[root] = call
+            if destination is not root:
+                window, whole = (tensor_desc_of(item.type, item.name) for item in (destination, root))
+                start = self.address_of(destination)
+                first, rest = divmod(start - self.address_of(root), whole.l2_channel)
+                if (whole.height != 1 or window.width != whole.width or rest
+                        or first + window.channels > whole.channels):
+                    raise ValueError(f"{destination.name}: an L2 result other than a channel window "
+                                     "of a one-row map is not decoded yet")
+                end = start + window.l2_extent
+                if any(start < high and low < end for low, high in self.windows.get(root, ())):
+                    raise ValueError("channel windows of an L2 tensor must be disjoint")
+                self.windows.setdefault(root, []).append((start, end))
+            self.producers.setdefault(root, []).append(call)
+            produced.append((root, call))
         if read & self.stores.keys():
             raise ValueError("T.ane.store: its source is read again after being written out; "
                              "store a copy made by T.ane.unary()")
-        for root, call in self.producers.items():
+        for root, call in produced:
             loaded = isinstance(call.target, tir.Load)
             moved = call.args[0] if loaded else self.stores.get(root)
             register = SOURCE if loaded else RESULT
@@ -168,10 +188,13 @@ class Context:
 
     def source(self, operand: expr.Expr) -> tuple[int, isa.Engine]:
         """The L2 base of an SMEM source and the engine that produced it."""
-        producer = self.producers[self.symbols.get(operand, operand)]
-        return self.address_of(operand), (
+        engines = {
             isa.Engine.NEURAL if isinstance(producer.target, NEURAL) else isa.Engine.PLANAR
-        )
+            for producer in self.producers[self.symbols.get(operand, operand)]
+        }
+        if len(engines) != 1:
+            raise ValueError("an L2 source written in channel windows by both engines is not decoded yet")
+        return self.address_of(operand), engines.pop()
 
     def result(self, operand: expr.Expr) -> tuple[int, expr.Expr | None]:
         """The L2 base of an SMEM result and the GMEM tensor its store writes, if any."""

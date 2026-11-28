@@ -305,10 +305,31 @@ def check_l2(image: Mapping[int, int], decoded: tuple[Transfer, ...]) -> tuple[t
     return tuple(intervals)
 
 
+def tiled(live, low: int, high: int, source: Transfer) -> bool:
+    """Whether unmodified results give the source [low, high) its geometry.
+
+    One result of the source's interval and shape does; so do one-row results of its width
+    that follow each other without a gap from low to high, their channels adding up to its
+    own, as Apple's attention writes four results into the channel windows of one L2 map.
+    """
+    shape = (source.channels, source.height, source.width)
+    if (low, high, shape) in live:
+        return True
+    channel = align_up(source.width * 2, 16)
+    pieces = sorted(item for item in live if low <= item[0] and item[1] <= high and item[2][1:] == shape[1:])
+    end, channels = low, 0
+    for start, stop, (count, _, _) in pieces:
+        if start != end or stop - start != count * channel:
+            return False
+        end, channels = stop, channels + count
+    return source.height == 1 and end == high == low + source.channels * channel and channels == source.channels
+
+
 def check_continuations(images) -> None:
     """Require each L2 reader to match an unmodified earlier result buffer.
 
-    Equal intervals over equal complete-height shapes give the reader the writer's pitches.
+    Equal intervals over equal complete-height shapes give the reader the writer's pitches;
+    one-row results may also tile the reader's channels.
     """
     live = []
     for image in images:
@@ -319,7 +340,7 @@ def check_continuations(images) -> None:
         result = decoded[-1]
         if value(image, fields.L2.l2_src_type) == fields.L2Access.L2_READ:
             for source, (_, low, high) in zip(decoded[:-1], intervals):
-                if (low, high, (source.channels, source.height, source.width)) not in live:
+                if not tiled(live, low, high, source):
                     raise ValueError("L2 source requires a matching unmodified preceding result")
         writes = [interval for transfer, interval in zip(decoded, intervals)
                   if transfer.register or transfer is result]

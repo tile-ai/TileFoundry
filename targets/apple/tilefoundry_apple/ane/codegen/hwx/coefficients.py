@@ -65,6 +65,8 @@ class CoefficientLayout:
             raise ValueError(
                 f"coefficient lane of {self.stride} bytes above {LANE_MEMORY} is not decoded yet"
             )
+        if not self.bias and not self.depthwise and sum(count for count, _ in self.passes) > 1:
+            raise ValueError("coefficients of more than one pass without a bias are not decoded yet")
 
     @property
     def lanes(self) -> int:

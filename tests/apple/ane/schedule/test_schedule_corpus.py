@@ -468,8 +468,8 @@ class LayerNorm(AneCase):
 class LayerNormWide(LayerNorm):
     """Integer tokens over 1280 channels whose sums fp16 holds exactly.
 
-    Whether the engine rounds a sum before the scale 1/1280 is not decoded, so the sums stay
-    exact: every token has an integer mean within one and deviations of one in 5j pairs.
+    The engine's order along a row longer than 256 is not decoded, so the sums stay exact:
+    every token has an integer mean within one and deviations of one in 5j pairs.
     """
 
     path: Path = ROOT / "scheduled" / "layer_norm_wide.py"
@@ -516,6 +516,37 @@ class Ffn(AneCase):
         x, gate, up, down = (value.float() for value in self.inputs())
         hidden = utils.F.silu(utils.F.conv2d(x, gate)) * utils.F.conv2d(x, up)
         assert (state.result.float() - utils.F.conv2d(hidden, down)).abs().max() <= 0.5
+
+
+@case
+class FfnTile(AneCase):
+    """A Whisper feed-forward tile of 128 tokens at realistic scale, within 2**-6 of the exact.
+
+    The GELU table's 2**-7 dominates the error. No product or partial sum leaves [-8, 8],
+    far inside the 2**15 the accumulator holds.
+    """
+
+    path: Path = ROOT / "scheduled" / "ffn_tile.py"
+    runs: bool = True
+
+    def inputs(self):
+        generator = utils.torch.Generator().manual_seed(52)
+        x = utils.torch.randn((1, 1280, 1, 128), generator=generator)
+        w1 = utils.torch.randn((5120, 1280, 1, 1), generator=generator) * 1280**-0.5
+        b1 = utils.torch.randn((5120,), generator=generator) / 64
+        w2 = utils.torch.randn((1280, 5120, 1, 1), generator=generator) * 5120**-0.5
+        b2 = utils.torch.randn((1280,), generator=generator) / 64
+        return tuple(value.to(utils.torch.float16) for value in (x, w1, b1, w2, b2))
+
+    def guard(self, state, problems):
+        x, w1, b1, w2, b2 = (value.double() for value in self.inputs())
+        expected = x + utils.F.conv2d(utils.F.gelu(utils.F.conv2d(x, w1, b1)), w2, b2)
+        assert ((state.result.double() - expected).abs() <= 2**-6 * expected.abs().clamp(min=1)).all()
+        fc1 = [f"T.ane.conv(t0, t{k}, t{k + 1}, t{k + 2}, nonlinear=GELU)" for k in range(1, 49, 3)]
+        fc2 = [f"T.ane.conv(t49, t{k}, t{k + 1}, t{k + 2})" for k in range(50, 110, 3)]
+        assert issued(state.lowered) == [
+            "T.ane.load(x, t0)", *fc1, *fc2, "T.ane.binary(t110, t0, t111, kind=ADD)", "T.ane.store(t111, out)",
+        ]
 
 
 @case
@@ -739,6 +770,36 @@ class ReduceVariants(AneCase):
 
 
 @case
+class ReduceRows(AneCase):
+    """Random sums over four rows of 64, of deviation 1/4 to 54 by channel.
+
+    The result stays within 2**-10 of the magnitudes for the sum and 2**-8 relative for the
+    root mean square; some units of 32 squares exceed the fp16 range and stay finite.
+    """
+
+    path: Path = ROOT / "scheduled" / "reduce_rows.py"
+    runs: bool = True
+
+    def inputs(self):
+        generator = utils.torch.Generator().manual_seed(51)
+        spread = 2.0 ** (utils.torch.arange(32).reshape(1, 32, 1, 1) / 4 - 2)
+        return ((utils.torch.randn((1, 32, 4, 64), generator=generator) * spread).to(utils.torch.float16),)
+
+    def guard(self, state, problems):
+        x = self.inputs()[0].double()
+        result = state.result.double()
+        total = x.sum((2, 3), keepdim=True)
+        norm = (x * x).mean((2, 3), keepdim=True).rsqrt()
+        assert ((result[:, :32] - total).abs() <= 2**-10 * x.abs().sum((2, 3), keepdim=True)).all()
+        assert ((result[:, 32:] - norm).abs() <= 2**-8 * norm).all()
+        assert issued(state.lowered) == [
+            "T.ane.load(x, t0)", "T.ane.reduce(t0, t1, axes=(2, 3), keepdim=True, kind=SUM)", "T.ane.store(t1, t2)",
+            "T.ane.reduce(t0, t3, axes=(2, 3), keepdim=True, kind=SUM, square=True, scale=0.00390625, post=RSQRT)",
+            "T.ane.store(t3, t4)",
+        ]
+
+
+@case
 class Core(AneCase):
     path: Path = ROOT / "scheduled" / "core.py"
     finalize_refusal: str = "has no lowering for Copy"
@@ -946,6 +1007,34 @@ class LaneOverflow(OpCase):
     path: Path = UNPLANNED
     name: str | None = "LaneOverflow"
     emit_refusal: str = "coefficient lane of 73728 bytes above 65536 is not decoded yet"
+
+
+@case
+class WindowUnwritten(OpCase):
+    path: Path = UNPLANNED
+    name: str | None = "WindowUnwritten"
+    emit_refusal: str = "an L2 source written in channel windows is read before every window"
+
+
+@case
+class WindowStored(OpCase):
+    path: Path = UNPLANNED
+    name: str | None = "WindowStored"
+    emit_refusal: str = "an L2 tensor written in channel windows is not written out"
+
+
+@case
+class WindowOfRows(OpCase):
+    path: Path = UNPLANNED
+    name: str | None = "WindowOfRows"
+    emit_refusal: str = "an L2 result other than a channel window of a one-row map is not decoded yet"
+
+
+@case
+class PassesUnbiased(OpCase):
+    path: Path = UNPLANNED
+    name: str | None = "PassesUnbiased"
+    emit_refusal: str = "coefficients of more than one pass without a bias are not decoded yet"
 
 
 @case

@@ -22,7 +22,20 @@ REDUCTIONS = MappingProxyType(
     }
 )
 UNIT = 8
+WIDTH = 256
 FP16_SIGNIFICAND = 2**11
+ROW = ((((0, 1), 2), ((3, 4), 5)), (6, 7))
+TWO_ROWS = ((ROW, (8, 9)), (((10, 11), 12), ((13, 14), 15)))
+FOLDS = MappingProxyType(
+    {
+        1: ROW,
+        2: TWO_ROWS,
+        4: (
+            (TWO_ROWS, (((16, ((17, 18), 19)), (((20, 21), 22), 23)), (((24, 25), 26), ((27, 28), 29)))),
+            (30, 31),
+        ),
+    }
+)
 KEEPDIM = pattern.Wildcard(
     "keepdim",
     predicates=(
@@ -37,7 +50,7 @@ BOUND = MappingProxyType({name: pattern.Wildcard(name) for name in ("axes", "kee
 
 @expr.register_op(dialect="T", category="pe", namespace="ane", name="reduce")
 class Reduce(expr.Op):
-    """dst = post(scale * reduce(square(src)) + epsilon) over axes, each step rounded to fp16.
+    """dst = post(scale * reduce(square(src)) + epsilon) over axes, rounded as the engine rounds.
 
     keepdim=False drops the axes (2, 3); the other axes forms keep them as 1. With
     to_width a reduction over the width (3,) lays the results of the channels of each row
@@ -139,56 +152,60 @@ def exact(value, axes) -> bool:
     return bool(((value.abs().sum(axes) <= FP16_SIGNIFICAND * step) | step.isinf()).all())
 
 
-def row_sums(value):
-    """The engine's sums along the width, the units of a row added exactly.
+def folded(value, tree):
+    """The sum of *value*'s last axis in the order of *tree*, each step to 11 significant bits."""
+    if isinstance(tree, int):
+        return value[..., tree]
+    return evaluation.significant(folded(value, tree[0]) + folded(value, tree[1]))
 
-    A unit of 8 adds as ((x0 + x1) + x2) + ((x3 + x4) + x5), then + (x6 + x7), each step
-    rounded to fp16.
-    """
-    f = evaluation.f16
-    x = value.unflatten(-1, (-1, UNIT))
-    first = f(f(x[..., 0] + x[..., 1]) + x[..., 2])
-    second = f(f(x[..., 3] + x[..., 4]) + x[..., 5])
-    return f(f(first + second) + f(x[..., 6] + x[..., 7])).sum(-1)
+
+def accumulated(units):
+    """The units in order, alternately into two fp32 accumulators, which then add in fp32."""
+    units = units.float()
+    sums = [utils.torch.zeros_like(units[..., 0])] * 2
+    for index in range(units.shape[-1]):
+        sums[index % 2] = sums[index % 2] + units[..., index]
+    return (sums[0] + sums[1]).double()
 
 
 def summed(value, op):
-    """The engine's sum over op.axes before its rounding; outside the decoded cases, an error."""
+    """The engine's sum over op.axes before its scale; outside the decoded cases, an error.
+
+    A unit of 8 columns adds along a row in the order ROW, and over the rows of a sum over
+    (2, 3) in the order FOLDS gives by height, whose leaves index its values row by row.
+    """
     total = value.sum(op.axes, keepdim=op.keepdim)
     if exact(value, op.axes):
         return total
-    along_rows = tuple(op.axes) == (3,) or tuple(op.axes) == (2, 3) and value.shape[2] == 1
-    if not along_rows or value.shape[3] % UNIT:
+    _, _, height, width = value.shape
+    rows = tuple(op.axes) == (3,)
+    if not (rows or tuple(op.axes) == (2, 3) and height in FOLDS) or width % UNIT or width > WIDTH:
         raise evaluator.EvalError(
-            "T.ane.reduce: a sum fp16 does not hold exactly, over more than one row or a width "
-            f"that is not a multiple of {UNIT}, is not decoded yet"
+            "T.ane.reduce: a sum fp16 does not hold exactly, over channels, over a height other "
+            f"than {tuple(FOLDS)}, or along a width that is not a multiple of {UNIT} or exceeds "
+            f"{WIDTH}, is not decoded yet"
         )
-    return row_sums(value).reshape(total.shape)
+    units = value.unflatten(3, (-1, UNIT))
+    if rows:
+        units = folded(units, ROW)
+    else:
+        units = folded(units.transpose(2, 3).flatten(3), FOLDS[height])
+    return accumulated(units).reshape(total.shape)
 
 
 def finished(total, op):
     """scale, epsilon and post applied to the sum, each result rounded as the engine does.
 
-    The engine scales by the fp32 scale. Whether it rounds the sum to fp16 first is not
-    decoded, so both are computed and a difference is an error; so is rounding to 11
-    significant bits before fp16. With a post, its input keeps 11 significant bits at any
-    exponent: ``significant(significant(scale * sum) + epsilon)``.
+    The engine scales the unrounded sum by the fp32 scale and keeps 11 significant bits at
+    any exponent; with no post that becomes fp16, otherwise the post's input is
+    ``significant(significant(scale * sum) + epsilon)``.
     """
     torch = utils.torch
-    scale = torch.tensor(op.scale, dtype=torch.float32).item()
+    scaled = evaluation.significant(total * torch.tensor(op.scale, dtype=torch.float32).item())
+    if op.post is Post.NONE:
+        return evaluation.f16(scaled)
     epsilon = torch.tensor(op.epsilon, dtype=torch.float16).item()
-    results = []
-    for value in (total, evaluation.f16(total)):
-        scaled = value * scale
-        if op.post is Post.NONE:
-            results += [evaluation.f16(scaled), evaluation.f16(evaluation.significant(scaled))]
-        else:
-            pre = evaluation.significant(evaluation.significant(scaled) + epsilon)
-            results.append(apply(op.post, pre))
-    first = results[0]
-    if not all(bool(((first == other) | (first.isnan() & other.isnan())).all()) for other in results):
-        raise evaluator.EvalError("T.ane.reduce: the rounding of this sum before its scale is not decoded yet")
-    return first
+    return apply(op.post, evaluation.significant(scaled + epsilon))
 
 
 @evaluator.register(Reduce)
@@ -197,7 +214,7 @@ def _(ctx):
     src, dst = ctx.args
     value = src.data.double()
     if op.square:
-        value = evaluation.f16(value * value)
+        value = evaluation.significant(value * value)
     if op.kind is expr.ReduceKind.SUM:
         total = summed(value, op)
     else:

@@ -78,3 +78,75 @@ class LaneOverflow:
             xs = tf.schedule((x, tf.empty(Tensor[(1, 64, 16, 16), "f16", ((1, 64, 16, 16), (16384, 256, 16, 1)), "smem"])), op=T.ane.load())
             y = tf.schedule((xs, w, tf.empty(Tensor[(1, 1024, 16, 16), "f16", ((1, 1024, 16, 16), (262144, 256, 16, 1)), "smem"])), op=T.ane.conv(padding=(1, 1)))
             return tf.schedule((y, tf.empty(Tensor[(1, 1024, 16, 16), "f16", ((1, 1024, 16, 16), (524288, 512, 32, 1)), "gmem"])), op=T.ane.store())
+
+
+@module(entry="main", target=ane.Target("apple.m2_pro.ane"), topologies=(Topology("engine", 1),))
+class WindowUnwritten:
+    """A map read from L2 after a convolution wrote one of its two channel windows."""
+
+    @func
+    def main(
+        x: Tensor[(1, 32, 1, 64), "f16", ((1, 32, 1, 64), (2048, 64, 64, 1)), "gmem"],
+        w: ConstTensor[(32, 32, 1, 1), "f16", ((32, 32, 1, 1), (32, 1, 1, 1)), "gmem"],
+    ):
+        with Mesh(("engine",), layout=(1,), names=("engine",)) as _engine:
+            xs = tf.schedule((x, tf.empty(Tensor[(1, 32, 1, 64), "f16", ((1, 32, 1, 64), (2048, 64, 64, 1)), "smem"])), op=T.ane.load())
+            h = tf.empty(Tensor[(1, 64, 1, 64), "f16", ((1, 64, 1, 64), (4096, 64, 64, 1)), "smem"])
+            y = tf.schedule((xs, w, tf.empty(Tensor[(1, 32, 1, 64), "f16", ((1, 32, 1, 64), (2048, 64, 64, 1)), "smem"])), op=T.ane.conv())
+            h = tf.insert_slice(h, y, (0, 32, 0, 0))
+            z = tf.schedule((h, tf.empty(Tensor[(1, 64, 1, 64), "f16", ((1, 64, 1, 64), (4096, 64, 64, 1)), "smem"])), op=T.ane.unary(abs=True))
+            return tf.schedule((z, tf.empty(Tensor[(1, 64, 1, 64), "f16", ((1, 64, 1, 64), (4096, 64, 64, 1)), "gmem"])), op=T.ane.store())
+
+
+@module(entry="main", target=ane.Target("apple.m2_pro.ane"), topologies=(Topology("engine", 1),))
+class WindowStored:
+    """A map written in two channel windows by convolutions, then stored from L2."""
+
+    @func
+    def main(
+        x: Tensor[(1, 32, 1, 64), "f16", ((1, 32, 1, 64), (2048, 64, 64, 1)), "gmem"],
+        w: ConstTensor[(64, 32, 1, 1), "f16", ((64, 32, 1, 1), (32, 1, 1, 1)), "gmem"],
+    ):
+        with Mesh(("engine",), layout=(1,), names=("engine",)) as _engine:
+            xs = tf.schedule((x, tf.empty(Tensor[(1, 32, 1, 64), "f16", ((1, 32, 1, 64), (2048, 64, 64, 1)), "smem"])), op=T.ane.load())
+            h = tf.empty(Tensor[(1, 64, 1, 64), "f16", ((1, 64, 1, 64), (4096, 64, 64, 1)), "smem"])
+            y = tf.schedule((xs, w[0:32, :, :, :], tf.empty(Tensor[(1, 32, 1, 64), "f16", ((1, 32, 1, 64), (2048, 64, 64, 1)), "smem"])), op=T.ane.conv())
+            h = tf.insert_slice(h, y, (0, 0, 0, 0))
+            y = tf.schedule((xs, w[32:64, :, :, :], tf.empty(Tensor[(1, 32, 1, 64), "f16", ((1, 32, 1, 64), (2048, 64, 64, 1)), "smem"])), op=T.ane.conv())
+            h = tf.insert_slice(h, y, (0, 32, 0, 0))
+            return tf.schedule((h, tf.empty(Tensor[(1, 64, 1, 64), "f16", ((1, 64, 1, 64), (4096, 64, 64, 1)), "gmem"])), op=T.ane.store())
+
+
+@module(entry="main", target=ane.Target("apple.m2_pro.ane"), topologies=(Topology("engine", 1),))
+class WindowOfRows:
+    """A convolution that writes a channel window of a map of two rows."""
+
+    @func
+    def main(
+        x: Tensor[(1, 32, 2, 64), "f16", ((1, 32, 2, 64), (4096, 128, 64, 1)), "gmem"],
+        w: ConstTensor[(64, 32, 1, 1), "f16", ((64, 32, 1, 1), (32, 1, 1, 1)), "gmem"],
+    ):
+        with Mesh(("engine",), layout=(1,), names=("engine",)) as _engine:
+            xs = tf.schedule((x, tf.empty(Tensor[(1, 32, 2, 64), "f16", ((1, 32, 2, 64), (4096, 128, 64, 1)), "smem"])), op=T.ane.load())
+            h = tf.empty(Tensor[(1, 64, 2, 64), "f16", ((1, 64, 2, 64), (8192, 128, 64, 1)), "smem"])
+            y = tf.schedule((xs, w[0:32, :, :, :], tf.empty(Tensor[(1, 32, 2, 64), "f16", ((1, 32, 2, 64), (4096, 128, 64, 1)), "smem"])), op=T.ane.conv())
+            h = tf.insert_slice(h, y, (0, 0, 0, 0))
+            y = tf.schedule((xs, w[32:64, :, :, :], tf.empty(Tensor[(1, 32, 2, 64), "f16", ((1, 32, 2, 64), (4096, 128, 64, 1)), "smem"])), op=T.ane.conv())
+            h = tf.insert_slice(h, y, (0, 32, 0, 0))
+            z = tf.schedule((h, tf.empty(Tensor[(1, 64, 2, 64), "f16", ((1, 64, 2, 64), (8192, 128, 64, 1)), "smem"])), op=T.ane.unary(abs=True))
+            return tf.schedule((z, tf.empty(Tensor[(1, 64, 2, 64), "f16", ((1, 64, 2, 64), (8192, 128, 64, 1)), "gmem"])), op=T.ane.store())
+
+
+@module(entry="main", target=ane.Target("apple.m2_pro.ane"), topologies=(Topology("engine", 1),))
+class PassesUnbiased:
+    """A convolution to 320 outputs without a bias: each lane holds passes of 16 and 4 outputs."""
+
+    @func
+    def main(
+        x: Tensor[(1, 32, 1, 64), "f16", ((1, 32, 1, 64), (2048, 64, 64, 1)), "gmem"],
+        w: ConstTensor[(320, 32, 1, 1), "f16", ((320, 32, 1, 1), (32, 1, 1, 1)), "gmem"],
+    ):
+        with Mesh(("engine",), layout=(1,), names=("engine",)) as _engine:
+            xs = tf.schedule((x, tf.empty(Tensor[(1, 32, 1, 64), "f16", ((1, 32, 1, 64), (2048, 64, 64, 1)), "smem"])), op=T.ane.load())
+            y = tf.schedule((xs, w, tf.empty(Tensor[(1, 320, 1, 64), "f16", ((1, 320, 1, 64), (20480, 64, 64, 1)), "smem"])), op=T.ane.conv())
+            return tf.schedule((y, tf.empty(Tensor[(1, 320, 1, 64), "f16", ((1, 320, 1, 64), (20480, 64, 64, 1)), "gmem"])), op=T.ane.store())

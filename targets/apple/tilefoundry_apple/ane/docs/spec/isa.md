@@ -308,7 +308,11 @@ permission to overlap buffers. Their existing encoding is retained.
 The result address field is `L2.l2_result_address` at `0x0534[20:4]` in 16-byte units.
 `validation.validate` MUST also
 require each L2 source to match an earlier result interval and shape that no
-intervening DMA staging or result write has overwritten.
+intervening DMA staging or result write has overwritten. A one-row source MAY instead be
+tiled by such results of its width: they follow each other without a gap over its interval,
+each spans its channels times `align16(width × 2)`, and their channels add up to its own.
+Apple's attention programs this: four convolutions write the channel windows of one L2 map
+and one task reads the map whole.
 
 Coefficient lane count MUST equal the number of enabled coefficient DMA slots.
 The emitter checks its planned count and the container checks the effective slot

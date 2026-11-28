@@ -34,7 +34,8 @@ class Conv(expr.Op):
 
     The sum is held in signed 16.16 fixed point: each product is rounded to 2**-16, a
     product whose operands' exponents sum below -16 is dropped, and a partial sum
-    outside [-2**15, 2**15) makes the result infinite.
+    outside [-2**15, 2**15) makes the result infinite. The bias joins the sum rounded
+    to 2**-16.
 
     The feature form convolves [1, C, H, W] with [O, C / groups, KH, KW] weights. The
     matrix form multiplies the channel-outer [M, K] src (K channels, M wide) by the
@@ -223,6 +224,15 @@ def accumulate(inputs, weights, axis: int):
     return torch.where(outside.any(axis), overflow.squeeze(axis), total)
 
 
+def biased(value, bias):
+    """The accumulator's sum plus the bias, rounded to 2**-16 with a tie away from zero."""
+    torch = utils.torch
+    total = value + torch.copysign(torch.floor(bias.abs() / ACCUMULATOR_STEP + 0.5), bias) * ACCUMULATOR_STEP
+    if ((total >= ACCUMULATOR_LIMIT) | (total < -ACCUMULATOR_LIMIT))[value.isfinite()].any():
+        raise evaluator.EvalError("T.ane.conv: a bias that moves the sum outside [-2**15, 2**15) is not decoded yet")
+    return total
+
+
 @evaluator.register(Conv)
 def _(ctx):
     op = ctx.op
@@ -243,11 +253,13 @@ def _(ctx):
         )
         height = (src.shape[2] + 2 * op.padding[0] - weight.shape[2]) // op.stride[0] + 1
         value = value.unflatten(2, (height, -1))
-        bias = held[0].reshape(1, -1, 1, 1) if held else 0.0
+        bias = held[0].reshape(1, -1, 1, 1) if held else None
     else:
         value = accumulate(src[:, :, None], weight, 1)
-        bias = held[0] if held else 0.0
-    return evaluation.write(dst, apply(op.nonlinear, evaluation.f16((value + bias).to(torch.float32))))
+        bias = held[0] if held else None
+    if bias is not None:
+        value = biased(value, bias)
+    return evaluation.write(dst, apply(op.nonlinear, evaluation.f16(value.to(torch.float32))))
 
 
 __all__ = ["Conv"]

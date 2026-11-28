@@ -147,7 +147,7 @@ Codegen MUST NOT move an SMEM tensor. An SMEM operand without such an offset MUS
 rejected. Schedules MUST declare SMEM with `tf.empty`; they supply no L2 addresses.
 
 Every call emits one task, except `T.ane.store`, which emits none. Before emission
-`Context.plan` records, for each SMEM tensor, the call that produces it and the
+`Context.plan` records, for each SMEM tensor, the calls that produce it and the
 `store` that writes it out, and for each task the GMEM tensor its DMA moves:
 
 | Call | Task | L2 source | L2 result | DMA |
@@ -166,6 +166,12 @@ Every call emits one task, except `T.ane.store`, which emits none. Before emissi
     computation`), a stored tensor that a task reads (`its source is read again after being written out`)
     and a tensor stored twice (`an L2 tensor is written out once`). The entry MUST reject an output that
     no `store` writes (`the output must be written by T.ane.store`) and a `load` of a non-input.
+  - A tensor is produced whole by one task, or by several tasks whose results are disjoint windows of
+    its channels, written through `tf.insert_slice` into a one-row map. Every window MUST be written
+    before a task reads the tensor, which it reads whole, and the tensor MUST NOT be stored. `plan`
+    rejects a read before the last window (`is read before every window`), a stored tensor
+    (`is not written out`), overlapping windows and a window of a map of more than one row or of another
+    width (`not decoded yet`). Its windows MUST come from one engine.
   - A store destination MAY be a window of the output and a load source a window of an input; the DMA
     base is the window's byte offset that `tir/prim_function.view_binding` resolves.
     The ANE lowering inserts such a window through `tf.insert_slice` only when memory analysis placed
@@ -174,8 +180,8 @@ Every call emits one task, except `T.ane.store`, which emits none. Before emissi
 Codegen does not check SMEM lifetimes: the transfer validation of
 [isa §9](./isa.md#9-verified-transfer-validation) keeps every interval within
 `isa.dma.L2_CAPACITY` (2 MiB) and disjoint within a task, except the in-place load,
-and requires each L2 source to match an unmodified earlier result. Capacity overflow
-MUST fail before emission.
+and requires each L2 source to match an unmodified earlier result, or one-row results that tile its
+channels. Capacity overflow MUST fail before emission.
 
 Producer result and consumer source MUST use the same framework base, shape and
 pitches. SMEM logical layouts MAY use 16-byte aligned rows; the physical L2 pitches
@@ -282,7 +288,9 @@ reuses its block. Each convolution uses its own pass index, block base
 and lane stride. Weight windows must be contiguous OIHW fp16 tensors.
 A convolution with a bias leads every pass's weights with one fp16 bias word per
 pass output, in output order; a bias window is a contiguous fp16 vector consumed with
-one weight window only. A depthwise convolution gives output channel `slot * lanes + lane` to
+one weight window only. Without a bias, more than one pass is not decoded yet: on the
+device, 320 outputs over 640 or 1280 inputs give the first pass's 256 right and the
+last pass's 64 wrong. A depthwise convolution gives output channel `slot * lanes + lane` to
 slot `slot` of lane `lane`; each slot holds its bias word, if any, and then its kernel.
 
 `CoefficientLayout` owns the shape, section base and actual LUT bytes. Its
