@@ -1,4 +1,4 @@
-"""Pin the ANE target's construction, topology and architecture facts.
+"""Pin the ANE target's construction, topology, throughput and architecture facts.
 
 These stop the hardware documents and the ``Device`` / ``Architecture`` fields
 from drifting apart.
@@ -6,12 +6,16 @@ from drifting apart.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
-from tilefoundry import target
-from tilefoundry.ir import types
+from tilefoundry import analysis, cli, target
+from tilefoundry.ir import expr, types
 from tilefoundry.target import hardware
 from tilefoundry_apple import ane
+
+FFN_TILE = Path(__file__).parents[1] / "fixtures" / "scheduled" / "ffn_tile.py"
 
 
 def test_target_constructs_and_reads_back():
@@ -57,7 +61,35 @@ def test_topology_facts():
         tgt.validate_program_topology(types.Topology("thread", 1))
 
     with pytest.raises(target.UnsupportedCapabilityError, match="ane"):
-        tgt.get_facts(target.ThroughputFacts)
+        tgt.get_facts(target.PerformanceServiceFacts)
+
+
+def test_roofline_of_scheduled_ffn_tile():
+    """The bound divides the tile's conv flops by the fp16 peak and its gmem bytes by the bandwidth.
+
+    x, both fp16 weights and both biases are read from gmem once and the result is written once.
+    """
+    tgt = ane.Target()
+    device = tgt.device
+    assert tgt.get_facts(target.ThroughputFacts) == target.ThroughputFacts(
+        ((expr.DType.f16, device.f16_throughput),),
+        device.unified_memory_bandwidth_bytes_per_second,
+        "gmem",
+    )
+    module = cli.load_authored_ir(str(FFN_TILE))
+    checked = analysis.check_program(module, module.entry_function())
+    result = analysis.analyze(*checked, analysis=("roofline",))
+    moved = expr.get_metadata(result.function, analysis.RegionMemoryMetadata)
+    gmem = moved.traffic.storage.of("gmem").total
+    assert (gmem.read, gmem.write) == (2 * (128 * 1280 + 2 * 5120 * 1280 + 5120 + 1280), 2 * 128 * 1280)
+    flops = 2 * 128 * 2 * 5120 * 1280
+    bound = expr.get_metadata(result.function, analysis.RooflineMetadata)
+    assert bound.compute_ns == -(-flops * 1_000_000_000 // device.f16_throughput)
+    assert bound.memory_ns == -(
+        -gmem.total_bytes * 1_000_000_000 // device.unified_memory_bandwidth_bytes_per_second
+    )
+    assert bound.ideal_ns == max(bound.compute_ns, bound.memory_ns)
+    assert bound.bound_by == ("compute" if bound.compute_ns > bound.memory_ns else "memory")
 
 
 def test_architecture_facts():

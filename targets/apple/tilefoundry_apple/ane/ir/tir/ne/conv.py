@@ -3,8 +3,9 @@
 from types import MappingProxyType
 
 from tilefoundry import utils
-from tilefoundry.interfaces import access, evaluator, schedule, typeinfer, verify
+from tilefoundry.interfaces import access, cost, evaluator, schedule, typeinfer, verify
 from tilefoundry.ir import expr, pattern, types
+from tilefoundry.ir import utils as ir_utils
 from tilefoundry.ir.hir import nn
 from tilefoundry_apple.ane.ir.tir import evaluation, layout
 
@@ -125,6 +126,20 @@ def _(call, ctx):
             expr.Call(hir, (*call.args[:2], *call.args[3:]), type=types.TupleType.Void), ctx
         )
     return *reads[:2], written, *reads[2 : len(call.args) - 1], written
+
+
+@cost.register(Conv)
+def _(call, ctx) -> cost.Cost:
+    """Two flops per multiply-accumulate; src, weight and bias are read and dst is written."""
+    src, weight, dst, *held = cost.input_types(call, ctx)
+    flops = 2 * ir_utils.numel(dst) * ir_utils.numel(weight) // dst.shape[1]
+    src_read, weight_read, *bias_read = (
+        cost.TrafficBytes(read=ir_utils.tensor_bytes(type_)) for type_ in (src, weight, *held)
+    )
+    written = cost.TrafficBytes(write=ir_utils.tensor_bytes(dst))
+    return cost.Cost(
+        {src.dtype: flops}, (src_read, weight_read, written, *bias_read, cost.TrafficBytes())
+    )
 
 
 def spatial(size: int, kernel: int, stride: int, padding: int) -> int:

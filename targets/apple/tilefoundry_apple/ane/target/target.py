@@ -12,7 +12,7 @@ from tilefoundry.target import hardware
 
 from .architecture import Architecture
 from .device import Device
-from .facts import memory_hierarchy
+from .facts import memory_hierarchy, throughput
 from .spec import (
     APPLE_M2_PRO_ANE_ID,
     ARCHITECTURE_SCHEMA,
@@ -103,6 +103,8 @@ class Target(target.Target):
             return super().get_facts(facts_type, query)
         if facts_type is target.MemoryHierarchyFacts:
             return target.facts_result(self, facts_type, memory_hierarchy(self, query))
+        if facts_type is target.ThroughputFacts:
+            return target.facts_result(self, facts_type, throughput(self, query))
         return super().get_facts(facts_type, query)
 
     def to_python(self) -> utils.PythonExpr:
