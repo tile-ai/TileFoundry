@@ -80,6 +80,8 @@ CUTE_HOST_DEVICE constexpr auto reverse(cute::Layout<Shape, Stride> const &l);
 template <class A, class O, class B>
 CUTE_HOST_DEVICE constexpr auto
 reverse(cute::ComposedLayout<A, O, B> const &l);
+
+template <int V, class View> __device__ bool starts_aligned(View const &t);
 ```
 <!-- /generated -->
 
@@ -378,7 +380,7 @@ An op derives its geometry from `ShardTensor` or `Mesh` operands. An op is one i
 template <class TPointer, class TLayout>
 CUTE_HOST_DEVICE auto tensor_view(TPointer pointer, TLayout layout);
 
-template <class TSrc, class TDst>
+template <int SrcBytes = 0, int DstBytes = 0, class TSrc, class TDst>
 __device__ void copy(TSrc const &src, TDst &dst);
 
 template <class TSrc, class TDst>
@@ -403,13 +405,12 @@ layouts without recovering the source tensor.
 
 **`copy`.**
 
-The entry takes tensors. It reads the transfer shape, the strides, the element types, the share that this unit owns and the move width from the operand `ShardLayout`s.
+The entry takes tensors. It reads the transfer shape, the strides, the element types and the share that this unit owns from the operand `ShardLayout`s. The move width comes from those layouts and from where the two slices start.
 
 - constraints:
-  - **The move width is a property of the layouts, not of the call.** The move width is the largest power of two over which both operands run contiguously. A cap keeps the move of each side within 16 bytes. The width is `max_common_vector` of the two *projected* layouts. [§2.4.1](#241-tensor_viewshard_tensorcuh) derives those layouts statically from the shard layout and the mesh.
-  - A dtype change does not force the width to one element. The wide load still holds, and the conversion happens on the way out. The cap follows the wider of the two element types.
-  - Register fragments take the element path. Addressing `&frag(i)` under a loop that the compiler cannot unroll spills the fragment to local memory. That costs more than the wider move saves.
-  - A layout cannot state where the offset of the shard lands. The implementation therefore tests the two base pointers against the alignment of the width. It falls back to the element path when the test fails. That is one comparison, not a scan.
+  - **The move width is a property of the operands, not of the call.** The widest candidate is the one CuTe takes: the run over which both *projected* layouts are contiguous, when both hold the same element type, capped by the alignment of both layouts and by 16 bytes. [§2.4.1](#241-tensor_viewshard_tensorcuh) derives those layouts statically from the shard layout and the mesh. The starts of the two slices then narrow it, as below.
+  - Operands of different element types share no run, so a dtype change takes the element path.
+  - A layout cannot state where a slice starts. Codegen passes the bytes it proved each operand's first element sits on. An allocation starts on 16 bytes, and a view keeps what its offset shares with its base. The implementation adds where each unit's slice starts within its tensor: the strides of the shard, or `plain(origin)` over every unit for a plain operand. The width narrows to what both proofs allow, with no test. When a move wider than one element remains, a memory side codegen could not prove, such as a parameter, is tested at run time against the width, and the element path runs when the test fails. An unproved register operand takes the element path untested, since taking its address would spill the fragment to local memory.
   - The call site names no vector width and no thread index. A copy split across the threads of a block is a thread-scoped mesh in the shard layouts of the operands. The entry then copies exactly the slice that `local_tensor` gives each thread.
 
 **`copy_async`.**

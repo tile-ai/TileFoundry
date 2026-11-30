@@ -24,3 +24,13 @@ reverse(cute::ComposedLayout<A, O, B> const &l) {
     return cute::make_composed_layout(l.layout_a(), l.offset(),
                                       reverse(cute::flatten(l.layout_b())));
 }
+
+/// Whether ``t`` starts on a boundary of ``V`` of its elements. A layout
+/// cannot say where a shard's offset or a parameter's storage offset lands,
+/// so the pointer is asked.
+template <int V, class View> __device__ bool starts_aligned(View const &t) {
+    using value = typename cute::remove_cvref_t<View>::value_type;
+    return reinterpret_cast<uintptr_t>(cute::raw_pointer_cast(t.data())) %
+               (V * sizeof(value)) ==
+           0;
+}

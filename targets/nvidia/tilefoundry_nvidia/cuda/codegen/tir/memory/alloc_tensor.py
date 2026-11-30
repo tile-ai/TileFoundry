@@ -53,11 +53,13 @@ def emit_plain_alloc(
     layout = render_layout_value(engine_layout, literal, literal)
     cpp_type = ctx.dtype_to_cpp(var.type.dtype.name)
     if storage == expr.StorageKind.SMEM:
-        ctx.emit(f"__shared__ __align__(16) {cpp_type} {name}_buf[{total}];")
+        ctx.emit(f"__shared__ __align__({context.ALLOCATION_BYTES}) {cpp_type} {name}_buf[{total}];")
         ctx.emit(f"auto {name} = cute::make_tensor(cute::make_smem_ptr({name}_buf), {layout});")
+        ctx.place(var, context.ALLOCATION_BYTES)
     elif storage == expr.StorageKind.RMEM:
-        ctx.emit(f"__align__(16) {cpp_type} {name}_buf[{total}];")
+        ctx.emit(f"__align__({context.ALLOCATION_BYTES}) {cpp_type} {name}_buf[{total}];")
         ctx.emit(f"auto {name} = cute::make_tensor(cute::make_rmem_ptr({name}_buf), {layout});")
+        ctx.place(var, context.ALLOCATION_BYTES)
     else:
         ctx.emit(f"auto {name} = cute::make_tensor<{cpp_type}>({layout});")
     return name

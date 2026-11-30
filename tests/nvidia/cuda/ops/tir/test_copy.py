@@ -77,6 +77,48 @@ def test_copy_crossings_round_trip_exactly() -> None:
     )
 
 
+@pytest.mark.parametrize("target", CUDA_TARGETS)
+@pytest.mark.parametrize("offset", [1, 2])
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
+def test_parameters_at_a_storage_offset_round_trip(offset: int, target: cuda.Target) -> None:
+    """Parameters that start ``offset`` floats into their storage copy exactly.
+
+    A PyTorch view can start anywhere its dtype allows, and the static layouts
+    of these pairs say nothing about it. Every pair moved 16 bytes at a time
+    and faulted on the misaligned address.
+    """
+    CopyStorage = cli.load_authored_ir(f"{OPS / 'copy_storage.py'}:CopyStorage")
+    rm = tilefoundry.compile(retarget(CopyStorage, target), target=target)
+    shapes = ((128, 4), (128, 4), (32, 4), (128, 4), (128, 2))
+    params = [
+        torch.randn(offset + rows * columns, device="cuda")[offset:].view(rows, columns)
+        for rows, columns in shapes
+        for _ in range(2)
+    ]
+    rm(*params)
+    torch.cuda.synchronize()
+    for source, out in zip(params[0::2], params[1::2], strict=True):
+        assert torch.equal(out, source)
+
+
+@pytest.mark.parametrize("target", CUDA_TARGETS)
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
+def test_view_into_a_padded_tile_round_trips(target: cuda.Target) -> None:
+    """Rows reach and leave a view two floats into a shared tile with six-float rows.
+
+    The view starts 8 bytes into the allocation and each row 24 bytes after
+    the last, so every other row starts 8 bytes off a 16-byte boundary.
+    Moving four floats at a time faulted on the misaligned address.
+    """
+    PaddedView = cli.load_authored_ir(f"{OPS / 'padded_view_copy.py'}:PaddedView")
+    rm = tilefoundry.compile(retarget(PaddedView, target), target=target)
+    a = torch.randn(128, 4, device="cuda")
+    b = torch.zeros_like(a)
+    rm(a, b)
+    torch.cuda.synchronize()
+    assert torch.equal(b, a)
+
+
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
 def test_plain_window_round_trips_fragments() -> None:
     """A copy with one plain and one sharded operand moves the unit's slice.
