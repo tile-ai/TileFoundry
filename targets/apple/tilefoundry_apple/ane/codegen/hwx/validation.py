@@ -4,7 +4,8 @@ from collections.abc import Mapping
 
 from tilefoundry.utils import LazyModule
 from tilefoundry_apple.ane import isa
-from tilefoundry_apple.ane.isa import intrinsic, position
+from tilefoundry_apple.ane.isa import intrinsic, window_rules
+from tilefoundry_apple.ane.isa.serialize import TEXT_CONST_RELOCATION
 
 from .bindings import BINDING_ROLE_OUTPUT
 from .records import NAME_BYTES, PROCEDURE_BYTES
@@ -109,10 +110,10 @@ def require_dma_bindings(
     flags = {first: packet.flags for _, first, packet in packet_slots(image.program)}
     for word in tuple(dma):
         index, register, addend = slots[word]
-        if flags[word] != position.TEXT_CONST_RELOCATION:
+        if flags[word] != TEXT_CONST_RELOCATION:
             continue
         transfer = accesses.get((index, register))
-        if (register != position.SRC2 or transfer is None or not image.text_constants
+        if (register != isa.TileDMASrc.tile_dma_src2_base_addr_lo.addr or transfer is None or not image.text_constants
                 or addend + transfer.end > len(image.text_constants)):
             raise ValueError("position DMA range leaves the mapped text constants")
         dma.remove(word)
@@ -239,31 +240,32 @@ def require_position(image) -> None:
             or len(image.io) != 2 or image.output_count != 1):
         raise ValueError("text constants need a verified position chain")
     src, dst = (binding.desc for binding in image.io)
-    window = position.for_source(src.shape, count)
+    window = window_rules.for_source(src.shape, count)
     if window is None or len(image.text_constants) != count * window.position_bytes:
         raise ValueError("text constants need a verified position chain")
     middle, group = window.middle, window.group
     if dst.shape != (1, count * group.channels, 1, group.width):
         raise ValueError("position chain source and result must match its verified bindings")
     if any(any(td.header.get(addr) != word for addr, word in
-               position.header_fields(index, 2 * count + 1, window).items())
+               window_rules.header_fields(index, 2 * count + 1, window).items())
            for index, td in enumerate(image.program.tds)):
         raise ValueError("position chain requires its verified TD headers")
     first, *windows = (coefficient.layout for coefficient in image.coefficients)
     if (first.shape != (middle.channels, src.channels, 1, 3) or first.sparse_lanes or first.streamed
             or first.palette_bits != 6 or not first.bias or not first.lut):
         raise ValueError("position chain needs its dense 1×3 producer")
-    producer = position.producer(window, src, middle, first.stride)
+    producer = intrinsic.sparse_chain_first(src, middle, coeff_stride=first.stride)
     require_sparse_words(image.program.tds[0], producer)
     for index, layout in enumerate(windows, start=1):
         if (layout.shape != (group.channels, middle.channels, 1, 3)
                 or not layout.sparse_lanes or layout.sparse_stride_height != 2 or layout.lut != first.lut
                 or layout.palette_bits != 6 or not layout.bias):
             raise ValueError("position convolution needs matching sparse window coefficients")
-        require_sparse_words(image.program.tds[2 * index - 1], position.convolution(
-            middle, group, 2 * index - 1, layout.base, layout.sparse_lanes,
+        require_sparse_words(image.program.tds[2 * index - 1], intrinsic.sparse_chain_last(
+            middle, group, coefficient_base=layout.base, lane_sizes=layout.sparse_lanes,
+            stride=(2, 2), padding=(0, window.left), index=2 * index - 1, to_dram=False,
         ))
-        require_sparse_words(image.program.tds[2 * index], position.add(group, middle.l2_extent, 2 * index, count))
+        require_sparse_words(image.program.tds[2 * index], intrinsic.add_interleaved(group, middle.l2_extent, 2 * index, count))
 
 
 def require_sparse(image, layout, values: Mapping[int, int], index: int) -> None:
@@ -284,7 +286,7 @@ def require_sparse(image, layout, values: Mapping[int, int], index: int) -> None
             and layout.bias and layout.lut):
         raise ValueError("sparse coefficient routing requires a direct transfer or a dense p6 NE producer")
     producer = image.coefficients[0].layout
-    profile = position.INTERIOR
+    profile = window_rules.INTERIOR
     wide = stride == (2, 2)
     mid = profile.middle if wide else src
     channels = layout.shape[0]

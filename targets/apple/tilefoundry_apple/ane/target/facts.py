@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from tilefoundry import target
 from tilefoundry.ir import expr
 from tilefoundry_apple.ane import isa
-from tilefoundry_apple.ane.isa import position
+from tilefoundry_apple.ane.isa import window_rules
 
 
 def memory_hierarchy(tgt: target.Target, query: object = None) -> target.MemoryHierarchyFacts:
@@ -63,7 +63,7 @@ def performance_service(tgt: target.Target) -> target.PerformanceServiceFacts:
 class PackedSpatialFacts:
     """Supported link schedules for separately lowered spatial position windows."""
 
-    profiles: tuple[position.PackedSpatial, ...] = position.PACKED_SPATIAL
+    profiles: tuple[window_rules.PackedSpatial, ...] = window_rules.PACKED_SPATIAL
 
 
 @dataclass(frozen=True)

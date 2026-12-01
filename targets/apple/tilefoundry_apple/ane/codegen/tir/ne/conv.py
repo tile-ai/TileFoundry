@@ -7,7 +7,7 @@ from tilefoundry.ir import expr
 from tilefoundry_apple.ane import isa, target
 from tilefoundry_apple.ane.codegen import context, hwx
 from tilefoundry_apple.ane.ir import tir
-from tilefoundry_apple.ane.isa import intrinsic, position
+from tilefoundry_apple.ane.isa import intrinsic, window_rules
 
 DEPTHWISE_CHANNELS = 32
 DEPTHWISE_KERNEL = (3, 3)
@@ -38,7 +38,7 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
     if tuple(op.dilation) != (1, 1):
         raise ValueError("T.ane.conv: dilated convolution encoding is not decoded yet")
     window = ctx.position_window
-    if op.padding_right is not None and window not in (position.FIRST, position.TAIL):
+    if op.padding_right is not None and window not in (window_rules.FIRST, window_rules.TAIL):
         raise ValueError("T.ane.conv: asymmetric right padding needs a verified edge position chain")
     depthwise = op.groups > 1
     ocg_size = 0 if depthwise else isa.rules.convolution_groups(dst.channels)
@@ -70,7 +70,10 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
         if window is not None:
             if transfer or src.shape != window.middle.shape or dst.shape != window.group.shape:
                 raise ValueError("position ADD needs a verified sparse convolution left in L2")
-            ctx.emit(position.convolution(src, dst, index, layout.base, layout.sparse_lanes))
+            ctx.emit(intrinsic.sparse_chain_last(
+                src, dst, coefficient_base=layout.base, lane_sizes=layout.sparse_lanes,
+                stride=op.stride, padding=op.padding, index=index, to_dram=False,
+            ))
         elif op.source_dma:
             ctx.emit(intrinsic.convolution(
                 src, dst,
@@ -98,11 +101,11 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
         else:
             raise ValueError("sparse convolution needs a verified direct or L2 continuation form")
         return
-    if op.source_dma or window is not None:
+    if op.source_dma:
         if index or tuple(ctx.transfers[index]) != (context.SOURCE,):
             raise ValueError("sparse producer needs the initial source DMA and an L2 result")
         source_binding = ctx.binding_desc(ctx.transfers[index][context.SOURCE])
-        profile = window if window is not None else position.INTERIOR
+        profile = window if window is not None else window_rules.INTERIOR
         wide = (source_binding.shape, dst.shape) == (profile.source, profile.middle.shape)
         short = window is None and source_binding.shape[1:] == isa.dma.SHORT_SPARSE_ROW and dst.shape == source_binding.shape
         if (not (wide or short) or layout.shape[2:] != (1, 3) or depthwise
@@ -110,12 +113,10 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
                 or layout.palette_bits != 6 or not layout.bias or op.nonlinear != tir.Nonlinear.GELU):
             raise ValueError("sparse continuation requires a verified p6 1×3 producer with bias and GELU")
         if window is not None:
-            expected_right = None if window is position.INTERIOR else window.right
+            expected_right = None if window is window_rules.INTERIOR else window.right
             if op.padding_right != expected_right:
                 raise ValueError("position producer padding disagrees with its verified geometry")
-            ctx.emit(position.producer(window, source_binding, dst, layout.stride))
-        else:
-            ctx.emit(intrinsic.sparse_chain_first(source_binding, dst, coeff_stride=layout.stride))
+        ctx.emit(intrinsic.sparse_chain_first(source_binding, dst, coeff_stride=layout.stride))
         return
     base, producer = ctx.source(source)
     result_base, stored = ctx.result(destination)

@@ -3,7 +3,7 @@
 from dataclasses import dataclass, replace
 
 from tilefoundry_apple.ane import isa
-from tilefoundry_apple.ane.isa import arith, position
+from tilefoundry_apple.ane.isa import arith, window_rules
 
 from .bindings import BINDING_ROLE_INPUT, BINDING_ROLE_OUTPUT, TensorBinding
 from .coefficients import COEFF_LANE_ALIGN, Coefficient, PaletteWindow, coefficient_section
@@ -55,7 +55,7 @@ class Image:
     compiler_banner: str | None = None
     source_info: str | None = None
     text_constants: bytes = b""
-    packed_spatial: position.PackedSpatial | None = None
+    packed_spatial: window_rules.PackedSpatial | None = None
     whole_row: bool = False
 
     def bindings(self) -> tuple[TensorBinding, ...]:

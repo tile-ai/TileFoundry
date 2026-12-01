@@ -9,7 +9,7 @@ from tilefoundry.ir import utils as ir_utils
 from tilefoundry.ir.hir import nn
 from tilefoundry.ir.hir.nn.conv2d import conv2d_access
 from tilefoundry_apple.ane.ir.tir import evaluation, layout
-from tilefoundry_apple.ane.isa import dma, position
+from tilefoundry_apple.ane.isa import dma, window_rules
 
 from .nonlinear import Nonlinear, apply
 
@@ -176,14 +176,14 @@ def check_feature(call, ctx, dst, src, weight, bias) -> None:
     if op.stride == (2, 2) and (
         not p6_gelu or not any((tuple(src.shape), tuple(dst.shape), op.padding)
                                == (window.middle.shape, window.group.shape, (0, window.left))
-                               for window in position.SPATIAL_WINDOWS)
+                               for window in window_rules.SPATIAL_WINDOWS)
     ):
         ctx.error(call, "stride (2,2) requires a verified wide-row sparse p6 1×3 form with bias and GELU")
     if op.padding_right is not None and (
         not p6_gelu or op.stride != (1, 1)
         or not any((tuple(src.shape), tuple(dst.shape), op.padding, op.padding_right)
                    == (window.source, window.middle.shape, (0, window.left), window.right)
-                   for window in (position.FIRST, position.TAIL))
+                   for window in (window_rules.FIRST, window_rules.TAIL))
     ):
         ctx.error(call, "explicit right padding requires a verified edge position producer")
     if src.shape[1] % op.groups or channels % op.groups:

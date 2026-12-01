@@ -3,7 +3,7 @@
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from . import fields, position
+from . import fields, intrinsic, window_rules
 from .arith import align_up
 
 L2_CAPACITY = 2 * 1024 * 1024
@@ -52,11 +52,11 @@ def geometry(image: Mapping[int, int]) -> tuple[Transfer, ...]:
     if planar is not None:
         group = planar.group
         shape = group.shape[1:]
-        pitch = group.width * group.element_bytes * position.INTERLEAVE
+        pitch = group.width * group.element_bytes * window_rules.INTERLEAVE
         return (
             staged("src", shape),
-            Transfer("src2", position.SRC2, position.CHANNELS // position.INTERLEAVE,
-                     1, group.width * position.INTERLEAVE, pitch, pitch),
+            Transfer("src2", fields.TileDMASrc.tile_dma_src2_base_addr_lo.addr, group.channels // window_rules.INTERLEAVE,
+                     1, group.width * window_rules.INTERLEAVE, pitch, pitch),
             decode(image, "dst", shape),
         )
     access = value(image, l2.l2_src_type)
@@ -260,7 +260,7 @@ def decode(image: Mapping[int, int], name: str, shape: tuple[int, int, int]) -> 
                     channels, height, width, row, channel)
 
 
-def sparse_producer(image: Mapping[int, int]) -> position.SpatialWindow | tuple[int, ...] | None:
+def sparse_producer(image: Mapping[int, int]) -> window_rules.SpatialWindow | tuple[int, ...] | None:
     """Identify the decoded dense p6 producer, including its source pitch for edge rows."""
     c, l2, ne = fields.Common, fields.L2, fields.NE
     if any(value(image, field) != expected for field, expected in (
@@ -277,13 +277,13 @@ def sparse_producer(image: Mapping[int, int]) -> position.SpatialWindow | tuple[
     if source == result == SHORT_SPARSE_ROW and left == 1:
         return SHORT_SPARSE_ROW
     pitch = value(image, l2.l2_src_channel_stride) * 16
-    return next((window for window in position.SPATIAL_WINDOWS if (source, result, left, pitch)
+    return next((window for window in window_rules.SPATIAL_WINDOWS if (source, result, left, pitch)
                  == (window.source[1:], window.middle.shape[1:], window.left, window.source_l2_pitch)), None)
 
 
 def wide_sparse_producer(image: Mapping[int, int]) -> bool:
     """Whether the dense producer uses the decoded wide-window local pitch."""
-    return isinstance(sparse_producer(image), position.SpatialWindow)
+    return isinstance(sparse_producer(image), window_rules.SpatialWindow)
 
 
 def sparse_window(image: Mapping[int, int], stored: bool) -> bool:
@@ -292,7 +292,7 @@ def sparse_window(image: Mapping[int, int], stored: bool) -> bool:
     source = tuple(value(image, field) for field in (c.cin, c.hin, c.win))
     result = tuple(value(image, field) for field in (c.cout, c.hout, c.wout))
     left = value(image, c.pad_left)
-    windows = (position.INTERIOR,) if stored else position.SPATIAL_WINDOWS if resident_sparse(image) else ()
+    windows = (window_rules.INTERIOR,) if stored else window_rules.SPATIAL_WINDOWS if resident_sparse(image) else ()
     return any((source, result, left) == (window.middle.shape[1:], window.group.shape[1:], window.left)
                for window in windows)
 
@@ -320,22 +320,22 @@ def resident_sparse(image: Mapping[int, int]) -> bool:
             and value(image, l2.l2_result_type) == fields.L2Access.L2_READ
             and any((value(image, l2.l2_result_channel_stride) * 16,
                      value(image, l2.l2_result_address) * 16) == (window.group.l2_channel, window.middle.l2_extent)
-                    for window in position.SPATIAL_WINDOWS))
+                    for window in window_rules.SPATIAL_WINDOWS))
 
 
-def position_route(image: Mapping[int, int]) -> position.SpatialWindow | None:
+def position_route(image: Mapping[int, int]) -> window_rules.SpatialWindow | None:
     """Verify the fixed mixed L2/DRAM PE transfer before decoding its footprint."""
     c, dst = fields.Common, fields.TileDMADst
     if value(image, c.task_type) != fields.TaskType.PE_EW_BINARY or value(image, c.source_routing) != 2:
         return None
     index = value(image, dst.tile_dma_dst_user_tag)
     base = value(image, fields.L2.l2_src_base_address) * 16
-    for window in position.SPATIAL_WINDOWS:
+    for window in window_rules.SPATIAL_WINDOWS:
         if base != window.middle.l2_extent:
             continue
         for count in window.counts:
             if index in range(2, 2 * count + 1, 2):
-                control = position.add(window.group, base, index, count)
+                control = intrinsic.add_interleaved(window.group, base, index, count)
                 if all(image.get(addr, 0) == word for addr, word in control.items()):
                     return window
     raise ValueError("mixed PE input DMA requires verified position registers")
@@ -360,7 +360,7 @@ def check_l2(image: Mapping[int, int], decoded: tuple[Transfer, ...]) -> tuple[t
         src, src2, dst = (value(image, field) * 16 for field in
                           (l2.l2_src_base_address, l2.l2_src2_base_address, l2.l2_result_address))
         pitch = value(image, l2.l2_src2_channel_stride) * 16
-        end = dst + pitch * position.CHANNELS
+        end = dst + pitch * planar.group.channels
         src_end = src + planar.group.l2_extent
         if not src_end <= src2 < dst < end <= L2_CAPACITY:
             raise ValueError("position ADD does not fit its three L2 buffers")
@@ -382,7 +382,7 @@ def check_l2(image: Mapping[int, int], decoded: tuple[Transfer, ...]) -> tuple[t
         base = value(image, base_field) * 16
         rows = min(tile if name == "result" else source_rows, transfer.height)
         channel = (value(image, l2.l2_src_channel_stride) * 16
-                   if name == "src" and isinstance(producer, position.SpatialWindow) else align_up(transfer.width * 2, 16))
+                   if name == "src" and isinstance(producer, window_rules.SpatialWindow) else align_up(transfer.width * 2, 16))
         depth = transfer.channels * channel
         exchanged = name == "result" and swapped_pitches(image)
         pitch = {"row_stride": "channel_stride", "channel_stride": "row_stride"} if exchanged else {}

@@ -7,7 +7,7 @@ from tilefoundry.interfaces import access, evaluator, schedule, typeinfer, verif
 from tilefoundry.ir import expr, pattern, types
 from tilefoundry.ir.hir import math
 from tilefoundry_apple.ane.ir.tir import evaluation, layout
-from tilefoundry_apple.ane.isa import position
+from tilefoundry_apple.ane.isa import window_rules
 
 KINDS = MappingProxyType(
     {
@@ -41,8 +41,7 @@ RHS = pattern.Tensor(
         predicates=(
             (WIDTH == 1) | (RHS_STEP == 1),
             (RHS_STORAGE == int(expr.StorageKind.SMEM)) |
-            ((RHS_CHANNELS == position.CHANNELS) & (HEIGHT == 1)
-             & ((WIDTH == position.WIDTH) | (WIDTH == position.TAIL_GROUP.width)) & (RHS_CHANNEL_STEP == WIDTH)),
+            ((RHS_CHANNELS == CHANNELS) & (HEIGHT == 1) & (RHS_CHANNEL_STEP == WIDTH)),
         ),
     ),
 )
@@ -72,6 +71,7 @@ class Binary(expr.Op):
     width_code = expr.ParamDef(kind="attribute", annotation=int, optional=True, default=None)
     ocg_size = expr.ParamDef(kind="attribute", annotation=int, optional=True, default=None)
     omit_ocg = expr.ParamDef(kind="attribute", annotation=bool, optional=True, default=False)
+    interleave = expr.ParamDef(kind="attribute", annotation=int, optional=True, default=None)
     lhs = expr.ParamDef(kind="input", effect=expr.MemoryEffect.READ, pattern=layout.feature("lhs", layout.SMEM_ONLY))
     rhs = expr.ParamDef(kind="input", effect=expr.MemoryEffect.READ, pattern=RHS)
     dst = expr.ParamDef(kind="input", effect=expr.MemoryEffect.WRITE, pattern=layout.feature("dst", layout.SMEM_ONLY))
@@ -86,9 +86,13 @@ def _(call, ctx) -> types.TupleType:
 @verify.register(Binary)
 def _(call, ctx) -> None:
     lhs, rhs, dst = (ctx.type_of(arg) for arg in call.args)
-    if rhs.storage is expr.StorageKind.GMEM and (
+    lanes = call.target.interleave
+    if (lanes is not None) != (rhs.storage is expr.StorageKind.GMEM):
+        ctx.error(call, "an interleaved rhs must be a GMEM position constant")
+    if lanes is not None and (
         call.target.kind is not expr.BinaryKind.ADD
-        or tuple(rhs.shape) not in (position.WINDOW_SHAPE, position.TAIL_GROUP.shape)
+        or lanes != window_rules.INTERLEAVE or not any(tuple(rhs.shape) == window.group.shape
+                                                  for window in window_rules.SPATIAL_WINDOWS)
         or lhs.shape != rhs.shape or dst.shape != rhs.shape
     ):
         ctx.error(call, "GMEM rhs requires a verified H14 position ADD window")

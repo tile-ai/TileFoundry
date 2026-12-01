@@ -27,6 +27,7 @@ PKT_TAG = BitField(0, 31, 31)
 ADDR_MASK = PKT_BASE.mask
 RUN_MAX = (PKT_COUNT.mask >> PKT_COUNT.lo) + 1
 MASK_WIDTH = PKT_WINDOW.hi - PKT_WINDOW.lo + 1
+TEXT_CONST_RELOCATION = 0x104
 RELOCATION_SLOTS = MappingProxyType(
     {
         TileDMASrc.tile_dma_src_base_addr_lo.addr: 0x114,
@@ -137,6 +138,21 @@ def serialize(
         Packet("run", ((addr, image[addr]),), flag) for addr, flag in sorted(singles.items())
     )
     return packets
+
+
+def serialize_interleaved_source(config, relocations):
+    """Group the four regular src2 DMA writes into the verified single MASK."""
+    src = TileDMASrc
+    writes = tuple((addr, config[addr]) for addr in (
+        src.tile_dma_src_hint.addr, src.tile_dma_src2_hint.addr,
+        src.tile_dma_src2_cache_hint.addr, src.tile_dma_src2_channel_stride.addr,
+    ))
+    encoded = list(serialize(config, relocations | {src.tile_dma_src2_base_addr_lo.addr: TEXT_CONST_RELOCATION}))
+    first = next(index for index, packet in enumerate(encoded) if packet.writes[0][0] == writes[0][0])
+    if encoded[first].writes + encoded[first + 1].writes != writes:
+        raise ValueError("unexpected position DMA packets")
+    encoded[first:first + 2] = [Packet("mask", writes)]
+    return tuple(encoded)
 
 
 STAGE_ORDER = tuple(sorted(CONFIG_BLOCKS, key=lambda block: block.pipeline_rank))

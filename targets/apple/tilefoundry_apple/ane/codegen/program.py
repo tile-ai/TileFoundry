@@ -4,8 +4,8 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace
 
 from tilefoundry_apple.ane import isa
-from tilefoundry_apple.ane.isa import position
-from tilefoundry_apple.ane.isa.serialize import serialize
+from tilefoundry_apple.ane.isa import window_rules
+from tilefoundry_apple.ane.isa.serialize import serialize, serialize_interleaved_source
 
 from . import header
 
@@ -41,7 +41,7 @@ def to_program(
     passes: Iterable[Iterable[Mapping[int, int]]],
     relocations: Sequence[Mapping[int, int]] | None = None,
     *,
-    spatial_window: position.SpatialWindow | None = None,
+    spatial_window: window_rules.SpatialWindow | None = None,
 ) -> isa.Program:
     """Bundle one descriptor per pass, in schedule order.
 
@@ -55,11 +55,11 @@ def to_program(
         tasks = []
         for index, image in enumerate(todo):
             flags = isa.RELOCATION_SLOTS | (relocations[index] if relocations else {})
-            packets = position.packets(image, flags) if index and index % 2 == 0 else tuple(serialize(image, flags))
+            packets = serialize_interleaved_source(image, flags) if index and index % 2 == 0 else tuple(serialize(image, flags))
             tasks.append(isa.TD(packets, tid=index))
         stream = header.apply(isa.Program(tuple(tasks)))
         return isa.Program(tuple(replace(
-            td, header=td.header | position.header_fields(index, len(tasks), spatial_window)
+            td, header=td.header | window_rules.header_fields(index, len(tasks), spatial_window)
         ) for index, td in enumerate(stream.tds)))
     sparse = isa.KernelDMA.kernel_sparse_fmt
     if len(todo) in (1, 2, 9) and sparse.get(todo[-1].get(sparse.addr, 0)):

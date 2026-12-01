@@ -10,7 +10,7 @@ from tilefoundry.ir.tir import memory
 from tilefoundry_apple.ane import isa, target
 from tilefoundry_apple.ane.codegen import context, program
 from tilefoundry_apple.ane.ir import tir
-from tilefoundry_apple.ane.isa import position
+from tilefoundry_apple.ane.isa import window_rules
 
 ENGINE_MESH = (("engine", 1),)
 FP16_BYTES = 2
@@ -124,16 +124,12 @@ def emit(fn: core.PrimFunction, ctx: context.Context) -> None:
     walker = Walker(ctx)
     walker.visit(fn.body, label)
     ctx.plan(walker.calls)
-    calls = walker.calls
-    sparse = [
-        call for call in calls
-        if isinstance(call.target, tir.Conv) and not call.target.source_dma and call.target.stride != (1, 1)
-    ]
-    if sparse and any(isinstance(call.target, tir.Binary) for call in calls):
+    positions = [call for call in walker.calls if isinstance(call.target, tir.Binary) and call.target.interleave]
+    if positions:
         if len(inputs) != 1 or len(outputs) != 1:
             raise ValueError(f"{label}: the position chain needs one input and one output")
-        calls = fuse_position_windows(ctx, calls, sparse, label)
-    for call in calls:
+        check_position_windows(ctx, walker.calls, len(positions), label)
+    for call in walker.calls:
         ctx.emit_call(call, label)
     moved = [(register, buffer) for transfer in ctx.transfers for register, buffer in transfer.items()]
     if {buffer for register, buffer in moved if register == context.RESULT} != outputs:
@@ -143,33 +139,23 @@ def emit(fn: core.PrimFunction, ctx: context.Context) -> None:
         raise ValueError(f"{label}: the schedule must read the function's inputs")
 
 
-def fuse_position_windows(ctx: context.Context, calls: list[expr.Call], sparse: list[expr.Call], label: str):
-    """Match the verified dense producer and alternating sparse/PE windows."""
-    count = len(sparse)
-    if (len(calls) != 2 + 3 * count
-            or not isinstance(calls[0].target, tir.Load) or not isinstance(calls[1].target, tir.Conv)
-            or calls[0].args[1] is not calls[1].args[0] or ctx.address_of(calls[0].args[0])
-            or sparse != calls[2::3] or ctx.transfers[1]):
-        raise ValueError(f"{label}: sparse position ADD needs the verified two- or eight-window producer")
-    source = tuple(calls[0].args[0].type.shape)
-    window = position.for_source(source, count)
-    if window is None:
+def check_position_windows(ctx: context.Context, calls: list[expr.Call], count: int, label: str) -> None:
+    """Verify the scheduled producer and its reverse channel windows."""
+    first = calls[0]
+    if len(calls) != 1 + 3 * count or not isinstance(first.target, tir.Conv) or not first.target.source_dma:
+        raise ValueError(f"{label}: position ADD requires one explicit source DMA producer")
+    window = window_rules.for_source(tuple(first.args[0].type.shape), count)
+    if window is None or (first.target.padding, first.target.padding_right or 0) != ((0, window.left), window.right):
         raise ValueError(f"{label}: position ADD needs verified command words and L2 pitches for its geometry")
-    producer = calls[1].target
-    if (producer.padding != (0, window.left) or (producer.padding_right or 0) != window.right):
-        raise ValueError(f"{label}: position ADD padding must match the verified source geometry")
-    for index, (conv, add, store) in enumerate(zip(sparse, calls[3::3], calls[4::3], strict=True)):
-        if (conv.target.stride != (2, 2) or conv.args[0] is not calls[1].args[2]
-                or not isinstance(add.target, tir.Binary) or conv.args[2] is not add.args[0]
-                or add.args[1].type.storage is not expr.StorageKind.GMEM
+    for index, (conv, add, store) in enumerate(zip(calls[1::3], calls[2::3], calls[3::3], strict=True)):
+        if (not isinstance(conv.target, tir.Conv) or conv.target.stride != (2, 2)
+                or conv.args[0] is not first.args[2] or not isinstance(add.target, tir.Binary)
+                or add.target.interleave != window_rules.INTERLEAVE or conv.args[2] is not add.args[0]
                 or not isinstance(store.target, tir.Store) or add.args[2] is not store.args[0]
                 or ctx.address_of(store.args[1]) != (count - index - 1) * window.group.channels * window.group.channel):
-            raise ValueError(f"{label}: position ADD needs reverse channel windows and a constant rhs")
-    ctx.chained_sparse = True
+            raise ValueError(f"{label}: position ADD requires reverse output channel windows and constant sources")
     ctx.position_windows = count
     ctx.position_window = window
-    del ctx.transfers[1]
-    return [calls[1], *(call for call in calls[2:] if not isinstance(call.target, tir.Store))]
 
 
 def build_context(fn: core.PrimFunction, constants: Mapping[str, bytes] | None = None) -> context.Context:

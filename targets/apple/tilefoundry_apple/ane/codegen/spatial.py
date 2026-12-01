@@ -4,8 +4,12 @@ from dataclasses import replace
 from itertools import accumulate
 
 from tilefoundry_apple.ane import isa
-from tilefoundry_apple.ane.isa import fields, intrinsic, position
-from tilefoundry_apple.ane.isa.serialize import serialize
+from tilefoundry_apple.ane.isa import fields, intrinsic, window_rules
+from tilefoundry_apple.ane.isa.serialize import (
+    TEXT_CONST_RELOCATION,
+    serialize,
+    serialize_interleaved_source,
+)
 
 from . import header
 from .hwx import Image, Reloc, TensorBinding, base_slots, coefficient_relocations
@@ -73,15 +77,15 @@ def tail_padding(window, count, zeros, pitch, start, position_base, first_index)
         elif stage == 1:
             row = intrinsic.l2_units(zeros_pitch * channels)
             words.merge(l2.pack(l2_src_type=fields.L2Access.DMA_READ, l2_src_dma_format=fields.TensorFormatMode.COMPRESSED,
-                                l2_src_interleave=position.INTERLEAVE, l2_src_base_address=intrinsic.l2_units(zero_base),
+                                l2_src_interleave=window_rules.INTERLEAVE, l2_src_base_address=intrinsic.l2_units(zero_base),
                                 l2_src_channel_stride=intrinsic.l2_units(zeros_pitch), l2_src_row_stride=row,
                                 l2_src_depth_stride=row, l2_src_group_stride=row,
                                 l2_result_dma_fmt=fields.TensorFormatMode.COMPRESSED, l2_result_interleave=1,
                                 l2_result_address=intrinsic.l2_units((target + window.group.width * transverse_pitch) % isa.dma.L2_CAPACITY),
                                 l2_result_channel_stride=intrinsic.l2_units(transverse_pitch)))
-            words.merge(intrinsic.dma_source(zeros * window.group.element_bytes * position.INTERLEAVE,
-                                             tag=index, interleave=position.INTERLEAVE, address=position_base))
-            slots[fields.TileDMASrc.tile_dma_src_base_addr_lo.addr] = position.TEXT_CONST_RELOCATION
+            words.merge(intrinsic.dma_source(zeros * window.group.element_bytes * window_rules.INTERLEAVE,
+                                             tag=index, interleave=window_rules.INTERLEAVE, address=position_base))
+            slots[fields.TileDMASrc.tile_dma_src_base_addr_lo.addr] = TEXT_CONST_RELOCATION
         else:
             words.merge(l2.pack(l2_src_alias_conv_rslt=1, l2_src_interleave=1,
                                 l2_src_base_address=intrinsic.l2_units(target),
@@ -194,7 +198,7 @@ def link_windows(profile, windows):
                 for reg in tuple(add):
                     if dst.base <= reg < dst.end:
                         del add[reg]
-            instructions.append((position.packets(add, isa.RELOCATION_SLOTS), 1 if padded_tail else 2, offsets[pe]))
+            instructions.append((serialize_interleaved_source(add, isa.RELOCATION_SLOTS), 1 if padded_tail else 2, offsets[pe]))
             position_base += window.position_bytes
         if padded_tail:
             padding_start = len(instructions)
@@ -221,13 +225,13 @@ def signature_relocations(stream, source, output):
     return tuple(
         Reloc(word, accesses[addr])
         for word, (_, addr, _) in slots.items()
-        if addr in accesses and flags[word] != position.TEXT_CONST_RELOCATION
+        if addr in accesses and flags[word] != TEXT_CONST_RELOCATION
     )
 
 
-def compose(profile: position.PackedSpatial, windows: tuple[Image, ...]) -> Image:
+def compose(profile: window_rules.PackedSpatial, windows: tuple[Image, ...]) -> Image:
     """Link normal scheduled-HIR window images without duplicating their coefficient section."""
-    if profile not in position.PACKED_SPATIAL or len(windows) != len(profile.windows):
+    if profile not in window_rules.PACKED_SPATIAL or len(windows) != len(profile.windows):
         raise ValueError("unknown packed spatial position schedule")
     first = windows[0]
     groups = len(first.coefficients) - 1
@@ -258,7 +262,7 @@ def compose(profile: position.PackedSpatial, windows: tuple[Image, ...]) -> Imag
 def validate(image):
     """Validate the full packet, dependency and DMA contract for the audited packed profiles."""
     profile = image.packed_spatial
-    if (profile not in position.PACKED_SPATIAL or image.output_count != 1
+    if (profile not in window_rules.PACKED_SPATIAL or image.output_count != 1
             or tuple(slot.desc for slot in image.io) != (profile.input, profile.output)
             or len(image.coefficients) != 1 + profile.channels // profile.windows[0].group.channels or image.record_count != profile.record_count
             or image.format_code not in (None, 0x2B)):
@@ -286,12 +290,15 @@ def validate(image):
         raise ValueError("packed spatial position DMA needs its complete constants and zero tail")
     def isolated(window):
         source = isa.TensorDesc.from_shape("f16", window.source)
-        yield position.producer(window, source, window.middle, dense_layout.stride)
+        yield intrinsic.sparse_chain_first(source, window.middle, coeff_stride=dense_layout.stride)
         for group, coefficient in enumerate(sparse):
             index = 2 * group + 1
             layout = coefficient.layout
-            yield position.convolution(window.middle, window.group, index, layout.base, layout.sparse_lanes)
-            yield position.add(window.group, window.middle.l2_extent, index + 1, len(sparse))
+            yield intrinsic.sparse_chain_last(
+                window.middle, window.group, coefficient_base=layout.base, lane_sizes=layout.sparse_lanes,
+                stride=(2, 2), padding=(0, window.left), index=index, to_dram=False,
+            )
+            yield intrinsic.add_interleaved(window.group, window.middle.l2_extent, index + 1, len(sparse))
 
     stream, consumers = link_windows(profile, tuple(tuple(isolated(window)) for window in profile.windows))
     if stream.to_bytes() != image.program.to_bytes():

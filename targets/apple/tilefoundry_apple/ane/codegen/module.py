@@ -10,9 +10,8 @@ from tilefoundry.ir import core, expr
 from tilefoundry_apple.ane import isa, runtime
 from tilefoundry_apple.ane import target as ane_target
 from tilefoundry_apple.ane.codegen.tir.ne import conv
-from tilefoundry_apple.ane.isa import position
 
-from . import context, hwx, program, tir
+from . import hwx, program, tir
 
 PREAMBLE = '#include "tilefoundry/runtime/ane/launcher.h"'
 LAUNCHER = "ane_launcher.cpp"
@@ -71,7 +70,7 @@ def function_image(
         hwx.Reloc(word, ctx.transfers[index][register].name)
         for word, (index, register, _) in hwx.base_slots(stream).items()
         if register not in isa.COEFFICIENT_RELOCATIONS
-        and not (ctx.position_windows and register == position.SRC2)
+        and not (ctx.position_windows and register == isa.TileDMASrc.tile_dma_src2_base_addr_lo.addr)
     )
 
     coefficients = []

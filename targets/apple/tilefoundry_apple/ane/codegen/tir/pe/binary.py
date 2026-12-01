@@ -11,8 +11,9 @@ from tilefoundry import codegen
 from tilefoundry.ir import expr
 from tilefoundry_apple.ane import isa, target
 from tilefoundry_apple.ane.codegen import context
+from tilefoundry_apple.ane.codegen.hwx.constants import interleave
 from tilefoundry_apple.ane.ir import tir
-from tilefoundry_apple.ane.isa import intrinsic, position
+from tilefoundry_apple.ane.isa import intrinsic
 
 OPS = MappingProxyType(
     {
@@ -36,7 +37,7 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
         raise ValueError(f"T.ane.binary: omit_ocg={op.omit_ocg!r} is not decoded yet")
     lhs, rhs, destination = call.args
     dst = context.tensor_desc_of(destination.type, "dst")
-    if rhs.type.storage is expr.StorageKind.GMEM:
+    if op.interleave is not None:
         emit_position(call, ctx, dst)
         return
     left = context.tensor_desc_of(lhs.type, "lhs")
@@ -82,16 +83,16 @@ def emit_position(call: expr.Call, ctx: context.Context, dst: isa.TensorDesc) ->
     _, output = ctx.result(destination)
     index = len(ctx.passes)
     width = spatial.group.width
-    shape = (1, count * position.CHANNELS, 1, width)
+    shape = (1, count * spatial.group.channels, 1, width)
     if (tuple(constant.constant.type.shape) != shape or dst.shape != spatial.group.shape
             or context.tensor_desc_of(lhs.type, "lhs").shape != spatial.group.shape
             or constant.shape != spatial.group.shape
-            or not tir.layout.strided(rhs.type, (position.CHANNELS * width, width, width, 1))
+            or not tir.layout.strided(rhs.type, (spatial.group.channels * width, width, width, 1))
             or output is None or tuple(ctx.symbols.get(output, output).type.shape) != shape
             or constant.offset != (count - index // 2) * spatial.position_bytes):
         raise ValueError("position ADD needs a contiguous constant and matching output channel window")
-    ctx.text_constants.extend(position.interleave(ctx.constant_bytes(constant, spatial.position_bytes), spatial))
-    ctx.emit(position.add(spatial.group, spatial.middle.l2_extent, index, count))
+    ctx.text_constants.extend(interleave(ctx.constant_bytes(constant, spatial.position_bytes), spatial.group, call.target.interleave))
+    ctx.emit(intrinsic.add_interleaved(spatial.group, spatial.middle.l2_extent, index, count))
 
 
 __all__: list[str] = []

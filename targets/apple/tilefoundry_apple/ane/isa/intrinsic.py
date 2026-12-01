@@ -3,7 +3,7 @@
 import struct
 from collections.abc import Mapping
 
-from . import dma, fields, position, rules
+from . import dma, fields, rules, window_rules
 from .arith import align_up
 from .tensor_desc import NE_CHANNEL_GROUP, SURFACE_ROW_ALIGN, Engine, TensorDesc
 
@@ -547,19 +547,19 @@ def convolution(
 
 def sparse_chain_first(source: TensorDesc, middle: TensorDesc, *, coeff_stride: int) -> dict[int, int]:
     """Fuse a GMEM read with the dense p6 producer of a verified sparse continuation."""
-    profile = position.INTERIOR
-    wide = (source.shape, middle.shape) == (profile.source, profile.middle.shape)
-    if not wide and (source.shape[1:] != dma.SHORT_SPARSE_ROW or middle.shape != source.shape):
+    profile = next((window for window in window_rules.SPATIAL_WINDOWS
+                    if (source.shape, middle.shape) == (window.source, window.middle.shape)), None)
+    if profile is None and (source.shape[1:] != dma.SHORT_SPARSE_ROW or middle.shape != source.shape):
         raise ValueError("sparse continuation requires the decoded short-row or interior producer")
     words = splice(
         load(source, l2_base=middle.l2_extent),
         convolution(source, middle, index=0, ocg_size=rules.convolution_groups(middle.channels), coeff_stride=coeff_stride,
-                    kernel_width=3, padding=(0, profile.left if wide else 1), palette_bits=6, bias=True,
+                    kernel_width=3, padding=(0, profile.left if profile is not None else 1), palette_bits=6, bias=True,
                     nonlinear=fields.NENonlinear.LUT, to_dram=False, streamed=True, read_config=False),
     )
     for addr in (COMMON.din.addr, COMMON.common_in_fmt.addr, COMMON.dout.addr, L2.l2_result_row_stride.addr):
         del words[addr]
-    if wide:
+    if profile is not None:
         pitch = profile.source_l2_pitch
         words.put(L2.l2_src_channel_stride, l2_units(pitch))
         for field in (L2.l2_src_row_stride, L2.l2_src_depth_stride, L2.l2_src_group_stride):
@@ -569,21 +569,71 @@ def sparse_chain_first(source: TensorDesc, middle: TensorDesc, *, coeff_stride: 
 
 def sparse_chain_last(
     middle: TensorDesc, destination: TensorDesc, *, coefficient_base: int, lane_sizes: tuple[int, ...],
-    stride: tuple[int, int], padding: tuple[int, int], index: int, address: int, armed: bool,
-) -> dict[int, int]:
-    """Consume a dense NE result and directly write the scheduled channel window."""
+    stride: tuple[int, int], padding: tuple[int, int], index: int, address: int = 0,
+    armed: bool | None = None, to_dram: bool = True,
+) -> fields.Writes:
+    """Consume the dense producer and write the scheduled channel window."""
     words = splice(
         load_chained(middle, Engine.NEURAL, producer=Engine.NEURAL),
         convolution(middle, destination, index=index, ocg_size=rules.convolution_groups(destination.channels), coeff_base=coefficient_base,
                     kernel_width=3, stride=stride, padding=padding,
                     palette_bits=6, bias=True,
                     nonlinear=fields.NENonlinear.LUT, result_base=middle.l2_extent, read_config=False,
-                    sparse_lanes=lane_sizes, address=address, armed=armed),
+                    sparse_lanes=lane_sizes, address=address, armed=armed,
+                    to_dram=to_dram, l2_barrier=not to_dram),
     )
     for addr in (COMMON.din.addr, COMMON.dout.addr, L2.l2_src_base_address.addr, L2.l2_src_row_stride.addr):
         del words[addr]
     if index > 1:
         del words[L2.l2_src_type.addr]
+    if not to_dram:
+        del words[L2.l2_result_row_stride.addr]
+        if index > 1:
+            words.put(L2.l2_result_alias_planar_src, 1)
+    return words
+
+
+def add_interleaved(group, base, index, count):
+    """Add the interleaved constant to one NE result and store its channel window."""
+    if not any(group == window.group and count in window.counts for window in window_rules.SPATIAL_WINDOWS) or not (
+        0 < index <= 2 * count and index % 2 == 0
+    ):
+        raise ValueError("position ADD needs a verified channel window")
+    width = group.width
+    dma_pitch = width * group.element_bytes * window_rules.INTERLEAVE
+    position_offset = (index // 2 - 1) * group.channels * width * group.element_bytes
+    output_offset = (count - index // 2) * group.channels * group.channel
+    src2 = base + group.l2_extent + 64
+    compact = count == 8 or index < 2 * count
+    patch = 7 if compact else 9
+    local_pitch = 256 if compact else group.l2_channel
+    local_plane = local_pitch * group.channels
+    output = store(group, result_base=src2 + local_plane, address=output_offset, fresh=False, declare=False)
+    del output[L2.l2_src_type.addr]
+    words = splice(
+        COMMON.pack(win=width, hin=1, cin=group.channels, cout=group.channels, wout=width, hout=1, tile_height=1,
+               patch_width=patch, source_routing=2, task_type=fields.TaskType.PE_EW_BINARY, node_id=0),
+        L2.pack(l2_src_type=fields.L2Access.L2_READ, l2_src_second_stream=1, l2_src_dependent=1,
+                l2_src_dma_format=fields.TensorFormatMode.COMPRESSED, l2_src_interleave=window_rules.INTERLEAVE,
+                l2_src_alias_planar_rslt=int(not compact), l2_src_base_address=l2_units(base),
+                l2_src_channel_stride=l2_units(group.l2_channel),
+                l2_src2_base_address=l2_units(src2), l2_src2_channel_stride=l2_units(local_pitch),
+                l2_src2_row_stride=l2_units(local_plane), l2_src2_depth_stride=l2_units(local_plane),
+                l2_src2_group_stride=l2_units(local_plane)),
+        SRC_DMA.pack(tile_dma_src_hint=SOURCE_HINT, tile_dma_src2_hint=SECOND_SOURCE_HINT,
+                 tile_dma_src2_data_set_id=DATA_SET_ID, tile_dma_src2_user_tag=index,
+                 tile_dma_src2_cache_hint=SOURCE_CACHE_HINT,
+                 tile_dma_src2_base_addr_lo=position_offset, tile_dma_src2_base_addr_hi=0,
+                 tile_dma_src2_channel_stride=dram_units(dma_pitch),
+                 tile_dma_src2_format_mode=fields.TensorFormatMode.COMPRESSED, tile_dma_src2_trunc=F16_TRUNC,
+                 tile_dma_src2_memory_format=fields.TensorMemoryFormat.TILED, tile_dma_src2_interleave=window_rules.INTERLEAVE),
+        PE.pack(second_source=2),
+        output,
+    )
+    del words[COMMON.common_out_fmt.addr]
+    words.put(DST_DMA.tile_dma_dst_user_tag, index)
+    if index == 2 * count:
+        words.put(fields.KernelDMA.kernel_dma_armed, 1)
     return words
 
 

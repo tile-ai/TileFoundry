@@ -15,7 +15,7 @@ from tilefoundry import codegen, dispatch
 from tilefoundry.ir import expr, types
 from tilefoundry_apple.ane import isa, target
 from tilefoundry_apple.ane.ir import tir
-from tilefoundry_apple.ane.isa import position
+from tilefoundry_apple.ane.isa import window_rules
 
 from . import hwx
 
@@ -59,7 +59,7 @@ class Context:
         self.constants = constants
         self.chained_sparse = False
         self.position_windows = 0
-        self.position_window: position.SpatialWindow | None = None
+        self.position_window: window_rules.SpatialWindow | None = None
         self.text_constants = bytearray()
 
     @property
