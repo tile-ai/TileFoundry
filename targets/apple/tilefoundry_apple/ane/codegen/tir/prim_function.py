@@ -162,17 +162,18 @@ def emit(fn: core.PrimFunction, ctx: context.Context) -> None:
 
 
 def fuse_sparse_windows(ctx: context.Context, calls: list[expr.Call], sparse: list[expr.Call], label: str):
-    """Match Apple's W641 producer followed by eight W320 channel windows written in reverse."""
-    if (len(calls) != 18 or not isinstance(calls[0].target, tir.Load)
+    """Match a dense producer and the verified reverse channel stores."""
+    if (len(calls) != 2 + 2 * len(sparse) or not isinstance(calls[0].target, tir.Load)
             or not isinstance(calls[1].target, tir.Conv) or calls[0].args[1] is not calls[1].args[0]
             or ctx.address_of(calls[0].args[0]) or sparse != calls[2::2]):
         raise ValueError(f"{label}: W641 sparse windows need one complete load and dense producer")
     for index, (conv, store) in enumerate(zip(sparse, calls[3::2], strict=True)):
+        group = context.tensor_desc_of(store.args[1].type, "stored channels") if isinstance(store.target, tir.Store) else None
         if (conv.target.stride != (2, 2) or conv.args[0] is not calls[1].args[2]
-                or not isinstance(store.target, tir.Store) or conv.args[2] is not store.args[0]
-                or ctx.address_of(store.args[1]) != (7 - index) * 160 * 640):
+                or group is None or conv.args[2] is not store.args[0]
+                or ctx.address_of(store.args[1]) != (len(sparse) - index - 1) * group.channels * group.channel):
             raise ValueError(f"{label}: W641 sparse continuation needs the verified reverse W320 channel windows")
-    if ctx.transfers[1] or len(ctx.transfers) != 10 or any(
+    if ctx.transfers[1] or len(ctx.transfers) != len(sparse) + 2 or any(
         tuple(transfer) != (context.RESULT,) for transfer in ctx.transfers[2:]
     ):
         raise ValueError(f"{label}: each W320 channel window must be directly stored")
@@ -184,7 +185,7 @@ def fuse_sparse_windows(ctx: context.Context, calls: list[expr.Call], sparse: li
 def fuse_position_windows(ctx: context.Context, calls: list[expr.Call], sparse: list[expr.Call], label: str):
     """Match the verified dense producer and alternating sparse/PE windows."""
     count = len(sparse)
-    if (count not in position.WINDOW_COUNTS or len(calls) != 2 + 3 * count
+    if (len(calls) != 2 + 3 * count
             or not isinstance(calls[0].target, tir.Load) or not isinstance(calls[1].target, tir.Conv)
             or calls[0].args[1] is not calls[1].args[0] or ctx.address_of(calls[0].args[0])
             or sparse != calls[2::3] or ctx.transfers[1]):
@@ -192,7 +193,10 @@ def fuse_position_windows(ctx: context.Context, calls: list[expr.Call], sparse: 
     source = tuple(calls[0].args[0].type.shape)
     window = position.for_source(source, count)
     if window is None:
-        raise ValueError(f"{label}: position ADD needs the verified source geometry")
+        raise ValueError(f"{label}: position ADD needs verified command words and L2 pitches for its geometry")
+    producer = calls[1].target
+    if (producer.padding != (0, window.left) or (producer.padding_right or 0) != window.right):
+        raise ValueError(f"{label}: position ADD padding must match the verified source geometry")
     for index, (conv, add, store) in enumerate(zip(sparse, calls[3::3], calls[4::3], strict=True)):
         if (conv.target.stride != (2, 2) or conv.args[0] is not calls[1].args[2]
                 or not isinstance(add.target, tir.Binary) or conv.args[2] is not add.args[0]

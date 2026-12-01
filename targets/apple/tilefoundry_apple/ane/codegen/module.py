@@ -84,7 +84,8 @@ def function_image(
     consumers = {
         index: tuple(ctx.coefficients).index(key) for key, index in ctx.weight_uses
     }
-    record_count = {2: 34, 5: 76, 9: 132, 17: 244}[len(stream.tds)] if ctx.chained_sparse else hwx.records.DEFAULT_RECORD_COUNT
+    # A chained sparse image carries six shared records and fourteen per task.
+    record_count = 14 * len(stream.tds) + 6 if ctx.chained_sparse else hwx.records.DEFAULT_RECORD_COUNT
     return hwx.Image(
         stream,
         io,

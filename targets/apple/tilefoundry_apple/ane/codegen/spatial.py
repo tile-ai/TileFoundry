@@ -1,4 +1,4 @@
-"""Compose the verified H14 34, 85 and 88 TD spatial position programs."""
+"""Link independently lowered position windows through the H14 L2 schedule."""
 
 from dataclasses import replace
 from itertools import accumulate
@@ -10,11 +10,11 @@ from tilefoundry_apple.ane.isa.serialize import serialize
 from . import header
 from .hwx import Image, Reloc, TensorBinding, base_slots, coefficient_relocations
 from .hwx.relocations import packet_slots
+from .program import tiled_destination, tiled_source
 
 
-def ring_headers(left, final):
-    """Replay the observed high-bit transitions for the four-slot W320 form."""
-    full = position.INTERIOR.dram_word
+def ring_headers(full, left, final):
+    """Encode the dependency transitions of the verified four-slot rotation."""
     phase = full | (3 << 27)
     third = phase | (1 << 29) | (int(not left) << 30)
     fourth = (third & ~(3 << 26)) | (3 << 30)
@@ -24,12 +24,12 @@ def ring_headers(left, final):
             0 if final else 3 << 30)
 
 
-def ring_planes(window, group):
+def ring_planes(window, group, count):
     base, slot = window.middle.l2_extent, window.group.l2_extent
     phase = group % 4
     conv = base + phase * slot
-    if group == 7:
-        return conv, base + 4 * slot, (base + 5 * slot) % (2**21)
+    if group == count - 1:
+        return conv, base + 4 * slot, (base + 5 * slot) % isa.dma.L2_CAPACITY
     if phase == 3:
         return conv, base, base + 4 * slot
     src2 = base + (phase + 1) * slot + 64
@@ -47,17 +47,17 @@ def transpose_bypass(width, channels, stage):
     )
 
 
-def tail_padding(window, zeros, pitch, start, position_base, first_index):
-    """Transpose W220, append W36 in the same L2 slab, then transpose to signature D17."""
+def tail_padding(window, count, zeros, pitch, start, position_base, first_index):
+    """Transpose the terminal window, append zeros in L2 and transpose to the output."""
     channels = window.middle.channels
     plane = window.middle.l2_extent
     chunk = window.group.l2_extent
-    target = plane + 8 * chunk
+    target = plane + count * chunk
     padded = window.group.width + zeros
-    transverse_pitch = channels * 2 + 16
-    zeros_pitch = ((zeros * 2 + 15) // 16) * 16
-    zero_base = (target + padded * transverse_pitch) % (2**21)
-    l2, src, dst = I.L2, I.SRC_DMA, I.DST_DMA
+    transverse_pitch = channels * window.group.element_bytes + I.L2_UNIT
+    zeros_pitch = isa.arith.align_up(zeros * window.group.element_bytes, I.L2_UNIT)
+    zero_base = (target + padded * transverse_pitch) % isa.dma.L2_CAPACITY
+    l2 = I.L2
     blocks = []
     for stage, (width, nc) in enumerate(((window.group.width, channels), (zeros, channels), (channels, padded))):
         index = first_index + stage
@@ -73,20 +73,15 @@ def tail_padding(window, zeros, pitch, start, position_base, first_index):
         elif stage == 1:
             row = I.l2_units(zeros_pitch * channels)
             words.merge(l2.pack(l2_src_type=F.L2Access.DMA_READ, l2_src_dma_format=F.TensorFormatMode.COMPRESSED,
-                                l2_src_interleave=8, l2_src_base_address=I.l2_units(zero_base),
+                                l2_src_interleave=position.INTERLEAVE, l2_src_base_address=I.l2_units(zero_base),
                                 l2_src_channel_stride=I.l2_units(zeros_pitch), l2_src_row_stride=row,
                                 l2_src_depth_stride=row, l2_src_group_stride=row,
                                 l2_result_dma_fmt=F.TensorFormatMode.COMPRESSED, l2_result_interleave=1,
-                                l2_result_address=I.l2_units((target + window.group.width * transverse_pitch) % (2**21)),
+                                l2_result_address=I.l2_units((target + window.group.width * transverse_pitch) % isa.dma.L2_CAPACITY),
                                 l2_result_channel_stride=I.l2_units(transverse_pitch)))
-            words.merge(src.pack(tile_dma_src_hint=I.SOURCE_HINT, tile_dma_src_data_set_id=I.DATA_SET_ID,
-                                 tile_dma_src_user_tag=index, tile_dma_src_cache_hint=I.SOURCE_CACHE_HINT,
-                                 tile_dma_src_base_addr_lo=position_base, tile_dma_src_base_addr_hi=0,
-                                 tile_dma_src_channel_stride=I.dram_units(zeros * 2 * 8),
-                                 tile_dma_src_format_mode=F.TensorFormatMode.COMPRESSED,
-                                 tile_dma_src_trunc=I.F16_TRUNC, tile_dma_src_memory_format=F.TensorMemoryFormat.TILED,
-                                 tile_dma_src_interleave=8))
-            slots[F.TileDMASrc.tile_dma_src_base_addr_lo.addr] = 0x104
+            words.merge(tiled_source(index, zeros * window.group.element_bytes * position.INTERLEAVE,
+                                     position.INTERLEAVE, offset=position_base))
+            slots[F.TileDMASrc.tile_dma_src_base_addr_lo.addr] = position.TEXT_CONST_RELOCATION
         else:
             words.merge(l2.pack(l2_src_alias_conv_rslt=1, l2_src_interleave=1,
                                 l2_src_base_address=I.l2_units(target),
@@ -94,96 +89,94 @@ def tail_padding(window, zeros, pitch, start, position_base, first_index):
                                 l2_result_type=F.L2Access.DMA_READ, l2_result_buffer_mode=1,
                                 l2_result_dma_fmt=F.TensorFormatMode.COMPRESSED, l2_result_interleave=1,
                                 l2_result_address=I.l2_units(zero_base)))
-            words.merge(dst.pack(tile_dma_dst_enable=1, tile_dma_dst_hint=I.DEST_HINT,
-                                 tile_dma_dst_data_set_id=I.DATA_SET_ID, tile_dma_dst_user_tag=index,
-                                 tile_dma_dst_fifo_mode=1, tile_dma_dst_base_addr_lo=start * 2,
-                                 tile_dma_dst_base_addr_hi=0, tile_dma_dst_channel_stride=I.dram_units(pitch),
-                                 tile_dma_dst_format_mode=F.TensorFormatMode.COMPRESSED,
-                                 tile_dma_dst_trunc=I.F16_TRUNC, tile_dma_dst_memory_format=F.TensorMemoryFormat.TILED,
-                                 tile_dma_dst_zero_pad_first=1, tile_dma_dst_zero_pad_last=1, tile_dma_dst_interleave=1))
-            slots[F.TileDMADst.tile_dma_dst_base_addr_lo.addr] = 0x110
+            words.merge(tiled_destination(index, pitch, 1, offset=start * window.group.element_bytes))
+            slots[F.TileDMADst.tile_dma_dst_base_addr_lo.addr] = isa.io_relocation(0)
         code = (3, 1, 9)[stage]
         mask = ((1 << 17) - 1) if stage == 0 else ((1 << 26) - 1)
         blocks.append((tuple(serialize(words, slots)), code, (~mask & 0xFFFFFFFF) | 31))
     return blocks
 
 
-def packed_program(profile, layouts):
-    """Encode the audited reverse spatial schedule and its physical L2 reuse."""
-    dense, *blocks = layouts
+def retag_coefficients(words, index):
+    kernel = F.KernelDMA
+    for field in kernel.kernel_dma_src_coeff_tag:
+        words.put(field, index)
+    words.put(kernel.kernel_dma_coeff_tag, index + 1)
+
+
+def link_windows(profile, windows):
+    """Rebase isolated instructions for the shared surfaces, L2 slots and constants."""
     pitch = profile.output.channel
+    input_pitch = profile.input.channel
+    src, dst, l2 = F.TileDMASrc, F.TileDMADst, F.L2
     previous = None
     instructions = []
     position_base = 0
     consumers = {}
     starts = tuple(accumulate((0, *(window.group.width for window in profile.windows))))
-    for ordinal, index in enumerate(reversed(range(len(profile.windows)))):
-        window = profile.windows[index]
+    padding_start = padding_end = 0
+    for ordinal, (window, descriptors) in enumerate(zip(reversed(profile.windows), reversed(windows), strict=True)):
+        index = len(windows) - ordinal - 1
+        count = len(descriptors) // 2
         start = starts[index]
         produce_index = len(instructions)
-        ring = ordinal == 1 or len(profile.windows) == 5 and ordinal == 4
+        # The verified reverse schedules rotate L2 after the first window and
+        # then every three windows. Other overlaps have no dependency evidence.
+        ring = ordinal % 3 == 1
         final = index == 0
-        padded_tail = window is position.TAIL and profile.zero_tail
+        padded_tail = window.right and profile.zero_tail
         source = isa.TensorDesc.from_shape("f16", window.source)
         consumers[produce_index] = 0
-        offsets = ring_headers(window is position.FIRST, final) if ring else (
-            window.dram_word >> 1, *(window.dram_word,) * 15, 0 if final else window.dram_word
+        offsets = ring_headers(window.dram_word, bool(window.left), final) if ring else (
+            window.dram_word >> 1, *(window.dram_word,) * (2 * count - 1), 0 if final else window.dram_word
         )
-        src, dst, l2 = F.TileDMASrc, F.TileDMADst, F.L2
-        words = position.producer(window, source, window.middle, dense.stride)
+        words = I.splice(descriptors[0])
         words.put(src.tile_dma_src_user_tag, produce_index)
-        words.put(src.tile_dma_src_base_addr_lo, index * source.channels * profile.input.channel)
-        words.put(src.tile_dma_src_channel_stride, I.dram_units(profile.input.channel))
+        words.put(src.tile_dma_src_base_addr_lo, index * source.channels * input_pitch)
+        words.put(src.tile_dma_src_channel_stride, I.dram_units(input_pitch))
         if padded_tail:
-            offsets = (offsets[0], *((1 << 28) - 1,) * 16)
-        if ordinal:
-            words.put(l2.l2_src_alias_conv_src, 0)
-            words.put(l2.l2_src_alias_conv_rslt, 0)
-            words.put(l2.l2_src_alias_planar_src, previous is not position.TAIL)
-            words.put(l2.l2_src_alias_planar_rslt, 0)
-            words.put(l2.l2_result_alias_src, 0)
-            words.put(l2.l2_result_alias_rslt, 0)
-            words.put(l2.l2_result_alias_planar_src, 0)
-            words.put(l2.l2_result_alias_planar_rslt, ordinal == 2 or (not profile.zero_tail and previous is position.TAIL))
-        for field in F.KernelDMA.kernel_dma_src_coeff_tag:
-            words.put(field, produce_index)
-        words.put(F.KernelDMA.kernel_dma_coeff_tag, produce_index + 1)
+            offsets = (offsets[0], *((1 << 28) - 1,) * (2 * count))
+        if previous is not None:
+            for field in (l2.l2_src_alias_conv_src, l2.l2_src_alias_conv_rslt, l2.l2_src_alias_planar_rslt,
+                          l2.l2_result_alias_src, l2.l2_result_alias_rslt, l2.l2_result_alias_planar_src):
+                words.put(field, 0)
+            words.put(l2.l2_src_alias_planar_src, not previous.right)
+            words.put(l2.l2_result_alias_planar_rslt, ordinal % 3 == 2 or (not profile.zero_tail and previous.right))
+        retag_coefficients(words, produce_index)
         instructions.append((tuple(serialize(words)), window.producer_code, offsets[0]))
-        for group in range(8):
+        for group in range(count):
             ne = 2 * group + 1
             pe = ne + 1
-            layout = blocks[group]
             consumers[produce_index + ne] = group + 1
-            conv = position.convolution(window.middle, window.group, ne, layout.base, layout.sparse_lanes)
-            for field in F.KernelDMA.kernel_dma_src_coeff_tag:
-                conv.put(field, produce_index + ne)
-            conv.put(F.KernelDMA.kernel_dma_coeff_tag, produce_index + ne + 1)
+            conv = I.splice(descriptors[ne])
+            retag_coefficients(conv, produce_index + ne)
             if ring:
                 conv.put(F.Common.l2_barrier, 0)
-                conv.put(l2.l2_result_alias_planar_src, bool(group) or previous is position.FIRST)
-                conv.put(l2.l2_result_address, I.l2_units(ring_planes(window, group)[0]))
+                conv.put(l2.l2_result_alias_planar_src, bool(group) or previous.left)
+                conv_base, src2_base, result_base = ring_planes(window, group, count)
+                conv.put(l2.l2_result_address, I.l2_units(conv_base))
             if padded_tail:
-                conv.put(l2.l2_result_address, I.l2_units(window.middle.l2_extent + 8 * window.group.l2_extent))
+                conv.put(l2.l2_result_address, I.l2_units(window.middle.l2_extent + count * window.group.l2_extent))
                 if not group:
                     conv.put(l2.l2_src_alias_conv_rslt, 0)
                     conv.put(l2.l2_src_dependent, 1)
             instructions.append((tuple(serialize(conv)), window.sparse_code, offsets[ne]))
-            add = position.add(window.group, window.middle.l2_extent, pe, 8)
+            add = I.splice(descriptors[pe])
             add.put(src.tile_dma_src2_user_tag, produce_index + pe)
             add.put(dst.tile_dma_dst_user_tag, produce_index + pe)
             add.put(src.tile_dma_src2_base_addr_lo, position_base)
             add.put(dst.tile_dma_dst_channel_stride, I.dram_units(pitch))
-            add.put(dst.tile_dma_dst_base_addr_lo, (7 - group) * 160 * pitch + start * 2)
-            if pe == 16 and not final:
+            add.put(dst.tile_dma_dst_base_addr_lo, (count - group - 1) * window.group.channels * pitch
+                    + start * window.group.element_bytes)
+            if group + 1 == count and not final:
                 del add[F.KernelDMA.kernel_dma_armed.addr]
             if ring:
-                conv_base, src2_base, result_base = ring_planes(window, group)
                 add.put(F.Common.patch_width, 9)
                 add.put(l2.l2_src_dependent, 0)
-                add.put(l2.l2_src_alias_conv_src, group == 7 or (group == 0 and profile.zero_tail and previous is position.TAIL))
+                add.put(l2.l2_src_alias_conv_src, group + 1 == count or (group == 0 and profile.zero_tail and previous.right))
                 add.put(l2.l2_src_alias_conv_rslt, 1)
                 add.put(l2.l2_src_alias_planar_rslt,
-                        group in (1, 2, 5, 6, 7) or group == 0 and previous is not position.TAIL)
+                        group + 1 == count or group % 4 in (1, 2) or group == 0 and not previous.right)
                 add.put(l2.l2_src_base_address, I.l2_units(conv_base))
                 add.put(l2.l2_src2_base_address, I.l2_units(src2_base))
                 add.put(l2.l2_src2_channel_stride, I.l2_units(window.group.l2_channel))
@@ -192,10 +185,10 @@ def packed_program(profile, layouts):
                 add.put(l2.l2_result_address, I.l2_units(result_base))
             if padded_tail:
                 slot = window.group.l2_extent
-                staged_pos = window.middle.l2_extent + 8 * slot
+                staged_pos = window.middle.l2_extent + count * slot
                 add.put(l2.l2_src_base_address, I.l2_units(staged_pos))
                 add.put(l2.l2_src2_base_address, I.l2_units(staged_pos + slot + 64))
-                add.put(l2.l2_result_address, I.l2_units(window.middle.l2_extent + (7 - group) * slot))
+                add.put(l2.l2_result_address, I.l2_units(window.middle.l2_extent + (count - group - 1) * slot))
                 add.put(l2.l2_result_channel_stride, I.l2_units(window.group.l2_channel))
                 del add[l2.l2_result_type.addr]
                 for reg in tuple(add):
@@ -204,14 +197,16 @@ def packed_program(profile, layouts):
             instructions.append((position.packets(add, isa.RELOCATION_SLOTS), 1 if padded_tail else 2, offsets[pe]))
             position_base += window.position_bytes
         if padded_tail:
-            instructions.extend(tail_padding(window, profile.zero_tail, pitch, start, position_base, len(instructions)))
+            padding_start = len(instructions)
+            instructions.extend(tail_padding(window, count, profile.zero_tail, pitch, start, position_base, padding_start))
+            padding_end = len(instructions)
             position_base += window.middle.channels * profile.zero_tail * source.element_bytes
         previous = window
     tasks = header.apply(isa.Program(tuple(isa.TD(packets, tid=i) for i, (packets, _, _) in enumerate(instructions))))
     output = []
     for task, (_, code, barrier) in zip(tasks.tds, instructions, strict=True):
         words = task.header | {0x04: code, 0x18: barrier}
-        if profile.zero_tail and 17 <= task.tid <= 19:
+        if padding_start <= task.tid < padding_end:
             words[0x10] = 0
         output.append(replace(task, header=words))
     return isa.Program(tuple(output)), consumers
@@ -232,22 +227,27 @@ def signature_relocations(stream, source, output):
 
 def compose(profile: position.PackedSpatial, windows: tuple[Image, ...]) -> Image:
     """Link normal scheduled-HIR window images without duplicating their coefficient section."""
+    from .hwx.validation import validate as validate_image
+
     if profile not in position.PACKED_SPATIAL or len(windows) != len(profile.windows):
         raise ValueError("unknown packed spatial position schedule")
     first = windows[0]
+    groups = len(first.coefficients) - 1
     for image, shape in zip(windows, profile.windows, strict=True):
         expected = (isa.TensorDesc.from_shape("f16", shape.source),
                     isa.TensorDesc.from_shape("f16", (1, shape.middle.channels, 1, shape.group.width)))
-        if (len(image.program.tds) != 17 or image.output_count != 1
+        if (len(image.program.tds) != 2 * groups + 1 or image.output_count != 1
                 or tuple(slot.desc for slot in image.io) != expected
                 or tuple(slot.name for slot in image.io) != tuple(slot.name for slot in first.io)
                 or image.coefficients != first.coefficients):
             raise ValueError("packed spatial windows must share the verified signature and coefficients")
-        image.to_bytes()
+        validate_image(image)
     blocks = [image.text_constants for image in reversed(windows)]
     if profile.zero_tail:
         blocks.insert(1, bytes(profile.output.channels * profile.zero_tail * profile.output.element_bytes))
-    stream, consumers = packed_program(profile, tuple(c.layout for c in first.coefficients))
+    words = tuple(tuple({addr: value for packet in td.packets for addr, value in packet.writes}
+                        for td in image.program.tds) for image in windows)
+    stream, consumers = link_windows(profile, words)
     source, output = (slot.name for slot in first.io)
     return Image(
         stream, (TensorBinding(source, profile.input), TensorBinding(output, profile.output)),
@@ -262,17 +262,17 @@ def validate(image):
     profile = image.packed_spatial
     if (profile not in position.PACKED_SPATIAL or image.output_count != 1
             or tuple(slot.desc for slot in image.io) != (profile.input, profile.output)
-            or len(image.coefficients) != 9 or image.record_count != profile.record_count
+            or len(image.coefficients) != 1 + profile.channels // profile.windows[0].group.channels or image.record_count != profile.record_count
             or image.format_code not in (None, 0x2B)):
         raise ValueError("packed spatial signature and coefficient count must match an audited profile")
     dense, *sparse = image.coefficients
     dense_layout = dense.layout
-    if (dense_layout.shape != (1280, 128, 1, 3) or dense_layout.sparse_lanes
+    if (dense_layout.shape != (profile.channels, profile.windows[0].source[1], 1, 3) or dense_layout.sparse_lanes
             or dense_layout.streamed or not dense_layout.lut):
         raise ValueError("packed spatial producer needs the verified dense 1×3 layout")
-    if any(c.layout.shape != (160, 1280, 1, 3) or not c.layout.sparse_lanes
+    if any(c.layout.shape != (profile.windows[0].group.channels, profile.channels, 1, 3) or not c.layout.sparse_lanes
            or c.layout.sparse_stride_height != 2 or c.layout.lut != dense_layout.lut for c in sparse):
-        raise ValueError("packed spatial continuation needs eight verified sparse layouts")
+        raise ValueError("packed spatial continuation needs one verified sparse layout per channel group")
     offset = 0
     for coefficient in image.coefficients:
         coefficient.validate()
@@ -283,10 +283,19 @@ def validate(image):
     constants = image.text_constants
     extent = profile.output.channels * profile.output.width * profile.output.element_bytes
     zero_bytes = profile.output.channels * profile.zero_tail * profile.output.element_bytes
-    zero_offset = 8 * profile.windows[-1].position_bytes
+    zero_offset = len(sparse) * profile.windows[-1].position_bytes
     if len(constants) != extent or any(constants[zero_offset:zero_offset + zero_bytes]):
         raise ValueError("packed spatial position DMA needs its complete constants and zero tail")
-    stream, consumers = packed_program(profile, tuple(c.layout for c in image.coefficients))
+    def isolated(window):
+        source = isa.TensorDesc.from_shape("f16", window.source)
+        yield position.producer(window, source, window.middle, dense_layout.stride)
+        for group, coefficient in enumerate(sparse):
+            index = 2 * group + 1
+            layout = coefficient.layout
+            yield position.convolution(window.middle, window.group, index, layout.base, layout.sparse_lanes)
+            yield position.add(window.group, window.middle.l2_extent, index + 1, len(sparse))
+
+    stream, consumers = link_windows(profile, tuple(tuple(isolated(window)) for window in profile.windows))
     if stream.to_bytes() != image.program.to_bytes():
         raise ValueError("packed spatial program differs from the audited DMA and L2 schedule")
     source, output = (slot.name for slot in image.io)

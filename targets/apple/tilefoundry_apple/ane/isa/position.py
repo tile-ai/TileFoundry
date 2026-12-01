@@ -7,20 +7,9 @@ from . import fields as F, intrinsic as I
 from .serialize import Packet, serialize
 from .tensor_desc import Engine, TensorDesc
 
-CHANNELS = 160
-WIDTH = 320
 INTERLEAVE = 8
-WINDOW_SHAPE = (1, CHANNELS, 1, WIDTH)
 TEXT_CONST_RELOCATION = 0x104
 WINDOW_COUNTS = (2, 8)
-INPUT_SHAPE = (1, 128, 1, 643)
-MIDDLE = TensorDesc.from_shape("f16", (1, 1280, 1, 641))
-FIRST_INPUT_SHAPE = (1, 128, 1, 641)
-FIRST_MIDDLE = TensorDesc.from_shape("f16", (1, 1280, 1, 640))
-TAIL_INPUT_SHAPE = (1, 128, 1, 442)
-TAIL_MIDDLE = TensorDesc.from_shape("f16", (1, 1280, 1, 441))
-GROUP = TensorDesc.from_shape("f16", WINDOW_SHAPE)
-TAIL_GROUP = TensorDesc.from_shape("f16", (1, CHANNELS, 1, 220))
 SRC2 = F.TileDMASrc.tile_dma_src2_base_addr_lo.addr
 
 
@@ -39,16 +28,35 @@ class SpatialWindow:
     dram_word: int
     counts: tuple[int, ...] = (8,)
 
+    @classmethod
+    def control(cls, inputs, channels, group, width, left, right, pitch, producer, sparse, drams, counts=(8,)):
+        # Two 1×3 kernels, the second with horizontal stride two. The right
+        # edge was measured with one trailing sample beyond the last center.
+        middle = 2 * width + 1 - left
+        source = (1, inputs, 1, middle + 2 - left - right)
+        return cls(source, TensorDesc.from_shape("f16", (1, channels, 1, middle)),
+                   TensorDesc.from_shape("f16", (1, group, 1, width)),
+                   left, right, pitch, producer, sparse, drams, counts)
+
     @property
     def position_bytes(self) -> int:
         return self.group.width * self.group.channels * self.group.element_bytes
 
 
-INTERIOR = SpatialWindow(INPUT_SHAPE, MIDDLE, GROUP, 0, 0, 320, 0x2B, 0x1B, 0x07FFFFFF, WINDOW_COUNTS)
-FIRST = SpatialWindow(FIRST_INPUT_SHAPE, FIRST_MIDDLE, GROUP, 1, 0, 336, 0x24, 0x1B, 0x07FFFFFF)
-TAIL = SpatialWindow(TAIL_INPUT_SHAPE, TAIL_MIDDLE, TAIL_GROUP, 0, 1, 320, 0x1D, 0x12, 0x0007FFFF)
-SPATIAL_WINDOWS = (INTERIOR, FIRST, TAIL)
-
+# H14 position controls. The command and dependency words were verified
+# for these widths and padding combinations. Other widths need device evidence
+# for those words and the L2 source pitch.
+INTERIOR, FIRST, TAIL = SPATIAL_WINDOWS = tuple(
+    SpatialWindow.control(128, 1280, 160, *control)
+    for control in (
+        (320, 0, 0, 320, 0x2B, 0x1B, 0x07FFFFFF, WINDOW_COUNTS),
+        (320, 1, 0, 336, 0x24, 0x1B, 0x07FFFFFF),
+        (220, 0, 1, 320, 0x1D, 0x12, 0x0007FFFF),
+    )
+)
+MIDDLE, GROUP, TAIL_GROUP = INTERIOR.middle, INTERIOR.group, TAIL.group
+WINDOW_SHAPE = GROUP.shape
+CHANNELS, WIDTH = GROUP.channels, GROUP.width
 
 @dataclass(frozen=True)
 class PackedSpatial:
@@ -60,23 +68,28 @@ class PackedSpatial:
 
     @property
     def input(self) -> TensorDesc:
-        return TensorDesc.from_shape("f16", (1, len(self.windows) * INPUT_SHAPE[1], 1, INPUT_SHAPE[3]))
+        _, channels, _, width = max((window.source for window in self.windows), key=lambda shape: shape[-1])
+        return TensorDesc.from_shape("f16", (1, len(self.windows) * channels, 1, width))
+
+    @property
+    def channels(self) -> int:
+        return self.windows[0].middle.channels
 
     @property
     def output(self) -> TensorDesc:
         width = sum(window.group.width for window in self.windows) + self.zero_tail
-        return TensorDesc.from_shape("f16", (1, MIDDLE.channels, 1, width))
+        return TensorDesc.from_shape("f16", (1, self.channels, 1, width))
 
     @property
     def tasks(self) -> int:
-        return 17 * len(self.windows) + (3 if self.zero_tail else 0)
+        return sum(1 + 2 * (self.channels // window.group.channels) for window in self.windows) + (3 if self.zero_tail else 0)
 
 
-FIVE_WINDOWS = (FIRST, INTERIOR, INTERIOR, INTERIOR, TAIL)
+_EDGE_WINDOWS = (FIRST, *(INTERIOR,) * 3, TAIL)
 PACKED_SPATIAL = (
     PackedSpatial((INTERIOR, INTERIOR), 0, 482),
-    PackedSpatial(FIVE_WINDOWS, 0, 1196),
-    PackedSpatial(FIVE_WINDOWS, 36, 1199),
+    PackedSpatial(_EDGE_WINDOWS, 0, 1196),
+    PackedSpatial(_EDGE_WINDOWS, 36, 1199),
 )
 
 
@@ -111,7 +124,7 @@ def convolution(mid, dst, index, coefficient_base, lanes):
         I.load_chained(mid, Engine.NEURAL, producer=Engine.NEURAL),
         I.convolution(
             mid, dst, index=index, ocg_size=4, coeff_base=coefficient_base, kernel_width=3,
-            stride=(2, 2), padding=(0, int(mid.shape == FIRST_MIDDLE.shape)),
+            stride=(2, 2), padding=(0, int(mid.shape == FIRST.middle.shape)),
             palette_bits=6, bias=True, nonlinear=F.NENonlinear.LUT,
             result_base=mid.l2_extent, to_dram=False, read_config=False, sparse_lanes=lanes,
         ),
@@ -128,7 +141,9 @@ def convolution(mid, dst, index, coefficient_base, lanes):
 
 def add(group, base, index, count):
     """Add the interleaved constant to one NE result and store its channel window."""
-    if group not in (GROUP, TAIL_GROUP) or count not in WINDOW_COUNTS or index not in range(2, 2 * count + 1, 2):
+    if not any(group == window.group and count in window.counts for window in SPATIAL_WINDOWS) or not (
+        0 < index <= 2 * count and index % 2 == 0
+    ):
         raise ValueError("position ADD needs a verified channel window")
     c, l2, pe, src, dst = I.COMMON, I.L2, I.PE, I.SRC_DMA, I.DST_DMA
     width = group.width
@@ -139,11 +154,11 @@ def add(group, base, index, count):
     compact = count == 8 or index < 2 * count
     patch = 7 if compact else 9
     local_pitch = 256 if compact else group.l2_channel
-    local_plane = local_pitch * CHANNELS
+    local_plane = local_pitch * group.channels
     output = I.store(group, result_base=src2 + local_plane, address=output_offset, fresh=False, declare=False)
     del output[l2.l2_src_type.addr]
     words = I.splice(
-        c.pack(win=width, hin=1, cin=CHANNELS, cout=CHANNELS, wout=width, hout=1, tile_height=1,
+        c.pack(win=width, hin=1, cin=group.channels, cout=group.channels, wout=width, hout=1, tile_height=1,
                patch_width=patch, source_routing=2, task_type=F.TaskType.PE_EW_BINARY, node_id=0),
         l2.pack(l2_src_type=F.L2Access.L2_READ, l2_src_second_stream=1, l2_src_dependent=1,
                 l2_src_dma_format=F.TensorFormatMode.COMPRESSED, l2_src_interleave=INTERLEAVE,
@@ -179,7 +194,7 @@ def packets(config, relocations):
     encoded = list(serialize(config, relocations | {src.tile_dma_src2_base_addr_lo.addr: TEXT_CONST_RELOCATION}))
     first = next(index for index, packet in enumerate(encoded) if packet.writes[0][0] == writes[0][0])
     if encoded[first].writes + encoded[first + 1].writes != writes:
-        raise ValueError("unexpected W320 position DMA packets")
+        raise ValueError("unexpected position DMA packets")
     encoded[first:first + 2] = [Packet("mask", writes)]
     return tuple(encoded)
 
@@ -192,15 +207,15 @@ def header_fields(index: int, count: int, window: SpatialWindow) -> dict[int, in
     }
 
 
-def interleave(data: bytes, window: SpatialWindow) -> bytes:
-    """Pack an fp16 position plane with eight channels per spatial lane."""
-    if len(data) != window.position_bytes:
+def interleave(data: bytes, window: SpatialWindow, lanes: int = INTERLEAVE) -> bytes:
+    """Pack an fp16 position plane with *lanes* channels per spatial lane."""
+    if lanes <= 0 or window.group.channels % lanes or len(data) != window.position_bytes:
         raise ValueError("position bytes must fill one channel window")
     width = window.group.width
     words = memoryview(data).cast("H")
     packed = array("H", [0]) * len(words)
-    for group in range(0, len(words), width * INTERLEAVE):
-        for lane in range(INTERLEAVE):
+    for group in range(0, len(words), width * lanes):
+        for lane in range(lanes):
             source = group + lane * width
-            packed[group + lane:group + width * INTERLEAVE:INTERLEAVE] = array("H", words[source:source + width])
+            packed[group + lane:group + width * lanes:lanes] = array("H", words[source:source + width])
     return packed.tobytes()
