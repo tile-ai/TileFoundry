@@ -25,7 +25,7 @@ from .dim import (
     shape_has_dim_var,
     static_dim_value,
 )
-from .dtype import BoolDType, DType, FloatDType, IntegerDType, dtype_members
+from .dtype import BoolDType, DType, FloatDType, IntegerDType, PaletteDType, dtype_members
 from .errors import VerifyError
 from .expr import Call, Constant, Expr, Tuple, Var, child_exprs
 from .kinds import BinaryKind, PoolKind, ReduceKind, UnaryKind

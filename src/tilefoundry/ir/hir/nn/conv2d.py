@@ -374,7 +374,7 @@ def conv2d_cost(call: expr.Call, ctx: cost.Context) -> cost.Cost:
         * logical_weight_shape[3]
     )
     return cost.Cost(
-        {input_.dtype: flops}, cost.traffic((input_, weight, bias), output)
+        {input_.dtype.value_dtype: flops}, cost.traffic((input_, weight, bias), output)
     )
 
 
