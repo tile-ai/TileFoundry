@@ -1,12 +1,16 @@
 """Emit one lowered ANE entry: walk its statements into passes, then frame the descriptors."""
 
+from collections.abc import Mapping
+
 from tilefoundry import codegen
 from tilefoundry import target as tilefoundry_target
 from tilefoundry.ir import core, expr, types
 from tilefoundry.ir.hir import tensor
 from tilefoundry.ir.tir import memory
 from tilefoundry_apple.ane import isa, target
+from tilefoundry_apple.ane.isa import position
 from tilefoundry_apple.ane.codegen import context, program
+from tilefoundry_apple.ane.ir import tir
 
 ENGINE_MESH = (("engine", 1),)
 FP16_BYTES = 2
@@ -120,7 +124,34 @@ def emit(fn: core.PrimFunction, ctx: context.Context) -> None:
     walker = Walker(ctx)
     walker.visit(fn.body, label)
     ctx.plan(walker.calls)
-    for call in walker.calls:
+    calls = walker.calls
+    sparse = [call for call in calls if isinstance(call.target, tir.Conv) and call.target.stride != (1, 1)]
+    if sparse and any(isinstance(call.target, tir.Binary) for call in calls):
+        if len(inputs) != 1 or len(outputs) != 1:
+            raise ValueError(f"{label}: the position chain needs one input and one output")
+        calls = fuse_position_windows(ctx, calls, sparse, label)
+    elif len(sparse) == 8:
+        if len(inputs) != 1 or len(outputs) != 1:
+            raise ValueError(f"{label}: the W641 sparse chain needs one input and one output")
+        calls = fuse_sparse_windows(ctx, calls, sparse, label)
+    elif sparse:
+        if (len(calls) not in (3, 4) or len(sparse) != 1 or not isinstance(calls[0].target, tir.Load)
+                or not isinstance(calls[-1].target, tir.Store) or calls[-2] is not sparse[0]
+                or not isinstance(calls[1].target, tir.Conv)
+                or calls[0].args[1] is not calls[1].args[0]
+                or calls[-1].args[0] is not sparse[0].args[2]
+                or len(inputs) != 1 or len(outputs) != 1
+                or ctx.address_of(calls[0].args[0]) or ctx.address_of(calls[-1].args[1])):
+            raise ValueError(f"{label}: sparse stride needs a complete GMEM load, convolution and store")
+        ctx.direct_sparse = len(calls) == 3
+        ctx.chained_sparse = (
+            len(calls) == 4 and calls[1].args[2] is sparse[0].args[0] and not ctx.transfers[1]
+        )
+        if not (ctx.direct_sparse or ctx.chained_sparse):
+            raise ValueError(f"{label}: sparse convolution needs the preceding dense NE result as its only source")
+        ctx.transfers[:2] = [ctx.transfers[0] | ctx.transfers[1]]
+        calls = calls[1:-1]
+    for call in calls:
         ctx.emit_call(call, label)
     moved = [(register, buffer) for transfer in ctx.transfers for register, buffer in transfer.items()]
     if {buffer for register, buffer in moved if register == context.RESULT} != outputs:
@@ -130,16 +161,63 @@ def emit(fn: core.PrimFunction, ctx: context.Context) -> None:
         raise ValueError(f"{label}: the schedule must read the function's inputs")
 
 
-def build_context(fn: core.PrimFunction) -> context.Context:
+def fuse_sparse_windows(ctx: context.Context, calls: list[expr.Call], sparse: list[expr.Call], label: str):
+    """Match Apple's W641 producer followed by eight W320 channel windows written in reverse."""
+    if (len(calls) != 18 or not isinstance(calls[0].target, tir.Load)
+            or not isinstance(calls[1].target, tir.Conv) or calls[0].args[1] is not calls[1].args[0]
+            or ctx.address_of(calls[0].args[0]) or sparse != calls[2::2]):
+        raise ValueError(f"{label}: W641 sparse windows need one complete load and dense producer")
+    for index, (conv, store) in enumerate(zip(sparse, calls[3::2], strict=True)):
+        if (conv.target.stride != (2, 2) or conv.args[0] is not calls[1].args[2]
+                or not isinstance(store.target, tir.Store) or conv.args[2] is not store.args[0]
+                or ctx.address_of(store.args[1]) != (7 - index) * 160 * 640):
+            raise ValueError(f"{label}: W641 sparse continuation needs the verified reverse W320 channel windows")
+    if ctx.transfers[1] or len(ctx.transfers) != 10 or any(
+        tuple(transfer) != (context.RESULT,) for transfer in ctx.transfers[2:]
+    ):
+        raise ValueError(f"{label}: each W320 channel window must be directly stored")
+    ctx.chained_sparse = True
+    del ctx.transfers[1]
+    return [calls[1], *sparse]
+
+
+def fuse_position_windows(ctx: context.Context, calls: list[expr.Call], sparse: list[expr.Call], label: str):
+    """Match the verified dense producer and alternating sparse/PE windows."""
+    count = len(sparse)
+    if (count not in position.WINDOW_COUNTS or len(calls) != 2 + 3 * count
+            or not isinstance(calls[0].target, tir.Load) or not isinstance(calls[1].target, tir.Conv)
+            or calls[0].args[1] is not calls[1].args[0] or ctx.address_of(calls[0].args[0])
+            or sparse != calls[2::3] or ctx.transfers[1]):
+        raise ValueError(f"{label}: sparse position ADD needs the verified two- or eight-window producer")
+    source = tuple(calls[0].args[0].type.shape)
+    window = position.for_source(source, count)
+    if window is None:
+        raise ValueError(f"{label}: position ADD needs the verified source geometry")
+    for index, (conv, add, store) in enumerate(zip(sparse, calls[3::3], calls[4::3], strict=True)):
+        if (conv.target.stride != (2, 2) or conv.args[0] is not calls[1].args[2]
+                or not isinstance(add.target, tir.Binary) or conv.args[2] is not add.args[0]
+                or add.args[1].type.storage is not expr.StorageKind.GMEM
+                or not isinstance(store.target, tir.Store) or add.args[2] is not store.args[0]
+                or ctx.address_of(store.args[1]) != (count - index - 1) * window.group.channels * window.group.channel):
+            raise ValueError(f"{label}: position ADD needs reverse channel windows and a constant rhs")
+    ctx.chained_sparse = True
+    ctx.position_windows = count
+    ctx.position_window = window
+    del ctx.transfers[1]
+    return [calls[1], *(call for call in calls[2:] if not isinstance(call.target, tir.Store))]
+
+
+def build_context(fn: core.PrimFunction, constants: Mapping[str, bytes] | None = None) -> context.Context:
     """Emit the passes and retain their symbolic operands."""
-    ctx = context.Context()
+    ctx = context.Context(constants)
     emit(fn, ctx)
     return ctx
 
 
-def build_program(fn: core.PrimFunction) -> isa.Program:
+def build_program(fn: core.PrimFunction, constants: Mapping[str, bytes] | None = None) -> isa.Program:
     """The task descriptor stream of one lowered H14 entry."""
-    return program.to_program(build_context(fn).passes)
+    ctx = build_context(fn, constants)
+    return program.to_program(ctx.passes, spatial_window=ctx.position_window)
 
 
 __all__ = ["Walker", "build_context", "build_program", "view_binding"]

@@ -3,16 +3,17 @@
 from dataclasses import dataclass, replace
 
 from tilefoundry_apple.ane import isa
-from tilefoundry_apple.ane.isa import arith
+from tilefoundry_apple.ane.isa import arith, position
 
 from .bindings import BINDING_ROLE_INPUT, BINDING_ROLE_OUTPUT, TensorBinding
-from .coefficients import COEFF_LANE_ALIGN, Coefficient, coefficient_section
+from .coefficients import COEFF_LANE_ALIGN, Coefficient, PaletteWindow, coefficient_section
 from .macho import (
     COMMAND,
     HEADER,
     LC_SEGMENT_64,
     PAGE,
     PAGEZERO,
+    SECTION,
     SEGMENT,
     SYMBOL,
     SYMTAB,
@@ -45,27 +46,37 @@ class Image:
     record_count: int = DEFAULT_RECORD_COUNT
     format_code: int | None = None
     kernel_symbol: str = "coeff"
-    kernel_digest: str | None = None
-    coefficients: tuple[Coefficient, ...] = ()
+    kernel_digest: str | tuple[str, ...] | None = None
+    coefficients: tuple[Coefficient | PaletteWindow, ...] = ()
     coefficient_relocs: tuple[CoefficientReloc, ...] = ()
     tool: str = TOOL_NAME
     version: str = "1.0"
     layout: str = "canonical"
+    compiler_banner: str | None = None
+    source_info: str | None = None
+    text_constants: bytes = b""
+    packed_spatial: position.PackedSpatial | None = None
+    whole_row: bool = False
 
     def bindings(self) -> tuple[TensorBinding, ...]:
-        """Order signature outputs before inputs and assign their virtual addresses."""
+        """Assign VM addresses in the container's binding order."""
         count = self.output_count
         if type(count) is not int or not 0 <= count <= len(self.io):
             raise ValueError(f"output count {count!r} does not fit {len(self.io)} I/O buffers")
         split = len(self.io) - count
         inputs, outputs = self.io[:split], self.io[split:]
         binding_list: list[TensorBinding] = []
-        address = VM_BASE
+        address = VM_BASE + arith.align_up(self.scratch_bytes, PAGE)
         for role, group in ((BINDING_ROLE_OUTPUT, outputs), (BINDING_ROLE_INPUT, inputs)):
             for item in group:
-                binding_list.append(replace(item, role=role, address=address))
-                address += item.size
-        return tuple(binding_list)
+                binding_list.append(replace(item, role=role))
+        if self.whole_row:
+            binding_list.sort(key=lambda item: item.name)
+        placed = []
+        for item in binding_list:
+            placed.append(replace(item, address=address))
+            address += item.size
+        return tuple(placed)
 
     def to_bytes(self) -> bytes:
         """Validate the image, then lay out and encode the container.
@@ -81,19 +92,27 @@ class Image:
         bindings = self.bindings()
         text = self.program.to_bytes()
         kernel = coefficient_section(self.coefficients)
-        text_address = VM_BASE + sum(binding.size for binding in bindings)
+        scratch_span = arith.align_up(self.scratch_bytes, PAGE)
+        text_address = VM_BASE + scratch_span + sum(binding.size for binding in bindings)
         const_address = text_address + arith.align_up(len(text), TEXT_CONST_ALIGN)
-        text_span = arith.align_up(const_address + TEXT_CONST_SIZE - text_address, PAGE)
+        const_size = len(self.text_constants) or TEXT_CONST_SIZE
+        const_offset = const_address - text_address
+        text_span = arith.align_up(const_offset + const_size, PAGE)
         kernel_address = text_address + text_span
-        kernel_span = max(2 * PAGE, arith.align_up(len(kernel), PAGE))
+        sparse = any(coefficient.layout.sparse_lanes for coefficient in self.coefficients)
+        minimum = PAGE if sparse else 2 * PAGE
+        kernel_span = max(minimum, arith.align_up(len(kernel), PAGE))
         text_segment = Segment(b"__TEXT", text_address, text_span, 5, (
             Section(b"__text", text_address, len(text), PAGE, 0x28, len(self.coefficient_relocs)),
-            Section(b"__const", const_address, TEXT_CONST_SIZE, TEXT_CONST_ALIGN, 0x26),
+            Section(b"__const", const_address, const_size, TEXT_CONST_ALIGN, 0x26),
         ), mapped=True)
         kernel_segment = Segment(KERNEL_SEGMENT, kernel_address, kernel_span, 1, (
             Section(b"__kern_0", kernel_address, len(kernel), COEFF_LANE_ALIGN, 0x26),
         ), mapped=True)
-        segments = (PAGEZERO, *(binding.segment() for binding in bindings), text_segment)
+        hidden = ((Segment(b"__DATA", VM_BASE, scratch_span, 3, (
+            Section(b"__bss", VM_BASE, self.scratch_bytes, TEXT_CONST_ALIGN, 0x25),
+        )),) if scratch_span else ())
+        segments = (PAGEZERO, *hidden, *(binding.segment() for binding in bindings), text_segment)
         segments += (kernel_segment,) if kernel else ()
         kernel_section = sum(len(segment.sections) for segment in segments)
         records = commands(
@@ -105,8 +124,9 @@ class Image:
         command_size += sum(map(len, records)) + SYMTAB.size
         symbol_offset = HEADER.size + command_size
         string_offset = symbol_offset + len(names)
-        relocation_offset = string_offset + len(strings)
-        text_offset = first_page(relocation_offset + len(relocations), len(bindings))
+        string_end = string_offset + len(strings)
+        relocation_offset = arith.align_up(string_end, 8) if sparse or self.whole_row else string_end
+        text_offset = first_page(relocation_offset + len(relocations), len(bindings), whole_row=self.whole_row)
         slide = text_offset - text_address
         metadata = b"".join((
             HEADER.pack(command_count=len(segments) + len(records) + 1, command_size=command_size),
@@ -118,26 +138,37 @@ class Image:
             ),
             names,
             strings,
+            bytes(relocation_offset - string_end),
             relocations,
         ))
         return (
             metadata.ljust(text_offset, b"\0")
-            + text.ljust(text_span, b"\0")
+            + (text.ljust(const_offset, b"\0") + self.text_constants).ljust(text_span, b"\0")
             + kernel.ljust(kernel_span, b"\0")
         )
 
 
-def coefficient_offset(payload: bytes) -> int:
-    """Locate the coefficient segment in a validated serialized container."""
+def coefficient_range(payload: bytes) -> tuple[int, int]:
+    """Locate the coefficient section's file offset and exact byte length."""
     cursor = HEADER.size
     for _ in range(HEADER.unpack(payload)["command_count"]):
         command = COMMAND.unpack(payload, cursor)
         if command["command"] == LC_SEGMENT_64:
             segment = SEGMENT.unpack(payload, cursor)
             if segment["name"].rstrip(b"\0") == KERNEL_SEGMENT:
-                return segment["offset"]
+                section = SECTION.unpack(payload, cursor + SEGMENT.size)
+                start, size = section["offset"], section["size"]
+                if (segment["section_count"] != 1 or section["name"].rstrip(b"\0") != b"__kern_0"
+                        or not start or not size or start != segment["offset"]
+                        or size > segment["file_size"] or start + size > len(payload)):
+                    raise ValueError("invalid image coefficient section")
+                return start, size
         cursor += command["size"]
     raise ValueError("image has no coefficient segment")
 
 
-__all__ = ["Image", "coefficient_offset"]
+def coefficient_offset(payload: bytes) -> int:
+    return coefficient_range(payload)[0]
+
+
+__all__ = ["Image", "coefficient_offset", "coefficient_range"]

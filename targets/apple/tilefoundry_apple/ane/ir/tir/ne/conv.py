@@ -7,7 +7,9 @@ from tilefoundry.interfaces import access, cost, evaluator, schedule, typeinfer,
 from tilefoundry.ir import expr, pattern, types
 from tilefoundry.ir import utils as ir_utils
 from tilefoundry.ir.hir import nn
+from tilefoundry.ir.hir.nn.conv2d import conv2d_access
 from tilefoundry_apple.ane.ir.tir import evaluation, layout
+from tilefoundry_apple.ane.isa import position
 
 from .nonlinear import Nonlinear, apply
 
@@ -28,6 +30,13 @@ ACCUMULATOR_STEP = 2.0**ACCUMULATOR_EXPONENT
 FP16_MIN_EXPONENT = -14
 ACCUMULATOR_LIMIT = 2.0**15
 WEIGHT_DTYPES = (expr.DType.f16, expr.DType.f16p4, expr.DType.f16p6, expr.DType.f16p8)
+SHORT_SPARSE_MODES = frozenset((
+    (expr.DType.f16, (0, 0), False, Nonlinear.NONE),
+    (expr.DType.f16, (0, 1), False, Nonlinear.NONE),
+    (expr.DType.f16p6, (0, 1), False, Nonlinear.NONE),
+    (expr.DType.f16p6, (0, 1), True, Nonlinear.NONE),
+    (expr.DType.f16p6, (0, 1), True, Nonlinear.GELU),
+))
 
 
 @expr.register_op(dialect="T", category="ne", namespace="ane", name="conv")
@@ -62,10 +71,14 @@ class Conv(expr.Op):
     stride = expr.ParamDef(
         kind="attribute",
         annotation=tuple,
-        pattern=layout.one_of("stride", layout.STRIDES),
+        pattern=layout.one_of("stride", ((1, 1), (1, 2), (2, 2))),
         default=(1, 1),
     )
     padding = expr.ParamDef(kind="attribute", annotation=tuple, pattern=PADDING, default=(0, 0))
+    padding_right = expr.ParamDef(
+        kind="attribute", annotation=int, pattern=layout.one_of("padding_right", (0, 1)),
+        optional=True, default=None,
+    )
     dilation = expr.ParamDef(kind="attribute", annotation=tuple, pattern=DILATION, default=DILATION)
     groups = expr.ParamDef(kind="attribute", annotation=int, pattern=GROUPS, default=1)
     nonlinear = expr.ParamDef(
@@ -119,8 +132,9 @@ def _(call, ctx):
         hir = nn.Conv2D(
             stride=op.stride, padding=op.padding, dilation=op.dilation, groups=op.groups
         )
-        *reads, written = access.relations_of(
-            expr.Call(hir, (*call.args[:2], *call.args[3:]), type=types.TupleType.Void), ctx
+        *reads, written = conv2d_access(
+            expr.Call(hir, (*call.args[:2], *call.args[3:]), type=types.TupleType.Void), ctx,
+            result=ctx.type_of(call.args[2]).shape if op.padding_right is not None else None,
         )
     return *reads[:2], written, *reads[2 : len(call.args) - 1], written
 
@@ -148,6 +162,26 @@ def spatial(size: int, kernel: int, stride: int, padding: int) -> int:
 def check_feature(call, ctx, dst, src, weight, bias) -> None:
     """Refuse a feature-form call whose channels, groups, padding or dst shape do not agree."""
     op = call.target
+    if op.stride == (1, 2) and (
+        tuple(src.shape) != (1, 32, 1, 66) or tuple(weight.shape) != (32, 32, 1, 3)
+        or op.groups != 1 or (weight.dtype, op.padding, bias is not None, op.nonlinear) not in SHORT_SPARSE_MODES
+    ):
+        ctx.error(call, "stride (1,2) requires the decoded short-row sparse 1×3 convolution")
+    if op.stride == (2, 2) and (
+        not any((tuple(src.shape), op.padding) == (window.middle.shape, (0, window.left))
+                for window in position.SPATIAL_WINDOWS)
+        or tuple(weight.shape) != (160, 1280, 1, 3)
+        or weight.dtype != expr.DType.f16p6 or bias is None or op.nonlinear != Nonlinear.GELU
+        or op.groups != 1
+    ):
+        ctx.error(call, "stride (2,2) requires a verified wide-row sparse p6 1×3 form with bias and GELU")
+    if op.padding_right is not None and (
+        not any((tuple(src.shape), op.padding, op.padding_right) == (window.source, (0, window.left), window.right)
+                for window in (position.FIRST, position.TAIL))
+        or tuple(weight.shape) != (1280, 128, 1, 3) or op.stride != (1, 1)
+        or op.groups != 1 or weight.dtype != expr.DType.f16p6 or bias is None or op.nonlinear != Nonlinear.GELU
+    ):
+        ctx.error(call, "explicit right padding requires a verified edge position producer")
     channels, per_group, *kernel = weight.shape
     if src.shape[1] % op.groups or channels % op.groups:
         ctx.error(
@@ -167,14 +201,11 @@ def check_feature(call, ctx, dst, src, weight, bias) -> None:
         )
     if any(padding >= extent for padding, extent in zip(op.padding, kernel)):
         ctx.error(call, f"padding {tuple(op.padding)} must be less than the kernel {tuple(kernel)}")
-    expected = (
-        1,
-        channels,
-        *(
-            spatial(size, extent, stride, padding)
-            for size, extent, stride, padding in zip(src.shape[2:], kernel, op.stride, op.padding)
-        ),
-    )
+    top, left = op.padding
+    right = left if op.padding_right is None else op.padding_right
+    height = spatial(src.shape[2], kernel[0], op.stride[0], top)
+    width = (src.shape[3] + left + right - kernel[1]) // op.stride[1] + 1
+    expected = (1, channels, height, width)
     if tuple(dst.shape) != expected:
         ctx.error(call, f"dst shape {tuple(dst.shape)} differs from the convolved shape {expected}")
 
@@ -187,6 +218,7 @@ def check_matrix(call, ctx, dst, src, weight, bias) -> None:
     for name, value, plain in (
         ("stride", op.stride, (1, 1)),
         ("padding", op.padding, (0, 0)),
+        ("padding_right", op.padding_right, None),
         ("groups", op.groups, 1),
     ):
         if value != plain:
@@ -263,7 +295,12 @@ def _(ctx):
     src, weight, dst, *held = ctx.args
     src, weight, *held = (arg.data.to(torch.float64) for arg in (src, weight, *held))
     if src.dim() == 4:
-        columns = utils.F.unfold(src, weight.shape[2:], padding=op.padding, stride=op.stride)
+        padding = op.padding
+        if op.padding_right is not None:
+            top, left = padding
+            src = utils.F.pad(src, (left, op.padding_right, top, top))
+            padding = (0, 0)
+        columns = utils.F.unfold(src, weight.shape[2:], padding=padding, stride=op.stride)
         columns = columns.unflatten(1, (op.groups, -1))
         kernels = weight.reshape(op.groups, weight.shape[0] // op.groups, -1)
         value = torch.stack(
@@ -274,7 +311,7 @@ def _(ctx):
             ],
             1,
         )
-        height = (src.shape[2] + 2 * op.padding[0] - weight.shape[2]) // op.stride[0] + 1
+        height = spatial(src.shape[2], weight.shape[2], op.stride[0], padding[0])
         value = value.unflatten(2, (height, -1))
         bias = held[0].reshape(1, -1, 1, 1) if held else None
     else:

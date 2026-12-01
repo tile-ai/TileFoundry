@@ -170,9 +170,8 @@ def test_palette_refusals(bits):
         hwx.CoefficientLayout((1280, 4096, 1, 1), bias=True, palette_bits=bits)
     with pytest.raises(ValueError, match="depthwise convolution"):
         hwx.CoefficientLayout((16, 1, 3, 3), depthwise=True, palette_bits=bits)
-    if bits in WINDOWS:
-        with pytest.raises(ValueError, match="palette over .*not decoded"):
-            hwx.CoefficientLayout((16, 16, 3, 3), palette_bits=bits)
+    spatial = hwx.CoefficientLayout((16, 16, 3, 3), palette_bits=bits)
+    assert spatial.stored_bytes == 16 * 3 * 3 * bits // 8
     if bits != 8:
         with pytest.raises(ValueError, match="palette over .*not decoded"):
             hwx.CoefficientLayout((16, 3, 1, 1), palette_bits=bits)

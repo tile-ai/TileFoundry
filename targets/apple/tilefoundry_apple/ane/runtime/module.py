@@ -6,6 +6,7 @@ from enum import IntEnum
 from functools import partial
 from pathlib import Path
 from typing import Callable
+from uuid import uuid4
 
 from tilefoundry import codegen, runtime, target, utils
 from tilefoundry.interfaces import valuation
@@ -77,21 +78,28 @@ class AneCompiledModule(runtime.CompiledModule):
                 f"ANE library {library_path} lacks registrations for entry {type.name!r}"
             ) from error
         self.weights = tuple(self.functions["weights"]())
+        self._set_image = tvm_ffi.get_global_func(f"{type.name}.set_image", allow_missing=True)
         self._bind_surface = tvm_ffi.get_global_func(f"{type.name}.bind_surface", allow_missing=True)
         self._launch_bound = tvm_ffi.get_global_func(f"{type.name}.run_bound", allow_missing=True)
         self.program = 0
         self.closed = False
 
     @classmethod
-    def create(cls, tgt, mod: core.Module, options) -> "AneCompiledModule":
+    def create(cls, tgt, mod: core.Module, options) -> "AneCompiledModule | SparseModule":
         """Emit the lowered entry with the launcher, link it with clang++ and bind it."""
         fn = mod.entry_function()
         if not isinstance(fn, core.PrimFunction) or fn.target != tgt:
             raise ValueError(f"tilefoundry.build: Module.entry {mod.entry!r} is not a lowered ANE entry")
         signature = codegen.signature.called_as(fn, codegen.mangle(mod, fn), target=tgt)
         ctx = codegen.EmitContext(codegen.registry, symbols={id(fn): signature}, target=tgt)
+        from tilefoundry_apple.ane.codegen.context import UnboundSparseWeights
+
+        try:
+            unit = tgt.resolve(codegen.LinkableModule, mod, (fn,), ctx)
+        except UnboundSparseWeights:
+            return SparseModule(fn, replace(signature, name=entry_name(mod, fn)))
         linked = codegen.link_modules(
-            (tgt.resolve(codegen.LinkableModule, mod, (fn,), ctx),),
+            (unit,),
             workdir=tempfile.mkdtemp(prefix=f"tilefoundry_build_{mod.entry}_"),
             lib_name=mod.name,
             functions=(),
@@ -100,19 +108,42 @@ class AneCompiledModule(runtime.CompiledModule):
         )
         return cls.from_library(linked.library_path, replace(signature, name=entry_name(mod, fn)))
 
+    @classmethod
+    def link_image(cls, fn: core.PrimFunction, image, signature=None):
+        """Link a compiler-validated fixed image with the normal ANE launcher."""
+        from tilefoundry_apple.ane.codegen.module import PREAMBLE, AneLinkableModule, emit_function
+
+        symbol = f"ane_bound_{uuid4().hex}"
+        if signature is None:
+            from tilefoundry.ir import expr
+
+            params = tuple(
+                codegen.TensorSignature(binding.name, types.TensorType(
+                    binding.desc.shape, expr.DType.f16, None, expr.StorageKind.GMEM,
+                ))
+                for binding in image.io
+            )
+            signature = codegen.CallableSignature(symbol, params, output_count=image.output_count)
+        else:
+            signature = replace(signature, name=symbol)
+        unit = AneLinkableModule(
+            target="ane", language="cpp", preamble=PREAMBLE,
+            functions=(emit_function(fn, signature, symbol, image=image),),
+        )
+        linked = codegen.link_modules(
+            (unit,), workdir=tempfile.mkdtemp(prefix="tilefoundry_bound_"), lib_name=symbol,
+            functions=(), host=fn.target, host_cxx="clang++",
+        )
+        return cls.from_library(linked.library_path, signature)
+
     def load(
         self, resource: runtime.Resource, *, placement: "types.Placement | None" = None
     ) -> None:
         """Write the weights into a new instance and bind it once its model loads."""
-        if self.closed:
-            raise RuntimeError(f"{self.name}: ANE module is closed")
         if placement is not None:
             raise ValueError(f"{self.name}: ANE placement is not decoded yet")
-        self.fn = partial(unavailable, "must be loaded before forward")
-        previous, self.program = self.program, 0
-        self.functions["destroy"](previous)
-        candidate = self.functions["create"]()
-        try:
+
+        def fill(candidate):
             for name in self.weights:
                 try:
                     tensor = resource.load(name)
@@ -125,12 +156,39 @@ class AneCompiledModule(runtime.CompiledModule):
                 ):
                     raise ValueError(f"{self.name}: weight {name} must be a CPU fp16 tensor")
                 self.functions["set_weight"](candidate, name, tensor.contiguous())
+
+        self._load(fill)
+
+    def load_image(self, image: bytes, *, provision: Callable[[bytes, Path], None] | None = None) -> None:
+        """Load a validated image of this compiled entry with its coefficients already packed."""
+        def fill(candidate):
+            if bytes(self.functions["image"](candidate)) == image:
+                return
+            if self._set_image is None:
+                raise RuntimeError(f"{self.name}: ANE library does not support packed images")
+            self._set_image(self.functions["create"], candidate, image)
+            if bytes(self.functions["image"](candidate)) != image:
+                raise ValueError(f"{self.name}: packed image differs from the native token")
+
+        self._load(fill, provision=provision)
+
+    def _load(self, fill, *, provision=None) -> None:
+        if self.closed:
+            raise RuntimeError(f"{self.name}: ANE module is closed")
+        self.fn = partial(unavailable, "must be loaded before forward")
+        previous, self.program = self.program, 0
+        self.functions["destroy"](previous)
+        candidate = self.functions["create"]()
+        try:
+            fill(candidate)
             status = self.functions["load"](candidate)
             if status == Status.NOT_PROVISIONED:
-                raise ProvisionRequiredError(
-                    bytes(self.functions["image"](candidate)),
-                    Path(self.functions["cache_path"](candidate)),
-                )
+                image = bytes(self.functions["image"](candidate))
+                path = Path(self.functions["cache_path"](candidate))
+                if provision is None:
+                    raise ProvisionRequiredError(image, path)
+                provision(image, path)
+                status = self.functions["load"](candidate)
             check(status, "ane_load")
         except BaseException:
             self.functions["destroy"](candidate)
@@ -168,6 +226,58 @@ class AneCompiledModule(runtime.CompiledModule):
         self.closed = True
         previous, self.program = self.program, 0
         self.functions["destroy"](previous)
+
+
+class SparseModule(runtime.CompiledModule):
+    """Bind an ANE entry whose aligned coefficient lane sizes depend on its weights."""
+
+    def __init__(self, fn, signature):
+        super().__init__(signature, partial(unavailable, "must be loaded before forward"), None)
+        self.entry_function = fn
+        self.weight_types = {param.name: param.type for param in fn.params if getattr(param, "is_const", False)}
+        self.weights = tuple(self.weight_types)
+        self.native = None
+        self.payload = None
+        self.closed = False
+
+    def prepare(self, resource) -> tuple[AneCompiledModule, bytes]:
+        """Link the weight-dependent image without touching the device."""
+        if self.closed:
+            raise RuntimeError(f"{self.name}: ANE module is closed")
+        constants = {}
+        for name in self.weights:
+            tensor = resource.load(name)
+            if (not isinstance(tensor, utils.torch.Tensor) or tensor.device.type != "cpu"
+                    or tensor.dtype != utils.torch.float16 or tuple(tensor.shape) != self.weight_types[name].shape):
+                raise ValueError(f"{self.name}: weight {name} must be a CPU fp16 tensor "
+                                 f"of shape {self.weight_types[name].shape}")
+            constants[name] = tensor.contiguous().numpy().tobytes()
+
+        from tilefoundry_apple.ane.codegen.module import function_image
+
+        image = function_image(self.entry_function, constants)
+        payload = image.to_bytes()
+        if payload != self.payload:
+            native = AneCompiledModule.link_image(self.entry_function, image, self.type)
+            if self.native is not None:
+                self.native.close()
+            self.native, self.payload = native, payload
+            self.library_path = native.library_path
+        return self.native, payload
+
+    def load(self, resource, *, placement=None):
+        if placement is not None:
+            raise ValueError(f"{self.name}: ANE placement is not decoded yet")
+        native, payload = self.prepare(resource)
+        self.fn = partial(unavailable, "must be loaded before forward")
+        native.load_image(payload)
+        self.fn = native.fn
+
+    def close(self):
+        self.fn = partial(unavailable, "is closed")
+        self.closed = True
+        if self.native is not None:
+            self.native.close()
 
 
 __all__ = ["AneCompiledModule", "ProvisionRequiredError", "Status", "entry_name"]

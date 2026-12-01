@@ -408,6 +408,7 @@ class TileDMADst(Block, base=0x1500, end=0x1528, pipeline_rank=6):
 class KernelDMA(Block, base=0x1900, end=0x1A18, pipeline_rank=0):
     """Kernel DMA coefficient streams and auxiliary tables."""
 
+    kernel_sparse_fmt = BitField(0x1900, 5, 5)
     kernel_dma_src_enable = BitField(0x1900, 6, 6)
     kernel_dma_armed = BitField(0x1900, 7, 7)
     kernel_dma_coeff_present = BitField(0x1900, 9, 9)

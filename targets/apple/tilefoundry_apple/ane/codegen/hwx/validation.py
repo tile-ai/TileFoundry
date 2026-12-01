@@ -3,7 +3,7 @@
 from collections.abc import Mapping
 
 from tilefoundry_apple.ane import isa
-from tilefoundry_apple.ane.isa import intrinsic
+from tilefoundry_apple.ane.isa import intrinsic, position
 
 from .bindings import BINDING_ROLE_OUTPUT
 from .records import NAME_BYTES, PROCEDURE_BYTES
@@ -32,7 +32,7 @@ def validate(image: "Image") -> None:
         raise ValueError(f"format code {image.format_code!r} is not a u32")
     if not is_u32(image.scratch_bytes):
         raise ValueError(f"scratch size {image.scratch_bytes!r} is not a u32")
-    if image.scratch_bytes:
+    if image.scratch_bytes and not image.whole_row:
         raise ValueError("nonzero scratch_bytes mapping is not decoded yet")
     if len(image.procedure) >= PROCEDURE_BYTES:
         raise ValueError("procedure name overlaps the binding record symbol region")
@@ -46,14 +46,28 @@ def validate(image: "Image") -> None:
         raise ValueError("image text must contain a descriptor")
     for item in image.io:
         item.validate(image.layout)
+    if image.whole_row:
+        from ..whole_row import validate as validate_whole_row
+
+        validate_whole_row(image)
+        return
     outputs = {item.name for item in image.bindings() if item.role == BINDING_ROLE_OUTPUT}
     slots = base_slots(image.program)
     for reloc in image.relocs:
         slot = slots.get(reloc.word_offset)
         if slot is not None and slot[1] == DST and reloc.symbol not in outputs:
             raise ValueError(f"GMEM intermediate {reloc.symbol!r} mapping is not decoded yet")
+    if image.packed_spatial is not None:
+        # The packed profiles have a different PE patch and a bounded transposed
+        # L2 wrap. Check their complete stream before the generic linear-L2 path.
+        from ..spatial import validate as validate_spatial
+
+        validate_spatial(image)
+        return
     for td in image.program.tds:
         td.validate()
+    if image.text_constants:
+        require_position(image)
     isa.dma.check_continuations(td.values() for td in image.program.tds)
     require_relocated(image, slots)
 
@@ -91,6 +105,16 @@ def require_dma_bindings(
 ) -> None:
     """Bind each DMA base once, to the signature buffer whose window its transfer moves in range."""
     dma = {word for word, (_, addr, _) in slots.items() if addr in DMA_BASES}
+    flags = {first: packet.flags for _, first, packet in packet_slots(image.program)}
+    for word in tuple(dma):
+        index, register, addend = slots[word]
+        if flags[word] != position.TEXT_CONST_RELOCATION:
+            continue
+        transfer = accesses.get((index, register))
+        if (register != position.SRC2 or transfer is None or not image.text_constants
+                or addend + transfer.end > len(image.text_constants)):
+            raise ValueError("position DMA range leaves the mapped text constants")
+        dma.remove(word)
     bound = [reloc.word_offset for reloc in image.relocs]
     if len(bound) != len(set(bound)):
         raise ValueError("duplicate DMA binding")
@@ -102,7 +126,6 @@ def require_dma_bindings(
     bindings = image.bindings()
     segments = [item.name for item in bindings]
     outputs = {item.name for item in bindings if item.role == BINDING_ROLE_OUTPUT}
-    flags = {first: packet.flags for _, first, packet in packet_slots(image.program)}
     for reloc in image.relocs:
         if reloc.symbol not in buffers:
             raise ValueError(f"unknown I/O symbol {reloc.symbol!r}")
@@ -166,9 +189,12 @@ def require_coefficient_bindings(image: "Image", slots: Mapping[int, tuple[int, 
                     and field_value(values, isa.NE.op) == isa.NEOp.CONV):
                 bits = layout.palette_bits
                 if (field_value(values, isa.NE.kernel_palettized) != bool(bits)
-                        or field_value(values, isa.NE.kernel_palette_bits) != bits
+                        or field_value(values, isa.NE.kernel_palette_bits)
+                        != (bits or (8 if layout.sparse_lanes else 0))
                         or field_value(values, isa.NE.kernel_format)
-                        != (isa.KernelFormat.FP16 if bits else 0)):
+                        != (isa.KernelFormat.FP16 if bits or layout.sparse_lanes else 0)
+                        or field_value(values, isa.NE.kernel_sparse_fmt) != bool(layout.sparse_lanes)
+                        or field_value(values, kernel.kernel_sparse_fmt) != bool(layout.sparse_lanes)):
                     raise ValueError("kernel palette format disagrees with its coefficient layout")
             isa.dma.check_coefficient_lanes(layout.lanes, sum(
                 field_value(values, field) for field in kernel.kernel_dma_src_coeff_dma_en
@@ -177,6 +203,13 @@ def require_coefficient_bindings(image: "Image", slots: Mapping[int, tuple[int, 
                 raise ValueError("lookup-table mode disagrees with its coefficient lanes")
             if field_value(values, isa.NE.ne_bias) != layout.bias:
                 raise ValueError("bias mode disagrees with its coefficient lanes")
+            if layout.sparse_lanes:
+                if image.text_constants:
+                    if td_index != 2 * reloc.coefficient - 1:
+                        raise ValueError("position convolution uses the wrong coefficient block")
+                else:
+                    require_sparse(image, layout, values, td_index)
+                continue
             if layout.streamed:
                 require_streamed(layout, values, td_index, len(image.program.tds))
             for enabled, offset, size in zip(
@@ -196,6 +229,80 @@ def require_coefficient_bindings(image: "Image", slots: Mapping[int, tuple[int, 
                 raise ValueError("lookup table range leaves its planned block")
         else:
             raise ValueError(f"coefficient register {register:#x} read range is not decoded yet")
+
+
+def require_position(image) -> None:
+    """Constrain embedded constants to byte-verified mixed-engine chains."""
+    count = len(image.program.tds) // 2
+    if (len(image.program.tds) != 2 * count + 1 or len(image.coefficients) != count + 1
+            or len(image.io) != 2 or image.output_count != 1):
+        raise ValueError("text constants need a verified position chain")
+    src, dst = (binding.desc for binding in image.io)
+    window = position.for_source(src.shape, count)
+    if window is None or len(image.text_constants) != count * window.position_bytes:
+        raise ValueError("text constants need a verified position chain")
+    middle, group = window.middle, window.group
+    if dst.shape != (1, count * group.channels, 1, group.width):
+        raise ValueError("position chain source and result must match its verified bindings")
+    if any(any(td.header.get(addr) != word for addr, word in
+               position.header_fields(index, 2 * count + 1, window).items())
+           for index, td in enumerate(image.program.tds)):
+        raise ValueError("position chain requires its verified TD headers")
+    first, *windows = (coefficient.layout for coefficient in image.coefficients)
+    if (first.shape != (middle.channels, src.channels, 1, 3) or first.sparse_lanes or first.streamed
+            or first.palette_bits != 6 or not first.bias or not first.lut):
+        raise ValueError("position chain needs its dense W641 producer")
+    producer = position.producer(window, src, middle, first.stride)
+    require_sparse_words(image.program.tds[0], producer)
+    for index, layout in enumerate(windows, start=1):
+        if (layout.shape != (group.channels, middle.channels, 1, 3)
+                or not layout.sparse_lanes or layout.sparse_stride_height != 2 or layout.lut != first.lut
+                or layout.palette_bits != 6 or not layout.bias):
+            raise ValueError("position convolution needs the verified sparse W320 coefficients")
+        require_sparse_words(image.program.tds[2 * index - 1], position.convolution(
+            middle, group, 2 * index - 1, layout.base, layout.sparse_lanes,
+        ))
+        require_sparse_words(image.program.tds[2 * index], position.add(group, middle.l2_extent, 2 * index, count))
+
+
+def require_sparse(image, layout, values: Mapping[int, int], index: int) -> None:
+    """Require the proven sparse route, lane flags and exact DMA spans."""
+    src, dst = (binding.desc for binding in image.io)
+    count = len(image.program.tds)
+    if count == 1:
+        require_sparse_words(image.program.tds[0], intrinsic.sparse_stride2_direct(
+            src, dst, layout.sparse_lanes, kernel_width=3,
+            padding=field_value(values, isa.Common.pad_left), palette_bits=layout.palette_bits,
+            bias=layout.bias, nonlinear=isa.NENonlinear.LUT if layout.lut else isa.NENonlinear.NONE,
+        ))
+    elif (count in (2, 9) and 0 < index < count and len(image.coefficients) == count
+          and layout.palette_bits == 6 and layout.bias and layout.lut):
+        producer = image.coefficients[0].layout
+        wide = src.shape == (1, 128, 1, 643)
+        mid = isa.TensorDesc.from_shape("f16", (1, 1280, 1, 641)) if wide else src
+        if count == 9 and (not wide or dst.shape != (1, 1280, 1, 320)):
+            raise ValueError("eight sparse windows need the verified W641→W320 bindings")
+        window = isa.TensorDesc.from_shape("f16", (1, 160, 1, 320)) if count == 9 else dst
+        if (producer.shape != (mid.channels, src.channels, 1, 3)
+                or layout.shape != (window.channels, mid.channels, 1, 3)
+                or layout.sparse_stride_height != (2 if wide else 1)):
+            raise ValueError("sparse continuation coefficient geometry disagrees with its bindings")
+        if producer.sparse_lanes or not producer.bias or producer.palette_bits != 6 or producer.lut != layout.lut:
+            raise ValueError("the sparse continuation needs a dense p6 producer with bias and GELU")
+        if index == 1:
+            require_sparse_words(image.program.tds[0], intrinsic.sparse_chain_first(src, mid, coeff_stride=producer.stride))
+        require_sparse_words(image.program.tds[index], intrinsic.sparse_chain_last(
+            mid, window, coefficient_base=layout.base, lane_sizes=layout.sparse_lanes,
+            index=index, address=(count - index - 1) * window.channels * window.channel,
+            armed=index + 1 == count,
+        ))
+    else:
+        raise ValueError("sparse coefficient routing is only decoded for the verified direct and NE continuation forms")
+
+
+def require_sparse_words(td: isa.TD, words: Mapping[int, int]) -> None:
+    if {addr: word for packet in td.packets for addr, word in packet.writes} != words:
+        raise ValueError("sparse coefficients require the validated TD registers")
 
 
 def require_streamed(layout, values: Mapping[int, int], index: int, task_count: int) -> None:

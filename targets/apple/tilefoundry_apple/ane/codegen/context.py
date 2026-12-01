@@ -15,6 +15,7 @@ from tilefoundry import codegen, dispatch
 from tilefoundry.ir import expr, types
 from tilefoundry_apple.ane import isa, target
 from tilefoundry_apple.ane.ir import tir
+from tilefoundry_apple.ane.isa import position
 
 from . import hwx
 
@@ -34,21 +35,33 @@ class Window:
     shape: tuple[int, ...]
 
 
+CoefficientKey = tuple[Window, Window | None, bytes, bool, int]
+
+
+class UnboundSparseWeights(ValueError):
+    """This entry needs weight values before its descriptors can be finalized."""
+
+
 class Context:
     """The tasks of one entry, the GMEM tensors their DMA moves and its bound view addresses."""
 
-    def __init__(self) -> None:
+    def __init__(self, constants: Mapping[str, bytes] | None = None) -> None:
         self.passes: list[list[Mapping[int, int]]] = []
         self.transfers: list[Mapping[int, expr.Expr]] = []
         self.addresses: dict[expr.Expr, int] = {}
         self.symbols: dict[expr.Expr, expr.Expr] = {}
-        self.coefficients: dict[Window, hwx.CoefficientLayout] = {}
-        self.biases: dict[Window, Window] = {}
-        self.weight_uses: list[tuple[Window, int, hwx.CoefficientLayout]] = []
+        self.coefficients: dict[CoefficientKey, hwx.CoefficientLayout] = {}
+        self.weight_uses: list[tuple[CoefficientKey, int]] = []
         self.producers: dict[expr.Expr, list[expr.Call]] = {}
         self.windows: dict[expr.Expr, list[tuple[int, int]]] = {}
         self.stores: dict[expr.Expr, expr.Expr] = {}
         self.views: dict[expr.Expr, tuple[int, ...]] = {}
+        self.constants = constants
+        self.direct_sparse = False
+        self.chained_sparse = False
+        self.position_windows = 0
+        self.position_window: position.SpatialWindow | None = None
+        self.text_constants = bytearray()
 
     @property
     def fresh(self) -> bool:
@@ -71,14 +84,17 @@ class Context:
         lut: bytes = b"",
         bias: expr.Expr | None = None,
         depthwise: bool = False,
+        *,
+        sparse_height: int = 0,
     ) -> hwx.CoefficientLayout:
         """Plan a constant window's first use, its lanes led by *lut* and *bias*; retain its passes.
 
-        Each window of a constant is a block of its own; consuming a window again reuses it.
+        Reuse a block when the window, bias, LUT and group form all agree.
         """
         window = self.window(weight)
         biased = None if bias is None else self.window(bias)
-        layout = self.coefficients.get(window)
+        key = (window, biased, lut, depthwise, sparse_height)
+        layout = self.coefficients.get(key)
         if layout is None:
             dtype = weight.type.dtype
             palette_bits = dtype.bit_width if isinstance(dtype, expr.PaletteDType) else 0
@@ -88,24 +104,32 @@ class Context:
             expected = (inputs * kh * kw, kh * kw, kw, 1)
             if not tir.layout.strided(weight.type, expected):
                 raise ValueError("convolution coefficients require contiguous OIHW weights")
-            if biased is not None:
-                if biased in self.biases.values():
-                    raise ValueError("a bias consumed with different weights is not decoded yet")
-                if not tir.layout.strided(bias.type, (1,)):
-                    raise ValueError("convolution biases require contiguous vectors")
-                self.biases[window] = biased
-            self.coefficients[window] = layout
-        elif (
-            layout.lut != lut
-            or layout.depthwise != depthwise
-            or self.biases.get(window) != biased
-        ):
-            raise ValueError(
-                "a constant consumed under different lookup tables, biases or group forms "
-                "is not decoded yet"
-            )
-        self.weight_uses.append((window, len(self.passes), layout))
+            if bias is not None and not tir.layout.strided(bias.type, (1,)):
+                raise ValueError("convolution biases require contiguous vectors")
+            if sparse_height:
+                if self.constants is None:
+                    raise UnboundSparseWeights("sparse stride needs bound weights to size its DMA lanes")
+                weights = self.constant_bytes(window, layout.lanes * layout.lane_bytes)
+                biases = b"" if biased is None else self.constant_bytes(biased, layout.lanes * layout.bias_bytes)
+                codebook = b""
+                if palette_bits and window.shape != tuple(window.constant.type.shape):
+                    # Split convolutions share the original tensor's palette, including
+                    # values unused by this output-channel window.
+                    codebook = hwx.coefficients.palette_data(self.constants[window.constant.name], palette_bits)
+                layout = replace(layout, sparse_stride_height=sparse_height, sparse_codebook=codebook)
+                lanes = hwx.Coefficient(layout, weights, biases).pack_sparse()
+                layout = replace(layout, sparse_lanes=tuple(map(len, lanes)))
+            self.coefficients[key] = layout
+        self.weight_uses.append((key, len(self.passes)))
         return layout
+
+    def constant_bytes(self, window: Window, size: int) -> bytes:
+        if self.constants is None:
+            return bytes(size)
+        name = window.constant.name
+        if name not in self.constants:
+            raise ValueError(f"no bytes supplied for constant {name}")
+        return self.constants[name][window.offset : window.offset + size]
 
     def bind(self, var: expr.Expr, source: expr.Expr, address: int) -> None:
         """Record the root tensor and accumulate the parent view's byte displacement.

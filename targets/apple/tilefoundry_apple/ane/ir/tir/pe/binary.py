@@ -3,10 +3,11 @@
 from types import MappingProxyType
 
 from tilefoundry import utils
-from tilefoundry.interfaces import access, evaluator, schedule, typeinfer
+from tilefoundry.interfaces import access, evaluator, schedule, typeinfer, verify
 from tilefoundry.ir import expr, pattern, types
 from tilefoundry.ir.hir import math
 from tilefoundry_apple.ane.ir.tir import evaluation, layout
+from tilefoundry_apple.ane.isa import position
 
 KINDS = MappingProxyType(
     {
@@ -22,6 +23,8 @@ KINDS = MappingProxyType(
 CHANNELS, HEIGHT, WIDTH = (pattern.Wildcard(f"dst.shape[{axis}]") for axis in (1, 2, 3))
 RHS_CHANNELS = pattern.Wildcard("rhs.shape[1]")
 RHS_STEP = pattern.Wildcard("rhs.strides[3]")
+RHS_CHANNEL_STEP = pattern.Wildcard("rhs.strides[1]")
+RHS_STORAGE = pattern.Wildcard("rhs.storage")
 RHS = pattern.Tensor(
     shape=(
         1,
@@ -32,10 +35,15 @@ RHS = pattern.Tensor(
         WIDTH,
     ),
     dtype=layout.one_of("dtype", layout.FLOATS),
-    storage=layout.stored("rhs", layout.SMEM_ONLY),
+    storage=layout.stored("rhs", pattern.Or(expr.StorageKind.SMEM, expr.StorageKind.GMEM)),
     layout=pattern.Layout(
-        strides=(*(pattern.Wildcard() for _ in range(3)), RHS_STEP),
-        predicates=((WIDTH == 1) | (RHS_STEP == 1),),
+        strides=(pattern.Wildcard(), RHS_CHANNEL_STEP, pattern.Wildcard(), RHS_STEP),
+        predicates=(
+            (WIDTH == 1) | (RHS_STEP == 1),
+            (RHS_STORAGE == int(expr.StorageKind.SMEM)) |
+            ((RHS_CHANNELS == position.CHANNELS) & (HEIGHT == 1)
+             & ((WIDTH == position.WIDTH) | (WIDTH == position.TAIL_GROUP.width)) & (RHS_CHANNEL_STEP == WIDTH)),
+        ),
     ),
 )
 
@@ -75,14 +83,34 @@ def _(call, ctx) -> types.TupleType:
     return types.TupleType.Void
 
 
+@verify.register(Binary)
+def _(call, ctx) -> None:
+    lhs, rhs, dst = (ctx.type_of(arg) for arg in call.args)
+    if rhs.storage is expr.StorageKind.GMEM and (
+        call.target.kind is not expr.BinaryKind.ADD
+        or tuple(rhs.shape) not in (position.WINDOW_SHAPE, position.TAIL_GROUP.shape)
+        or lhs.shape != rhs.shape or dst.shape != rhs.shape
+    ):
+        ctx.error(call, "GMEM rhs requires a verified H14 position ADD window")
+
+
 access.register_relation(Binary)(access.identity_relations)
+
+
+def compute(kind, lhs, rhs):
+    value = KINDS[kind](lhs, rhs)
+    if kind is expr.BinaryKind.MUL:
+        # The product is first rounded to 11 significant bits. This extra
+        # rounding is observable when storing a subnormal product as fp16.
+        value = utils.torch.where(value.abs() < 2**-14, evaluation.significant(value), value)
+    return evaluation.f16(value)
 
 
 @evaluator.register(Binary)
 def _(ctx):
     *sources, dst = ctx.args
     lhs, rhs = (arg.data.to(utils.torch.float32) for arg in sources)
-    return evaluation.write(dst, evaluation.f16(KINDS[ctx.op.kind](lhs, rhs)))
+    return evaluation.write(dst, compute(ctx.op.kind, lhs, rhs))
 
 
 __all__ = ["Binary"]

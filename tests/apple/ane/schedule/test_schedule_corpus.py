@@ -239,7 +239,8 @@ class ConvCandidates(AneCase):
 
     def guard(self, state, problems):
         _requires(state, "same", "T.ane.conv", stride=(1, 1))
-        _requires(state, "strided", "T.ane.conv", stride=(2, 2))
+        _rejects(state, "horizontal_step", "T.ane.conv", "stride")
+        _rejects(state, "strided", "T.ane.conv", "stride")
         _requires(state, "grouped", "T.ane.conv", stride=(1, 1), groups=2)
         _rejects(state, "single", "T.ane.conv", "no applicable HIR declaration")
         _rejects(state, "dilated", "T.ane.conv", "dilation")
@@ -302,6 +303,7 @@ class BinaryCandidates(AneCase):
             _requires(state, label, "T.ane.binary", kind=kind)
         _rejects(state, "divided", "T.ane.binary", "kind")
         _rejects(state, "broadcast", "T.ane.binary", "shape")
+        _requires(state, "channel_broadcast", "T.ane.binary", kind="ADD")
         _rejects(state, "single", "T.ane.binary", "no applicable HIR declaration")
 
 
@@ -779,6 +781,33 @@ class Binary(AneCase):
 
 
 @case
+class BinarySubnormal(AneCase):
+    path: Path = ROOT / "scheduled" / "binary_subnormal.py"
+
+    # norm, gain, bias, and measured affine bits at these W1536 offsets:
+    # (517, 1476), (477, 1284), (746, 165), (497, 768), (499, 1303), (835, 542).
+    bits = (
+        (0x3884, 0x0626, 0x0021, 0x039A),
+        (0x3C2C, 0x01F4, 0x072F, 0x089D),
+        (0xBBE2, 0x8137, 0x8CE2, 0x8C95),
+        (0x341A, 0x892F, 0x077F, 0x04D6),
+        (0x39CE, 0x8490, 0x85B3, 0x8882),
+        (0xA07C, 0x1D3E, 0x184F, 0x1837),
+    )
+
+    def inputs(self):
+        tensors = utils.torch.zeros((3, 1, 32, 1, 64), dtype=utils.torch.uint16)
+        tensors[:, 0, 0, 0, :len(self.bits)] = utils.torch.tensor(self.bits, dtype=utils.torch.uint16).T[:3]
+        return tuple(tensors.view(utils.torch.float16))
+
+    def guard(self, state, problems):
+        expected = utils.torch.zeros((1, 32, 1, 64), dtype=utils.torch.uint16)
+        expected[0, 0, 0, :len(self.bits)] = utils.torch.tensor([sample[-1] for sample in self.bits],
+                                                               dtype=utils.torch.uint16)
+        assert utils.torch.equal(state.result.view(utils.torch.uint16), expected)
+
+
+@case
 class ReduceVariants(AneCase):
     """The mean is the sum scaled by 1/256; the engine squares each element before it adds."""
 
@@ -937,13 +966,7 @@ class ReduceNorm(OpCase):
 class ConvStridedGrouped(OpCase):
     path: Path = VALUES
     name: str | None = "ConvStridedGrouped"
-
-    def inputs(self):
-        return grid((1, 4, 6, 6), 7, -3), grid((6, 2, 3, 3), 5, -2), grid((6,), 4, -1)
-
-    def expected(self):
-        x, w, b = (value.float() for value in self.inputs())
-        return utils.F.conv2d(x, w, b, stride=2, padding=1, groups=2)
+    refusal: str = r"stride \(2,2\) requires a verified wide-row sparse"
 
 
 @case

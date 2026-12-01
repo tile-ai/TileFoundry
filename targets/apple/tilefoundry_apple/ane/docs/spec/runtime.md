@@ -49,6 +49,7 @@ with `Function::SetGlobal(..., override=true)`, as core registers CPU entries
 | `<entry>.create` | None | Positive `int64` token owning a validated skeleton copy |
 | `<entry>.weights` | None | Array of the compiled weight names, in writer order |
 | `<entry>.set_weight` | `int64 token`, String name, `DLTensor*` tensor | Write the compiled weight |
+| `<entry>.set_image` | Creation function, `int64 token`, Bytes image | Replace the compiled coefficient section of an unloaded instance |
 | `<entry>.load` | `int64 token` | Numeric `AneStatus`, including `NOT_PROVISIONED` |
 | `<entry>.cache_path` | `int64 token` | String containing the daemon cache path |
 | `<entry>.image` | `int64 token` | Owned Bytes containing the complete image |
@@ -76,6 +77,13 @@ Declarations live in `codegen/include/tilefoundry/runtime/ane/launcher.h`.
 The `ane_token_*` helpers validate tokens before calling the internal C ABI.
 `ane_create` copies the skeleton. `ane_set_weight` dispatches by compiled weight name.
 Loaded instances reject weight mutation.
+`set_image` requires the owning creation function, an unloaded token and a complete image
+with the same length as the compiled entry. Only the bytes within
+`[coefficient_offset, coefficient_offset + coefficient_size)` may differ. The compiler
+obtains this range from the HWX coefficient section. Header, TDs, symbols, relocations and
+every byte outside that range MUST match the compiled image before the instance is modified.
+Canonical HWX places the coefficient section last, followed only by zero alignment bytes.
+Codegen checks these bytes and `set_image` treats them as immutable.
 `ane_cache_path` hashes the complete image and combines it with the signing identifier, OS build and fixed suffix.
 Python `Status` retains the numeric `AneStatus` values from the launcher header.
 `ane_load` returns `ANE_NOT_PROVISIONED` when the daemon has no matching cache entry.
@@ -94,7 +102,8 @@ of nanoseconds to it: the copies into the surfaces, the evaluation and the copie
 ### External IOSurfaces
 
 `bind` requires a loaded instance and the name of an activation or output. Slot order
-follows the callable signature, with inputs before outputs. The IOSurface ID must resolve
+follows the callable signature, with inputs before outputs in the same per-role order as
+the HWX binding records. The IOSurface ID must resolve
 to a page-aligned flat byte surface (one row, no planes, one byte per element and pixel
 format zero). Both the row and allocation must cover the compiled storage reservation.
 The caller supplies the element layout and padding described by `TensorDesc` and

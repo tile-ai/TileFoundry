@@ -312,6 +312,7 @@ def coefficient_dma(
     armed: bool = True,
     address: int = 0,
     stride: int | None = None,
+    sparse_lanes: tuple[int, ...] = (),
 ) -> dict[int, int]:
     """Program the coefficient stream of one convolution.
 
@@ -319,6 +320,7 @@ def coefficient_dma(
     column offsets step by that block and the per-column length is the same value.
     A lookup-table activation leads every lane with its table, so its ``stride``
     covers the table and the weights. The lane tags hold the low eight bits of the task index.
+    A sparse pass uses its packed lane lengths instead of a constant stride.
     """
     if not 1 <= inputs:
         raise ValueError(f"coefficient columns {inputs} must be positive")
@@ -329,32 +331,41 @@ def coefficient_dma(
         -(-payload // KERNEL_DMA_MIN_BLOCK) * KERNEL_DMA_MIN_BLOCK,
     )
     if stride is not None:
-
         block = stride
+    if sparse_lanes and (
+        stride is not None
+        or len(sparse_lanes) != min(inputs, KERNEL_DMA_COEFF_SLOTS)
+        or any(size <= 0 or size % KERNEL_DMA_MIN_BLOCK for size in sparse_lanes)
+    ):
+        raise ValueError("sparse coefficient DMA needs one positive aligned length per active lane")
     image = KERNEL_DMA.pack(
         kernel_dma_src_enable=1,
         kernel_dma_armed=int(armed),
         kernel_dma_coeff_present=1,
         kernel_dma_coeff_tag=index + 1,
+        **({"kernel_sparse_fmt": 1} if sparse_lanes else {}),
     )
-    for slot in range(KERNEL_DMA_COEFF_SLOTS):
+    offset = 0
+    for slot in range(len(sparse_lanes) or KERNEL_DMA_COEFF_SLOTS):
         active = slot < inputs
+        length = sparse_lanes[slot] if sparse_lanes else block
         for group, value in (
             (KERNEL_DMA.kernel_dma_src_coeff_dma_en, int(active)),
             (KERNEL_DMA.kernel_dma_src_coeff_loaded, int(active)),
             (KERNEL_DMA.kernel_dma_src_coeff_tag, index & 0xFF if active else 0),
-            (KERNEL_DMA.kernel_dma_src_coeff_base_offset, dram_units(slot * block)),
-            (KERNEL_DMA.kernel_dma_src_coeff_mem_buffer_size, dram_units(block)),
+            (KERNEL_DMA.kernel_dma_src_coeff_base_offset, dram_units(offset)),
+            (KERNEL_DMA.kernel_dma_src_coeff_mem_buffer_size, dram_units(length)),
         ):
             field = group[slot]
             if value == 0 and field.lo != 16:
                 continue
             if (
                 group is KERNEL_DMA.kernel_dma_src_coeff_mem_buffer_size
-                and block == KERNEL_DMA_MIN_BLOCK
+                and not sparse_lanes and block == KERNEL_DMA_MIN_BLOCK
             ):
                 continue
             image.put(field, value)
+        offset += length
     return image
 
 
@@ -384,6 +395,7 @@ def convolution(
     result_base: int | None = None,
     read_config: bool = True,
     address: int = 0,
+    sparse_lanes: tuple[int, ...] = (),
 ) -> dict[int, int]:
     """Program one convolution pass over a staged source with a coefficient stream.
 
@@ -399,6 +411,16 @@ def convolution(
     low, high = split_address(address)
     if to_dram and result_base is None:
         raise ValueError("convolution result base must be stated; it may not overlap the staged source")
+    kernel = {}
+    if palette_bits or sparse_lanes:
+        kernel = dict(kernel_format=fields.KernelFormat.FP16, kernel_palettized=bool(palette_bits),
+                      kernel_palette_bits=palette_bits or 8)
+    if sparse_lanes:
+        if (depthwise or staged_source or source.height != 1 or destination.height != 1
+                or kernel_height != 1 or kernel_width not in (1, 3)
+                or stride not in ((1, 2), (2, 2)) or palette_bits not in (0, 6)):
+            raise ValueError("sparse convolution geometry is not decoded yet")
+        kernel["kernel_sparse_fmt"] = 1
     return splice(
         {fields.KernelDMA.kernel_dma_src_base_lo.addr: coeff_base & 0xFFFFFFFF,
          fields.KernelDMA.kernel_dma_src_base_hi.addr: coeff_base >> 32},
@@ -418,7 +440,7 @@ def convolution(
                     **(
                         {"shift_preferred": 3, "shift_minimum": 3, "shift_maximum": 3}
                         if multi_tile
-                        else {"shift_maximum": 3} if not streamed else {}
+                        else {"shift_maximum": 3} if not (streamed or sparse_lanes) else {}
                     ),
                 }
             ),
@@ -479,12 +501,7 @@ def convolution(
             ),
         ),
         NE.pack(
-            **(
-                {"kernel_format": fields.KernelFormat.FP16, "kernel_palettized": 1,
-                 "kernel_palette_bits": palette_bits}
-                if palette_bits
-                else {}
-            ),
+            **kernel,
             op=fields.NEOp.CONV,
             ne_bias=int(bias),
             ne_binary_point=NE_BINARY_POINT,
@@ -498,6 +515,7 @@ def convolution(
             index=index,
             armed=armed if armed is not None else to_dram,
             stride=coeff_stride,
+            sparse_lanes=sparse_lanes,
         ),
         {}
         if not to_dram
@@ -525,6 +543,89 @@ def convolution(
             ),
         ),
     )
+
+
+def sparse_stride2_direct(
+    source: TensorDesc,
+    destination: TensorDesc,
+    lane_sizes: tuple[int, ...],
+    *,
+    kernel_width: int,
+    padding: int = 0,
+    palette_bits: int = 0,
+    bias: bool = False,
+    nonlinear: fields.NENonlinear = fields.NENonlinear.NONE,
+) -> dict[int, int]:
+    """Encode the short-row GMEM → NE → GMEM sparse form with implicit depth and format."""
+    if (source.channels, destination.channels, source.width) != (32, 32, 66) or kernel_width != 3:
+        raise ValueError("direct sparse convolution outside the short-row sample is not decoded yet")
+    if (not lane_sizes or padding not in range(kernel_width)
+            or destination.width != (source.width + 2 * padding - kernel_width) // 2 + 1):
+        raise ValueError("incompatible direct sparse convolution geometry")
+    words = convolution(
+        source, destination, index=0, ocg_size=1, result_base=source.l2_extent,
+        read_config=False, sparse_lanes=lane_sizes, kernel_width=kernel_width,
+        stride=(1, 2), padding=(0, padding), palette_bits=palette_bits, bias=bias, nonlinear=nonlinear,
+    )
+    words.merge({addr: value for addr, value in load(source, l2_base=0).items()
+                 if fields.TileDMASrc.base <= addr < fields.TileDMASrc.end})
+    words.merge(COMMON.pack(win=source.width, hin=1))
+    del words[fields.Common.dout.addr]
+    words.merge(L2.pack(
+        l2_src_type=fields.L2Access.DMA_READ, l2_src_dma_format=fields.TensorFormatMode.COMPRESSED,
+        l2_src_interleave=INTERLEAVE, l2_src_alias_conv_src=1, l2_src_alias_conv_rslt=1,
+        l2_src_alias_planar_src=1, l2_src_alias_planar_rslt=1,
+        l2_src_row_stride=l2_units(source.l2_row), l2_src_depth_stride=l2_units(source.l2_row),
+        l2_src_group_stride=l2_units(source.l2_row),
+    ))
+    for field in (L2.l2_result_alias_src, L2.l2_result_alias_rslt,
+                  L2.l2_result_alias_planar_src, L2.l2_result_alias_planar_rslt):
+        words.put(field, 1)
+    return words
+
+
+def sparse_chain_first(source: TensorDesc, middle: TensorDesc, *, coeff_stride: int) -> dict[int, int]:
+    """Fuse a GMEM read with the dense p6 producer of a verified sparse continuation."""
+    wide = (source.shape, middle.shape) == ((1, 128, 1, 643), (1, 1280, 1, 641))
+    if not wide and (source.shape != (1, 32, 1, 66) or middle.shape != source.shape):
+        raise ValueError("sparse continuation needs the verified W66 or W643 producer")
+    words = splice(
+        load(source, l2_base=middle.l2_extent),
+        convolution(source, middle, index=0, ocg_size=4 if wide else 1, coeff_stride=coeff_stride,
+                    kernel_width=3, padding=(0, 0 if wide else 1), palette_bits=6, bias=True,
+                    nonlinear=fields.NENonlinear.LUT, to_dram=False, streamed=True, read_config=False),
+    )
+    for addr in (COMMON.din.addr, COMMON.common_in_fmt.addr, COMMON.dout.addr, L2.l2_result_row_stride.addr):
+        del words[addr]
+    if wide:
+        # The W643 control streams the input through a 320-byte local channel window.
+        words.put(L2.l2_src_channel_stride, l2_units(320))
+        for field in (L2.l2_src_row_stride, L2.l2_src_depth_stride, L2.l2_src_group_stride):
+            words.put(field, l2_units(320 * source.channels))
+    return words
+
+
+def sparse_chain_last(
+    middle: TensorDesc, destination: TensorDesc, *, coefficient_base: int, lane_sizes: tuple[int, ...],
+    index: int = 1, address: int = 0, armed: bool = True,
+) -> dict[int, int]:
+    """Consume the matching dense NE result and directly write its output window."""
+    wide = (middle.shape, destination.shape) == ((1, 1280, 1, 641), (1, 160, 1, 320))
+    if not wide and (middle.shape != (1, 32, 1, 66) or destination.shape != (1, 32, 1, 33)):
+        raise ValueError("sparse continuation needs the verified W66→W33 or W641→W320 result")
+    words = splice(
+        load_chained(middle, Engine.NEURAL, producer=Engine.NEURAL),
+        convolution(middle, destination, index=index, ocg_size=4 if wide else 1, coeff_base=coefficient_base,
+                    kernel_width=3, stride=(2 if wide else 1, 2), padding=(0, 0 if wide else 1),
+                    palette_bits=6, bias=True,
+                    nonlinear=fields.NENonlinear.LUT, result_base=middle.l2_extent, read_config=False,
+                    sparse_lanes=lane_sizes, address=address, armed=armed),
+    )
+    for addr in (COMMON.din.addr, COMMON.dout.addr, L2.l2_src_base_address.addr, L2.l2_src_row_stride.addr):
+        del words[addr]
+    if index > 1:
+        del words[L2.l2_src_type.addr]
+    return words
 
 
 NE_LUT_BYTES = 128

@@ -128,9 +128,19 @@ their leading axis. Bypass MUST emit only
 identity, `perm=(2, 1, 0)` or `perm=(1, 2, 0)` and MUST check the resulting shape. The two
 permutations program the same task words; `(1, 2, 0)` exchanges the row and channel pitches
 of its result. Other valid permutations are not decoded yet. Bypass with a lookup-table nonlinear is not
-decoded yet and MUST be rejected. A Conv whose source and result heights differ is
-not decoded yet, as are a Conv stride other than (1, 1) and a dilation other than (1, 1);
-Apple programs both with a sparse kernel stream (`0x0D00[8] = 1`) that is not encoded.
+decoded yet and MUST be rejected. Conv emits stride (1,2) for the validated H1,
+32→32, W66 1×3 sparse form. It fuses a GMEM load, convolution and store into one
+TD, or consumes a preceding padded p6 Conv+bias+GELU in L2 and writes to GMEM.
+The W641 stride (2,2) continuation admits one or eight 1280→160 output windows with p6,
+bias, GELU and no pad. Its input comes from the validated W643→W641 producer
+with a 320-byte local channel pitch. A sparse weight window retains the full
+constant tensor's palette. The eight-window form writes disjoint channel ranges to
+one W320 GMEM buffer, highest channels first. The first sparse task programs
+the L2 source route and the following seven reuse it. Sparse sources and destinations
+cover complete entry tensors. KernelDMA
+`0x1900[5]` and NE `0x0D00[8]` select the packed stream. Its per-lane sizes and
+offsets require bound weights. The dense H14 image `20825df2…` timed out during
+evaluation. Other non-unit stride routes and dilation remain undecoded.
 Conv emits `groups > 1` only as the depthwise form: `groups` equal to 32 source and
 result channels and a 3x3 kernel. It programs OCG zero and `0x0028 = 0x14001` (one
 group, unicast enabled, unicast count one); other grouped forms program different
@@ -147,7 +157,8 @@ Codegen MUST NOT move an SMEM tensor. An SMEM operand without such an offset MUS
 rejected. HIR schedules MUST declare SMEM with `tf.empty`; they supply no L2 addresses.
 Explicit TIR may supply aligned SMEM views; it passes the same transfer and continuation checks.
 
-Every call emits one task, except `T.ane.store`, which emits none. Before emission
+Each ordinary call emits one task. `T.ane.store` emits none, and the verified sparse
+routes merge the load into the first Conv. Before emission
 `Context.plan` records, for each SMEM tensor, the calls that produce it and the
 `store` that writes it out, and for each task the GMEM tensor its DMA moves:
 
@@ -189,8 +200,8 @@ pitches. SMEM logical layouts MAY use 16-byte aligned rows; the physical L2 pitc
 MUST come from `TensorDesc.l2_channel` and `l2_row`. An SMEM read MUST have a
 preceding producer. A convolution reads its L2 source through `load_chained`, with
 neither small-source mode nor output transpose; so does a Bypass, whose output MAY be
-transposed. Bypass and Conv are neural producers. A Binary reads both sources from
-L2: its second source programs `0x051C` and its pitches with the second stream off
+transposed. Bypass and Conv are neural producers. A resident Binary reads both sources
+from L2. Its second source programs `0x051C` and its pitches with the second stream off
 and source routing 1. A task that reads an L2 buffer
 MUST set the source alias bit of the engine that produced it:
 `l2_src_alias_conv_rslt` after a neural producer and `l2_src_alias_planar_rslt`
@@ -202,6 +213,22 @@ A Pool or Reduce reads L2 with the task words of its DMA-source form and may kee
 result in L2, confirmed on the device: it programs the result pitches of its map and a
 planar pass reads it, rows of any width included. A convolution whose kernel is taller
 than one row reads the source rows its windows cover and may shrink the map.
+
+The isolated position chain alternates sparse NE output windows with planar ADD and
+direct stores. It reads operand one from the NE result in L2 and operand two from
+`__TEXT.__const` with route 2, the second DMA stream on and eight-channel
+interleave. The `0x104` address packet names that section with the byte addend
+for the window in execution order. The accepted streams use two or eight W320
+windows, or eight W220 windows, of 160 channels each in reverse output order. Their last PE pass
+arms kernel DMA. The image validator checks the exact TD geometry, dependencies,
+coefficient layout and all relocated DMA bounds.
+The first spatial window uses the eight-window form with W641 mel input and a
+W640 conv1 result. It uses a 336 B local source pitch and one left pad on each
+convolution. `padding_right=0` on the first convolution makes its asymmetric
+padding explicit in the schedule and its evaluator.
+The tail spatial window uses W442 mel input with `padding_right=1`, W441
+conv1 and W220 output. Its interleaved source uses a 3,520 B DRAM pitch and
+its output channels use 448 B, including the alignment padding.
 
 ## 3. Module responsibilities
 

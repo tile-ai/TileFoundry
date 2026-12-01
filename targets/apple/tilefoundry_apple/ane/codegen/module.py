@@ -10,6 +10,7 @@ from tilefoundry.ir import core, expr
 from tilefoundry_apple.ane import isa, runtime
 from tilefoundry_apple.ane import target as ane_target
 from tilefoundry_apple.ane.codegen.tir.ne import conv
+from tilefoundry_apple.ane.isa import position
 
 from . import context, hwx, program, tir
 
@@ -44,7 +45,11 @@ def function_image(
     Each DMA base pair is flagged with the I/O segment of the buffer its task moves;
     the segments hold the outputs, then the inputs.
     """
-    ctx = tir.build_context(fn)
+    from . import whole_row
+
+    if (schedule := expr.get_metadata(fn, whole_row.WholeRowAttention)) is not None:
+        return whole_row.image_for(fn, schedule, constants)
+    ctx = tir.build_context(fn, constants)
     io = tuple(
         hwx.TensorBinding(param.name, ctx.binding_desc(param))
         for param in fn.params
@@ -61,39 +66,34 @@ def function_image(
                                  isa.io_relocation(len(io)))
     flags = [kernel_flags | {register: isa.io_relocation(segments.index(tensor.name))
                             for register, tensor in moved.items()} for moved in ctx.transfers]
-    stream = program.to_program(ctx.passes, flags)
+    stream = program.to_program(ctx.passes, flags, spatial_window=ctx.position_window)
     relocs = tuple(
         hwx.Reloc(word, ctx.transfers[index][register].name)
         for word, (index, register, _) in hwx.base_slots(stream).items()
         if register not in isa.COEFFICIENT_RELOCATIONS
+        and not (ctx.position_windows and register == position.SRC2)
     )
 
-    def supplied(window: context.Window, size: int) -> bytes:
-        if constants is None:
-            return bytes(size)
-        name = window.constant.name
-        if name not in constants:
-            raise ValueError(f"{fn.name}: no bytes supplied for constant {name}")
-        return constants[name][window.offset : window.offset + size]
-
     coefficients = []
-    for window, layout in ctx.coefficients.items():
-        bias = ctx.biases.get(window)
+    for (window, bias, _, _, _), layout in ctx.coefficients.items():
         coefficients.append(hwx.Coefficient(
             layout,
-            supplied(window, layout.lanes * layout.lane_bytes),
-            b"" if bias is None else supplied(bias, layout.lanes * layout.bias_bytes),
+            ctx.constant_bytes(window, layout.lanes * layout.lane_bytes),
+            b"" if bias is None else ctx.constant_bytes(bias, layout.lanes * layout.bias_bytes),
         ))
     consumers = {
-        index: tuple(ctx.coefficients).index(window) for window, index, _ in ctx.weight_uses
+        index: tuple(ctx.coefficients).index(key) for key, index in ctx.weight_uses
     }
+    record_count = {2: 34, 5: 76, 9: 132, 17: 244}[len(stream.tds)] if ctx.chained_sparse else hwx.records.DEFAULT_RECORD_COUNT
     return hwx.Image(
         stream,
         io,
         relocs,
         output_count=outputs,
+        record_count=record_count,
         coefficients=tuple(coefficients),
         coefficient_relocs=hwx.coefficient_relocations(stream, consumers),
+        text_constants=bytes(ctx.text_constants),
     )
 
 
@@ -117,25 +117,29 @@ def tensor_row(desc: isa.TensorDesc, host_shape: tuple[int, ...]) -> str:
 
 
 def emit_function(
-    fn: core.PrimFunction, sig: codegen.CallableSignature, entry_name: str
+    fn: core.PrimFunction, sig: codegen.CallableSignature, entry_name: str,
+    *, image: hwx.Image | None = None,
 ) -> codegen.LinkableFunction:
-    """Export a validated skeleton, I/O descriptors and per-weight generated writers."""
-    image = function_image(fn)
+    """Export a validated image, with weight writers for a mutable skeleton."""
+    bound = image is not None
+    image = image if bound else function_image(fn)
     payload = image.to_bytes()
     symbol = sig.name
-    ctx = tir.build_context(fn)
     fills: dict[expr.Var, list[tuple[hwx.CoefficientLayout, int, bool]]] = {}
-    for window, layout in ctx.coefficients.items():
-        fills.setdefault(window.constant, []).append((layout, window.offset, False))
-        if window in ctx.biases:
-            bias = ctx.biases[window]
-            fills.setdefault(bias.constant, []).append((layout, bias.offset, True))
+    if not bound:
+        ctx = tir.build_context(fn)
+        for (window, bias, _, _, _), layout in ctx.coefficients.items():
+            fills.setdefault(window.constant, []).append((layout, window.offset, False))
+            if bias is not None:
+                fills.setdefault(bias.constant, []).append((layout, bias.offset, True))
     writers, weights = [], []
     for index, (constant, blocks) in enumerate(fills.items()):
         writer = f"{symbol}_weight_{index}"
         writers.append(conv.weight_writer(writer, constant, blocks))
         weights.append(f"  {{{json.dumps(constant.name)}, {writer}}},")
-    offset = hwx.coefficient_offset(payload) if weights else 0
+    offset, size = hwx.coefficient_range(payload) if weights or image.whole_row else (0, 0)
+    if offset and any(payload[offset + size:]):
+        raise ValueError("expected only zero padding after the final coefficient section")
     params = ", ".join(f"DLTensor *arg_{index}" for index in range(len(sig.params)))
     declaration = f"void {symbol}(int64_t token, {params})"
     inputs = ", ".join(f"arg_{index}" for index in range(sig.input_count)) or "nullptr"
@@ -162,7 +166,7 @@ def emit_function(
         + f"static const AneEntry {symbol}_entry = {{\n"
         f"  {symbol}_image, sizeof({symbol}_image), {offset},\n"
         f"  {symbol}_io, {len(image.io) - image.output_count}, {image.output_count},\n"
-        + (f"  {symbol}_weights, {len(weights)}\n" if weights else "  nullptr, 0\n")
+        + (f"  {symbol}_weights, {len(weights)}, {size}\n" if weights else f"  nullptr, 0, {size}\n")
         + f"}};\n{declaration} {{\n"
         f"{validation}\n"
         f"  DLTensor *inputs[] = {{{inputs}}};\n"

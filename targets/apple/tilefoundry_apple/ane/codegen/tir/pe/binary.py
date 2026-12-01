@@ -1,8 +1,8 @@
 """Codegen for ``T.ane.binary``: one planar engine pass over two operands.
 
 ``OPS`` gives each binary kind its planar engine op and its second-source select.
-Both sources come from L2 buffers that tasks of one engine filled. A one-channel rhs
-applies to every channel for SUB and MUL.
+A resident one-channel rhs applies to every channel. The W320 position chain reads
+its right operand from the image's constant section.
 """
 
 from types import MappingProxyType
@@ -12,7 +12,7 @@ from tilefoundry.ir import expr
 from tilefoundry_apple.ane import isa, target
 from tilefoundry_apple.ane.codegen import context
 from tilefoundry_apple.ane.ir import tir
-from tilefoundry_apple.ane.isa import intrinsic
+from tilefoundry_apple.ane.isa import intrinsic, position
 
 OPS = MappingProxyType(
     {
@@ -23,7 +23,6 @@ OPS = MappingProxyType(
         expr.BinaryKind.MAX: (isa.PEOp.MAX, 2),
     }
 )
-BROADCAST = (expr.BinaryKind.SUB, expr.BinaryKind.MUL)
 
 
 @codegen.register(target.Target, codegen.Role.EMIT, tir.Binary)
@@ -37,6 +36,9 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
         raise ValueError(f"T.ane.binary: omit_ocg={op.omit_ocg!r} is not decoded yet")
     lhs, rhs, destination = call.args
     dst = context.tensor_desc_of(destination.type, "dst")
+    if rhs.type.storage is expr.StorageKind.GMEM:
+        emit_position(call, ctx, dst)
+        return
     left = context.tensor_desc_of(lhs.type, "lhs")
     right = context.tensor_desc_of(rhs.type, "rhs")
     extent = (dst.channels, dst.height, dst.width)
@@ -45,8 +47,6 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
     broadcast = (right.channels, right.height, right.width) == (1, *extent[1:]) != extent
     if (right.channels, right.height, right.width) != extent and not broadcast:
         raise ValueError("T.ane.binary: rhs shape must equal dst shape or have one channel")
-    if broadcast and op.kind not in BROADCAST:
-        raise ValueError(f"T.ane.binary: {op.kind} over a one-channel rhs is not decoded yet")
     if op.kind not in OPS:
         raise ValueError(f"T.ane.binary: {op.kind} has no planar engine encoding")
     engine_op, second_source = OPS[op.kind]
@@ -69,6 +69,29 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
             fresh=ctx.fresh, producer=producer, second=other, to_dram=stored is not None,
         ),
     )
+
+
+def emit_position(call: expr.Call, ctx: context.Context, dst: isa.TensorDesc) -> None:
+    """Bind the constant in reverse channel order and emit its verified PE transfer."""
+    lhs, rhs, destination = call.args
+    count = ctx.position_windows
+    spatial = ctx.position_window
+    if spatial is None or call.target.kind is not expr.BinaryKind.ADD or call.target.patch is not None:
+        raise ValueError("GMEM rhs needs a verified position ADD without a patch override")
+    constant = ctx.window(rhs)
+    _, output = ctx.result(destination)
+    index = len(ctx.passes)
+    width = spatial.group.width
+    shape = (1, count * position.CHANNELS, 1, width)
+    if (tuple(constant.constant.type.shape) != shape or dst.shape != spatial.group.shape
+            or context.tensor_desc_of(lhs.type, "lhs").shape != spatial.group.shape
+            or constant.shape != spatial.group.shape
+            or not tir.layout.strided(rhs.type, (position.CHANNELS * width, width, width, 1))
+            or output is None or tuple(ctx.symbols.get(output, output).type.shape) != shape
+            or constant.offset != (count - index // 2) * spatial.position_bytes):
+        raise ValueError("position ADD needs a contiguous constant and matching output channel window")
+    ctx.text_constants.extend(position.interleave(ctx.constant_bytes(constant, spatial.position_bytes), spatial))
+    ctx.emit(position.add(spatial.group, spatial.middle.l2_extent, index, count))
 
 
 __all__: list[str] = []

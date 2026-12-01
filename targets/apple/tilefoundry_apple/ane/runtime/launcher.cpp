@@ -505,8 +505,11 @@ int ane_create(const AneEntry *entry, AneProgram **program) try {
         !entry->io || entry->n_inputs < 0 || entry->n_outputs <= 0 ||
         entry->n_inputs > INT32_MAX - entry->n_outputs ||
         entry->n_weights < 0 ||
-        (entry->n_weights &&
-         (!entry->weights || entry->coefficient_offset >= entry->image_len)))
+        (entry->n_weights && (!entry->weights || !entry->coefficient_size)) ||
+        ((entry->coefficient_offset || entry->coefficient_size) &&
+         (!entry->coefficient_offset || !entry->coefficient_size ||
+          entry->coefficient_offset >= entry->image_len ||
+          entry->coefficient_size > entry->image_len - entry->coefficient_offset)))
         return ANE_BAD_ARGUMENT;
     *program = new AneProgram(entry);
     return ANE_OK;
@@ -788,6 +791,22 @@ void ane_register(const char *name, const AneEntry *entry,
     Function::SetGlobal(prefix, launch, true);
     const Function create = Function::FromTyped([entry]() { return ane_token_create(entry); });
     Function::SetGlobal(prefix + ".create", create, true);
+    Function::SetGlobal(prefix + ".set_image",
+                        Function::FromTyped([create](Function owner, int64_t token, tvm::ffi::Bytes bytes) {
+                            if (!create.same_as(owner))
+                                TVM_FFI_THROW(ValueError) << "ANE image belongs to a different entry";
+                            std::lock_guard<std::mutex> lock(programs.mutex);
+                            auto *program = programs.find(token);
+                            const size_t offset = program->entry->coefficient_offset;
+                            const size_t size = program->entry->coefficient_size;
+                            const auto *image = reinterpret_cast<const uint8_t *>(bytes.data());
+                            if (program->loaded || bytes.size() != program->image.size() ||
+                                !size || std::memcmp(image, program->entry->image, offset) ||
+                                std::memcmp(image + offset + size, program->entry->image + offset + size,
+                                            bytes.size() - offset - size))
+                                TVM_FFI_THROW(ValueError) << "ANE image differs from the compiled entry outside the coefficient section";
+                            std::memcpy(program->image.data() + offset, image + offset, size);
+                        }), true);
     Function::SetGlobal(prefix + ".weights", Function::FromTyped([entry]() {
                             tvm::ffi::Array<tvm::ffi::String> names;
                             for (int i = 0; i < entry->n_weights; ++i)

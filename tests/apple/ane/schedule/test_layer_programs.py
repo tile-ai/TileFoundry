@@ -1,9 +1,6 @@
-"""Validate multi-surface ANE containers and the local Whisper schedules offline."""
+"""Validate multi-surface ANE containers offline."""
 
-import importlib.util
-from collections import Counter, defaultdict
 from dataclasses import replace
-from pathlib import Path
 
 import pytest
 
@@ -126,54 +123,3 @@ class Program:
     else:
         with pytest.raises(ValueError, match="needs a NUL terminator in the 8-byte buffer reference"):
             image.to_bytes()
-
-
-@pytest.fixture(scope="module")
-def layer_programs():
-    path = Path(__file__).parents[4] / "examples/whisper_large_v3_turbo-apple/layer/programs.py"
-    if not path.exists():
-        pytest.skip("local Whisper example is not part of the tracked test corpus")
-    spec = importlib.util.spec_from_file_location("whisper_layer_programs", path)
-    programs = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(programs)
-    return programs
-
-
-@pytest.mark.parametrize("bits", [4, 6, 8])
-@pytest.mark.parametrize("tiles", [1, 12])
-@pytest.mark.parametrize("name", ["attention_inputs", "layer_tail"])
-def test_layer_dma_windows(tmp_path, layer_programs, bits, tiles, name):
-    programs = layer_programs.build_programs(tokens=128 if tiles == 1 else 1500, palette_bits=bits,
-                                             attention_eps=1e-5, ffn_eps=1e-5)
-    image = module.function_image(entry(tmp_path, getattr(programs, name)))
-    names = ("q", "k", "v", "x") if name == "attention_inputs" else ("out", "a", "x")
-    check_slots(image, (*names, "scale", "ln_bias"))
-    slots = hwx.base_slots(image.program)
-    offsets = defaultdict(list)
-    for reloc in image.relocs:
-        offsets[reloc.symbol].append(slots[reloc.word_offset][2])
-    assert offsets == {**{symbol: list(range(0, 256 * tiles, 256)) for symbol in names},
-                       "scale": [0] * tiles, "ln_bias": [0] * tiles}
-    kernel = isa.KernelDMA
-    weight_tasks = {index for index, reg, _ in slots.values() if reg == kernel.kernel_dma_src_base_lo.addr}
-    assert Counter(reloc.coefficient for reloc in image.coefficient_relocs
-                   if slots[reloc.word_offset][1] == kernel.kernel_dma_src_base_lo.addr) == {
-                       index: tiles for index in range(len(image.coefficients))}
-    peak = 0
-    for index, td in enumerate(image.program.tds):
-        values = td.values()
-        intervals = isa.dma.check_l2(values, isa.dma.geometry(values))
-        peak = max(peak, *(end for _, _, end in intervals))
-        if index in weight_tasks:
-            tag = kernel.kernel_dma_coeff_tag
-            lane_tag = kernel.kernel_dma_src_coeff_tag[0]
-            assert tag.get(values[tag.addr]) == index + 1
-            assert lane_tag.get(values[lane_tag.addr]) == index % 256
-    assert 0 < peak <= isa.dma.L2_CAPACITY
-
-
-@pytest.mark.parametrize("override", [{"tokens": 129}, {"palette_bits": 5},
-                                       {"attention_eps": float("nan")}, {"ffn_eps": 0}])
-def test_layer_invalid_geometry(layer_programs, override):
-    with pytest.raises(ValueError, match="expected"):
-        layer_programs.build_programs(**({"attention_eps": 1e-5, "ffn_eps": 1e-5} | override))

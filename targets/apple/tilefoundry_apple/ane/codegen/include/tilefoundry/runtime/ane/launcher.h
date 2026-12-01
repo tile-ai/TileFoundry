@@ -36,6 +36,7 @@ struct AneEntry {
     int n_outputs;
     const AneWeight *weights;
     int n_weights;
+    size_t coefficient_size = 0;
 };
 
 struct AneProgram;

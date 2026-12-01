@@ -12,7 +12,7 @@ from tilefoundry.target import hardware
 
 from .architecture import Architecture
 from .device import Device
-from .facts import memory_hierarchy, performance_service, throughput
+from .facts import PackedSpatialFacts, WholeRowAttentionFacts, memory_hierarchy, performance_service, throughput
 from .spec import (
     APPLE_M2_PRO_ANE_ID,
     ARCHITECTURE_SCHEMA,
@@ -105,6 +105,10 @@ class Target(target.Target):
             return target.facts_result(self, facts_type, memory_hierarchy(self, query))
         if facts_type is target.ThroughputFacts:
             return target.facts_result(self, facts_type, throughput(self, query))
+        if facts_type is PackedSpatialFacts and query is None and self.architecture.name == "apple_h14":
+            return target.facts_result(self, facts_type, PackedSpatialFacts())
+        if facts_type is WholeRowAttentionFacts and query is None and self.architecture.name == "apple_h14":
+            return target.facts_result(self, facts_type, WholeRowAttentionFacts())
         if facts_type is target.PerformanceServiceFacts:
             topology = query[0] if isinstance(query, tuple) and query else query
             if topology in (None, "engine"):

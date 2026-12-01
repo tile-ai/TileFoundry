@@ -1,0 +1,59 @@
+[
+  {
+    "tasks": 34,
+    "records": 482,
+    "input": [
+      1,
+      256,
+      1,
+      643
+    ],
+    "output": [
+      1,
+      1280,
+      1,
+      640
+    ],
+    "zero_tail": 0,
+    "td_sha256": "84f787201c6a72fd2b9c4c2d419e72b0d5d1836939cf1d8d26c703c18e22961b",
+    "hwx_sha256": "bb6e9b2440c0c2708d98deb5e8f27d2314e59948649c7974ef13182bc8c85424"
+  },
+  {
+    "tasks": 85,
+    "records": 1196,
+    "input": [
+      1,
+      640,
+      1,
+      643
+    ],
+    "output": [
+      1,
+      1280,
+      1,
+      1500
+    ],
+    "zero_tail": 0,
+    "td_sha256": "760d06355b6fea205e3577dccbf6a4883f659ba64d23272b5ee154712ca71562",
+    "hwx_sha256": "37d494baba7509b3c10d0c9874cd17b812615eab39a8b59e59734a0a2901ef02"
+  },
+  {
+    "tasks": 88,
+    "records": 1199,
+    "input": [
+      1,
+      640,
+      1,
+      643
+    ],
+    "output": [
+      1,
+      1280,
+      1,
+      1536
+    ],
+    "zero_tail": 36,
+    "td_sha256": "1d289996bfb5ebb00e2e628bc8913de726d04341c8372a4a858dd3f584f48052",
+    "hwx_sha256": "f9344e53e9c0c3c7d31117208c6947964d09c0c0417b1a9258845ffcf9114aac"
+  }
+]

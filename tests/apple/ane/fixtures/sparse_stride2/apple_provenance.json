@@ -1,0 +1,37 @@
+{
+  "compiler_banner": "ANEC v1\nzin_ane_compiler v10.205.4\n\ncoremltools-source-dialect: TorchScript\ncoremltools-component-torch: 2.2.1\ncoremltools-version: 7.1\ncoremlc-component-MIL: 5.33.5\ncoremlc-version: 1877.40.3\n\n Module ANEC: \n\t ModuleBundleName: com.apple.ANECompilerFramework\n\t ModuleVersion: 10.205.4\n\t ModuleCompilationFlags: \n\t-t h14g\n\t--fno-fold-scale=true\n\t--fdram-allocator=ffreuse\n\t--fdram-tensor-priority=sizebyliverange\n\t--fl2-allocator=ffreuse\n\t--fl3-allocator=ffreuse\n\t--fl2-cache-mode=resident\n\t--fsignature=ident\n\t--fdisable-bonded-networks=true\n\t--enable-param-and-map-rtgraph-refactor=false\n\t--enable-work-stealing-for-bonded-networks=false\n\t--memcache-size=4194304\n\t--fspatial-split=disabled\n\t--fenable-circular-buffer-in-spatial-split=-1\n\t--fkernel-rewind=enabled\n\t--fuse-runtime-matmul-scaling=false\n\t--fdump-status-dictionary-to-file\n\t--max-td-latency=10000.000000\n\t--ne-frequency=-1.000000\n\t--pstate-dcs=-1\n\t--pstate-soc=-1\n\t--bss-limit=-1\n\t--foptimize-ne-utilization=true\n\t--disable-cache-prefetch-mask=1\n\t--optimize-mutable-kernel-section=true\n\t--enable-summary-performance-stats=false\n\t--split-kernel-section=true\n\t--max-kernel-section-size=134217728\n\t--enable-context-switch-events=false\n\t--fdisable-ne-width-slicing=false\n\t--disable-hard-swish-opt=false\n\t--preserve-texture-fraction=false\n\t--max-td-count=-1\n\t--max-segment-size=-1\n\t--e4m3-overflow-setting=Saturate\n\t--enable-dram-inplace-allocation=false\n\t--enable-l2-batch-splitting=true\n\t--enable-global-cw-optimization=true\n\t--suppress-math-exception=false\n\t--enable-l2-cached-buffer=true\n\t--enable-low-effort-cp-allocation=false\n\t--enable-noise-reduction-tiling=false\n\t--dump-parallel-score=false\n\t--enable-function-inlining=true\n\t--fdisable-weight-file-size-check=false\n\t--compile_time_mutable=false\n\t--enable-afm-mlir-features=true\n\t--enable-stable-precision=false\n\t--enable-kernel-split-for-multi-palette-lut=false\n\t--enable-non-self-replaceable-persistence=false\n\t--enable-memcache-kernel-allocation=false\n\t--cost-model-cluster-threshold=85\n\t--enforce-user-slot-table-alloc-for-standard-cc\n\t--enable-matmul-kernel-pad-insertion=true\n\t--use-dp-allocator=false\n\t--enable-nonbonded-networks=false\n\t--generate-model-debug-data=true\n\t--enable-ne-input-transpose-fusion=true\n\t--llir-emit-bytecode=true\n\t--tmem-size=-1\n\t--Wl-undefined=fvmlib\n",
+  "source_info": "\ncoremltools-source-dialect: TorchScript\ncoremltools-component-torch: 2.2.1\ncoremltools-version: 7.1\ncoremlc-component-MIL: 5.33.5\ncoremlc-version: 1877.40.3\n\u0000",
+  "fp16_s2": {
+    "sha256": "4825abc57b713a3cf974f8dcbf791b690329e8f9e30ef545b5066a4a06fb2483",
+    "compiler_paths": "\t-i /tmp/tilefoundry-whisper-restrictions.kp5cdv/apple_sparse_checked/fp16_s2/mil/model.mil\n\t-o /tmp/tilefoundry-whisper-restrictions.kp5cdv/apple_sparse_checked/fp16_s2/model.hwx\n",
+    "kernel_digest": "K149FC8A99F821E72171DD2D300DAD4F7A638E1E8F06D6B7922953A054A0AFBA0"
+  },
+  "fp16_pad": {
+    "sha256": "1c5d23ab58be8694c67eb25722f32084956b1b0a94735fcf0776a761903fdbfc",
+    "compiler_paths": "\t-i /tmp/tilefoundry-whisper-restrictions.kp5cdv/apple_sparse_checked/fp16_pad/mil/model.mil\n\t-o /tmp/tilefoundry-whisper-restrictions.kp5cdv/apple_sparse_checked/fp16_pad/model.hwx\n",
+    "kernel_digest": "K149FC8A99F821E72171DD2D300DAD4F7A638E1E8F06D6B7922953A054A0AFBA0"
+  },
+  "p6_pad": {
+    "sha256": "da48818599910d4127cf94a44d37b41a806b7a73a03c338be36e551acc26032e",
+    "compiler_paths": "\t-i /tmp/tilefoundry-whisper-restrictions.kp5cdv/apple_sparse_checked/p6_pad/mil/model.mil\n\t-o /tmp/tilefoundry-whisper-restrictions.kp5cdv/apple_sparse_checked/p6_pad/model.hwx\n",
+    "kernel_digest": "K384474310B656726FDCD469E237F6652A3D2D2070C4100385AA6068C18496A05"
+  },
+  "p6_pad_bias": {
+    "sha256": "3b8490cc80fdd16d0edaf130339d57df5e9e88f295ea6511287a2b8c745cf65b",
+    "compiler_paths": "\t-i /tmp/tilefoundry-whisper-restrictions.kp5cdv/apple_sparse_checked/p6_pad_bias/mil/model.mil\n\t-o /tmp/tilefoundry-whisper-restrictions.kp5cdv/apple_sparse_checked/p6_pad_bias/model.hwx\n",
+    "kernel_digest": "K8384F804A90E09E4DA8EDFADFFBD4C8713F0754B96929787FD1A907523DFF47F"
+  },
+  "p6_pad_bias_gelu": {
+    "sha256": "66f1ba3073e89f532d17e730dfc35a71beb05029b13309170e75f33a7359d3f0",
+    "compiler_paths": "\t-i /tmp/tilefoundry-whisper-restrictions.kp5cdv/apple_sparse_checked/p6_pad_bias_gelu/mil/model.mil\n\t-o /tmp/tilefoundry-whisper-restrictions.kp5cdv/apple_sparse_checked/p6_pad_bias_gelu/model.hwx\n",
+    "kernel_digest": "K3E9A767002F97D53126114F4A3129A620D56CB0188E259337568F943E98EDCC6"
+  },
+  "chain_short_w66": {
+    "sha256": "c3e70ad86b950619b05d8fcc1ea7314d7d439210c2348816e7091063647d1a03",
+    "kernel_digest": [
+      "KCB0B94CB97A35DC25F34A26B7AD1B53FCA39D557B3FDF6B3E4272E6D3063369B",
+      "K3E9A767002F97D53126114F4A3129A620D56CB0188E259337568F943E98EDCC6"
+    ],
+    "compiler_paths": "\t-i /tmp/tilefoundry-whisper-restrictions.kp5cdv/apple_front_chain/short_w66/mil/model.mil\n\t-o /tmp/tilefoundry-whisper-restrictions.kp5cdv/apple_front_chain/short_w66/model.hwx\n"
+  }
+}

@@ -2,7 +2,7 @@
 
 import struct
 from dataclasses import dataclass
-from itertools import product
+from itertools import accumulate, product
 
 from tilefoundry_apple.ane.ir.tir.ne import nonlinear
 from tilefoundry_apple.ane.isa import arith, intrinsic, rules
@@ -51,6 +51,10 @@ class CoefficientLayout:
     bias: bool = False
     depthwise: bool = False
     palette_bits: int = 0
+    sparse_lanes: tuple[int, ...] = ()
+    sparse_stride_height: int = 1
+    sparse_codebook: bytes = b""
+    whole_row: bool = False
 
     def __post_init__(self) -> None:
         if len(self.shape) != 4 or any(type(n) is not int or n <= 0 for n in self.shape):
@@ -68,7 +72,6 @@ class CoefficientLayout:
         taps = self.shape[1] * self.shape[2] * self.shape[3]
         if self.palette_bits and (
             self.palette_bits not in PALETTE_BITS or self.depthwise
-            or (self.palette_bits != 4 and self.shape[2:] != (1, 1))
             or any(outputs * taps * self.palette_bits % 8 for _, outputs in self.passes)
         ):
             raise ValueError(
@@ -88,7 +91,10 @@ class CoefficientLayout:
             raise ValueError(
                 f"coefficient lane of {self.stride} bytes above {LANE_MEMORY} is not decoded yet"
             )
-        if (not self.bias and not self.depthwise and not self.streamed
+        if self.whole_row and (self.shape not in ((256, 1280, 1, 1), (1024, 1280, 1, 1))
+                              or self.palette_bits != 6 or self.lut or self.depthwise or self.sparse_lanes):
+            raise ValueError("whole-row coefficients require the verified p6 projection windows")
+        if (not self.bias and not self.depthwise and not self.streamed and not self.whole_row
                 and sum(count for count, _ in self.passes) > 1):
             raise ValueError("coefficients of more than one pass without a bias are not decoded yet")
 
@@ -128,7 +134,14 @@ class CoefficientLayout:
     @property
     def size(self) -> int:
         """The complete padded byte range of this tensor."""
-        return self.lanes * self.stride
+        return sum(self.sparse_lanes) if self.sparse_lanes else self.lanes * self.stride
+
+    @property
+    def lane_offsets(self) -> tuple[int, ...]:
+        """Byte positions relative to the first lane of the block."""
+        return tuple(accumulate(self.sparse_lanes[:-1], initial=0)) if self.sparse_lanes else tuple(
+            lane * self.stride for lane in range(self.lanes)
+        )
 
     @property
     def bias_bytes(self) -> int:
@@ -299,6 +312,11 @@ class Coefficient:
         """
         self.validate()
         layout = self.layout
+        if layout.sparse_lanes:
+            lanes = self.pack_sparse()
+            if tuple(map(len, lanes)) != layout.sparse_lanes:
+                raise ValueError("sparse coefficient bytes disagree with the planned lane lengths")
+            return b"".join(lanes)
         bits = layout.palette_bits
         table = palette(self.values, bits) if bits else ()
         index_by_value = {value: index for index, value in enumerate(table)}
@@ -325,6 +343,134 @@ class Coefficient:
                         out[byte : byte + 2] = values[source : source + 2]
         return bytes(out)
 
+    def pack_sparse(self) -> tuple[bytes, ...]:
+        """Pack the sparse lane streams before the layout knows their lengths."""
+        self.validate()
+        bits = self.layout.palette_bits
+        codebook = self.layout.sparse_codebook
+        if bits and not codebook:
+            codebook = palette_data(self.values, bits)
+        return sparse_stride2_lanes(self.layout.shape, self.values, bias=self.bias,
+                                    lut=self.layout.lut, codebook=codebook,
+                                    stride_height=self.layout.sparse_stride_height)
+
+
+@dataclass(frozen=True)
+class PaletteWindow:
+    """Pack one output window, preserving the source tensor's full p6 codebook."""
+
+    layout: CoefficientLayout
+    codebook: bytes
+    indices: bytes
+    bias: bytes
+    start: int
+
+    def validate(self) -> None:
+        out, cin, _, _ = self.layout.shape
+        if (not self.layout.whole_row or (self.start, out) not in ((0, 1024), (1024, 256))
+                or len(self.codebook) != 128 or len(self.indices) != 1280 * cin
+                or len(self.bias) != (2560 if self.layout.bias else 0)
+                or max(self.indices) > 63):
+            raise ValueError("invalid whole-row p6 codebook, indices, or bias")
+
+    def pack(self) -> bytes:
+        """Write 16 lanes with their codebook followed by successive 16-channel passes."""
+        import numpy as np
+
+        self.validate()
+        out, cin, _, _ = self.layout.shape
+        steps = np.arange(6, dtype=np.uint8)
+        values = np.frombuffer(self.indices, dtype=np.uint8).reshape(1280, cin)
+        weights = values[self.start : self.start + out].reshape(-1, 16, 16, cin)
+        lanes = np.packbits((weights.transpose(1, 0, 3, 2)[..., None] >> steps) & 1,
+                            bitorder="little").reshape(16, out // 256, -1)
+        biases = np.frombuffer(self.bias, dtype="<u2")[self.start : self.start + out] if self.bias else None
+        if biases is not None:
+            biases = biases.reshape(-1, 16, 16).transpose(1, 0, 2)
+        data = []
+        for lane in range(16):
+            contents = bytearray(self.codebook)
+            for step, weights in enumerate(lanes[lane]):
+                if biases is not None:
+                    contents.extend(biases[lane, step].tobytes())
+                contents.extend(weights.tobytes())
+            data.append(bytes(contents).ljust(self.layout.stride, b"\0"))
+        return b"".join(data)
+
+
+def sparse_stride2_lanes(
+    shape: tuple[int, int, int, int],
+    values: bytes,
+    *,
+    bias: bytes = b"",
+    lut: bytes = b"",
+    codebook: bytes = b"",
+    stride_height: int = 1,
+) -> tuple[bytes, ...]:
+    """Pack H1 FP16 or p6 stride-two coefficients, returning each lane's actual length.
+
+    With a codebook, its source order defines the six-bit indices. Each pass
+    prefixes its bias and a 24-bit payload byte count. The payload interleaves
+    16-slot presence masks with nonzero coefficients and rounds only at the
+    end of the pass. The returned lanes already include their 64-byte padding.
+    """
+    outputs, inputs, kh, kw = shape
+    lanes = min(outputs, MAX_COEFF_LANES)
+    if (lanes < 1 or inputs <= 0 or outputs % lanes or kh != 1 or kw not in (1, 3)
+            or stride_height not in (1, 2)):
+        raise ValueError("sparse stride-two coefficient geometry is not decoded yet")
+    if len(values) != 2 * outputs * inputs * kw or len(bias) not in (0, 2 * outputs):
+        raise ValueError("sparse coefficient bytes do not match the weight or bias shape")
+    if len(lut) not in (0, intrinsic.NE_LUT_BYTES) or len(codebook) not in (0, 2 * (1 << 6)):
+        raise ValueError("sparse convolution needs a 128-byte LUT or six-bit codebook when present")
+    weights = struct.unpack(f"<{outputs * inputs * kw}H", values)
+    indices = {}
+    for i, (word,) in enumerate(struct.iter_unpack("<H", codebook)):
+        indices.setdefault(word, i)
+    value_bits = 6 if codebook else 16
+    phases = (*range(0, kw, 2), *range(1, kw, 2))
+    per_lane = outputs // lanes
+    packed_lanes = []
+    for lane in range(lanes):
+        packed = bytearray(lut + codebook)
+        for first in range(0, per_lane, LANE_PASS_OUTPUTS):
+            count = min(LANE_PASS_OUTPUTS, per_lane - first)
+            output = first * lanes + lane * count
+            if bias:
+                packed.extend(bias[2 * output : 2 * (output + count)])
+            width = max(8, max(count, 2) * (1 << (kw - 1).bit_length()) * stride_height)
+            slots = [0] * (inputs * width)
+            for channel in range(inputs):
+                for phase, column in enumerate(phases):
+                    for position in range(count):
+                        source = ((output + position) * inputs + channel) * kw + column
+                        slots[channel * width + phase * max(count, 2) + position] = weights[source]
+
+            payload, pending, pending_bits = bytearray(), 0, 0
+            for start in range(0, len(slots), 16):
+                mask, record, record_bits = 0, 0, 16
+                for slot, word in enumerate(slots[start : start + 16]):
+                    if word & 0x7FFF:
+                        mask |= 1 << slot
+                        value = indices.get(word) if codebook else word
+                        if value is None:
+                            raise ValueError(f"fp16 coefficient {word:#06x} is absent from the codebook")
+                        record |= value << record_bits
+                        record_bits += value_bits
+                pending |= (mask | record) << pending_bits
+                pending_bits += record_bits
+                whole_bytes = pending_bits // 8
+                payload.extend((pending & ((1 << (8 * whole_bytes)) - 1)).to_bytes(whole_bytes, "little"))
+                pending >>= 8 * whole_bytes
+                pending_bits %= 8
+            if pending_bits:
+                payload.append(pending)
+            packed.extend(len(payload).to_bytes(3, "little"))
+            packed.extend(payload)
+        packed.extend(bytes(-len(packed) % COEFF_LANE_ALIGN))
+        packed_lanes.append(bytes(packed))
+    return tuple(packed_lanes)
+
 
 def write_index(out: bytearray, bit_offset: int, index: int, bits: int) -> None:
     """Write one index into unused bits in a zero-initialized lane stream."""
@@ -333,6 +479,12 @@ def write_index(out: bytearray, bit_offset: int, index: int, bits: int) -> None:
     out[byte] |= packed & 0xFF
     if shift + bits > 8:
         out[byte + 1] |= packed >> 8
+
+
+def palette_data(values: bytes, bits: int) -> bytes:
+    """Serialize the distinct fp16 values and pad the allocated palette."""
+    table = palette(values, bits)
+    return struct.pack(f"<{len(table)}H", *table).ljust(arith.align_up(2 << bits, COEFF_LANE_ALIGN), b"\0")
 
 
 def palette(values: bytes, bits: int) -> tuple[int, ...]:
@@ -349,11 +501,11 @@ def palette(values: bytes, bits: int) -> tuple[int, ...]:
     return tuple(patterns)
 
 
-def coefficient_section(coefficients: tuple[Coefficient, ...]) -> bytes:
+def coefficient_section(coefficients: tuple[Coefficient | PaletteWindow, ...]) -> bytes:
     """Pack the blocks back to back; each block's planned base is its offset in the section."""
     return b"".join(coefficient.pack() for coefficient in coefficients)
 
 
 __all__ = [
-    "COEFF_LANE_ALIGN", "Coefficient", "CoefficientLayout", "coefficient_section",
+    "COEFF_LANE_ALIGN", "Coefficient", "CoefficientLayout", "coefficient_section", "sparse_stride2_lanes",
 ]
