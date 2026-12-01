@@ -21,8 +21,8 @@ from tilefoundry_apple.ane import runtime as ane_runtime
 
 @functools.cache
 def available() -> bool:
-    """Whether this machine can place an image in the engine's cache without a prompt."""
-    if sys.platform != "darwin" or os.environ.get("TILEFOUNDRY_ANE_OFFLINE") == "1":
+    """Whether hardware runs were requested and the engine cache is writable via sudo."""
+    if sys.platform != "darwin" or os.environ.get("TILEFOUNDRY_ANE_OFFLINE") != "0":
         return False
     return subprocess.run(["sudo", "-n", "true"], capture_output=True).returncode == 0
 

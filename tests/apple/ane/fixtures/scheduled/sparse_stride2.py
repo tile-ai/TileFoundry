@@ -1,13 +1,15 @@
 """Scheduled HIR for the supported sparse convolution routes."""
 
 from tilefoundry.dsl import ConstTensor, Mesh, T, Tensor, Topology, func, module, tf
-from tilefoundry.ir.types import Layout
+from tilefoundry.ir import types
 from tilefoundry_apple import ane
 
 
-def pitch(shape, alignment):
+def pitch(shape, alignment, *, physical=False):
     step = -(-shape[-1] // alignment) * alignment
-    return Layout(shape, (shape[1] * step, step, step, 1))
+    if physical:
+        return types.Layout(shape, (shape[1] * step, step, step, 1))
+    return types.Layout(shape, (0, step, 0, 1))
 
 
 def wide_sparse_chain():
@@ -38,8 +40,8 @@ def wide_sparse_chain():
 def short_sparse_chain():
     xi = (1, 32, 1, 66)
     yi = (1, 32, 1, 33)
-    xg, xl = Layout(xi, (3072, 96, 96, 1)), Layout(xi, (2304, 72, 72, 1))
-    yg, yl = Layout(yi, (2048, 64, 64, 1)), Layout(yi, (1280, 40, 40, 1))
+    xg, xl = types.Layout(xi, (3072, 96, 96, 1)), types.Layout(xi, (2304, 72, 72, 1))
+    yg, yl = types.Layout(yi, (2048, 64, 64, 1)), types.Layout(yi, (1280, 40, 40, 1))
     gelu = T.ane.Nonlinear.GELU
 
     @module(entry="main", target=ane.Target("apple.m2_pro.ane"), topologies=(Topology("engine", 1),))
@@ -65,7 +67,7 @@ def short_sparse(dtype, padding, bias, gelu):
     yg, yl = pitch(yi, 32), pitch(yi, 8)
     shape = (32, 32, 1, 3)
     kind = T.ane.Nonlinear.GELU if gelu else T.ane.Nonlinear.NONE
-    operation = T.ane.conv(stride=(1, 2),padding=(0, padding),nonlinear=kind)
+    operation = T.ane.conv(stride=(1, 2), padding=(0, padding), nonlinear=kind)
     if bias:
         @module(entry="main", target=ane.Target("apple.m2_pro.ane"), topologies=(Topology("engine", 1),))
         class Program:
@@ -87,3 +89,12 @@ def short_sparse(dtype, padding, bias, gelu):
                     out = tf.schedule((y_l2, tf.empty(Tensor[yi, "f16", yg, "gmem"])), op=T.ane.store())
                     return out
     return Program
+
+
+Fp16Stride = short_sparse("f16", 0, False, False)
+Fp16Padded = short_sparse("f16", 1, False, False)
+PalettePadded = short_sparse("f16p6", 1, False, False)
+PaletteBias = short_sparse("f16p6", 1, True, False)
+PaletteGelu = short_sparse("f16p6", 1, True, True)
+ShortChain = short_sparse_chain()
+WideChain = wide_sparse_chain()

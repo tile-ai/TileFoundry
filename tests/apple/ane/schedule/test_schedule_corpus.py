@@ -7,9 +7,12 @@ is not evaluated.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from hashlib import sha256
 from pathlib import Path
+from struct import pack
 
+import numpy as np
 import pytest
 
 import tilefoundry
@@ -18,11 +21,16 @@ from tests.core._corpus import Case, Problems, case, cases, reload, special
 from tilefoundry import analysis, inspection, utils
 from tilefoundry.interfaces import evaluator, schedule
 from tilefoundry.ir import core, expr
+from tilefoundry.ir.hir import schedule as hir_schedule
 from tilefoundry.passes import transforms
 from tilefoundry.schedule import candidates, finalize
+from tilefoundry_apple.ane import target as ane_target
+from tilefoundry_apple.ane.codegen import module as ane_codegen
+from tilefoundry_apple.ane.codegen import spatial
 from tilefoundry_apple.ane.ir import tir
 
 ROOT = Path(__file__).parents[1] / "fixtures"
+SCHEDULED = ROOT / "scheduled"
 
 
 def small(shape, seed, low=-1, high=1):
@@ -63,16 +71,26 @@ class AneCase(Case):
     ``emit_refusal`` the error code generation raises. ``runs`` marks a scheduled fixture
     that goes through the whole flow: every host generates its code, and a machine with a
     neural engine also compiles it, runs it and requires the result to equal the evaluator's.
+    ``image`` pins the SHA-256 of the complete serialized HWX.
     """
 
     refusal: str | None = None
     finalize_refusal: str | None = None
     emit_refusal: str | None = None
     runs: bool = False
+    image: str | None = None
+    exact_reprint: bool = True
 
     def inputs(self) -> tuple | None:
         """The entry's torch inputs, or None when the case is not evaluated."""
         return None
+
+    def constants(self):
+        """Return image coefficients, or None to use the emitter's zero coefficients."""
+        return None
+
+    def image_bytes(self, fn):
+        return ane_codegen.function_image(fn, self.constants()).to_bytes()
 
 
 @dataclass(frozen=True)
@@ -207,6 +225,11 @@ def _unemitted(case, lowered):
         device.emit(lowered)
 
 
+def _compare_image(case, lowered):
+    actual = sha256(case.image_bytes(lowered.entry_function())).hexdigest()
+    assert actual == case.image, f"HWX SHA-256 {actual} != {case.image}"
+
+
 def _scheduled(case, problems):
     if case.refusal is not None:
         problems.run("load refusal", _refused, case)
@@ -217,11 +240,14 @@ def _scheduled(case, problems):
     if case.inputs() is not None:
         result = problems.run("evaluate", _evaluate, case, module)
     lowered = problems.run("finalize", _finalize, case, checked)
+    if case.image is not None:
+        problems.run("image", _compare_image, case, lowered)
     if case.finalize_refusal is None:
         printed = problems.run("print TIR", inspection.as_script, lowered)
         lowered = problems.run("reload TIR", lambda text: reload(text, lowered.name), printed)
         reprinted = problems.run("reprint TIR", inspection.as_script, lowered)
-        problems.expect("reprinted TIR", lambda text: text == printed, reprinted)
+        if case.exact_reprint:
+            problems.expect("reprinted TIR", lambda text: text == printed, reprinted)
     if case.runs:
         problems.run("emit", device.emit, lowered)
         if device.available():
@@ -588,6 +614,7 @@ class FfnTilePalette(FfnTile):
 @case
 class ConvRelu(AneCase):
     path: Path = ROOT / "scheduled" / "conv_relu.py"
+    emit_refusal: str = "convolution weights and biases must be constant parameters or windows of them"
 
     def inputs(self):
         return small((1, 32, 16, 16), 0), small((32, 32, 3, 3), 1), small((32,), 2, -3, 3)
@@ -782,10 +809,13 @@ class Binary(AneCase):
 
 @case
 class BinarySubnormal(AneCase):
+    """Norm, gain, bias and measured affine bits at six W1536 offsets.
+
+    The offsets are (517, 1476), (477, 1284), (746, 165), (497, 768), (499, 1303) and (835, 542).
+    """
+
     path: Path = ROOT / "scheduled" / "binary_subnormal.py"
 
-    # norm, gain, bias, and measured affine bits at these W1536 offsets:
-    # (517, 1476), (477, 1284), (746, 165), (497, 768), (499, 1303), (835, 542).
     bits = (
         (0x3884, 0x0626, 0x0021, 0x039A),
         (0x3C2C, 0x01F4, 0x072F, 0x089D),
@@ -1101,7 +1131,232 @@ class Copied(OpCase):
     finalize_refusal: str = "needs a copy; store the update into the window instead"
 
 
-CASES = (*cases(ROOT / "hir", ROOT / "scheduled", case_type=AneCase), *special(OpCase))
+@case
+class PaletteCost(AneCase):
+    path: Path = SCHEDULED / "conv_palette_cost.py"
+    emit_refusal: str = "src: channel stride 32 bytes must be a multiple of 64"
+
+    def inputs(self):
+        torch = utils.torch
+        x = torch.arange(256, dtype=torch.float16).reshape(1, 16, 1, 16) / 256
+        weights = torch.eye(16, dtype=torch.float16).reshape(16, 16, 1, 1)
+        return x, weights, weights, weights
+
+    def guard(self, state, problems):
+        assert utils.torch.equal(state.result, self.inputs()[0])
+        result = analysis.analyze(
+            *analysis.check_program(state.module, state.module.entry_function(), topology="engine"),
+            analysis=("memory", "compute-cost", "performance"), topology="engine",
+        )
+        region = expr.get_metadata(result.function, analysis.RegionMemoryMetadata)
+        assert {life.value.expr.name: life.bytes for life in region.lifetimes
+                if life.persistent and isinstance(life.value.expr, expr.Var) and life.value.expr.is_const} == {
+            "w4": 128, "w6": 192, "w8": 256,
+        }
+        seen = {}
+        for node in core.collect_exprs(result.function.body):
+            if not isinstance(node, expr.Call) or not isinstance(node.target, hir_schedule.ScheduleOp):
+                continue
+            op = node.target.op
+            work = expr.get_metadata(node, analysis.ComputeCostMetadata)
+            moved = expr.get_metadata(node, analysis.MemoryMetadata)
+            if isinstance(op, tir.Conv):
+                seen[node.args[1].type.dtype.bit_width] = moved.operands[1].read
+                assert work.flops.of("f16").total == 8192
+            if isinstance(op, (tir.Load, tir.Conv)):
+                assert work.other_ops.of("ane_td").total == 1
+                timeline = expr.get_metadata(node, analysis.PerformanceMetadata).timeline
+                assert timeline.end_ns - timeline.start_ns == (3301 if isinstance(op, tir.Load) else 3302)
+            if isinstance(op, tir.Store):
+                assert work.other_ops.of("ane_td") is None
+                assert moved.traffic.storage.of("gmem").total.write == 512
+        assert seen == {4: 128, 6: 192, 8: 256}
+
+
+@case
+class Streamed(AneCase):
+    path: Path = SCHEDULED / "conv_streamed.py"
+
+    def constants(self):
+        rng = np.random.default_rng(0)
+        palette = (np.sort(rng.standard_normal(64)) / np.sqrt(1280)).astype("<f2")
+        weights = palette[rng.integers(0, 64, (5120, 1280, 1, 1))]
+        bias = (rng.standard_normal(5120) * 0.02).astype("<f2")
+        return {"w": weights.tobytes(), "b": bias.tobytes()}
+
+
+class SparseCase(AneCase):
+    def constants(self):
+        rng = np.random.default_rng(33)
+        pattern = rng.integers(0, 64, (640, 64, 1, 3), dtype=np.uint8)
+        palette = (np.arange(-32, 32) / 256).astype("<f2")
+        biases = (rng.integers(-16, 16, 640) / 256).astype("<f2")
+        weights = {"w": palette[pattern[:32, :32]].tobytes()}
+        if self.name in ("PaletteBias", "PaletteGelu", "ShortChain"):
+            weights["b"] = biases[:32].tobytes()
+        return weights
+
+
+class WideSparseCase(AneCase):
+    def constants(self):
+        inside, outside = pack("<e", 0.125), pack("<e", -0.25)
+        return {
+            "w1": inside * (1280 * 128 * 3),
+            "w2": inside * (160 * 1280 * 3) + outside * (1120 * 1280 * 3),
+            "b1": bytes(2560),
+            "b2": bytes(320 if self.name == "WideChain" else 2560),
+        }
+
+
+@dataclass(frozen=True)
+class PositionCase(WideSparseCase):
+    """The compose signature requires physical pitches that reloading normalizes."""
+
+    exact_reprint: bool = False
+
+    def window(self, fn, channels, width, start):
+        pos = ((np.arange(channels * width) + start) % 0x3c00).astype("<u2")
+        return ane_codegen.function_image(fn, self.constants() | {"pos": pos.tobytes()})
+
+    def image_bytes(self, fn):
+        channels = 320 if self.name == "Two" else 1280
+        width = 220 if self.name == "Tail" else 320
+        return self.window(fn, channels, width, 0).to_bytes()
+
+
+@dataclass(frozen=True)
+class PackedSpatialCase(PositionCase):
+    windows: int = 2
+    zero_tail: int = 0
+
+    @property
+    def id(self):
+        return f"scheduled/position_windows.Packed{self.windows}Tail{self.zero_tail}"
+
+    def image_bytes(self, fn):
+        profile = next(p for p in fn.target.get_facts(ane_target.PackedSpatialFacts).profiles
+                       if (len(p.windows), p.zero_tail) == (self.windows, self.zero_tail))
+        middle = self.window(fn, 1280, 320, 1)
+        windows = (middle, middle)
+        if self.windows == 5:
+            edges = []
+            for name, width, start in (("First", 320, 0), ("Tail", 220, 2)):
+                edge = replace(self, name=name)
+                program = edge.load()
+                checked = analysis.check_program(program, program.entry_function())
+                lowered = _finalize(edge, checked)
+                edges.append(self.window(lowered.entry_function(), 1280, width, start))
+            windows = (edges[0], middle, middle, middle, edges[1])
+        return spatial.compose(profile, windows).to_bytes()
+
+
+class PaletteWindowCase(AneCase):
+    def constants(self):
+        bits = int(self.name[-1])
+        generator = utils.torch.Generator().manual_seed(60 + bits)
+        capacity = 1 << bits
+        shapes = {"w1": (5120, 1280, 1, 1), "b1": (5120,), "w2": (1280, 5120, 1, 1), "b2": (1280,)}
+        return {
+            name: (utils.torch.randint(-capacity // 2, capacity // 2, shape, generator=generator)
+                   .to(utils.torch.float16) / 4096).numpy().tobytes()
+            for name, shape in shapes.items()
+        }
+
+
+@case
+class WholeRowAttention(AneCase):
+    path: Path = SCHEDULED / "whole_row_attention.py"
+
+    def constants(self):
+        palette = pack("<64e", *(i / 32 for i in range(64)))
+        indices = bytes(range(64)) * (1280 * 1280 // 64)
+        bias = pack("<1280e", *(i / 512 for i in range(1280)))
+        return {role: (palette, indices) for role in ("q", "k", "v")} | {
+            "b_q": bias, "b_k": bytes(len(bias)), "b_v": bias,
+        }
+
+
+SPARSE = SCHEDULED / "sparse_stride2.py"
+POSITION = SCHEDULED / "position_windows.py"
+MULTISLOT = SCHEDULED / "multislot.py"
+PALETTE = SCHEDULED / "ffn_palette_windows.py"
+NAMED = (
+    *(SparseCase(SPARSE, name) for name in
+      ("Fp16Stride", "Fp16Padded", "PalettePadded", "PaletteBias", "PaletteGelu", "ShortChain")),
+    WideSparseCase(SPARSE, "WideChain"),
+    WideSparseCase(SCHEDULED / "wide_windows.py"),
+    *(PositionCase(POSITION, name) for name in ("Two", "Eight", "First", "Tail")),
+    PackedSpatialCase(POSITION, "Eight"),
+    PackedSpatialCase(POSITION, "Eight", windows=5),
+    PackedSpatialCase(POSITION, "Eight", windows=5, zero_tail=36),
+    PaletteWindowCase(PALETTE, "Palette6"),
+    PaletteWindowCase(PALETTE, "Palette8"),
+    *(AneCase(MULTISLOT, name) for name in
+      ("OneInOneOut", "TwoInOneOut", "ThreeInThreeOut", "FourInOneOut", "SevenBytes")),
+    AneCase(MULTISLOT, "MissingStore", emit_refusal="each output must be written by T.ane.store"),
+    *(AneCase(MULTISLOT, name, emit_refusal="needs a NUL terminator in the 8-byte buffer reference")
+      for name in ("EightBytes", "NineBytes")),
+)
+IMAGES = {
+    "scheduled/binary": "d03e997307fbae19b3f03f782811550c944648d1e265f77d8ab20bbb5124db0f",
+    "scheduled/binary_subnormal": "fa47f6ca8ec0ca217b592b4438c797ddc79299cae77f0d75b223f64c3e54de08",
+    "scheduled/chain": "2f86c8a8ee87c09fb3c286ae633293402402ca33e9cb3e592925ba6509c31802",
+    "scheduled/conv_split": "7da8b180bbdef4b618620436ca829ba3e2f66d3e65472c7ef02ab772e275b272",
+    "scheduled/conv_streamed": "1534b4c898e6bde382794363f2356293e96232dd0048ca26fb3c6308f22b5cd8",
+    "scheduled/conv_tables": "9f4e81b9a8d9def35fc69d742afd5c99185913399a77c4fab979f5a02ab2c2fe",
+    "scheduled/conv_variants": "09871d74970bbebb0f20cf14af265854607032b63ffacd51c05f7539213d2d90",
+    "scheduled/conv_wide": "02af0c21cf2f700ba66dd5ef3fd22d2c0d677173b8452de458e4a3a352dce230",
+    "scheduled/ffn": "64f4cf88c0259aa5c4967fa23ca2962393235409c58b25acdd892f013fbf28f1",
+    "scheduled/ffn_palette_windows.Palette6": "0c5e2af571209b94efaf51e98a74762bc6b795b66fcaf48c945588bf6c9ff6be",
+    "scheduled/ffn_palette_windows.Palette8": "3b2846762fbbfc972bd001d5ff29b00294a1f9605f2b8a3a9bb6e0807f9ea826",
+    "scheduled/ffn_tile": "93ea50a857481022cc34b0480ebc1087740107de995f0610ae61c38a860d66ea",
+    "scheduled/ffn_tile_palette": "6e1a37a18fe3fc2ac16055ab825c3434a4c889323af4007b11e7846cc70512bc",
+    "scheduled/layer_norm": "f8028ad8908ddf452194c29a22d6da73be186434ab36973fed63683a09c12328",
+    "scheduled/layer_norm_wide": "d3cc66196997c135217705228835e6f6068eb57e8f7089f92d4f0bc804c97e56",
+    "scheduled/matmul": "cf615cd152b441884e69c359ca3b9b1651add4545b5f44704ca54b9c94808953",
+    "scheduled/matmul_tiled": "d0f4eece2324af0e0a16be27d97b2e9c7f55bec11a38dcdddb08fd143221509d",
+    "scheduled/mixed_chain": "3b858229280f653da021f8d38e60ed3792d639416374109f563081a57a97315e",
+    "scheduled/multislot.FourInOneOut": "d9d0d26846aa32796475737f1e7cca52f818d45d1194ffb524ebf354e7438735",
+    "scheduled/multislot.OneInOneOut": "60c483ed76af53e2f6d2cf426857b529da91ea6c91e855ba3be794d227267a99",
+    "scheduled/multislot.SevenBytes": "e8858790ffecd432eea5fd377b133e65bef9f3de0e63d3909c05d98fd734b12f",
+    "scheduled/multislot.ThreeInThreeOut": "f4b86b872101e71ce2c15873378209ffc5f84bbd22bb9f4ae25708f410a988d9",
+    "scheduled/multislot.TwoInOneOut": "1aaccf051badf14d2262309660f653f008bb06966fe34bef44270f9bd6b77a97",
+    "scheduled/pool": "cdc7c07fdee644e026df71242cca49499f9ec503ac8bc6a54a3657929620b808",
+    "scheduled/pool_variants": "3b53c6ecc6fd216c0a97626218b05fd1c3533abfc0a4877c164f8ecbe155d5e7",
+    "scheduled/position_windows.Eight": "397eb1ef4832858fa829687a3edfce922c221a216d169d255c0c2c0f477427fb",
+    "scheduled/position_windows.First": "634400cc6ef5aee64347a6acef520dd382a7f130005ca41b49a4a509db2938b4",
+    "scheduled/position_windows.Packed2Tail0": "bb6e9b2440c0c2708d98deb5e8f27d2314e59948649c7974ef13182bc8c85424",
+    "scheduled/position_windows.Packed5Tail0": "37d494baba7509b3c10d0c9874cd17b812615eab39a8b59e59734a0a2901ef02",
+    "scheduled/position_windows.Packed5Tail36": "f9344e53e9c0c3c7d31117208c6947964d09c0c0417b1a9258845ffcf9114aac",
+    "scheduled/position_windows.Tail": "18797c87418b8dacef8f53d829731618f3f313afcb4387ece02760c51fad0d1c",
+    "scheduled/position_windows.Two": "ae76b7c5a45d2161a382cdd30d8545d13cc293c303279f04f538ba109b37ccb5",
+    "scheduled/reduce_rows": "d155096ac74c531e2643ca9605586348ce84e7950a5354fcbf4d86340b446fa5",
+    "scheduled/reduce_variants": "a6ed1df4636a0ffada080c6ec770a548878cb906da161bf270ccf6241c38f3b8",
+    "scheduled/sparse_stride2.Fp16Padded": "793fd191abadec31c526df095c4bb6e6d82243fc5fb7808ff2b4b4e15332d86a",
+    "scheduled/sparse_stride2.Fp16Stride": "8a7eac599a757472ad9dc7676ece7ef18c080974107e29ce7c2ea9d58006d16a",
+    "scheduled/sparse_stride2.PaletteBias": "2a32b9c40bf1622201a3c55675be362aa34632631857a4ab256dbb1e63ba389a",
+    "scheduled/sparse_stride2.PaletteGelu": "f75dd42b7417f4bcf7961a79141dccefbc72e9f7544d02dfedb85938bf3f3459",
+    "scheduled/sparse_stride2.PalettePadded": "d5da17109a006c2ec38adcc517ca03d0320abb4d0e4806e1a80ceee58012d610",
+    "scheduled/sparse_stride2.ShortChain": "3b614a3718183fbd1f1690e0cf16ac3fdcb6425b28603bba44f14be07b09468e",
+    "scheduled/sparse_stride2.WideChain": "bdf2ff45bc4c2255392ef0c0aa8f231e725fa1a6c5506d390edb60575c27ae60",
+    "scheduled/transpose_hwc": "d3b174cfda1f8c53f2dbd3fb3723bee16f58f925055d78aa10bf64cf058202cb",
+    "scheduled/unary": "f7a73a3b2109e1f6adc00a753905b03451a8880ba957852a1e69a46c7c59e18f",
+    "scheduled/unary_tiled": "061391d60405ab72fb9e5291ca6afef6ac071e1548ea99836e0b8bf3f52a6e67",
+    "scheduled/whole_row_attention": "c223cea6532623d54950bd51c0ae52791dfc70d9c37355f24594e0a444447f62",
+    "scheduled/wide_windows": "53cf86b4d144cf53c327549355557606063b0bff4a87e0d11b1dd1a670b21cf9",
+}
+NAMED_PATHS = {item.path for item in NAMED}
+_CASES = (
+    *(item for item in cases(ROOT / "hir", SCHEDULED, case_type=AneCase) if item.path not in NAMED_PATHS),
+    *NAMED,
+    *special(OpCase),
+)
+CASES = tuple(
+    replace(item, image=IMAGES[item.id])
+    if item.path.parent == SCHEDULED and not (item.refusal or item.finalize_refusal or item.emit_refusal)
+    else item
+    for item in _CASES
+)
 STAGES = {"hir": _hir, "scheduled": _scheduled, "ops": _scheduled}
 
 

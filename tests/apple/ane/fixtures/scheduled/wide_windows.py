@@ -1,16 +1,16 @@
 """H14 W641 followed by eight sparse output-channel windows."""
 
+from tests.apple.ane.fixtures.scheduled.sparse_stride2 import pitch
 from tilefoundry.dsl import ConstTensor, Mesh, T, Tensor, Topology, func, module, tf
-from tilefoundry.ir.types import Layout
 from tilefoundry_apple import ane
 
 XI, MI, WI, OI = (1, 128, 1, 643), (1, 1280, 1, 641), (1, 160, 1, 320), (1, 1280, 1, 320)
-Input = Tensor[XI, "f16", Layout(XI, (86016, 672, 672, 1)), "gmem"]
-LocalIn = Tensor[XI, "f16", Layout(XI, (82944, 648, 648, 1)), "smem"]
-Middle = Tensor[MI, "f16", Layout(MI, (829440, 648, 648, 1)), "smem"]
-WindowOut = Tensor[WI, "f16", Layout(WI, (51200, 320, 320, 1)), "gmem"]
-LocalOut = Tensor[WI, "f16", Layout(WI, (51200, 320, 320, 1)), "smem"]
-Output = Tensor[OI, "f16", Layout(OI, (409600, 320, 320, 1)), "gmem"]
+Input = Tensor[XI, "f16", pitch(XI, 32), "gmem"]
+LocalIn = Tensor[XI, "f16", pitch(XI, 8), "smem"]
+Middle = Tensor[MI, "f16", pitch(MI, 8), "smem"]
+WindowOut = Tensor[WI, "f16", pitch(WI, 32), "gmem"]
+LocalOut = Tensor[WI, "f16", pitch(WI, 8), "smem"]
+Output = Tensor[OI, "f16", pitch(OI, 32), "gmem"]
 gelu = T.ane.Nonlinear.GELU
 second = T.ane.conv(stride=(2, 2), nonlinear=gelu)
 

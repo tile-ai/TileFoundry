@@ -1,9 +1,12 @@
 """Static scheduled HIR for the two verified W320 position chains."""
 
-from tilefoundry.cli import load_authored_ir
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from tilefoundry import cli
 
 
-def position_windows(directory, count, *, edge=None):
+def position_windows(count, *, edge=None):
     windows = []
     for start in reversed(range(0, count * 160, 160)):
         end = start + 160
@@ -13,24 +16,23 @@ def position_windows(directory, count, *, edge=None):
             stored = tf.schedule((added, tf.empty(WindowOut)), op=T.ane.store())
             out = tf.insert_slice(out, stored, (0, {start}, 0, 0))
 """)
-    path = directory / f"position_{count}.py"
     first_padding = {
         None: "", "first": ", padding=(0, 1), padding_right=0", "tail": ", padding_right=1",
     }[edge]
     second_padding = ", padding=(0, 1)" if edge == "first" else ""
     input_width, middle_width, width = {None: (643, 641, 320), "first": (641, 640, 320), "tail": (442, 441, 220)}[edge]
-    path.write_text(f"""from tilefoundry.dsl import ConstTensor, Mesh, T, Tensor, Topology, func, module, tf
+    source = f"""from tilefoundry.dsl import ConstTensor, Mesh, T, Tensor, Topology, func, module, tf
 from tilefoundry.ir.expr import BinaryKind
 from tilefoundry_apple import ane
-from tests.apple.ane.fixtures.sparse_stride2.scheduled import pitch
+from tests.apple.ane.fixtures.scheduled.sparse_stride2 import pitch
 
 shape = (1, {count * 160}, 1, {width})
 group = (1, 160, 1, {width})
-Output = Tensor[shape, "f16", pitch(shape, 32), "gmem"]
+Output = Tensor[shape, "f16", pitch(shape, 32, physical=True), "gmem"]
 LocalOut = Tensor[group, "f16", pitch(group, 8), "smem"]
 WindowOut = Tensor[group, "f16", pitch(group, 32), "gmem"]
 xi, mi = (1, 128, 1, {input_width}), (1, 1280, 1, {middle_width})
-Input = Tensor[xi, "f16", pitch(xi, 32), "gmem"]
+Input = Tensor[xi, "f16", pitch(xi, 32, physical=True), "gmem"]
 LocalIn = Tensor[xi, "f16", pitch(xi, 8), "smem"]
 Middle = Tensor[mi, "f16", pitch(mi, 8), "smem"]
 gelu = T.ane.Nonlinear.GELU
@@ -49,5 +51,14 @@ class Program:
             out = tf.empty(Output)
 {"".join(windows)}
             return out
-""")
-    return load_authored_ir(str(path))
+"""
+    with TemporaryDirectory() as tmp:
+        path = Path(tmp) / "position.py"
+        path.write_text(source)
+        return cli.load_authored_ir(str(path))
+
+
+Two = position_windows(2)
+Eight = position_windows(8)
+First = position_windows(8, edge="first")
+Tail = position_windows(8, edge="tail")
