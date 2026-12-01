@@ -20,6 +20,13 @@ from tilefoundry_nvidia.cuda import target as cuda_target
 
 Geometry = tuple[tuple[object, object, object], tuple[object, object, object]]
 
+ALLOCATION_BYTES = 16
+"""The boundary every shared and register allocation starts on.
+
+The memory family places offsets on it ([analysis §1.2.2](docs/spec/analysis.md#122-memory)),
+and the dynamic shared-memory base and every declared buffer are aligned to it.
+"""
+
 CUDA_CPP: Mapping[str, str] = MappingProxyType({
     "f32": "float",
     "bf16": "__nv_bfloat16",
@@ -106,6 +113,8 @@ class Context(codegen.EmitContext):
         self.needs_grid_barrier_state = False
         """Set while emitting a grid barrier, which the module declares state for."""
         self.names_smem_base = False
+        self.alignments: dict[int, int] = {}
+        """The bytes each bound tensor's first element is known to be aligned to."""
 
     def declare_smem_base(self, write: Callable[[Context], None]) -> None:
         """Run *write*, declaring the dynamic shared-memory base ahead of it if it names the base.
@@ -117,7 +126,7 @@ class Context(codegen.EmitContext):
         self.names_smem_base = False
         body = self.capture(write)
         if self.names_smem_base:
-            self.emit("extern __shared__ unsigned char smem_base[];")
+            self.emit(f"extern __shared__ __align__({ALLOCATION_BYTES}) unsigned char smem_base[];")
         if body:
             self.lines.extend(body.split("\n"))
 
@@ -125,6 +134,14 @@ class Context(codegen.EmitContext):
         """Name the byte-addressed dynamic shared-memory base."""
         self.names_smem_base = True
         return "smem_base"
+
+    def place(self, var, nbytes: int) -> None:
+        """Record that *var*'s first element sits on a boundary of *nbytes*; 0 says unknown."""
+        self.alignments[id(var)] = nbytes
+
+    def placement(self, var) -> int:
+        """The boundary *var*'s first element is known to sit on, in bytes; 0 when unknown."""
+        return self.alignments.get(id(var), 0)
 
     def bind_extents(self, params: Iterable[codegen.TensorSignature]) -> None:
         """Say where the kernel reads the extent of every dimension its types leave open.
@@ -187,4 +204,11 @@ class Context(codegen.EmitContext):
         return t
 
 
-__all__ = ["Context", "float_literal", "materialised_layout", "scalar_read", "topology_enumerator"]
+__all__ = [
+    "ALLOCATION_BYTES",
+    "Context",
+    "float_literal",
+    "materialised_layout",
+    "scalar_read",
+    "topology_enumerator",
+]

@@ -97,15 +97,6 @@ template <class View> __device__ decltype(auto) register_order(View const &t) {
     }
 }
 
-/// Whether ``t`` starts on a boundary of ``V`` of its elements. A layout
-/// cannot say where a shard's offset lands, so the pointer is asked.
-template <int V, class View> __device__ bool starts_aligned(View const &t) {
-    using value = typename cute::remove_cvref_t<View>::value_type;
-    return reinterpret_cast<uintptr_t>(cute::raw_pointer_cast(t.data())) %
-               (V * sizeof(value)) ==
-           0;
-}
-
 /// This lane's share of the product, one element at a time.
 template <class AView, class BView>
 __device__ float contract_elements(AView const &a, BView const &b, int n) {

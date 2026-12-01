@@ -28,24 +28,206 @@ CUTE_HOST_DEVICE auto local_as(T &&t,
                              cute::composition(plain, window));
 }
 
-/// ``copy`` is ``cute::copy`` with the operands resolved to this slice first.
-struct Copy {
+/// Bits in the widest move CuTe makes for two static views: their common
+/// run and both alignments, up to 16 bytes. One element when there is none.
+template <class SView, class DView> CUTE_HOST_DEVICE constexpr int move_bits() {
+    using S = cute::remove_cvref_t<SView>;
+    using D = cute::remove_cvref_t<DView>;
+    constexpr int element = int(cute::sizeof_bits_v<typename D::value_type>);
+    constexpr int run = int(decltype(cute::max_common_vector(
+        std::declval<S const &>(), std::declval<D const &>()))::value);
+    if constexpr (run <= 1) {
+        return element;
+    } else {
+        return int(
+            decltype(cute::gcd(cute::Int<run * element>{},
+                               cute::max_alignment(std::declval<S const &>()),
+                               cute::max_alignment(std::declval<D const &>()),
+                               cute::Int<128>{}))::value);
+    }
+}
+
+/// The greatest common divisor of a static layout's strides, which divides
+/// every offset it gives; 0 when it gives offset 0 alone.
+template <class Layout>
+CUTE_HOST_DEVICE constexpr int stride_gcd(Layout const &layout) {
+    auto strides =
+        cute::flatten(cute::make_tuple(cute::stride(cute::filter(layout))));
+    return [&]<size_t... I>(std::index_sequence<I...>) {
+        int g = 0;
+        ((g = int(cute::gcd(g, int(cute::get<I>(strides)) < 0
+                                   ? -int(cute::get<I>(strides))
+                                   : int(cute::get<I>(strides))))),
+         ...);
+        return g;
+    }(std::make_index_sequence<cute::tuple_size<decltype(strides)>::value>{});
+}
+
+/// What divides, in elements, where each unit's slice of ``T`` begins in its
+/// whole tensor: 0 when every slice begins at its start, -1 when nothing
+/// static says. A swizzled shard keeps its offset inside the layout.
+template <class T> CUTE_HOST_DEVICE constexpr int slice_step() {
+    using t_t = cute::remove_cvref_t<T>;
+    if constexpr (!tilefoundry::detail::is_shard_tensor<t_t>::value) {
+        return 0;
+    } else {
+        using SL = typename t_t::shard_layout_type;
+        using O = decltype(tilefoundry::detail::origin_layout(
+            std::declval<SL const &>()));
+        if constexpr (tilefoundry::shard_layout_is_composed_v<SL> ||
+                      !cute::is_static<O>::value)
+            return -1;
+        else if constexpr (tilefoundry::detail::shard_layout_is_full_broadcast<
+                               SL>())
+            return 0;
+        else
+            return stride_gcd(O{});
+    }
+}
+
+/// The same for the slice ``local_as`` cuts from plain ``T`` through ``SL``.
+/// ``plain`` need not add up along the mesh axes, so each distinct origin
+/// is counted; -1 past 4096 of them.
+template <class T, class SL> CUTE_HOST_DEVICE constexpr int projected_step() {
+    using t_t = cute::remove_cvref_t<T>;
+    using Plain =
+        decltype(reverse(cute::flatten(std::declval<t_t const &>().layout())));
+    using Logical = decltype(cute::make_layout(
+        cute::shape(typename SL::layout{}), cute::GenRowMajor{}));
+    using AsLogical = tilefoundry::ShardLayout<Logical, typename SL::attrs,
+                                               typename SL::mesh>;
+    using O = decltype(tilefoundry::detail::origin_layout(
+        std::declval<AsLogical const &>()));
+    if constexpr (!cute::is_static<Plain>::value ||
+                  !cute::is_static<O>::value) {
+        return -1;
+    } else {
+        constexpr auto origins = cute::filter(O{});
+        constexpr int n = int(cute::size(origins));
+        if constexpr (n > 4096) {
+            return -1;
+        } else {
+            int g = 0;
+            for (int i = 0; i < n; ++i) {
+                int const at = int(Plain{}(origins(i)));
+                g = int(cute::gcd(g, at < 0 ? -at : at));
+            }
+            return g;
+        }
+    }
+}
+
+/// Elements a slice is proved to begin on a multiple of: the bytes codegen
+/// proved its whole tensor starts on, with the slice's step from there.
+/// -1 when either is unknown.
+template <int Bytes, int Step, class Value>
+CUTE_HOST_DEVICE constexpr int proven() {
+    if constexpr (Bytes == 0 || Step < 0) {
+        return -1;
+    } else {
+        constexpr int size = int(sizeof(Value));
+        constexpr int bytes =
+            Step == 0 ? Bytes : int(cute::gcd(Bytes, Step * size));
+        return bytes < size ? 1 : bytes / size;
+    }
+}
+
+/// The widest of CuTe's move, ``V`` elements, or a power of two below it,
+/// that every known proof divides.
+template <int V, int SrcProof, int DstProof>
+CUTE_HOST_DEVICE constexpr int narrowed() {
+    int w = V;
+    for (int proof : {SrcProof, DstProof})
+        while (proof > 0 && w > 1 && proof % w != 0)
+            w /= 2;
+    return w;
+}
+
+/// Filtered views moved as wide as the proofs allow. An unproved side is
+/// asked at run time, and the element path runs when it is off. An
+/// unproved register operand takes the element path unasked: taking its
+/// address would spill it.
+template <int SrcBytes, int DstBytes, int SrcStep, int DstStep, class SView,
+          class DView>
+__device__ void move_vectors(SView const &s, DView &&d) {
+    using S = cute::remove_cvref_t<SView>;
+    using D = cute::remove_cvref_t<DView>;
+    constexpr int element = int(cute::sizeof_bits_v<typename D::value_type>);
+    constexpr int src_proof =
+        proven<SrcBytes, SrcStep, typename S::value_type>();
+    constexpr int dst_proof =
+        proven<DstBytes, DstStep, typename D::value_type>();
+    constexpr int W =
+        narrowed<move_bits<S, D>() / element, src_proof, dst_proof>();
+    constexpr bool unproved_register =
+        (src_proof < 0 && cute::is_rmem<S>::value) ||
+        (dst_proof < 0 && cute::is_rmem<D>::value);
+    if constexpr (W > 1 && !unproved_register) {
+        using Wide = cute::AutoVectorizingCopyWithAssumedAlignment<W * element>;
+        if constexpr (src_proof >= 0 && dst_proof >= 0) {
+            cute::copy(Wide{}, s, d);
+            return;
+        } else if ((src_proof >= 0 || starts_aligned<W>(s)) &&
+                   (dst_proof >= 0 || starts_aligned<W>(d))) {
+            cute::copy(Wide{}, s, d);
+            return;
+        }
+    }
+    cute::copy(cute::AutoVectorizingCopyWithAssumedAlignment<8>{}, s, d);
+}
+
+/// ``cute::copy`` that moves wide only where the slices' starts allow it,
+/// with the broadcast filtering CuTe applies to static views first. For
+/// static layouts CuTe assumes 16-byte pointers, which a padded shared tile,
+/// a view into a tile or a parameter at a storage offset breaks.
+template <int SrcBytes, int DstBytes, int SrcStep, int DstStep, class SView,
+          class DView>
+__device__ void move_slice(SView const &s, DView &d) {
+    using S = cute::remove_cvref_t<SView>;
+    using D = cute::remove_cvref_t<DView>;
+    if constexpr (!cute::is_static<typename S::layout_type>::value ||
+                  !cute::is_static<typename D::layout_type>::value ||
+                  cute::sizeof_bits_v<typename D::value_type> < 8) {
+        cute::copy(s, d);
+    } else if constexpr (cute::is_constant<true,
+                                           decltype(cute::size(s) ==
+                                                    cute::size(d))>::value) {
+        auto const null = cute::nullspace(d.layout());
+        auto dn = cute::zipped_divide(d, null);
+        auto sn = cute::zipped_divide(s, null);
+        CUTE_STATIC_ASSERT_V(
+            cute::cosize<0>(sn.layout()) == cute::Int<1>{},
+            "ops::copy: ambiguous race on a broadcast destination");
+        move_vectors<SrcBytes, DstBytes, SrcStep, DstStep>(
+            sn(cute::Int<0>{}, cute::_), dn(cute::Int<0>{}, cute::_));
+    } else {
+        move_vectors<SrcBytes, DstBytes, SrcStep, DstStep>(s, d);
+    }
+}
+
+/// ``copy`` is ``move_slice`` with the operands resolved to this slice first.
+template <int SrcBytes, int DstBytes> struct Copy {
     template <class TSrc, class TDst>
     __device__ void operator()(TSrc const &src, TDst &dst) const {
         if constexpr (tilefoundry::ShardTensorLike<TSrc> &&
                       !tilefoundry::ShardTensorLike<TDst>) {
             auto &&s = tilefoundry::local_tensor(src);
             auto d = local_as(dst, src.shard_layout);
-            cute::copy(s, d);
+            using SL = typename cute::remove_cvref_t<TSrc>::shard_layout_type;
+            move_slice<SrcBytes, DstBytes, slice_step<TSrc>(),
+                       projected_step<TDst, SL>()>(s, d);
         } else if constexpr (!tilefoundry::ShardTensorLike<TSrc> &&
                              tilefoundry::ShardTensorLike<TDst>) {
             auto s = local_as(src, dst.shard_layout);
             auto &&d = tilefoundry::local_tensor(dst);
-            cute::copy(s, d);
+            using SL = typename cute::remove_cvref_t<TDst>::shard_layout_type;
+            move_slice<SrcBytes, DstBytes, projected_step<TSrc, SL>(),
+                       slice_step<TDst>()>(s, d);
         } else {
             auto &&s = tilefoundry::local_tensor(src);
             auto &&d = tilefoundry::local_tensor(dst);
-            cute::copy(s, d);
+            move_slice<SrcBytes, DstBytes, slice_step<TSrc>(),
+                       slice_step<TDst>()>(s, d);
         }
     }
 };
