@@ -2,7 +2,6 @@
 
 #include <CoreFoundation/CoreFoundation.h>
 #include <CommonCrypto/CommonDigest.h>
-#include <limits>
 #include <memory>
 #include <map>
 #include <mutex>
@@ -225,81 +224,103 @@ bool transfer(const TensorDesc &desc, DLTensor &tensor, IOSurfaceRef surface,
                            nullptr) == kIOReturnSuccess;
 }
 
-/** @brief The surfaces of one side of a request and their engine objects. */
-struct Surfaces {
-    std::vector<IOSurfaceRef> surfaces;
-    CFMutableArrayRef objects =
-        CFArrayCreateMutable(nullptr, 0, &kCFTypeArrayCallBacks);
-    CFMutableArrayRef indices =
-        CFArrayCreateMutable(nullptr, 0, &kCFTypeArrayCallBacks);
+struct Surface {
+    Owned<IOSurfaceRef> storage{nullptr};
+    Owned<CFTypeRef> object{nullptr};
 
-    Surfaces() = default;
-    Surfaces(const Surfaces &) = delete;
-    Surfaces &operator=(const Surfaces &) = delete;
+    bool wrap() {
+        id made = send<id>(class_named("_ANEIOSurfaceObject"),
+                           "objectWithIOSurface:", storage.ref);
+        if (!made)
+            return false;
+        object.ref = CFRetain(made);
+        return true;
+    }
 
-    /** Add a surface for *desc*, every byte zero when *cleared*. */
-    bool add(const TensorDesc &desc, bool cleared) {
-        if (!objects || !indices || !desc.storage_bytes ||
+    bool allocate(const TensorDesc &desc, bool clear) {
+        if (!desc.storage_bytes ||
             desc.storage_bytes > static_cast<size_t>(INT64_MAX) - SURFACE_ALIGN)
             return false;
         const size_t bytes = (desc.storage_bytes + SURFACE_ALIGN - 1) /
                              SURFACE_ALIGN * SURFACE_ALIGN;
-        Owned<IOSurfaceRef> surface(make_surface(bytes));
-        if (!surface.ref ||
-            IOSurfaceGetAllocSize(surface.ref) < desc.storage_bytes)
+        storage.ref = make_surface(bytes);
+        if (!storage.ref || IOSurfaceGetAllocSize(storage.ref) < desc.storage_bytes)
             return false;
-        if (cleared) {
-            if (IOSurfaceLock(surface.ref, 0, nullptr) != kIOReturnSuccess)
+        if (clear) {
+            if (IOSurfaceLock(storage.ref, 0, nullptr) != kIOReturnSuccess)
                 return false;
-            std::memset(IOSurfaceGetBaseAddress(surface.ref), 0,
-                        IOSurfaceGetAllocSize(surface.ref));
-            if (IOSurfaceUnlock(surface.ref, 0, nullptr) != kIOReturnSuccess)
+            std::memset(IOSurfaceGetBaseAddress(storage.ref), 0,
+                        IOSurfaceGetAllocSize(storage.ref));
+            if (IOSurfaceUnlock(storage.ref, 0, nullptr) != kIOReturnSuccess)
                 return false;
         }
-        return add(surface.ref);
-    }
-
-    bool add(IOSurfaceRef surface) {
-        id object = send<id>(class_named("_ANEIOSurfaceObject"),
-                             "objectWithIOSurface:", surface);
-        if (!append(object))
-            return false;
-        surfaces.push_back(surface);
-        CFRetain(surface);
-        return true;
-    }
-
-    bool append(CFTypeRef object) {
-        if (!objects || !indices || !object)
-            return false;
-        Owned<CFNumberRef> index(number(CFArrayGetCount(indices)));
-        if (!index.ref)
-            return false;
-        CFArrayAppendValue(objects, object);
-        CFArrayAppendValue(indices, index.ref);
-        return true;
-    }
-
-    ~Surfaces() {
-        for (IOSurfaceRef surface : surfaces)
-            CFRelease(surface);
-        if (objects)
-            CFRelease(objects);
-        if (indices)
-            CFRelease(indices);
+        return wrap();
     }
 };
 
-id make_request(const Surfaces &inputs, const Surfaces &outputs) {
-    Owned<CFNumberRef> procedure(number(0));
-    if (!procedure.ref)
-        return nullptr;
-    return send<id>(class_named("_ANERequest"),
-                    "requestWithInputs:inputIndices:outputs:"
-                    "outputIndices:weightsBuffer:perfStats:procedureIndex:",
-                    inputs.objects, inputs.indices, outputs.objects,
-                    outputs.indices, (id) nullptr, (id) nullptr, procedure.ref);
-}
+struct RequestSide {
+    Owned<CFMutableArrayRef> objects{
+        CFArrayCreateMutable(nullptr, 0, &kCFTypeArrayCallBacks)};
+    Owned<CFMutableArrayRef> indices{
+        CFArrayCreateMutable(nullptr, 0, &kCFTypeArrayCallBacks)};
+
+    bool append(CFTypeRef object) {
+        if (!objects.ref || !indices.ref || !object)
+            return false;
+        Owned<CFNumberRef> index(number(CFArrayGetCount(indices.ref)));
+        if (!index.ref)
+            return false;
+        CFArrayAppendValue(objects.ref, object);
+        CFArrayAppendValue(indices.ref, index.ref);
+        return true;
+    }
+};
+
+struct Request {
+    struct Prepared {
+        RequestSide inputs, outputs;
+        Owned<CFTypeRef> request{nullptr};
+    };
+    std::vector<Surface> slots;
+    std::unique_ptr<Prepared> prepared;
+
+    explicit Request(size_t count = 0) : slots(count) {}
+
+    bool prepare(const AneEntry &entry) {
+        if (prepared)
+            return true;
+        // External requests already have slots. Publish private slots only after
+        // all surfaces and the request have been created successfully.
+        const bool allocate = slots.empty();
+        std::vector<Surface> private_slots(
+            allocate ? entry.n_inputs + entry.n_outputs : 0);
+        auto &active = allocate ? private_slots : slots;
+        auto candidate = std::make_unique<Prepared>();
+        for (size_t i = 0; i < active.size(); ++i) {
+            const bool input = i < static_cast<size_t>(entry.n_inputs);
+            auto &side = input ? candidate->inputs : candidate->outputs;
+            if ((allocate && !active[i].allocate(entry.io[i], input)) ||
+                !side.append(active[i].object.ref))
+                return false;
+        }
+        Owned<CFNumberRef> procedure(number(0));
+        if (!procedure.ref)
+            return false;
+        const auto &inputs = candidate->inputs, &outputs = candidate->outputs;
+        id made = send<id>(class_named("_ANERequest"),
+                           "requestWithInputs:inputIndices:outputs:"
+                           "outputIndices:weightsBuffer:perfStats:procedureIndex:",
+                           inputs.objects.ref, inputs.indices.ref, outputs.objects.ref,
+                           outputs.indices.ref, (id) nullptr, (id) nullptr, procedure.ref);
+        if (!made)
+            return false;
+        candidate->request.ref = CFRetain(made);
+        if (allocate)
+            slots.swap(private_slots);
+        prepared = std::move(candidate);
+        return true;
+    }
+};
 
 std::string cache_key(const char *image_hash) {
     return std::string(image_hash) + KEY_SUFFIX;
@@ -323,34 +344,21 @@ int64_t now() {
 
 }
 
-/** @brief One owned image, its optionally loaded model and its request.
- *
- * The first launch creates the input and output surfaces and the request; every
- * later launch copies into and out of the same surfaces.
- */
+/** @brief One owned image, its loaded model and its private and external requests. */
 struct AneProgram {
     const AneEntry *entry;
     std::vector<uint8_t> image;
     id client = nullptr;
     id model = nullptr;
     bool loaded = false;
-    std::unique_ptr<Surfaces> sources, results;
-    id request = nullptr;
-    struct Binding {
-        IOSurfaceID id = 0;
-        Owned<CFTypeRef> object{nullptr};
-        Owned<IOSurfaceRef> surface{nullptr};
-    };
-    std::vector<Binding> bindings;
-    std::unique_ptr<Surfaces> bound_sources, bound_results;
-    id bound_request = nullptr;
+    Request copied, bound;
     CFDictionaryRef options = CFDictionaryCreate(
         nullptr, nullptr, nullptr, 0, &kCFTypeDictionaryKeyCallBacks,
         &kCFTypeDictionaryValueCallBacks);
 
     explicit AneProgram(const AneEntry *entry)
         : entry(entry), image(entry->image, entry->image + entry->image_len),
-          bindings(entry->n_inputs + entry->n_outputs) {}
+          bound(entry->n_inputs + entry->n_outputs) {}
 
     int unload() noexcept {
         if (!loaded)
@@ -363,34 +371,16 @@ struct AneProgram {
         return ok ? ANE_OK : ANE_UNLOAD_FAILED;
     }
 
-    /** Create the surfaces and the request once, the inputs zeroed. */
-    bool prepare() {
-        if (request)
-            return true;
-        auto inputs = std::make_unique<Surfaces>(),
-             outputs = std::make_unique<Surfaces>();
-        for (int i = 0; i < entry->n_inputs; ++i)
-            if (!inputs->add(entry->io[i], true))
-                return false;
-        for (int i = 0; i < entry->n_outputs; ++i)
-            if (!outputs->add(entry->io[entry->n_inputs + i], false))
-                return false;
-        id made = make_request(*inputs, *outputs);
-        if (!made)
-            return false;
-        sources = std::move(inputs);
-        results = std::move(outputs);
-        request = (id)CFRetain(made);
-        return true;
-    }
-
     bool complete_bindings(bool allow_io_alias) const {
         const size_t inputs = entry->n_inputs;
-        for (size_t i = 0; i < bindings.size(); ++i) {
-            if (!bindings[i].id)
+        const auto &slots = bound.slots;
+        for (size_t i = 0; i < slots.size(); ++i) {
+            IOSurfaceRef surface = slots[i].storage.ref;
+            if (!surface)
                 return false;
+            const auto id = IOSurfaceGetID(surface);
             for (size_t j = 0; j < i; ++j)
-                if (bindings[i].id == bindings[j].id &&
+                if (id == IOSurfaceGetID(slots[j].storage.ref) &&
                     (!allow_io_alias || i < inputs || j >= inputs ||
                      !same_geometry(entry->io[i], entry->io[j])))
                     return false;
@@ -398,46 +388,42 @@ struct AneProgram {
         return true;
     }
 
-    bool prepare_bound() {
-        if (bound_request)
-            return true;
-        auto inputs = std::make_unique<Surfaces>(),
-             outputs = std::make_unique<Surfaces>();
-        for (size_t i = 0; i < bindings.size(); ++i) {
-            const bool input = i < static_cast<size_t>(entry->n_inputs);
-            auto &side = input ? *inputs : *outputs;
-            if (!side.append(bindings[i].object.ref))
-                return false;
-        }
-        id made = make_request(*inputs, *outputs);
-        if (!made)
-            return false;
-        bound_sources = std::move(inputs);
-        bound_results = std::move(outputs);
-        bound_request = (id)CFRetain(made);
-        return true;
-    }
-
-    bool evaluate(id active_request) {
+    int launch(Request &active, DLTensor **inputs = nullptr,
+               DLTensor **outputs = nullptr) {
+        Pool pool;
+        if (!active.prepare(*entry))
+            return ANE_EVALUATE_FAILED;
+        const bool copy = outputs != nullptr;
+        const int64_t start = now();
+        if (copy)
+            for (int i = 0; i < entry->n_inputs; ++i)
+                if (!transfer(entry->io[i], *inputs[i], active.slots[i].storage.ref, true))
+                    return ANE_EVALUATE_FAILED;
+        const int64_t copied_at = copy ? now() : start;
         CFErrorRef error = nullptr;
-        return send<BOOL>(client, "evaluateWithModel:options:request:qos:error:",
-                          model, options, active_request, QOS, &error);
-    }
-
-    void invalidate_bound() {
-        if (bound_request) {
-            CFRelease(bound_request);
-            bound_request = nullptr;
-            bound_sources.reset();
-            bound_results.reset();
+        if (!send<BOOL>(client, "evaluateWithModel:options:request:qos:error:",
+                        model, options, (id)active.prepared->request.ref, QOS, &error))
+            return ANE_EVALUATE_FAILED;
+        const int64_t evaluated = now();
+        if (copy)
+            for (int i = 0; i < entry->n_outputs; ++i) {
+                const int slot = entry->n_inputs + i;
+                if (!transfer(entry->io[slot], *outputs[i], active.slots[slot].storage.ref, false))
+                    return ANE_EVALUATE_FAILED;
+            }
+        if (FILE *log = stage_log()) {
+            std::fprintf(log, "%lld %lld %lld\n", (long long)(copied_at - start),
+                         (long long)(evaluated - copied_at),
+                         (long long)(copy ? now() - evaluated : 0));
+            std::fflush(log);
         }
+        return ANE_OK;
     }
 
     ~AneProgram() {
         unload();
-        invalidate_bound();
-        if (request)
-            CFRelease(request);
+        bound.prepared.reset();
+        copied.prepared.reset();
         if (options)
             CFRelease(options);
         if (model)
@@ -613,50 +599,27 @@ int ane_launch(AneProgram *program, DLTensor **inputs, int n_inputs,
     for (int i = 0; i < n_outputs; ++i)
         if (!matches(io[n_inputs + i], outputs[i]))
             return ANE_BAD_ARGUMENT;
-    Pool pool;
-    if (!program->prepare())
-        return ANE_EVALUATE_FAILED;
-    const int64_t start = now();
-    for (int i = 0; i < n_inputs; ++i)
-        if (!transfer(io[i], *inputs[i], program->sources->surfaces[i], true))
-            return ANE_EVALUATE_FAILED;
-    const int64_t copied = now();
-    if (!program->evaluate(program->request))
-        return ANE_EVALUATE_FAILED;
-    const int64_t evaluated = now();
-    for (int i = 0; i < n_outputs; ++i)
-        if (!transfer(io[n_inputs + i], *outputs[i],
-                      program->results->surfaces[i], false))
-            return ANE_EVALUATE_FAILED;
-    if (FILE *log = stage_log()) {
-        std::fprintf(log, "%lld %lld %lld\n", (long long)(copied - start),
-                     (long long)(evaluated - copied),
-                     (long long)(now() - evaluated));
-        std::fflush(log);
-    }
-    return ANE_OK;
+    return program->launch(program->copied, inputs, outputs);
 } catch (...) {
     return ANE_EVALUATE_FAILED;
 }
 
 int ane_bind_surface(AneProgram *program, int slot, uint32_t surface_id) try {
     if (!program || !program->loaded || slot < 0 ||
-        static_cast<size_t>(slot) >= program->bindings.size() || !surface_id)
-        return ANE_BAD_ARGUMENT;
-    Owned<IOSurfaceRef> candidate(IOSurfaceLookup(surface_id));
-    if (!candidate.ref || !matches_surface(program->entry->io[slot], candidate.ref))
+        static_cast<size_t>(slot) >= program->bound.slots.size() || !surface_id)
         return ANE_BAD_ARGUMENT;
     Pool pool;
-    id object = send<id>(class_named("_ANEIOSurfaceObject"), "objectWithIOSurface:",
-                         candidate.ref);
-    if (!object)
+    Surface candidate;
+    candidate.storage.ref = IOSurfaceLookup(surface_id);
+    if (!candidate.storage.ref ||
+        !matches_surface(program->entry->io[slot], candidate.storage.ref))
         return ANE_BAD_ARGUMENT;
-    auto &binding = program->bindings[slot];
-    program->invalidate_bound();
-    Owned<CFTypeRef> retained(CFRetain(object));
-    std::swap(binding.object.ref, retained.ref);
-    std::swap(binding.surface.ref, candidate.ref);
-    binding.id = surface_id;
+    if (!candidate.wrap())
+        return ANE_BAD_ARGUMENT;
+    auto &binding = program->bound.slots[slot];
+    program->bound.prepared.reset();
+    std::swap(binding.object.ref, candidate.object.ref);
+    std::swap(binding.storage.ref, candidate.storage.ref);
     return ANE_OK;
 } catch (...) {
     return ANE_BAD_ARGUMENT;
@@ -665,17 +628,7 @@ int ane_bind_surface(AneProgram *program, int slot, uint32_t surface_id) try {
 int ane_launch_bound(AneProgram *program, bool allow_io_alias) try {
     if (!program || !program->loaded || !program->complete_bindings(allow_io_alias))
         return ANE_BAD_ARGUMENT;
-    Pool pool;
-    if (!program->prepare_bound())
-        return ANE_EVALUATE_FAILED;
-    const int64_t start = now();
-    if (!program->evaluate(program->bound_request))
-        return ANE_EVALUATE_FAILED;
-    if (FILE *log = stage_log()) {
-        std::fprintf(log, "0 %lld 0\n", (long long)(now() - start));
-        std::fflush(log);
-    }
-    return ANE_OK;
+    return program->launch(program->bound);
 } catch (...) {
     return ANE_EVALUATE_FAILED;
 }
