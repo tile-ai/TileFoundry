@@ -133,7 +133,7 @@ The only topology is `engine`.
 | `TopologyFacts`, `TopologyLimits`, `MemoryExecutionFacts` | [§4](#4-topology) |
 | `MemoryHierarchyFacts` | The two explicit memory levels below. No implicit levels and no relations. |
 | `ThroughputFacts` | The fp16 peak `Device.f16_throughput` and the bandwidth `Device.unified_memory_bandwidth_bytes_per_second` at `gmem` |
-| `PerformanceServiceFacts` | `UnsupportedCapabilityError` |
+| `PerformanceServiceFacts` | For `engine`, the fp16 and `gmem` rates above and 303,030 `ane_td` per second |
 
 Instruction selection reads `Architecture.capabilities` directly.
 
@@ -148,5 +148,5 @@ Instruction selection reads `Architecture.capabilities` directly.
   - The capacity of `smem` MUST be 2 MiB, the 21-bit L2 byte-address window.
   - `ThroughputFacts` MUST state one peak, for fp16. Its `bandwidth_level` MUST be `gmem`: a task moves
     unified memory by DMA, and no rate of the L2 buffer is sourced.
-  - `PerformanceServiceFacts` MUST raise `UnsupportedCapabilityError`. No rate of one task is measured.
+  - The engine's `ane_td` rate comes from the approximately 3.3 µs fixed-cost calibration. Each load and NE or PE instruction asks for one TD. The store uses the preceding producer's TD and contributes memory traffic.
   - Apple publishes 15.8 trillion operations per second without a data type. A projection MUST NOT convert it to a rate.

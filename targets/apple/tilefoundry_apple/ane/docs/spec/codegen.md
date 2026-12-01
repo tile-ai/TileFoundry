@@ -139,12 +139,13 @@ overwrite that field when using the load.
 
 ### 2.2 L2 buffer placement
 
-The framework's memory analysis places every SMEM tensor. `Context.bind` MUST use
+The framework's memory analysis places SMEM tensors in a HIR schedule. `Context.bind` MUST use
 the constant byte offset of its lowered `T.tensor_view(..., storage="smem")` as the
 tensor's L2 base, and MUST refuse an offset that is negative or not a multiple of 16
 and a tensor whose `storage_bytes` differs from its `TensorDesc.l2_extent`.
 Codegen MUST NOT move an SMEM tensor. An SMEM operand without such an offset MUST be
-rejected. Schedules MUST declare SMEM with `tf.empty`; they supply no L2 addresses.
+rejected. HIR schedules MUST declare SMEM with `tf.empty`; they supply no L2 addresses.
+Explicit TIR may supply aligned SMEM views; it passes the same transfer and continuation checks.
 
 Every call emits one task, except `T.ane.store`, which emits none. Before emission
 `Context.plan` records, for each SMEM tensor, the calls that produce it and the
@@ -165,7 +166,7 @@ Every call emits one task, except `T.ane.store`, which emits none. Before emissi
   - `plan` MUST reject a `store` whose source a `load` produced (`its source must be the result of a
     computation`), a stored tensor that a task reads (`its source is read again after being written out`)
     and a tensor stored twice (`an L2 tensor is written out once`). The entry MUST reject an output that
-    no `store` writes (`the output must be written by T.ane.store`) and a `load` of a non-input.
+    no `store` writes and a `load` of a non-input.
   - A tensor is produced whole by one task, or by several tasks whose results are disjoint windows of
     its channels, written through `tf.insert_slice` into a one-row map. Every window MUST be written
     before a task reads the tensor, which it reads whole, and the tensor MUST NOT be stored. `plan`
@@ -279,40 +280,57 @@ A coefficient tensor has at most 16 lanes, evenly divided by output channels.
 A lane computes at most 16 of its output channels in a pass: each pass gives every
 lane an equal share of the next `lanes × 16` output channels, the last pass an equal
 share of what remains. Each pass walks input channels, kernel height, kernel width,
-then its outputs; each lane starts on a 64-byte boundary. A lane stride above 64 KiB
-is not decoded yet. Apple splits such a convolution over its output channels into
-several descriptors when its result covers more than 128 positions (9×16, 8×32,
-16×16) and keeps one descriptor for 4×16, 8×16, 16×8 and 1×64 results; a schedule
-splits it with windows of the weight and bias constants. Each window of a constant is
+then its outputs; each lane starts on a 64-byte boundary. The supported H14
+streamed forms below can use a lane stride above 64 KiB. Other schedules split
+large convolutions with windows of the weight and bias constants. Each window of a constant is
 a block of its own; blocks follow their first consumption order in one section, with
 byte bases computed from the preceding blocks' sizes. Repeated consumption of a window
 reuses its block. Each convolution uses its own pass index, block base
 and lane stride. Weight windows must be contiguous OIHW fp16 tensors.
 A convolution with a bias leads every pass's weights with one fp16 bias word per
 pass output, in output order; a bias window is a contiguous fp16 vector consumed with
-one weight window only. A convolution with `palette_bits` stores, after the lookup
-table if any, the window's distinct fp16 values in ascending order (−0 before +0),
-padded to 64 bytes, in every lane, and then each weight as the 4-bit index of its
-value, two to a byte with the first in the low half, in the order of the fp16
-weights. The generated writer builds the palette when the program loads and refuses
-a window of more than 16 values; offline packing refuses it too. This is the layout
-Apple's compiler gives `constexpr_lut_to_dense` weights, checked byte for byte against
-its fc1 kernel of Whisper turbo and against compiled 1x1 and 3x3 convolutions with
-and without GELU. A pass whose indices end inside a byte, a depthwise convolution and
-other widths are not decoded yet. Without a bias, more than one pass is not decoded yet: on the
-device, 320 outputs over 640 or 1280 inputs give the first pass's 256 right and the
-last pass's 64 wrong. A depthwise convolution gives output channel `slot * lanes + lane` to
+one weight window only. A `f16p4`, `f16p6` or `f16p8` weight declares the index width
+(`palette_bits` in the layout). The host provides decoded fp16 values. Each lane starts
+with the optional activation LUT, then one table of the window's distinct fp16 values
+in ascending order (−0 before +0), padded to a multiple of 64 bytes, then the passes.
+Pass weights are packed in fp16 weight order, each index starting at bit
+`index_position * palette_bits` from the start of the pass weights, low bits first.
+Four 6-bit indices occupy three bytes and can cross byte boundaries; each 8-bit index
+occupies one byte. The lane as a whole is padded to a multiple of 64 bytes. The
+generated writer builds the table when the program loads and refuses a window of
+more than `2**palette_bits` values; offline packing refuses it too. The layout follows
+Apple's `constexpr_lut_to_dense` samples. The 6- and 8-bit layouts support only ordinary
+1x1 convolution with one table per weight window; the 4-bit layout also supports 3x3.
+Palettized depthwise convolution, other widths and passes ending inside a byte are
+not supported. Without a bias, multiple passes are limited to the streamed
+1280-to-1280 projection. A depthwise convolution gives output channel `slot * lanes + lane` to
 slot `slot` of lane `lane`; each slot holds its bias word, if any, and then its kernel.
 
 `CoefficientLayout` owns the shape, section base and actual LUT bytes. Its
 `packing` gives one loop nest per run of equal passes: each loop extent and
-source/destination byte stride in pass, lane, input channel, kernel row, kernel
+source byte stride and destination bit stride in pass, lane, input channel, kernel row, kernel
 column and pass-output order for the weights, and in pass, lane and pass-output order
-for the bias words, with the first source and lane byte; Python packing and the
+for the bias words, with the initial source byte and destination bit; Python packing and the
 generated C++ weight and bias writer loops consume these nests directly. Lane count
 and stride are derived by the same layout used by emitters, symbols and relocation
 checks. `Coefficient` binds values to that layout; `Image.coefficients` is the sole
 image coefficient representation. The loop nests have one definition.
+
+Streamed coefficients use the same lane format, with more passes per lane. Codegen
+admits them only for six-bit dense 1×1 convolution at H=1, W=128, with sixteen
+lanes, unit stride and no padding. The source MUST already be in L2.
+
+| Cin → Cout | Bias | Activation | Output | Lane bytes |
+| --- | --- | --- | --- | --- |
+| 1280 → 5120 | Yes | None | DRAM, 256 B channel stride | 307,968 |
+| 1280 → 5120 | Yes | GELU | L2 or DRAM, 256 B channel stride | 308,096 |
+| 5120 → 1280 | Yes | None | L2 | 307,520 |
+| 1280 → 1280 | Yes | None | L2 or DRAM, 256 or 3072 B channel stride | 77,120 |
+| 1280 → 1280 | No | None | DRAM, 256 B channel stride | 76,928 |
+
+Every lane MUST cover its successive aligned range exactly once. The image validates
+the 1×1 geometry, routing, activation, lane words and kernel and lane tags against
+the bound layout. The larger extent leaves I/O relocation and L2 bounds unchanged.
 
 A convolution with a lookup-table nonlinear leads every lane with the complete
 128-byte table of [tir Nonlinear](./tir.md#nonlinear), followed by the lane's passes,
@@ -342,7 +360,11 @@ segment of the GMEM tensor that `Context.plan` records for its task.
 Validation MUST require those flags to name the bound symbol, dst to bind an output
 and src/src2 to bind inputs; other symbol mappings are rejected as not decoded yet.
 A flagged coefficient base MUST name the kernel segment, `isa.io_relocation(n)` for
-n I/O segments. A GMEM intermediate
+n I/O segments. `function_image` supports at most four inputs,
+three outputs and six I/O buffers overall. The segment record lists the outputs, the inputs and
+the kernel (if present) in that order at `0x050 + 16k`; at most seven entries fit the emitted form.
+The A (3 inputs / 3 outputs) and B (4 inputs / 1 output) layouts and their new flags have not
+been verified on device. A GMEM intermediate
 written by a pass but outside the signature's outputs MUST be rejected because
 its mapping is not decoded yet; it MUST NOT be promoted to an external output.
 
@@ -357,8 +379,8 @@ The decoded geometry, singleton handling and L2 relationships are specified in
 [isa §9](./isa.md#9-verified-transfer-validation).
 
 Procedure names including NUL MUST fit the five-byte fixed region before the
-binding symbol. Distinct I/O names MUST remain distinct after eight-byte buffer
-reference truncation. `validation.validate` checks both constraints before assembly.
+binding symbol. I/O names MUST be distinct and fit the eight-byte buffer reference
+field including NUL. `validation.validate` checks both constraints before assembly.
 
 Every coefficient slot has an explicit `CoefficientReloc` naming its block.
 `require_relocated` rejects missing blocks or slots, duplicate bindings,

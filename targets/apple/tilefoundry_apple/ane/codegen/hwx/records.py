@@ -5,7 +5,7 @@ from collections.abc import Iterator
 from .bindings import BINDING_ROLE_INPUT, BINDING_ROLE_OUTPUT, TensorBinding
 from .macho import COMMAND, N_EXT, N_GSYM, N_LSYM, N_SECT, Field, Record, load_command
 
-RESOURCE_SLOTS = 5
+RESOURCE_SLOTS = 7
 NAME_BYTES = 8
 PROCEDURE_BYTES = 5
 SEGMENT_PROCEDURE = 0x898
@@ -115,7 +115,7 @@ def commands(
     then the kernel as resources, and binding records list inputs before outputs.
     """
     resources = tuple(binding.address for binding in bindings)
-    if kernel and len(resources) < RESOURCE_SLOTS:
+    if kernel:
         resources += (kernel_address,)
     if len(resources) > RESOURCE_SLOTS:
         raise ValueError(f"at most {RESOURCE_SLOTS} resources fit the segment record")

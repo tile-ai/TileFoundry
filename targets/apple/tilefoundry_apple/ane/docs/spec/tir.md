@@ -130,7 +130,6 @@ class Conv(Op):
         dilation: attribute; (height, width) spacing of the kernel taps.
         groups: attribute; number of channel groups.
         nonlinear: attribute; the step after the sum.
-        palette_bits: attribute; store the weights as indices into a palette of their values.
         src: input; R; feature map, or channel-outer matrix.
         weight: input; R; kernel, or row-major matrix.
         dst: input; W; feature map, or matrix.
@@ -142,7 +141,6 @@ class Conv(Op):
     dilation: tuple[int, int] = (1, 1)
     groups: int = 1
     nonlinear: Nonlinear = Nonlinear.NONE
-    palette_bits: int | None = None
     src: Tensor
     weight: Tensor
     dst: Tensor
@@ -156,7 +154,7 @@ class Conv(Op):
   - `bias` is optional and part of the instruction. Its shape MUST be `(O,)` in the feature form and `(N,)` in the matrix form.
   - The compute cost is two FLOPs of `src`'s dtype per multiply-accumulate: `2 * O * H' * W' * C / groups * KH * KW`
     in the feature form and `2 * M * N * K` in the matrix form. `src`, `weight` and `bias` are read and `dst` is written.
-  - `palette_bits` MUST be one of `1, 2, 4, 6, 8` or absent. With it the engine stores each weight as the index of its value in a palette of the weight's distinct values, of which there MUST be at most `2**palette_bits`; the result is that of the same fp16 weights. Code generation emits 4-bit palettes only; the loaded weights are checked when the program loads.
+  - `weight` in the feature form MAY use `f16p4`, `f16p6` or `f16p8`. The engine stores each weight as an index into a palette of distinct fp16 values, up to `2**weight.dtype.bit_width`. The evaluator consumes the same fp16 weights and gives the same result as the `f16` weight form. Code generation supports single-table 6- and 8-bit palettes for ordinary 1x1 convolution. The fp16 values are checked when the program loads. The matrix form and the other operands use `f16`.
   - In the feature form, `src` is `[1, C, H, W]`, `weight` is `[O, C / groups, KH, KW]` and `dst` is `[1, O, H', W']`.
   - `H'` is `(H + 2 * padding[0] - KH) // stride[0] + 1`. `W'` is the same rule with the width values.
   - `stride` MUST be in `STRIDES`. Each element is 1 or 2.

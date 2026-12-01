@@ -10,6 +10,8 @@ class AneCompiledModule(runtime.CompiledModule):
     @classmethod
     def create(cls, tgt, mod: core.Module, options) -> AneCompiledModule: ...
     def load(self, resource: runtime.Resource, *, placement: types.Placement | None = None) -> None: ...
+    def bind(self, name: str, surface_id: int) -> None: ...
+    def run_bound(self, *, allow_io_alias: bool = False) -> None: ...
     def close(self) -> None: ...
 ```
 
@@ -50,6 +52,8 @@ with `Function::SetGlobal(..., override=true)`, as core registers CPU entries
 | `<entry>.load` | `int64 token` | Numeric `AneStatus`, including `NOT_PROVISIONED` |
 | `<entry>.cache_path` | `int64 token` | String containing the daemon cache path |
 | `<entry>.image` | `int64 token` | Owned Bytes containing the complete image |
+| `<entry>.bind_surface` | Creation function, `int64 token`, integer slot, `uint32` IOSurface ID | Retain an external surface |
+| `<entry>.run_bound` | Creation function, `int64 token`, bool allow I/O alias | Evaluate the loaded instance over bound surfaces |
 | `<entry>.destroy` | `int64 token` | Unload and release the instance; zero is a no-op |
 
 - constraints:
@@ -87,6 +91,28 @@ serialized by the token table's lock, so the shared surfaces never see two launc
 When `TILEFOUNDRY_ANE_STAGE_LOG` names a file at the first launch, each launch appends one line
 of nanoseconds to it: the copies into the surfaces, the evaluation and the copies out.
 
+### External IOSurfaces
+
+`bind` requires a loaded instance and the name of an activation or output. Slot order
+follows the callable signature, with inputs before outputs. The IOSurface ID must resolve
+to a page-aligned flat byte surface (one row, no planes, one byte per element and pixel
+format zero). Both the row and allocation must cover the compiled storage reservation.
+The caller supplies the element layout and padding described by `TensorDesc` and
+synchronizes other accesses to the surface with each evaluation.
+
+The launcher retains its own references and wraps the surface without clearing it. A
+failed bind preserves the previous slot and request. A successful bind invalidates the
+bound request. Reload and close release the instance's references. The private copy
+request and its surfaces remain independent of every bound request.
+
+`run_bound` requires every slot to be bound and returns after synchronous evaluation.
+It performs no host tensor allocation or transfer. Its stage log line has zero nanoseconds
+in both copy fields. Duplicate IDs are rejected by default. Opt-in permits a shared ID
+across one input and one output with equal dtype, physical shape, strides and storage
+reservation. The caller must first establish that the program reads the input before
+overwriting it. The registered bound operations verify the creation function before
+looking up the token to keep the operations local to the owning library.
+
 ## 3. Validation boundary
 
 Device tests MUST compare the assembled native image to the complete validated
@@ -100,5 +126,7 @@ element-by-element copy, and the first result MUST be unchanged after the third 
 The copies are also compiled with the launcher and run on CPU surfaces: for padded rows, a
 dense map, one element per row and a matrix host tensor, the row or single copy MUST give the
 surface bytes and host values of the element-by-element copy.
+Host binding tests exercise invalid IDs, slots, layouts and sizes, incomplete requests,
+alias policy, rebinding and ownership without evaluating an image.
 The supported transfer and convolution geometries remain those in
 [isa §9](./isa.md#9-verified-transfer-validation).

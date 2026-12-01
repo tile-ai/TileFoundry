@@ -124,6 +124,26 @@ IOSurfaceRef make_surface(size_t bytes) {
     return IOSurfaceCreate(properties.ref);
 }
 
+bool matches_surface(const TensorDesc &desc, IOSurfaceRef surface) {
+    const size_t bytes = IOSurfaceGetAllocSize(surface);
+    const size_t width = IOSurfaceGetWidth(surface);
+    const auto base = reinterpret_cast<uintptr_t>(IOSurfaceGetBaseAddress(surface));
+    return desc.storage_bytes && bytes >= desc.storage_bytes &&
+           bytes % SURFACE_ALIGN == 0 && base && base % SURFACE_ALIGN == 0 &&
+           IOSurfaceGetPlaneCount(surface) == 0 &&
+           IOSurfaceGetHeight(surface) == 1 &&
+           IOSurfaceGetPixelFormat(surface) == 0 &&
+           IOSurfaceGetBytesPerElement(surface) == 1 &&
+           width >= desc.storage_bytes && IOSurfaceGetBytesPerRow(surface) == width &&
+           width <= bytes;
+}
+
+bool same_geometry(const TensorDesc &a, const TensorDesc &b) {
+    return a.storage_bytes == b.storage_bytes && std::strcmp(a.dtype, b.dtype) == 0 &&
+           std::memcmp(a.shape, b.shape, sizeof a.shape) == 0 &&
+           std::memcmp(a.strides, b.strides, sizeof a.strides) == 0;
+}
+
 bool matches(const TensorDesc &desc, const DLTensor *tensor) {
     return ane_check_tensor(tensor, desc.host_shape, desc.ndim,
                             8 * element_bytes(desc), false);
@@ -236,15 +256,27 @@ struct Surfaces {
             if (IOSurfaceUnlock(surface.ref, 0, nullptr) != kIOReturnSuccess)
                 return false;
         }
-        Owned<CFNumberRef> index(number((int64_t)surfaces.size()));
+        return add(surface.ref);
+    }
+
+    bool add(IOSurfaceRef surface) {
         id object = send<id>(class_named("_ANEIOSurfaceObject"),
-                             "objectWithIOSurface:", surface.ref);
-        if (!object || !index.ref)
+                             "objectWithIOSurface:", surface);
+        if (!append(object))
+            return false;
+        surfaces.push_back(surface);
+        CFRetain(surface);
+        return true;
+    }
+
+    bool append(CFTypeRef object) {
+        if (!objects || !indices || !object)
+            return false;
+        Owned<CFNumberRef> index(number(CFArrayGetCount(indices)));
+        if (!index.ref)
             return false;
         CFArrayAppendValue(objects, object);
         CFArrayAppendValue(indices, index.ref);
-        surfaces.push_back(surface.ref);
-        CFRetain(surface.ref);
         return true;
     }
 
@@ -257,6 +289,17 @@ struct Surfaces {
             CFRelease(indices);
     }
 };
+
+id make_request(const Surfaces &inputs, const Surfaces &outputs) {
+    Owned<CFNumberRef> procedure(number(0));
+    if (!procedure.ref)
+        return nullptr;
+    return send<id>(class_named("_ANERequest"),
+                    "requestWithInputs:inputIndices:outputs:"
+                    "outputIndices:weightsBuffer:perfStats:procedureIndex:",
+                    inputs.objects, inputs.indices, outputs.objects,
+                    outputs.indices, (id) nullptr, (id) nullptr, procedure.ref);
+}
 
 std::string cache_key(const char *image_hash) {
     return std::string(image_hash) + KEY_SUFFIX;
@@ -293,12 +336,21 @@ struct AneProgram {
     bool loaded = false;
     std::unique_ptr<Surfaces> sources, results;
     id request = nullptr;
+    struct Binding {
+        IOSurfaceID id = 0;
+        Owned<CFTypeRef> object{nullptr};
+        Owned<IOSurfaceRef> surface{nullptr};
+    };
+    std::vector<Binding> bindings;
+    std::unique_ptr<Surfaces> bound_sources, bound_results;
+    id bound_request = nullptr;
     CFDictionaryRef options = CFDictionaryCreate(
         nullptr, nullptr, nullptr, 0, &kCFTypeDictionaryKeyCallBacks,
         &kCFTypeDictionaryValueCallBacks);
 
     explicit AneProgram(const AneEntry *entry)
-        : entry(entry), image(entry->image, entry->image + entry->image_len) {}
+        : entry(entry), image(entry->image, entry->image + entry->image_len),
+          bindings(entry->n_inputs + entry->n_outputs) {}
 
     int unload() noexcept {
         if (!loaded)
@@ -323,15 +375,8 @@ struct AneProgram {
         for (int i = 0; i < entry->n_outputs; ++i)
             if (!outputs->add(entry->io[entry->n_inputs + i], false))
                 return false;
-        Owned<CFNumberRef> procedure(number(0));
-        id made = send<id>(class_named("_ANERequest"),
-                           "requestWithInputs:inputIndices:outputs:"
-                           "outputIndices:weightsBuffer:perfStats:"
-                           "procedureIndex:",
-                           inputs->objects, inputs->indices, outputs->objects,
-                           outputs->indices, (id) nullptr, (id) nullptr,
-                           procedure.ref);
-        if (!made || !procedure.ref)
+        id made = make_request(*inputs, *outputs);
+        if (!made)
             return false;
         sources = std::move(inputs);
         results = std::move(outputs);
@@ -339,8 +384,58 @@ struct AneProgram {
         return true;
     }
 
+    bool complete_bindings(bool allow_io_alias) const {
+        const size_t inputs = entry->n_inputs;
+        for (size_t i = 0; i < bindings.size(); ++i) {
+            if (!bindings[i].id)
+                return false;
+            for (size_t j = 0; j < i; ++j)
+                if (bindings[i].id == bindings[j].id &&
+                    (!allow_io_alias || i < inputs || j >= inputs ||
+                     !same_geometry(entry->io[i], entry->io[j])))
+                    return false;
+        }
+        return true;
+    }
+
+    bool prepare_bound() {
+        if (bound_request)
+            return true;
+        auto inputs = std::make_unique<Surfaces>(),
+             outputs = std::make_unique<Surfaces>();
+        for (size_t i = 0; i < bindings.size(); ++i) {
+            const bool input = i < static_cast<size_t>(entry->n_inputs);
+            auto &side = input ? *inputs : *outputs;
+            if (!side.append(bindings[i].object.ref))
+                return false;
+        }
+        id made = make_request(*inputs, *outputs);
+        if (!made)
+            return false;
+        bound_sources = std::move(inputs);
+        bound_results = std::move(outputs);
+        bound_request = (id)CFRetain(made);
+        return true;
+    }
+
+    bool evaluate(id active_request) {
+        CFErrorRef error = nullptr;
+        return send<BOOL>(client, "evaluateWithModel:options:request:qos:error:",
+                          model, options, active_request, QOS, &error);
+    }
+
+    void invalidate_bound() {
+        if (bound_request) {
+            CFRelease(bound_request);
+            bound_request = nullptr;
+            bound_sources.reset();
+            bound_results.reset();
+        }
+    }
+
     ~AneProgram() {
         unload();
+        invalidate_bound();
         if (request)
             CFRelease(request);
         if (options)
@@ -523,10 +618,7 @@ int ane_launch(AneProgram *program, DLTensor **inputs, int n_inputs,
         if (!transfer(io[i], *inputs[i], program->sources->surfaces[i], true))
             return ANE_EVALUATE_FAILED;
     const int64_t copied = now();
-    CFErrorRef error = nullptr;
-    if (!send<BOOL>(
-            program->client, "evaluateWithModel:options:request:qos:error:",
-            program->model, program->options, program->request, QOS, &error))
+    if (!program->evaluate(program->request))
         return ANE_EVALUATE_FAILED;
     const int64_t evaluated = now();
     for (int i = 0; i < n_outputs; ++i)
@@ -537,6 +629,47 @@ int ane_launch(AneProgram *program, DLTensor **inputs, int n_inputs,
         std::fprintf(log, "%lld %lld %lld\n", (long long)(copied - start),
                      (long long)(evaluated - copied),
                      (long long)(now() - evaluated));
+        std::fflush(log);
+    }
+    return ANE_OK;
+} catch (...) {
+    return ANE_EVALUATE_FAILED;
+}
+
+int ane_bind_surface(AneProgram *program, int slot, uint32_t surface_id) try {
+    if (!program || !program->loaded || slot < 0 ||
+        static_cast<size_t>(slot) >= program->bindings.size() || !surface_id)
+        return ANE_BAD_ARGUMENT;
+    Owned<IOSurfaceRef> candidate(IOSurfaceLookup(surface_id));
+    if (!candidate.ref || !matches_surface(program->entry->io[slot], candidate.ref))
+        return ANE_BAD_ARGUMENT;
+    Pool pool;
+    id object = send<id>(class_named("_ANEIOSurfaceObject"), "objectWithIOSurface:",
+                         candidate.ref);
+    if (!object)
+        return ANE_BAD_ARGUMENT;
+    auto &binding = program->bindings[slot];
+    program->invalidate_bound();
+    Owned<CFTypeRef> retained(CFRetain(object));
+    std::swap(binding.object.ref, retained.ref);
+    std::swap(binding.surface.ref, candidate.ref);
+    binding.id = surface_id;
+    return ANE_OK;
+} catch (...) {
+    return ANE_BAD_ARGUMENT;
+}
+
+int ane_launch_bound(AneProgram *program, bool allow_io_alias) try {
+    if (!program || !program->loaded || !program->complete_bindings(allow_io_alias))
+        return ANE_BAD_ARGUMENT;
+    Pool pool;
+    if (!program->prepare_bound())
+        return ANE_EVALUATE_FAILED;
+    const int64_t start = now();
+    if (!program->evaluate(program->bound_request))
+        return ANE_EVALUATE_FAILED;
+    if (FILE *log = stage_log()) {
+        std::fprintf(log, "0 %lld 0\n", (long long)(now() - start));
         std::fflush(log);
     }
     return ANE_OK;
@@ -653,10 +786,8 @@ void ane_register(const char *name, const AneEntry *entry,
     using tvm::ffi::Function;
     const std::string prefix(name);
     Function::SetGlobal(prefix, launch, true);
-    Function::SetGlobal(prefix + ".create", Function::FromTyped([entry]() {
-                            return ane_token_create(entry);
-                        }),
-                        true);
+    const Function create = Function::FromTyped([entry]() { return ane_token_create(entry); });
+    Function::SetGlobal(prefix + ".create", create, true);
     Function::SetGlobal(prefix + ".weights", Function::FromTyped([entry]() {
                             tvm::ffi::Array<tvm::ffi::String> names;
                             for (int i = 0; i < entry->n_weights; ++i)
@@ -674,4 +805,21 @@ void ane_register(const char *name, const AneEntry *entry,
                         true);
     Function::SetGlobal(prefix + ".destroy",
                         Function::FromTyped(ane_token_destroy), true);
+    Function::SetGlobal(prefix + ".bind_surface",
+                        Function::FromTyped([create](Function owner, int64_t token, int slot,
+                                                     uint32_t surface_id) {
+                            if (!create.same_as(owner))
+                                TVM_FFI_THROW(ValueError) << "ANE library does not support external surfaces";
+                            std::lock_guard<std::mutex> lock(programs.mutex);
+                            ane_check_status(ane_bind_surface(programs.find(token), slot, surface_id),
+                                             "ane_bind_surface");
+                        }), true);
+    Function::SetGlobal(prefix + ".run_bound",
+                        Function::FromTyped([create](Function owner, int64_t token, bool allow_io_alias) {
+                            if (!create.same_as(owner))
+                                TVM_FFI_THROW(ValueError) << "ANE library does not support external surfaces";
+                            std::lock_guard<std::mutex> lock(programs.mutex);
+                            ane_check_status(ane_launch_bound(programs.find(token), allow_io_alias),
+                                             "ane_launch_bound");
+                        }), true);
 }

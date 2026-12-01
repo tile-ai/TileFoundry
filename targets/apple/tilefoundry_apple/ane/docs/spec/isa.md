@@ -234,7 +234,7 @@ and vertical stride, and left/top padding through the declared kernel-window
 fields. Its output offsets are both one. A bias selects `0x0D04[4] = 1` and is read
 from the coefficient lanes ahead of the weights. ReLU selects the native nonlinear mode
 and reserves no lookup-table bytes in the coefficient stream. A lookup-table
-nonlinear selects the listed mode `0x0D04[17:16] = 2`, leaves `0x0D00`, the LUT
+nonlinear selects the listed mode `0x0D04[17:16] = 2`, leaves the LUT-mode bit in `0x0D00`, the LUT
 enable `0x19E4` and its size and bases at reset, and reads the 128-byte table at
 the start of every coefficient lane, so the lane offsets and buffer sizes cover
 the table, the bias words and the weights.
@@ -245,7 +245,9 @@ programs `0x46`, as Apple's compiler does for `constexpr_lut_to_dense` weights; 
 weights program `0x81` (format 1, width 8): a per-tensor scale goes to the post scale
 `0x0D10` with binary point 0, a per-channel scale sets `0x0D04[14]` and leads each
 lane with one fp16 scale word per output, then bias words divided by the scale, then
-the int8 weights. Only the 4-bit palette is encoded.
+the int8 weights. Code generation emits 4-bit palettes and, for ordinary 1x1
+convolution with one table per weight window, 6- and 8-bit palettes. It does not
+emit 1- or 2-bit palettes or the int8 layout.
 
 ## 9. Verified transfer validation
 
@@ -326,6 +328,13 @@ Coefficient lane count MUST equal the number of enabled coefficient DMA slots.
 The emitter checks its planned count and the container checks the effective slot
 enable fields against the bound coefficient layout. Unequal counts are rejected
 as not decoded yet; packing and slot programming for equal counts stay unchanged.
+Convolution's lane and destination tags use the low eight bits of its zero-based TD index;
+the 16-bit kernel tag is the index plus one, as in Apple's long descriptor streams.
+Streamed lanes use the same KernelDMA fields. Lane `i` starts at `i * stride`
+relative to its section base and reads `stride` bytes. Both fields store units of
+64 bytes. For the streamed forms the kernel armed bit MUST be set only when the
+convolution is the program's last descriptor and writes directly to DRAM. Their
+Common maximum shift is zero. The 5120-to-1280 L2 continuation sets the L2 barrier.
 
 
 ## 10. Runtime storage and host tensors

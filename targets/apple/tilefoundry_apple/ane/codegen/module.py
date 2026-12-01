@@ -53,14 +53,14 @@ def function_image(
     outputs = fn.output_count
     if not 0 < outputs <= len(io):
         raise ValueError(f"{fn.name}: output count {outputs} does not fit {len(io)} parameters")
-    if len(io) - outputs > 2 or outputs > 1:
-        raise ValueError(f"{fn.name}: more than two inputs or one output is not decoded yet")
     split = len(io) - outputs
+    if split > 4 or outputs > 3 or len(io) > 6:
+        raise ValueError(f"{fn.name}: more than four inputs, three outputs or six I/O slots is not decoded yet")
     segments = [binding.name for binding in (*io[split:], *io[:split])]
-    flags = [
-        {register: isa.io_relocation(segments.index(tensor.name)) for register, tensor in moved.items()}
-        for moved in ctx.transfers
-    ]
+    kernel_flags = dict.fromkeys(isa.COEFFICIENT_RELOCATIONS.keys() & isa.RELOCATION_SLOTS.keys(),
+                                 isa.io_relocation(len(io)))
+    flags = [kernel_flags | {register: isa.io_relocation(segments.index(tensor.name))
+                            for register, tensor in moved.items()} for moved in ctx.transfers]
     stream = program.to_program(ctx.passes, flags)
     relocs = tuple(
         hwx.Reloc(word, ctx.transfers[index][register].name)

@@ -69,6 +69,10 @@ int ane_load(AneProgram *program);
 /** @brief Evaluate the retained model over validated host tensors. */
 int ane_launch(AneProgram *program, DLTensor **inputs, int n_inputs,
                DLTensor **outputs, int n_outputs);
+/** @brief Retain an external surface in an input-then-output slot. */
+int ane_bind_surface(AneProgram *program, int slot, uint32_t surface_id);
+/** @brief Evaluate synchronously using only the bound external surfaces. */
+int ane_launch_bound(AneProgram *program, bool allow_io_alias);
 /** @brief Unload the model, free the instance and clear the caller's handle. */
 int ane_destroy(AneProgram **program);
 }

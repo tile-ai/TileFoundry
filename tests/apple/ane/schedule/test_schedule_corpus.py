@@ -576,8 +576,8 @@ class FfnTilePalette(FfnTile):
         x, w1, b1, w2, b2 = (value.double() for value in self.inputs())
         expected = x + utils.F.conv2d(utils.F.gelu(utils.F.conv2d(x, w1, b1)), w2, b2)
         assert ((state.result.double() - expected).abs() <= 2**-6 * expected.abs().clamp(min=1)).all()
-        fc1 = [f"T.ane.conv(t0, t{k}, t{k + 1}, t{k + 2}, nonlinear=GELU, palette_bits=4)" for k in range(1, 13, 3)]
-        fc2 = [f"T.ane.conv(t13, t{k}, t{k + 1}, t{k + 2}, palette_bits=4)" for k in range(14, 26, 3)]
+        fc1 = [f"T.ane.conv(t0, t{k}, t{k + 1}, t{k + 2}, nonlinear=GELU)" for k in range(1, 13, 3)]
+        fc2 = [f"T.ane.conv(t13, t{k}, t{k + 1}, t{k + 2})" for k in range(14, 26, 3)]
         assert issued(state.lowered) == [
             "T.ane.load(x, t0)", *fc1, *fc2, "T.ane.binary(t26, t0, t27, kind=ADD)", "T.ane.store(t27, out)",
         ]

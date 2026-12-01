@@ -318,7 +318,7 @@ def coefficient_dma(
     Every input column owns a coefficient block of ``outputs`` fp16 values, so the
     column offsets step by that block and the per-column length is the same value.
     A lookup-table activation leads every lane with its table, so its ``stride``
-    covers the table and the weights.
+    covers the table and the weights. The lane tags hold the low eight bits of the task index.
     """
     if not 1 <= inputs:
         raise ValueError(f"coefficient columns {inputs} must be positive")
@@ -342,7 +342,7 @@ def coefficient_dma(
         for group, value in (
             (KERNEL_DMA.kernel_dma_src_coeff_dma_en, int(active)),
             (KERNEL_DMA.kernel_dma_src_coeff_loaded, int(active)),
-            (KERNEL_DMA.kernel_dma_src_coeff_tag, index if active else 0),
+            (KERNEL_DMA.kernel_dma_src_coeff_tag, index & 0xFF if active else 0),
             (KERNEL_DMA.kernel_dma_src_coeff_base_offset, dram_units(slot * block)),
             (KERNEL_DMA.kernel_dma_src_coeff_mem_buffer_size, dram_units(block)),
         ):
@@ -377,6 +377,7 @@ def convolution(
     depthwise: bool = False,
     palette_bits: int = 0,
     armed: bool | None = None,
+    streamed: bool = False,
     staged_source: bool = False,
     to_dram: bool = True,
     source_base: int = 0,
@@ -417,7 +418,7 @@ def convolution(
                     **(
                         {"shift_preferred": 3, "shift_minimum": 3, "shift_maximum": 3}
                         if multi_tile
-                        else {"shift_maximum": 3}
+                        else {"shift_maximum": 3} if not streamed else {}
                     ),
                 }
             ),
@@ -426,6 +427,7 @@ def convolution(
             task_type=fields.TaskType.NE,
             active_nodes=active_nodes,
             node_id=1,
+            **({"l2_barrier": 1} if streamed and source.channels == 5120 else {}),
             **({"num_groups": 1, "unicast_en": 1, "unicast_cin": 1} if depthwise else {}),
             **({"output_transpose": 1, "small_source_mode": 1} if staged_source else {}),
         ),
@@ -505,7 +507,7 @@ def convolution(
             tile_dma_dst_base_addr_hi=high,
             tile_dma_dst_hint=DEST_HINT,
             tile_dma_dst_data_set_id=DATA_SET_ID,
-            tile_dma_dst_user_tag=index,
+            tile_dma_dst_user_tag=index & 0xFF,
             tile_dma_dst_fifo_mode=1,
             tile_dma_dst_format_mode=fields.TensorFormatMode.COMPRESSED,
             tile_dma_dst_trunc=F16_TRUNC,

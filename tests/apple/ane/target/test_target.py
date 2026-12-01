@@ -60,8 +60,11 @@ def test_topology_facts():
     with pytest.raises(ValueError, match="unsupported topology 'thread'"):
         tgt.validate_program_topology(types.Topology("thread", 1))
 
+    engine = tgt.get_facts(target.PerformanceServiceFacts)
+    assert engine == tgt.get_facts(target.PerformanceServiceFacts, ("engine", 1, 0))
+    assert engine.ops("ane_td") == 303_030
     with pytest.raises(target.UnsupportedCapabilityError, match="ane"):
-        tgt.get_facts(target.PerformanceServiceFacts)
+        tgt.get_facts(target.PerformanceServiceFacts, "thread")
 
 
 def test_roofline_of_scheduled_ffn_tile():

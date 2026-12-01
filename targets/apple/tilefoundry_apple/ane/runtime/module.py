@@ -77,6 +77,8 @@ class AneCompiledModule(runtime.CompiledModule):
                 f"ANE library {library_path} lacks registrations for entry {type.name!r}"
             ) from error
         self.weights = tuple(self.functions["weights"]())
+        self._bind_surface = tvm_ffi.get_global_func(f"{type.name}.bind_surface", allow_missing=True)
+        self._launch_bound = tvm_ffi.get_global_func(f"{type.name}.run_bound", allow_missing=True)
         self.program = 0
         self.closed = False
 
@@ -135,6 +137,30 @@ class AneCompiledModule(runtime.CompiledModule):
             raise
         self.program = candidate
         self.fn = partial(self.entry_fn, candidate)
+
+    def bind(self, name: str, surface_id: int) -> None:
+        """Retain an external IOSurface with the physical layout of the named I/O."""
+        if not self.program or self.closed:
+            raise RuntimeError(f"{self.name}: ANE module must be loaded before bind")
+        if self._bind_surface is None:
+            raise RuntimeError(f"{self.name}: ANE library does not support external surfaces")
+        if not isinstance(surface_id, int) or isinstance(surface_id, bool) or not 0 < surface_id < 2**32:
+            raise ValueError(f"{self.name}: invalid IOSurface ID {surface_id!r}")
+        for slot, param in enumerate(self.type.params):
+            if param.name == name:
+                self._bind_surface(self.functions["create"], self.program, slot, surface_id)
+                return
+        raise ValueError(f"{self.name}: no I/O named {name!r}")
+
+    def run_bound(self, *, allow_io_alias: bool = False) -> None:
+        """Synchronously evaluate over the bound IOSurfaces without host transfers."""
+        if not self.program or self.closed:
+            raise RuntimeError(f"{self.name}: ANE module must be loaded before run_bound")
+        if self._launch_bound is None:
+            raise RuntimeError(f"{self.name}: ANE library does not support external surfaces")
+        if not isinstance(allow_io_alias, bool):
+            raise TypeError("allow_io_alias must be a bool")
+        self._launch_bound(self.functions["create"], self.program, allow_io_alias)
 
     def close(self) -> None:
         """Unbind the entry and release the instance; repeated calls are safe."""

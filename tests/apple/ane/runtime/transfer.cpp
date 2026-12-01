@@ -1,5 +1,7 @@
 #include "launcher.cpp"
 
+#include <cassert>
+
 namespace {
 
 const int UNAVAILABLE = 77;
@@ -48,12 +50,91 @@ int compare(const TensorDesc &desc) {
     return same ? 0 : 1;
 }
 
+void test_bind() {
+    const uint8_t bytes[] = {1};
+    const TensorDesc io[] = {
+        {"f16", {1, 2, 64, 128}, {16384, 8192, 128, 1}, 32768, 4, {1, 2, 64, 128}},
+        {"f16", {1, 2, 64, 128}, {16384, 8192, 128, 1}, 32768, 4, {1, 2, 64, 128}},
+        {"f16", {1, 4, 32, 128}, {16384, 4096, 128, 1}, 32768, 4, {1, 4, 32, 128}},
+    };
+    const AneEntry entry{bytes, sizeof bytes, 0, io, 1, 2, nullptr, 0};
+    Owned<IOSurfaceRef> first(make_surface(32768)), second(make_surface(32768)),
+        third(make_surface(32768)), small(make_surface(16384));
+    Owned<CFNumberRef> width(number(16384)), height(number(2));
+    const void *keys[] = {kIOSurfaceWidth, kIOSurfaceHeight};
+    const void *values[] = {width.ref, height.ref};
+    Owned<CFDictionaryRef> props(CFDictionaryCreate(
+        nullptr, keys, values, 2, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks));
+    Owned<IOSurfaceRef> wrong_layout(IOSurfaceCreate(props.ref));
+    assert(first.ref && second.ref && third.ref && small.ref && wrong_layout.ref);
+    const auto a = IOSurfaceGetID(first.ref), b = IOSurfaceGetID(second.ref),
+        c = IOSurfaceGetID(third.ref);
+    assert(IOSurfaceGetAllocSize(wrong_layout.ref) >= io[0].storage_bytes);
+    auto *base = static_cast<uint8_t *>(IOSurfaceGetBaseAddress(first.ref));
+    assert(IOSurfaceLock(first.ref, 0, nullptr) == kIOReturnSuccess);
+    base[17] = 123;
+    assert(IOSurfaceUnlock(first.ref, 0, nullptr) == kIOReturnSuccess);
+    AneProgram *program = nullptr;
+    assert(ane_create(&entry, &program) == ANE_OK);
+    assert(ane_bind_surface(program, 0, a) == ANE_BAD_ARGUMENT);
+    program->loaded = true;
+    assert(ane_bind_surface(program, -1, a) == ANE_BAD_ARGUMENT);
+    assert(ane_bind_surface(program, 3, a) == ANE_BAD_ARGUMENT);
+    assert(ane_bind_surface(program, 0, 0) == ANE_BAD_ARGUMENT);
+    assert(ane_bind_surface(program, 0, UINT32_MAX) == ANE_BAD_ARGUMENT);
+    assert(ane_bind_surface(program, 0, IOSurfaceGetID(small.ref)) == ANE_BAD_ARGUMENT);
+    assert(ane_bind_surface(program, 0, IOSurfaceGetID(wrong_layout.ref)) == ANE_BAD_ARGUMENT);
+    assert(ane_bind_surface(program, 0, a) == ANE_OK);
+    assert(ane_launch_bound(program, false) == ANE_BAD_ARGUMENT);
+
+    assert(ane_bind_surface(program, 1, a) == ANE_OK);
+    assert(ane_bind_surface(program, 2, c) == ANE_OK);
+    assert(ane_launch_bound(program, false) == ANE_BAD_ARGUMENT);
+    assert(program->complete_bindings(true));
+    assert(ane_bind_surface(program, 1, c) == ANE_OK);
+    assert(ane_launch_bound(program, true) == ANE_BAD_ARGUMENT);
+    assert(ane_bind_surface(program, 2, a) == ANE_OK);
+    assert(ane_launch_bound(program, true) == ANE_BAD_ARGUMENT);
+
+    assert(ane_bind_surface(program, 1, b) == ANE_OK);
+    assert(ane_bind_surface(program, 2, c) == ANE_OK);
+    {
+        Pool pool;
+        assert(program->complete_bindings(false) && program->prepare_bound());
+        assert(program->prepare());
+    }
+    id request = program->request, bound = program->bound_request;
+    assert(request && bound && request != bound);
+    assert(ane_bind_surface(program, 0, IOSurfaceGetID(small.ref)) == ANE_BAD_ARGUMENT);
+    assert(program->bound_request == bound && program->bindings[0].id == a);
+    assert(ane_bind_surface(program, 0, a) == ANE_OK);
+    assert(program->request == request && program->bound_request == nullptr);
+    assert(IOSurfaceLock(first.ref, kIOSurfaceLockReadOnly, nullptr) == kIOReturnSuccess);
+    assert(base == IOSurfaceGetBaseAddress(first.ref) && base[17] == 123);
+    assert(IOSurfaceUnlock(first.ref, kIOSurfaceLockReadOnly, nullptr) == kIOReturnSuccess);
+
+    // Thread-local autorelease pools above have drained. Only the binding owns b here.
+    CFRelease(second.ref);
+    second.ref = nullptr;
+    {
+        Owned<IOSurfaceRef> retained(IOSurfaceLookup(b));
+        assert(retained.ref && IOSurfaceGetID(retained.ref) == b);
+    }
+    program->loaded = false;
+    assert(ane_destroy(&program) == ANE_OK && !program);
+    Owned<IOSurfaceRef> released(IOSurfaceLookup(b)), surviving(IOSurfaceLookup(a));
+    assert(!released.ref && surviving.ref && IOSurfaceGetID(surviving.ref) == a);
+}
 }
 
-int main() {
+int main(int argc, char **argv) {
     if (!dlopen(FRAMEWORK, RTLD_NOW | RTLD_LOCAL))
         return UNAVAILABLE;
     Pool pool;
+    if (argc == 2 && std::strcmp(argv[1], "bind") == 0) {
+        test_bind();
+        return 0;
+    }
     const TensorDesc layouts[] = {
         {"f16",
          {1, 32, 16, 16},

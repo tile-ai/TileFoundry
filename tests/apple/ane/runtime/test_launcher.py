@@ -1,4 +1,4 @@
-"""The launcher's copies between host tensors and surfaces, compiled with it and run on CPU."""
+"""Host-side tests for the launcher's tensor copies and external surface bindings."""
 
 import shutil
 import subprocess
@@ -12,19 +12,14 @@ import tvm_ffi
 UNAVAILABLE = 77
 
 
-@pytest.mark.skipif(
+pytestmark = pytest.mark.skipif(
     sys.platform != "darwin" or shutil.which("clang++") is None,
     reason="the launcher builds with clang++ on macOS",
 )
-def test_transfer_paths(tmp_path):
-    """Row, single and element copies give the same surface bytes and the same host values.
-
-    The layouts are rows of 16 padded to 32 elements (a copy per row), rows of 128 that fill
-    256 bytes (one copy), one element per padded row, and a [32, 16] matrix held as the map
-    [1, 8, 4, 16]; each is copied from a dense and from a strided host tensor and back.
-    """
+@pytest.fixture(scope="module")
+def launcher_test_binary(tmp_path_factory):
     library = Path(tvm_ffi.libinfo.find_libtvm_ffi())
-    binary = tmp_path / "transfer"
+    binary = tmp_path_factory.mktemp("launcher") / "transfer"
     subprocess.run(
         [
             "clang++", "-std=c++17",
@@ -38,7 +33,21 @@ def test_transfer_paths(tmp_path):
         check=True,
         capture_output=True,
     )
-    result = subprocess.run([str(binary)], capture_output=True, text=True)
+    return binary
+
+
+def run_host_test(binary, case):
+    result = subprocess.run([str(binary), case], capture_output=True, text=True)
     if result.returncode == UNAVAILABLE:
         pytest.skip("AppleNeuralEngine.framework does not load on this host")
-    assert result.returncode == 0, result.stdout
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_transfer_paths(launcher_test_binary):
+    """Round-trip dense and strided host tensors through dense and padded surfaces."""
+    run_host_test(launcher_test_binary, "transfer")
+
+
+def test_external_surface_binding(launcher_test_binary):
+    """Check external object ownership, layout, failed binds and request isolation."""
+    run_host_test(launcher_test_binary, "bind")

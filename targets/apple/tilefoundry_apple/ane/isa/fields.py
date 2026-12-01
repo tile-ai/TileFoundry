@@ -411,7 +411,7 @@ class KernelDMA(Block, base=0x1900, end=0x1A18, pipeline_rank=0):
     kernel_dma_src_enable = BitField(0x1900, 6, 6)
     kernel_dma_armed = BitField(0x1900, 7, 7)
     kernel_dma_coeff_present = BitField(0x1900, 9, 9)
-    kernel_dma_coeff_tag = BitField(0x1900, 23, 16)
+    kernel_dma_coeff_tag = BitField(0x1900, 31, 16)
     kernel_dma_src_base_lo = BitField(0x1908, 31, 0)
     kernel_dma_src_base_hi = BitField(0x190C, 31, 0)
     kernel_dma_table_base = BitField(0x19E8, 31, 0)

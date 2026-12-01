@@ -2,7 +2,7 @@
 
 The memory hierarchy fixes which topology owns each storage. The throughput a
 roofline divides by is the Device's measured fp16 rate and the unified memory
-bandwidth at gmem; per-unit service facts stay unsupported rather than guessed.
+bandwidth at gmem. The engine's service facts also price the calibrated TD overhead.
 """
 
 from __future__ import annotations
@@ -45,4 +45,15 @@ def throughput(tgt: target.Target, query: object = None) -> target.ThroughputFac
     )
 
 
-__all__ = ["memory_hierarchy", "throughput"]
+def performance_service(tgt: target.Target) -> target.PerformanceServiceFacts:
+    """One engine issues a task descriptor about every 3.3 microseconds."""
+    rates = throughput(tgt)
+    return target.PerformanceServiceFacts(
+        unit_flops=rates.peak_flops_per_second,
+        unit_ops=(("ane_td", 303_030),),
+        unit_bandwidth=(("gmem", rates.memory_bandwidth_bytes_per_second),),
+        topology="engine",
+    )
+
+
+__all__ = ["memory_hierarchy", "performance_service", "throughput"]

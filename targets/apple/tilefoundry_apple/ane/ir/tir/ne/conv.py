@@ -27,7 +27,7 @@ ACCUMULATOR_EXPONENT = -16
 ACCUMULATOR_STEP = 2.0**ACCUMULATOR_EXPONENT
 FP16_MIN_EXPONENT = -14
 ACCUMULATOR_LIMIT = 2.0**15
-PALETTE_BITS = (1, 2, 4, 6, 8)
+WEIGHT_DTYPES = (expr.DType.f16, expr.DType.f16p4, expr.DType.f16p6, expr.DType.f16p8)
 
 
 @expr.register_op(dialect="T", category="ne", namespace="ane", name="conv")
@@ -41,7 +41,7 @@ class Conv(expr.Op):
     The feature form convolves [1, C, H, W] with [O, C / groups, KH, KW] weights. The
     matrix form multiplies the channel-outer [M, K] src (K channels, M wide) by the
     row-major [K, N] weight, with stride (1, 1), no padding and one group.
-    palette_bits stores the weights as indices into a palette of their values.
+    A palette weight dtype stores feature-form weights as indices into a palette of fp16 values.
     """
 
     capability = expr.OpCapability("ne.conv")
@@ -78,18 +78,15 @@ class Conv(expr.Op):
     width_code = expr.ParamDef(kind="attribute", annotation=int, optional=True, default=None)
     ocg_size = expr.ParamDef(kind="attribute", annotation=int, optional=True, default=None)
     omit_ocg = expr.ParamDef(kind="attribute", annotation=bool, optional=True, default=False)
-    palette_bits = expr.ParamDef(
-        kind="attribute",
-        annotation=int,
-        pattern=layout.one_of("palette_bits", PALETTE_BITS),
-        optional=True,
-        default=None,
-    )
     src = expr.ParamDef(kind="input", effect=expr.MemoryEffect.READ, pattern=SRC)
     weight = expr.ParamDef(
         kind="input",
         effect=expr.MemoryEffect.READ,
-        pattern=layout.forms("weight", WEIGHT, layout.GMEM_ONLY),
+        pattern=pattern.Tensor(
+            dtype=layout.one_of("weight.dtype", WEIGHT_DTYPES),
+            storage=layout.stored("weight", layout.GMEM_ONLY),
+            layout=pattern.Or(*WEIGHT),
+        ),
     )
     dst = expr.ParamDef(kind="input", effect=expr.MemoryEffect.WRITE, pattern=DST)
     bias = expr.ParamDef(
@@ -138,7 +135,8 @@ def _(call, ctx) -> cost.Cost:
     )
     written = cost.TrafficBytes(write=ir_utils.tensor_bytes(dst))
     return cost.Cost(
-        {src.dtype: flops}, (src_read, weight_read, written, *bias_read, cost.TrafficBytes())
+        {src.dtype: flops}, (src_read, weight_read, written, *bias_read, cost.TrafficBytes()),
+        {"ane_td": 1},
     )
 
 
@@ -184,6 +182,8 @@ def check_feature(call, ctx, dst, src, weight, bias) -> None:
 def check_matrix(call, ctx, dst, src, weight, bias) -> None:
     """Refuse a matrix-form call that is not a plain product with agreeing shapes."""
     op = call.target
+    if isinstance(weight.dtype, expr.PaletteDType):
+        ctx.error(call, "palette weights require feature-form convolution")
     for name, value, plain in (
         ("stride", op.stride, (1, 1)),
         ("padding", op.padding, (0, 0)),

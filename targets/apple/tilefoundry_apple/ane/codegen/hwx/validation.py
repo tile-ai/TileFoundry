@@ -3,6 +3,7 @@
 from collections.abc import Mapping
 
 from tilefoundry_apple.ane import isa
+from tilefoundry_apple.ane.isa import intrinsic
 
 from .bindings import BINDING_ROLE_OUTPUT
 from .records import NAME_BYTES, PROCEDURE_BYTES
@@ -35,9 +36,12 @@ def validate(image: "Image") -> None:
         raise ValueError("nonzero scratch_bytes mapping is not decoded yet")
     if len(image.procedure) >= PROCEDURE_BYTES:
         raise ValueError("procedure name overlaps the binding record symbol region")
-    short = [item.name[:NAME_BYTES] for item in image.io]
-    if len(set(short)) != len(short):
-        raise ValueError("I/O names collide after truncation to eight bytes")
+    names = [item.name for item in image.io]
+    for name in names:
+        if len(name) >= NAME_BYTES:
+            raise ValueError(f"I/O symbol {name!r} needs a NUL terminator in the {NAME_BYTES}-byte buffer reference")
+    if len(set(names)) != len(names):
+        raise ValueError("I/O names must be distinct")
     if not image.program.tds:
         raise ValueError("image text must contain a descriptor")
     for item in image.io:
@@ -154,11 +158,18 @@ def require_coefficient_bindings(image: "Image", slots: Mapping[int, tuple[int, 
             raise ValueError("coefficient binding names a missing block")
         layout = image.coefficients[reloc.coefficient].layout
         td_index, register, addend = slots[reloc.word_offset]
-        values = {addr: value for packet in image.program.tds[td_index].packets
-                  for addr, value in packet.writes}
+        values = image.program.tds[td_index].values()
         if register == kernel.kernel_dma_src_base_lo.addr:
             if addend != layout.base:
                 raise ValueError("coefficient base disagrees with its planned block")
+            if (field_value(values, isa.Common.task_type) == isa.TaskType.NE
+                    and field_value(values, isa.NE.op) == isa.NEOp.CONV):
+                bits = layout.palette_bits
+                if (field_value(values, isa.NE.kernel_palettized) != bool(bits)
+                        or field_value(values, isa.NE.kernel_palette_bits) != bits
+                        or field_value(values, isa.NE.kernel_format)
+                        != (isa.KernelFormat.FP16 if bits else 0)):
+                    raise ValueError("kernel palette format disagrees with its coefficient layout")
             isa.dma.check_coefficient_lanes(layout.lanes, sum(
                 field_value(values, field) for field in kernel.kernel_dma_src_coeff_dma_en
             ))
@@ -166,6 +177,8 @@ def require_coefficient_bindings(image: "Image", slots: Mapping[int, tuple[int, 
                 raise ValueError("lookup-table mode disagrees with its coefficient lanes")
             if field_value(values, isa.NE.ne_bias) != layout.bias:
                 raise ValueError("bias mode disagrees with its coefficient lanes")
+            if layout.streamed:
+                require_streamed(layout, values, td_index, len(image.program.tds))
             for enabled, offset, size in zip(
                 kernel.kernel_dma_src_coeff_dma_en,
                 kernel.kernel_dma_src_coeff_base_offset,
@@ -183,6 +196,40 @@ def require_coefficient_bindings(image: "Image", slots: Mapping[int, tuple[int, 
                 raise ValueError("lookup table range leaves its planned block")
         else:
             raise ValueError(f"coefficient register {register:#x} read range is not decoded yet")
+
+
+def require_streamed(layout, values: Mapping[int, int], index: int, task_count: int) -> None:
+    """Require the proved six-bit forms and full, consecutive coefficient DMA lanes."""
+    common, l2, ne = isa.Common, isa.L2, isa.NE
+    task = isa.dma.geometry(values)
+    out, inputs, _, _ = layout.shape
+    direct = bool(task and task[-1].register)
+    expected_mode = isa.NENonlinear.LUT if layout.lut else isa.NENonlinear.NONE
+    fields = (
+        (common.task_type, isa.TaskType.NE), (ne.op, isa.NEOp.CONV),
+        (common.cin, inputs), (common.cout, out),
+        (common.win, 128), (common.wout, 128), (common.hin, 1), (common.hout, 1),
+        (common.kw, 1), (common.kh, 1), (common.sx, 1), (common.sy, 1),
+        (common.pad_top, 0), (common.pad_left, 0), (common.num_groups, 0),
+        (common.unicast_en, 0), (common.ne_ocg_size, 4),
+        (common.shift_maximum, 0), (common.l2_barrier, inputs == 5120),
+        (ne.nonlinear_mode, expected_mode), (ne.post_scale, intrinsic.fp16(1.0, "post_scale")),
+        (l2.l2_src_type, isa.L2Access.L2_READ),
+        (l2.l2_src_alias_conv_rslt, inputs == 5120),
+        (l2.l2_src_alias_planar_rslt, inputs != 5120),
+    )
+    if (not task or any(field_value(values, field) != expected for field, expected in fields)
+            or (direct and (inputs == 5120 or task[-1].channel not in (256, 3072)
+                            or task[-1].channel == 3072 and (out != 1280 or not layout.bias)))
+            or (not direct and (out == 5120 and not layout.lut or not layout.bias))):
+        raise ValueError("streamed coefficient convolution geometry or routing is not decoded yet")
+    kernel = isa.KernelDMA
+    expected = intrinsic.coefficient_dma(out, inputs, index=index, stride=layout.stride,
+                                         armed=direct and index + 1 == task_count)
+    for addr in range(kernel.kernel_dma_src_enable.addr, kernel.nonlinear_lut_size.addr + 8, 4):
+        if addr not in (kernel.kernel_dma_src_base_lo.addr, kernel.kernel_dma_src_base_hi.addr):
+            if values.get(addr, 0) != expected.get(addr, 0):
+                raise ValueError(f"streamed coefficient DMA word {addr:#x} disagrees with the lane layout")
 
 
 __all__ = ["require_relocated", "validate"]

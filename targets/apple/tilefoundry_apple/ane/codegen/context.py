@@ -71,7 +71,6 @@ class Context:
         lut: bytes = b"",
         bias: expr.Expr | None = None,
         depthwise: bool = False,
-        palette_bits: int = 0,
     ) -> hwx.CoefficientLayout:
         """Plan a constant window's first use, its lanes led by *lut* and *bias*; retain its passes.
 
@@ -81,6 +80,8 @@ class Context:
         biased = None if bias is None else self.window(bias)
         layout = self.coefficients.get(window)
         if layout is None:
+            dtype = weight.type.dtype
+            palette_bits = dtype.bit_width if isinstance(dtype, expr.PaletteDType) else 0
             base = sum(item.size for item in self.coefficients.values())
             layout = hwx.CoefficientLayout(window.shape, base, lut, bias is not None, depthwise, palette_bits)
             _, inputs, kh, kw = layout.shape
@@ -97,11 +98,10 @@ class Context:
         elif (
             layout.lut != lut
             or layout.depthwise != depthwise
-            or layout.palette_bits != palette_bits
             or self.biases.get(window) != biased
         ):
             raise ValueError(
-                "a constant consumed under different lookup tables, biases, group forms or palettes "
+                "a constant consumed under different lookup tables, biases or group forms "
                 "is not decoded yet"
             )
         self.weight_uses.append((window, len(self.passes), layout))
