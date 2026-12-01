@@ -121,14 +121,43 @@ def staged_flags(fresh: bool, *producers: Engine | None) -> dict[str, int]:
     }
 
 
-def src_tags(fresh: bool) -> dict[str, int]:
-    """Return the stream tag a descriptor stamps on its first source transfer."""
-    return {"tile_dma_src_user_tag": 0 if fresh else STREAM_TAG}
+def dma_source(
+    channel: int = 0, *, row: int = 0, address: int = 0, tag: int = 0, interleave: int = INTERLEAVE,
+    hint: int = SOURCE_HINT, cache: int = SOURCE_CACHE_HINT, phase: int | None = None,
+) -> fields.Writes:
+    """Encode a tiled surface read, including optional row pitch and scratch phase."""
+    low, high = split_address(address)
+    words = SRC_DMA.pack(
+        tile_dma_src_hint=hint, tile_dma_src_data_set_id=DATA_SET_ID, tile_dma_src_user_tag=tag,
+        tile_dma_src_cache_hint=cache, tile_dma_src_base_addr_lo=low, tile_dma_src_base_addr_hi=high,
+        **row_stride("tile_dma_src_row_stride", row),
+        **row_stride("tile_dma_src_channel_stride", channel),
+        tile_dma_src_format_mode=fields.TensorFormatMode.COMPRESSED, tile_dma_src_trunc=F16_TRUNC,
+        tile_dma_src_memory_format=fields.TensorMemoryFormat.TILED, tile_dma_src_interleave=interleave,
+    )
+    if phase is not None:
+        words[fields.TileDMASrc.tile_dma_src_hint.addr] |= (16 + phase) << 24
+    return words
 
 
-def dst_tags(fresh: bool) -> dict[str, int]:
-    """Return the stream tag a descriptor stamps on its result transfer."""
-    return {"tile_dma_dst_user_tag": 0 if fresh else STREAM_TAG}
+def dma_result(
+    channel: int = 0, *, row: int = 0, address: int = 0, tag: int = 0, interleave: int = INTERLEAVE,
+    hint: int = DEST_HINT, control: int = 0,
+) -> fields.Writes:
+    """Encode a tiled surface write with optional pitch and scratch control bits."""
+    low, high = split_address(address)
+    words = DST_DMA.pack(
+        tile_dma_dst_enable=1, tile_dma_dst_hint=hint, tile_dma_dst_data_set_id=DATA_SET_ID,
+        tile_dma_dst_user_tag=tag, tile_dma_dst_fifo_mode=FIFO_MODE,
+        tile_dma_dst_base_addr_lo=low, tile_dma_dst_base_addr_hi=high,
+        **row_stride("tile_dma_dst_row_stride", row),
+        **row_stride("tile_dma_dst_channel_stride", channel),
+        tile_dma_dst_format_mode=fields.TensorFormatMode.COMPRESSED, tile_dma_dst_trunc=F16_TRUNC,
+        tile_dma_dst_memory_format=fields.TensorMemoryFormat.TILED, tile_dma_dst_interleave=interleave,
+        tile_dma_dst_zero_pad_first=1, tile_dma_dst_zero_pad_last=1,
+    )
+    words[fields.TileDMADst.tile_dma_dst_enable.addr] |= control
+    return words
 
 
 def load(source: TensorDesc, *, address: int = 0, fresh: bool = True, l2_base: int) -> dict[int, int]:
@@ -138,7 +167,6 @@ def load(source: TensorDesc, *, address: int = 0, fresh: bool = True, l2_base: i
     earlier descriptor used the same block; *fresh* only selects the stream tag.
     """
     require_row_width(source, PLANAR_MIN_ROW_BYTES)
-    low, high = split_address(address)
     return splice(
         COMMON.pack(
             cin=source.channels, win=source.width, hin=source.height, din=1,
@@ -155,20 +183,8 @@ def load(source: TensorDesc, *, address: int = 0, fresh: bool = True, l2_base: i
             l2_src_depth_stride=l2_units(source.l2_row),
             l2_src_group_stride=l2_units(source.l2_row),
         ),
-        SRC_DMA.pack(
-            **src_tags(fresh),
-            tile_dma_src_hint=SOURCE_HINT,
-            tile_dma_src_base_addr_lo=low,
-            tile_dma_src_base_addr_hi=high,
-            tile_dma_src_data_set_id=DATA_SET_ID,
-            tile_dma_src_cache_hint=SOURCE_CACHE_HINT,
-            **row_stride("tile_dma_src_row_stride", source.dram_row_stride),
-            tile_dma_src_channel_stride=dram_units(source.channel),
-            tile_dma_src_format_mode=fields.TensorFormatMode.COMPRESSED,
-            tile_dma_src_trunc=F16_TRUNC,
-            tile_dma_src_memory_format=fields.TensorMemoryFormat.TILED,
-            tile_dma_src_interleave=INTERLEAVE,
-        ),
+        dma_source(source.channel, row=source.dram_row_stride, address=address,
+                   tag=0 if fresh else STREAM_TAG),
     )
 
 
@@ -244,7 +260,6 @@ def store(
     destination.validate_feature()
     if declared is not None:
         declared.validate_feature()
-    low, high = split_address(address)
     l2_row, l2_channel = destination.l2_row, destination.l2_channel
     dram_row, dram_channel = destination.dram_row_stride, destination.channel
     if swap_pitches:
@@ -278,24 +293,8 @@ def store(
             ),
             l2_result_address=l2_units(result_base),
         ),
-        {} if not to_dram else DST_DMA.pack(
-            **dst_tags(fresh),
-            tile_dma_dst_enable=1,
-            tile_dma_dst_base_addr_lo=low,
-            tile_dma_dst_base_addr_hi=high,
-            tile_dma_dst_hint=DEST_HINT,
-            tile_dma_dst_data_set_id=DATA_SET_ID,
-            tile_dma_dst_fifo_mode=FIFO_MODE,
-
-
-            **row_stride("tile_dma_dst_row_stride", dram_row),
-            tile_dma_dst_channel_stride=dram_units(dram_channel),
-            tile_dma_dst_format_mode=fields.TensorFormatMode.COMPRESSED,
-            tile_dma_dst_trunc=F16_TRUNC,
-            tile_dma_dst_memory_format=fields.TensorMemoryFormat.TILED,
-            tile_dma_dst_zero_pad_first=1,
-            tile_dma_dst_zero_pad_last=1,
-            tile_dma_dst_interleave=INTERLEAVE,
+        {} if not to_dram else dma_result(
+            dram_channel, row=dram_row, address=address, tag=0 if fresh else STREAM_TAG,
         ),
     )
 
@@ -408,7 +407,6 @@ def convolution(
     """
     source.validate_feature()
     destination.validate_feature()
-    low, high = split_address(address)
     if source_dma:
         if (not sparse_lanes or stride != (1, 2) or not to_dram or index
                 or source.shape[1:] != dma.SHORT_SPARSE_ROW or destination.channels != source.channels
@@ -525,35 +523,16 @@ def convolution(
         ),
         {}
         if not to_dram
-        else DST_DMA.pack(
-            tile_dma_dst_enable=1,
-            tile_dma_dst_base_addr_lo=low,
-            tile_dma_dst_base_addr_hi=high,
-            tile_dma_dst_hint=DEST_HINT,
-            tile_dma_dst_data_set_id=DATA_SET_ID,
-            tile_dma_dst_user_tag=index & 0xFF,
-            tile_dma_dst_fifo_mode=1,
-            tile_dma_dst_format_mode=fields.TensorFormatMode.COMPRESSED,
-            tile_dma_dst_trunc=F16_TRUNC,
-            tile_dma_dst_memory_format=fields.TensorMemoryFormat.TILED,
-            tile_dma_dst_zero_pad_first=1,
-            tile_dma_dst_zero_pad_last=1,
-            tile_dma_dst_interleave=INTERLEAVE,
-            **(
-                {}
-                if staged_source
-                else {
-                    **row_stride("tile_dma_dst_row_stride", destination.dram_row_stride),
-                    "tile_dma_dst_channel_stride": dram_units(destination.channel),
-                }
-            ),
+        else dma_result(
+            0 if staged_source else destination.channel,
+            row=0 if staged_source else destination.dram_row_stride, address=address, tag=index & 0xFF,
         ),
     )
 
     if not source_dma:
         return words
-    words.merge({addr: value for addr, value in load(source, l2_base=0).items()
-                 if fields.TileDMASrc.base <= addr < fields.TileDMASrc.end})
+    require_row_width(source, PLANAR_MIN_ROW_BYTES)
+    words.merge(dma_source(source.channel, row=source.dram_row_stride))
     words.merge(COMMON.pack(win=source.width, hin=1))
     del words[fields.Common.dout.addr]
     words.merge(L2.pack(
@@ -626,8 +605,6 @@ def activation(
     row, and the result lands one row along.
     """
     source.validate_feature()
-    low, high = split_address(address)
-    dest_low, dest_high = split_address(dest_address)
     row = source.width * FP16_BYTES
     column = l2_units(row)
     return splice(
@@ -680,31 +657,8 @@ def activation(
             arg_output_select=NE_OUTPUT_SELECT,
             post_scale=fp16(1.0, "post_scale"),
         ),
-        SRC_DMA.pack(
-            tile_dma_src_hint=SOURCE_HINT,
-            tile_dma_src_base_addr_lo=low,
-            tile_dma_src_base_addr_hi=high,
-            tile_dma_src_data_set_id=DATA_SET_ID,
-            tile_dma_src_cache_hint=SOURCE_CACHE_HINT,
-            tile_dma_src_format_mode=fields.TensorFormatMode.COMPRESSED,
-            tile_dma_src_trunc=F16_TRUNC,
-            tile_dma_src_memory_format=fields.TensorMemoryFormat.TILED,
-            tile_dma_src_interleave=INTERLEAVE,
-        ),
-        DST_DMA.pack(
-            tile_dma_dst_enable=1,
-            tile_dma_dst_base_addr_lo=dest_low,
-            tile_dma_dst_base_addr_hi=dest_high,
-            tile_dma_dst_hint=DEST_HINT,
-            tile_dma_dst_data_set_id=DATA_SET_ID,
-            tile_dma_dst_fifo_mode=1,
-            tile_dma_dst_format_mode=fields.TensorFormatMode.COMPRESSED,
-            tile_dma_dst_trunc=F16_TRUNC,
-            tile_dma_dst_memory_format=fields.TensorMemoryFormat.TILED,
-            tile_dma_dst_zero_pad_first=1,
-            tile_dma_dst_zero_pad_last=1,
-            tile_dma_dst_interleave=INTERLEAVE,
-        ),
+        dma_source(address=address),
+        dma_result(address=dest_address),
         KERNEL_DMA.pack(
             kernel_dma_src_enable=1,
             kernel_dma_armed=1,
@@ -749,7 +703,6 @@ def multiply(
     allocator's L2 result configuration word when it is not the plain read form.
     """
     low, high = split_address(address)
-    dest_low, dest_high = split_address(second_address)
     return splice(
         COMMON.pack(
             win=width,
@@ -798,21 +751,7 @@ def multiply(
         (
             {}
             if not to_dram
-            else DST_DMA.pack(
-                tile_dma_dst_enable=1,
-                tile_dma_dst_base_addr_lo=dest_low,
-                tile_dma_dst_base_addr_hi=dest_high,
-                tile_dma_dst_hint=DEST_HINT,
-                tile_dma_dst_data_set_id=DATA_SET_ID,
-                tile_dma_dst_user_tag=index,
-                tile_dma_dst_fifo_mode=1,
-                tile_dma_dst_format_mode=fields.TensorFormatMode.COMPRESSED,
-                tile_dma_dst_trunc=F16_TRUNC,
-                tile_dma_dst_memory_format=fields.TensorMemoryFormat.TILED,
-                tile_dma_dst_zero_pad_first=1,
-                tile_dma_dst_zero_pad_last=1,
-                tile_dma_dst_interleave=INTERLEAVE,
-            )
+            else dma_result(address=second_address, tag=index)
         ),
     )
 
