@@ -9,7 +9,7 @@ from tilefoundry.ir import utils as ir_utils
 from tilefoundry.ir.hir import nn
 from tilefoundry.ir.hir.nn.conv2d import conv2d_access
 from tilefoundry_apple.ane.ir.tir import evaluation, layout
-from tilefoundry_apple.ane.isa import position
+from tilefoundry_apple.ane.isa import dma, position
 
 from .nonlinear import Nonlinear, apply
 
@@ -162,27 +162,28 @@ def spatial(size: int, kernel: int, stride: int, padding: int) -> int:
 def check_feature(call, ctx, dst, src, weight, bias) -> None:
     """Refuse a feature-form call whose channels, groups, padding or dst shape do not agree."""
     op = call.target
+    channels, per_group, *kernel = weight.shape
+    mode = (weight.dtype, op.padding, bias is not None, op.nonlinear)
+    fused = op.groups == 1 and tuple(kernel) == (1, 3)
+    p6_gelu = fused and weight.dtype == expr.DType.f16p6 and bias is not None and op.nonlinear == Nonlinear.GELU
     if op.stride == (1, 2) and (
-        tuple(src.shape) != (1, 32, 1, 66) or tuple(weight.shape) != (32, 32, 1, 3)
-        or op.groups != 1 or (weight.dtype, op.padding, bias is not None, op.nonlinear) not in SHORT_SPARSE_MODES
+        not fused or tuple(src.shape[1:]) != dma.SHORT_SPARSE_ROW or channels != src.shape[1]
+        or mode not in SHORT_SPARSE_MODES
     ):
         ctx.error(call, "stride (1,2) requires the decoded short-row sparse 1×3 convolution")
     if op.stride == (2, 2) and (
-        not any((tuple(src.shape), op.padding) == (window.middle.shape, (0, window.left))
-                for window in position.SPATIAL_WINDOWS)
-        or tuple(weight.shape) != (160, 1280, 1, 3)
-        or weight.dtype != expr.DType.f16p6 or bias is None or op.nonlinear != Nonlinear.GELU
-        or op.groups != 1
+        not p6_gelu or not any((tuple(src.shape), tuple(dst.shape), op.padding)
+                               == (window.middle.shape, window.group.shape, (0, window.left))
+                               for window in position.SPATIAL_WINDOWS)
     ):
         ctx.error(call, "stride (2,2) requires a verified wide-row sparse p6 1×3 form with bias and GELU")
     if op.padding_right is not None and (
-        not any((tuple(src.shape), op.padding, op.padding_right) == (window.source, (0, window.left), window.right)
-                for window in (position.FIRST, position.TAIL))
-        or tuple(weight.shape) != (1280, 128, 1, 3) or op.stride != (1, 1)
-        or op.groups != 1 or weight.dtype != expr.DType.f16p6 or bias is None or op.nonlinear != Nonlinear.GELU
+        not p6_gelu or op.stride != (1, 1)
+        or not any((tuple(src.shape), tuple(dst.shape), op.padding, op.padding_right)
+                   == (window.source, window.middle.shape, (0, window.left), window.right)
+                   for window in (position.FIRST, position.TAIL))
     ):
         ctx.error(call, "explicit right padding requires a verified edge position producer")
-    channels, per_group, *kernel = weight.shape
     if src.shape[1] % op.groups or channels % op.groups:
         ctx.error(
             call,

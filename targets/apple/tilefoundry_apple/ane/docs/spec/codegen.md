@@ -76,7 +76,7 @@ then clamp, with fp16 rounding after each arithmetic step.
 A patch MUST have exactly two integer values in 0–15 and match the derived raster
 patch: `(ceil(log2(max(width, 16))), 4)`, or for Pool `(4, ceil_log2(result rows))`. A Reduce
 takes the patch of its source with the vertical field `min(ceil_log2(source rows), 4)`, as
-Apple's reductions over 1–16 rows and 16–1280 columns program it.
+Apple's reductions over 1–16 rows program it.
 A Pool result wider than 16 is not decoded yet. Other patch combinations are not
 decoded yet.
 
@@ -128,18 +128,14 @@ their leading axis. Bypass MUST emit only
 identity, `perm=(2, 1, 0)` or `perm=(1, 2, 0)` and MUST check the resulting shape. The two
 permutations program the same task words; `(1, 2, 0)` exchanges the row and channel pitches
 of its result. Other valid permutations are not decoded yet. Bypass with a lookup-table nonlinear is not
-decoded yet and MUST be rejected. Conv emits stride (1,2) for the validated H1,
-32→32, W66 1×3 sparse form. It fuses a GMEM load, convolution and store into one
-TD, or consumes a preceding padded p6 Conv+bias+GELU in L2 and writes to GMEM.
-The W641 stride (2,2) continuation admits one or eight 1280→160 output windows with p6,
-bias, GELU and no pad. Its input comes from the validated W643→W641 producer
-with a 320-byte local channel pitch. A sparse weight window retains the full
-constant tensor's palette. The eight-window form writes disjoint channel ranges to
-one W320 GMEM buffer, highest channels first. The first sparse task programs
-the L2 source route and the following seven reuse it. Sparse sources and destinations
-cover complete entry tensors. KernelDMA
+decoded yet and MUST be rejected. Conv fuses the decoded short-row stride (1,2) 1×3 sparse form
+with source and result DMA, or consumes a padded p6 producer with bias and GELU in L2.
+The stride (2,2) continuation uses its spatial profile's geometry and local source pitch.
+A sparse weight window retains the full constant tensor's palette. Stored windows
+must cover the entire output without gaps, highest channels first. The first sparse
+task programs the L2 source route. Later windows reuse it. KernelDMA
 `0x1900[5]` and NE `0x0D00[8]` select the packed stream. Its per-lane sizes and
-offsets require bound weights. The dense H14 image `20825df2…` timed out during
+offsets require bound weights. The captured dense H14 control timed out during
 evaluation. Other non-unit stride routes and dilation remain undecoded.
 Conv emits `groups > 1` only as the depthwise form: `groups` equal to 32 source and
 result channels and a 3x3 kernel. It programs OCG zero and `0x0028 = 0x14001` (one
@@ -218,17 +214,10 @@ The isolated position chain alternates sparse NE output windows with planar ADD 
 direct stores. It reads operand one from the NE result in L2 and operand two from
 `__TEXT.__const` with route 2, the second DMA stream on and eight-channel
 interleave. The `0x104` address packet names that section with the byte addend
-for the window in execution order. The accepted streams use two or eight W320
-windows, or eight W220 windows, of 160 channels each in reverse output order. Their last PE pass
-arms kernel DMA. The image validator checks the exact TD geometry, dependencies,
-coefficient layout and all relocated DMA bounds.
-The first spatial window uses the eight-window form with W641 mel input and a
-W640 conv1 result. It uses a 336 B local source pitch and one left pad on each
-convolution. `padding_right=0` on the first convolution makes its asymmetric
-padding explicit in the schedule and its evaluator.
-The tail spatial window uses W442 mel input with `padding_right=1`, W441
-conv1 and W220 output. Its interleaved source uses a 3,520 B DRAM pitch and
-its output channels use 448 B, including the alignment padding.
+for the window in execution order. The verified profiles supply the channel and spatial
+extents, window counts, source pitches and asymmetric edge padding. The last PE pass
+arms kernel DMA. Validation checks TD geometry, dependencies, coefficient layout
+and relocated DMA bounds.
 
 ## 3. Module responsibilities
 
@@ -329,35 +318,26 @@ more than `2**palette_bits` values; offline packing refuses it too. The layout f
 Apple's `constexpr_lut_to_dense` samples. The 6- and 8-bit layouts support only ordinary
 1x1 convolution with one table per weight window; the 4-bit layout also supports 3x3.
 Palettized depthwise convolution, other widths and passes ending inside a byte are
-not supported. Without a bias, multiple passes are limited to the streamed
-1280-to-1280 projection. A depthwise convolution gives output channel `slot * lanes + lane` to
-slot `slot` of lane `lane`; each slot holds its bias word, if any, and then its kernel.
+not supported. An ordinary multi-pass layout requires bias. A depthwise lane
+gives output channel `slot * lanes + lane` to its slot, with a bias word when used
+followed by the kernel.
 
-`CoefficientLayout` owns the shape, section base and actual LUT bytes. Its
-`packing` gives one loop nest per run of equal passes: each loop extent and
-source byte stride and destination bit stride in pass, lane, input channel, kernel row, kernel
-column and pass-output order for the weights, and in pass, lane and pass-output order
-for the bias words, with the initial source byte and destination bit; Python packing and the
-generated C++ weight and bias writer loops consume these nests directly. Lane count
-and stride are derived by the same layout used by emitters, symbols and relocation
-checks. `Coefficient` binds values to that layout; `Image.coefficients` is the sole
-image coefficient representation. The loop nests have one definition.
+`CoefficientLayout` derives its lane count, byte ranges and encoding from the
+weight shape, codebook index width and sparse stride. Its packing axes give each
+pass's source byte and destination bit strides to the offline packer and the C++
+writer. A whole-row projection selects a complete-pass window within the lane
+memory limit and supplies indices with the source tensor's unmodified codebook.
+A sparse pass instead carries a byte count and interleaves 16-slot presence
+masks with nonzero values in stride phase order. Each lane is padded once.
 
-Streamed coefficients use the same lane format, with more passes per lane. Codegen
-admits them only for six-bit dense 1×1 convolution at H=1, W=128, with sixteen
-lanes, unit stride and no padding. The source MUST already be in L2.
-
-| Cin → Cout | Bias | Activation | Output | Lane bytes |
-| --- | --- | --- | --- | --- |
-| 1280 → 5120 | Yes | None | DRAM, 256 B channel stride | 307,968 |
-| 1280 → 5120 | Yes | GELU | L2 or DRAM, 256 B channel stride | 308,096 |
-| 5120 → 1280 | Yes | None | L2 | 307,520 |
-| 1280 → 1280 | Yes | None | L2 or DRAM, 256 or 3072 B channel stride | 77,120 |
-| 1280 → 1280 | No | None | DRAM, 256 B channel stride | 76,928 |
-
-Every lane MUST cover its successive aligned range exactly once. The image validates
-the 1×1 geometry, routing, activation, lane words and kernel and lane tags against
-the bound layout. The larger extent leaves I/O relocation and L2 bounds unchanged.
+The audited streamed forms use up to 308,096 bytes per lane, 16 lanes of p6
+pointwise weights, and one row of 128 positions with unit stride and no padding.
+The controls cover equal channel counts and a 4:1 channel ratio in either direction.
+The source MUST already be in L2. A channel contraction consumes an NE result and
+keeps its result in L2. Other streamed forms consume a planar result. An expanding
+form needs bias and uses GELU when its result stays in L2. Only a biased equal-channel
+form accepts an integral multiple of the row pitch as its DRAM channel pitch.
+The image validates geometry, activation, routing, and exact aligned DMA lane ranges.
 
 A convolution with a lookup-table nonlinear leads every lane with the complete
 128-byte table of [tir Nonlinear](./tir.md#nonlinear), followed by the lane's passes,

@@ -3,7 +3,7 @@
 import struct
 from collections.abc import Mapping
 
-from . import fields
+from . import dma, fields, position, rules
 from .arith import align_up
 from .tensor_desc import NE_CHANNEL_GROUP, SURFACE_ROW_ALIGN, Engine, TensorDesc
 
@@ -396,19 +396,27 @@ def convolution(
     read_config: bool = True,
     address: int = 0,
     sparse_lanes: tuple[int, ...] = (),
+    source_dma: bool = False,
+    l2_barrier: bool = False,
 ) -> dict[int, int]:
     """Program one convolution pass over a staged source with a coefficient stream.
 
-    The pass reads the source the previous descriptor staged, so no source DMA
-    and no source relocation are programmed.  Its result lands one channel slab
-    after the staged source. With ``bias`` every coefficient lane leads its weights
-    with one fp16 bias word per lane output. A ``depthwise`` pass convolves each channel
-    on its own and programs unicast. ``palette_bits`` selects weights stored as indices
-    into a palette of fp16 values, as Apple's palettized kernels program ``0x0D00``.
+    The pass reads a staged source. With ``source_dma``, the short sparse form
+    stages and consumes its own source in the same descriptor. With ``bias``
+    each pass leads its weights with one fp16 bias word per lane output.
+    A ``depthwise`` pass programs unicast. ``palette_bits`` selects indexed weights.
     """
     source.validate_feature()
     destination.validate_feature()
     low, high = split_address(address)
+    if source_dma:
+        if (not sparse_lanes or stride != (1, 2) or not to_dram or index
+                or source.shape[1:] != dma.SHORT_SPARSE_ROW or destination.channels != source.channels
+                or (kernel_height, kernel_width) != (1, 3) or padding not in ((0, 0), (0, 1))
+                or destination.width != dma.window_counts(source.width, kernel_width, stride[1], padding[1])[0]):
+            raise ValueError("direct sparse convolution requires one strided source and result DMA")
+        result_base = source.l2_extent
+        read_config = False
     if to_dram and result_base is None:
         raise ValueError("convolution result base must be stated; it may not overlap the staged source")
     kernel = {}
@@ -421,11 +429,9 @@ def convolution(
                 or stride not in ((1, 2), (2, 2)) or palette_bits not in (0, 6)):
             raise ValueError("sparse convolution geometry is not decoded yet")
         kernel["kernel_sparse_fmt"] = 1
-    return splice(
+    words = splice(
         {fields.KernelDMA.kernel_dma_src_base_lo.addr: coeff_base & 0xFFFFFFFF,
          fields.KernelDMA.kernel_dma_src_base_hi.addr: coeff_base >> 32},
-
-
         COMMON.pack(
             cin=source.channels,
             cout=destination.channels,
@@ -449,7 +455,7 @@ def convolution(
             task_type=fields.TaskType.NE,
             active_nodes=active_nodes,
             node_id=1,
-            **({"l2_barrier": 1} if streamed and source.channels == 5120 else {}),
+            **({"l2_barrier": 1} if l2_barrier else {}),
             **({"num_groups": 1, "unicast_en": 1, "unicast_cin": 1} if depthwise else {}),
             **({"output_transpose": 1, "small_source_mode": 1} if staged_source else {}),
         ),
@@ -544,79 +550,53 @@ def convolution(
         ),
     )
 
-
-def sparse_stride2_direct(
-    source: TensorDesc,
-    destination: TensorDesc,
-    lane_sizes: tuple[int, ...],
-    *,
-    kernel_width: int,
-    padding: int = 0,
-    palette_bits: int = 0,
-    bias: bool = False,
-    nonlinear: fields.NENonlinear = fields.NENonlinear.NONE,
-) -> dict[int, int]:
-    """Encode the short-row GMEM → NE → GMEM sparse form with implicit depth and format."""
-    if (source.channels, destination.channels, source.width) != (32, 32, 66) or kernel_width != 3:
-        raise ValueError("direct sparse convolution outside the short-row sample is not decoded yet")
-    if (not lane_sizes or padding not in range(kernel_width)
-            or destination.width != (source.width + 2 * padding - kernel_width) // 2 + 1):
-        raise ValueError("incompatible direct sparse convolution geometry")
-    words = convolution(
-        source, destination, index=0, ocg_size=1, result_base=source.l2_extent,
-        read_config=False, sparse_lanes=lane_sizes, kernel_width=kernel_width,
-        stride=(1, 2), padding=(0, padding), palette_bits=palette_bits, bias=bias, nonlinear=nonlinear,
-    )
+    if not source_dma:
+        return words
     words.merge({addr: value for addr, value in load(source, l2_base=0).items()
                  if fields.TileDMASrc.base <= addr < fields.TileDMASrc.end})
     words.merge(COMMON.pack(win=source.width, hin=1))
     del words[fields.Common.dout.addr]
     words.merge(L2.pack(
+        **staged_flags(True),
         l2_src_type=fields.L2Access.DMA_READ, l2_src_dma_format=fields.TensorFormatMode.COMPRESSED,
-        l2_src_interleave=INTERLEAVE, l2_src_alias_conv_src=1, l2_src_alias_conv_rslt=1,
-        l2_src_alias_planar_src=1, l2_src_alias_planar_rslt=1,
+        l2_src_interleave=INTERLEAVE,
         l2_src_row_stride=l2_units(source.l2_row), l2_src_depth_stride=l2_units(source.l2_row),
         l2_src_group_stride=l2_units(source.l2_row),
     ))
-    for field in (L2.l2_result_alias_src, L2.l2_result_alias_rslt,
-                  L2.l2_result_alias_planar_src, L2.l2_result_alias_planar_rslt):
-        words.put(field, 1)
     return words
 
 
 def sparse_chain_first(source: TensorDesc, middle: TensorDesc, *, coeff_stride: int) -> dict[int, int]:
     """Fuse a GMEM read with the dense p6 producer of a verified sparse continuation."""
-    wide = (source.shape, middle.shape) == ((1, 128, 1, 643), (1, 1280, 1, 641))
-    if not wide and (source.shape != (1, 32, 1, 66) or middle.shape != source.shape):
-        raise ValueError("sparse continuation needs the verified W66 or W643 producer")
+    profile = position.INTERIOR
+    wide = (source.shape, middle.shape) == (profile.source, profile.middle.shape)
+    if not wide and (source.shape[1:] != dma.SHORT_SPARSE_ROW or middle.shape != source.shape):
+        raise ValueError("sparse continuation requires the decoded short-row or interior producer")
     words = splice(
         load(source, l2_base=middle.l2_extent),
-        convolution(source, middle, index=0, ocg_size=4 if wide else 1, coeff_stride=coeff_stride,
-                    kernel_width=3, padding=(0, 0 if wide else 1), palette_bits=6, bias=True,
+        convolution(source, middle, index=0, ocg_size=rules.convolution_groups(middle.channels), coeff_stride=coeff_stride,
+                    kernel_width=3, padding=(0, profile.left if wide else 1), palette_bits=6, bias=True,
                     nonlinear=fields.NENonlinear.LUT, to_dram=False, streamed=True, read_config=False),
     )
     for addr in (COMMON.din.addr, COMMON.common_in_fmt.addr, COMMON.dout.addr, L2.l2_result_row_stride.addr):
         del words[addr]
     if wide:
-        # The W643 control streams the input through a 320-byte local channel window.
-        words.put(L2.l2_src_channel_stride, l2_units(320))
+        pitch = profile.source_l2_pitch
+        words.put(L2.l2_src_channel_stride, l2_units(pitch))
         for field in (L2.l2_src_row_stride, L2.l2_src_depth_stride, L2.l2_src_group_stride):
-            words.put(field, l2_units(320 * source.channels))
+            words.put(field, l2_units(pitch * source.channels))
     return words
 
 
 def sparse_chain_last(
     middle: TensorDesc, destination: TensorDesc, *, coefficient_base: int, lane_sizes: tuple[int, ...],
-    index: int = 1, address: int = 0, armed: bool = True,
+    stride: tuple[int, int], padding: tuple[int, int], index: int, address: int, armed: bool,
 ) -> dict[int, int]:
-    """Consume the matching dense NE result and directly write its output window."""
-    wide = (middle.shape, destination.shape) == ((1, 1280, 1, 641), (1, 160, 1, 320))
-    if not wide and (middle.shape != (1, 32, 1, 66) or destination.shape != (1, 32, 1, 33)):
-        raise ValueError("sparse continuation needs the verified W66→W33 or W641→W320 result")
+    """Consume a dense NE result and directly write the scheduled channel window."""
     words = splice(
         load_chained(middle, Engine.NEURAL, producer=Engine.NEURAL),
-        convolution(middle, destination, index=index, ocg_size=4 if wide else 1, coeff_base=coefficient_base,
-                    kernel_width=3, stride=(2 if wide else 1, 2), padding=(0, 0 if wide else 1),
+        convolution(middle, destination, index=index, ocg_size=rules.convolution_groups(destination.channels), coeff_base=coefficient_base,
+                    kernel_width=3, stride=stride, padding=padding,
                     palette_bits=6, bias=True,
                     nonlinear=fields.NENonlinear.LUT, result_base=middle.l2_extent, read_config=False,
                     sparse_lanes=lane_sizes, address=address, armed=armed),

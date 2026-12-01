@@ -205,9 +205,8 @@ encoding choice, so the serializer uses the applicable subset of these slots.
 zero for one group. `rules.convolution_groups` caps it at `OCG_MAX` = 4 for a
 convolution's OCG: a coefficient lane computes `2**OCG` of its outputs in each pass,
 at most 16. The OCG field resets to 3, so a descriptor whose OCG is 3 states no
-`0x001C` word. Apple's convolutions program `min(channel_groups, 4)` from 16 to 1280
-output channels and omit the word exactly at 3 (80–128 channels); none of the
-Apple-compiled descriptors states 3. `active_nodes` stores node count minus one. `shift` clamps
+`0x001C` word. Apple's convolutions program `min(channel_groups, 4)` and omit the word
+at code 3 (80–128 output channels). `active_nodes` stores node count minus one. `shift` clamps
 ceil-log2 of the work dimension to 0–4. `unicast_channels` rounds the number of
 16-channel groups up to a power of two and caps it at 8; `rules.check` requires it,
 and fill-lower-nodes exactly when it exceeds 1, on a transposing bypass. These
@@ -334,7 +333,8 @@ Streamed lanes use the same KernelDMA fields. Lane `i` starts at `i * stride`
 relative to its section base and reads `stride` bytes. Both fields store units of
 64 bytes. For the streamed forms the kernel armed bit MUST be set only when the
 convolution is the program's last descriptor and writes directly to DRAM. Their
-Common maximum shift is zero. The 5120-to-1280 L2 continuation sets the L2 barrier.
+Common maximum shift is zero. A streamed channel contraction consuming an NE
+result sets the L2 barrier.
 
 
 ## 10. Runtime storage and host tensors

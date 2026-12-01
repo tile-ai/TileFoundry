@@ -8,6 +8,7 @@ from .arith import align_up
 
 L2_CAPACITY = 2 * 1024 * 1024
 PADDED_CONV = (3, 3, 1, 1, 1, 1)
+SHORT_SPARSE_ROW = (32, 1, 66)
 WIDE_SPARSE_SOURCE = 0x120
 
 
@@ -149,16 +150,13 @@ def geometry(image: Mapping[int, int]) -> tuple[Transfer, ...]:
                 raise ValueError("kernel output offset DMA mapping is not decoded yet")
             kw, kh, sx, sy = (value(image, f) for f in (common.kw, common.kh, common.sx, common.sy))
             top, left = value(image, common.pad_top), value(image, common.pad_left)
+            producer = sparse_producer(image)
             short = ((kh, kw, sy, sx, top) == (1, 3, 1, 2, 0)
-                     and left in (0, 1) and source == (32, 1, 66) and result == (32, 1, 32 + left)
+                     and source == SHORT_SPARSE_ROW and result[:2] == source[:2]
+                     and left in (0, 1) and result[2] == window_counts(source[2], kw, sx, left)[0]
                      and (not continuation or access == fields.L2Access.L2_READ and enabled and left == 1))
             wide = ((kh, kw, sy, sx, top) == (1, 3, 2, 2, 0) and access == fields.L2Access.L2_READ
-                    and (enabled and (source, result, left) == (
-                        position.MIDDLE.shape[1:], position.WINDOW_SHAPE[1:], 0
-                    ) or resident_sparse(image) and any(
-                        (source, result, left) == (window.middle.shape[1:], window.group.shape[1:], window.left)
-                        for window in position.SPATIAL_WINDOWS
-                    )))
+                    and sparse_window(image, enabled))
             sparse = (task == fields.TaskType.NE and neural_op == fields.NEOp.CONV and (short or wide)
                       and value(image, fields.NE.kernel_sparse_fmt)
                       and value(image, fields.KernelDMA.kernel_sparse_fmt))
@@ -166,13 +164,13 @@ def geometry(image: Mapping[int, int]) -> tuple[Transfer, ...]:
                                               or value(image, fields.KernelDMA.kernel_sparse_fmt)) and not sparse:
                 raise ValueError("NE stride or sparse DMA geometry outside the verified direct and continuation rows is not decoded yet")
             if (top or left) and task != fields.TaskType.PE_POOL_UNARY and (
-                not sparse and not short_sparse_producer(image) and not wide_sparse_producer(image)
+                not sparse and not producer
                 and (task != fields.TaskType.NE or (kh, kw, sy, sx, top, left) != PADDED_CONV)
             ):
                 raise ValueError("padded DMA footprint is not decoded yet")
             if min(kw, kh, sx, sy) <= 0:
                 raise ValueError("kernel window and strides must be positive")
-            output_widths = (result[2],) if wide_sparse_producer(image) else (
+            output_widths = (result[2],) if producer and producer != SHORT_SPARSE_ROW else (
                 window_counts(source[2], kw, sx, left)
             )
             if result[1] not in window_counts(source[1], kh, sy, top) or result[2] not in output_widths:
@@ -262,52 +260,50 @@ def decode(image: Mapping[int, int], name: str, shape: tuple[int, int, int]) -> 
                     channels, height, width, row, channel)
 
 
-def short_sparse_producer(image: Mapping[int, int]) -> bool:
-    """Identify the verified dense producer of a 32-channel short sparse continuation."""
+def sparse_producer(image: Mapping[int, int]) -> position.SpatialWindow | tuple[int, ...] | None:
+    """Identify the decoded dense p6 producer, including its source pitch for edge rows."""
     c, l2, ne = fields.Common, fields.L2, fields.NE
-    return all(value(image, field) == expected for field, expected in (
-        (c.task_type, fields.TaskType.NE), (ne.op, fields.NEOp.CONV),
-        (c.cin, 32), (c.cout, 32), (c.win, 66), (c.wout, 66), (c.hin, 1), (c.hout, 1),
-        (c.kw, 3), (c.kh, 1), (c.sx, 1), (c.sy, 1), (c.pad_top, 0), (c.pad_left, 1),
-        (ne.kernel_palettized, 1), (ne.kernel_palette_bits, 6), (ne.ne_bias, 1),
-        (ne.nonlinear_mode, fields.NENonlinear.LUT),
-        (l2.l2_src_type, fields.L2Access.DMA_READ), (l2.l2_result_type, fields.L2Access.L2_READ),
-    ))
-
-
-def wide_sparse_producer(image: Mapping[int, int]) -> bool:
-    """Identify the dense producer with the verified interior or first-window source pitch."""
-    c, l2, ne = fields.Common, fields.L2, fields.NE
-    geometry = tuple(value(image, field) for field in (c.win, c.wout, c.pad_left, l2.l2_src_channel_stride))
-    if not any(geometry == (window.source[-1], window.middle.width, window.left, window.source_l2_pitch // 16)
-               for window in position.SPATIAL_WINDOWS):
-        return False
-    return all(value(image, field) == expected for field, expected in (
-        (c.task_type, fields.TaskType.NE), (ne.op, fields.NEOp.CONV),
-        (c.cin, 128), (c.cout, 1280), (c.hin, 1), (c.hout, 1),
+    if any(value(image, field) != expected for field, expected in (
+        (c.task_type, fields.TaskType.NE), (ne.op, fields.NEOp.CONV), (c.hin, 1), (c.hout, 1),
         (c.kw, 3), (c.kh, 1), (c.sx, 1), (c.sy, 1), (c.pad_top, 0),
         (ne.kernel_palettized, 1), (ne.kernel_palette_bits, 6), (ne.ne_bias, 1),
         (ne.nonlinear_mode, fields.NENonlinear.LUT),
         (l2.l2_src_type, fields.L2Access.DMA_READ), (l2.l2_result_type, fields.L2Access.L2_READ),
-    ))
+    )):
+        return None
+    source = tuple(value(image, field) for field in (c.cin, c.hin, c.win))
+    result = tuple(value(image, field) for field in (c.cout, c.hout, c.wout))
+    left = value(image, c.pad_left)
+    if source == result == SHORT_SPARSE_ROW and left == 1:
+        return SHORT_SPARSE_ROW
+    pitch = value(image, l2.l2_src_channel_stride) * 16
+    return next((window for window in position.SPATIAL_WINDOWS if (source, result, left, pitch)
+                 == (window.source[1:], window.middle.shape[1:], window.left, window.source_l2_pitch)), None)
+
+
+def wide_sparse_producer(image: Mapping[int, int]) -> bool:
+    """Whether the dense producer uses the decoded wide-window local pitch."""
+    return isinstance(sparse_producer(image), position.SpatialWindow)
+
+
+def sparse_window(image: Mapping[int, int], stored: bool) -> bool:
+    """Match a continuation with direct output or an L2 window consumed by position ADD."""
+    c = fields.Common
+    source = tuple(value(image, field) for field in (c.cin, c.hin, c.win))
+    result = tuple(value(image, field) for field in (c.cout, c.hout, c.wout))
+    left = value(image, c.pad_left)
+    windows = (position.INTERIOR,) if stored else position.SPATIAL_WINDOWS if resident_sparse(image) else ()
+    return any((source, result, left) == (window.middle.shape[1:], window.group.shape[1:], window.left)
+               for window in windows)
 
 
 def sparse_source_config(image: Mapping[int, int]) -> Mapping[int, int]:
-    """Resolve the omitted source word in the verified W641 channel windows.
-
-    Container validation separately requires the exact preceding source configuration
-    and the eight ordered windows before any program using this form can be emitted.
-    """
+    """Resolve the inherited L2 source word for decoded stride-two channel windows."""
     c, l2, ne = fields.Common, fields.L2, fields.NE
     source = l2.l2_src_type.addr
-    shape = tuple(value(image, field) for field in (c.win, c.wout, c.pad_left))
-    if (source in image or not any(shape == (window.middle.width, window.group.width, window.left)
-                                   for window in position.SPATIAL_WINDOWS)
-            or not (shape == (641, 320, 0) and value(image, fields.TileDMADst.tile_dma_dst_enable)
-                    or resident_sparse(image))
+    if (source in image or not sparse_window(image, bool(value(image, fields.TileDMADst.tile_dma_dst_enable)))
             or not all(value(image, field) == expected for field, expected in (
         (c.task_type, fields.TaskType.NE), (ne.op, fields.NEOp.CONV),
-        (c.cin, 1280), (c.cout, 160), (c.hin, 1), (c.hout, 1),
         (c.kw, 3), (c.kh, 1), (c.sx, 2), (c.sy, 2), (c.pad_top, 0),
         (ne.kernel_palettized, 1), (ne.kernel_palette_bits, 6), (ne.ne_bias, 1),
         (ne.nonlinear_mode, fields.NENonlinear.LUT), (ne.kernel_sparse_fmt, 1),
@@ -378,7 +374,7 @@ def check_l2(image: Mapping[int, int], decoded: tuple[Transfer, ...]) -> tuple[t
         source_rows = (tile - 1) * value(image, common.sy) + value(image, common.kh)
     intervals = []
     source_row = 0
-    wide = wide_sparse_producer(image)
+    producer = sparse_producer(image)
     for transfer in decoded:
         name = "result" if transfer.name == "dst" else transfer.name
         prefix = f"l2_{name}_"
@@ -386,7 +382,7 @@ def check_l2(image: Mapping[int, int], decoded: tuple[Transfer, ...]) -> tuple[t
         base = value(image, base_field) * 16
         rows = min(tile if name == "result" else source_rows, transfer.height)
         channel = (value(image, l2.l2_src_channel_stride) * 16
-                   if name == "src" and wide else align_up(transfer.width * 2, 16))
+                   if name == "src" and isinstance(producer, position.SpatialWindow) else align_up(transfer.width * 2, 16))
         depth = transfer.channels * channel
         exchanged = name == "result" and swapped_pitches(image)
         pitch = {"row_stride": "channel_stride", "channel_stride": "row_stride"} if exchanged else {}
@@ -395,7 +391,7 @@ def check_l2(image: Mapping[int, int], decoded: tuple[Transfer, ...]) -> tuple[t
             rows = transfer.height
         if name == "result" and not row and transfer.register:
             row = source_row if task == fields.TaskType.PE_EW_REDUCE_UNARY else depth
-        if not row and ((name == "result" and (wide or short_sparse_producer(image) or resident_sparse(image)))
+        if not row and ((name == "result" and (producer or resident_sparse(image)))
                         or (name == "src" and not transfer.register
                             and value(image, fields.KernelDMA.kernel_sparse_fmt) and rows == 1)):
             row = depth

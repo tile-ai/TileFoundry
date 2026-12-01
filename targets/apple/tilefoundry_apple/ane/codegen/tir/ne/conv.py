@@ -46,48 +46,6 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
         raise ValueError(
             f"T.ane.conv: ocg_size {op.ocg_size!r} contradicts channels; expected {ocg_size}"
         )
-    if tuple(op.stride) != (1, 1):
-        mode = (weight.type.dtype, op.padding, bool(held), op.nonlinear)
-        shape = tuple(weight.type.shape)
-        gelu = (expr.DType.f16p6, (0, 1), True, tir.Nonlinear.GELU)
-        direct = ctx.direct_sparse and op.stride == (1, 2) and shape == (32, 32, 1, 3)
-        short = ctx.chained_sparse and op.stride == (1, 2) and shape == (32, 32, 1, 3) and mode == gelu
-        wide_padding = (0, window.left if window is not None else 0)
-        wide = (ctx.chained_sparse and op.stride == (2, 2) and shape == (160, 1280, 1, 3)
-                and mode == (expr.DType.f16p6, wide_padding, True, tir.Nonlinear.GELU))
-        if op.groups != 1 or not (direct and mode in tir.ne.conv.SHORT_SPARSE_MODES or short or wide):
-            raise ValueError("T.ane.conv: stride is decoded only for the direct W66 and verified p6 NE continuations")
-        layout = ctx.coefficient_use(
-            weight, tir.ne.nonlinear.TABLES.get(op.nonlinear, b""), held[0] if held else None,
-            sparse_height=op.stride[0],
-        )
-        transfer = ctx.transfers[len(ctx.passes)]
-        if window is not None:
-            if not wide or transfer or src.shape != window.middle.shape or dst.shape != window.group.shape:
-                raise ValueError("position ADD needs a verified sparse convolution left in L2")
-            ctx.emit(position.convolution(src, dst, len(ctx.passes), layout.base, layout.sparse_lanes))
-            return
-        if ctx.chained_sparse:
-            index = len(ctx.passes)
-            output = ctx.binding_desc(transfer[context.RESULT])
-            stored = ctx.stores[destination]
-            stored_desc = context.written(dst, stored)
-            if output.shape != stored_desc.shape and (
-                not wide or output.shape != (1, 1280, 1, 320) or len(ctx.transfers) != 9
-            ):
-                raise ValueError("sparse continuation needs a complete output or eight W320 channel windows")
-            ctx.emit(intrinsic.sparse_chain_last(
-                src, stored_desc,
-                coefficient_base=layout.base, lane_sizes=layout.sparse_lanes,
-                index=index, address=ctx.address_of(stored), armed=index + 1 == len(ctx.transfers),
-            ))
-            return
-        ctx.emit(intrinsic.sparse_stride2_direct(
-            ctx.binding_desc(transfer[context.SOURCE]), ctx.binding_desc(transfer[context.RESULT]),
-            layout.sparse_lanes, kernel_width=3, padding=op.padding[1],
-            palette_bits=layout.palette_bits, bias=layout.bias, nonlinear=NONLINEAR[op.nonlinear],
-        ))
-        return
     if depthwise and (
         op.groups != src.channels
         or src.channels != dst.channels
@@ -98,30 +56,62 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
             f"T.ane.conv: grouped convolution other than a depthwise {DEPTHWISE_KERNEL} kernel "
             f"over {DEPTHWISE_CHANNELS} channels is not decoded yet"
         )
+    sparse = op.stride != (1, 1)
     layout = ctx.coefficient_use(
         weight, tir.ne.nonlinear.TABLES.get(op.nonlinear, b""), held[0] if held else None, depthwise,
+        sparse_height=op.stride[0] if sparse else 0,
     )
     isa.dma.check_coefficient_lanes(
         layout.lanes, min(src.channels, len(isa.KernelDMA.kernel_dma_src_coeff_dma_en))
     )
-    shape = layout.shape
+    index = len(ctx.passes)
+    if sparse:
+        transfer = ctx.transfers[index]
+        if window is not None:
+            if transfer or src.shape != window.middle.shape or dst.shape != window.group.shape:
+                raise ValueError("position ADD needs a verified sparse convolution left in L2")
+            ctx.emit(position.convolution(src, dst, index, layout.base, layout.sparse_lanes))
+        elif ctx.chained_sparse:
+            if not layout.bias or layout.palette_bits != 6 or op.nonlinear != tir.Nonlinear.GELU:
+                raise ValueError("sparse continuation requires p6 with bias and GELU")
+            output = ctx.binding_desc(transfer[context.RESULT])
+            stored = ctx.stores[destination]
+            written = context.written(dst, stored)
+            address = ctx.address_of(stored)
+            remaining = len(ctx.transfers) - index - 1
+            window_bytes = written.channels * output.channel
+            if (output.shape[2:] != written.shape[2:] or output.channel != written.channel
+                    or output.channels != (len(ctx.transfers) - 1) * written.channels
+                    or address != remaining * window_bytes):
+                raise ValueError("sparse continuation needs complete output channel coverage in reverse order")
+            ctx.emit(intrinsic.sparse_chain_last(
+                src, written, coefficient_base=layout.base, lane_sizes=layout.sparse_lanes,
+                stride=op.stride, padding=op.padding, index=index, address=address, armed=not remaining,
+            ))
+        else:
+            ctx.emit(intrinsic.convolution(
+                ctx.binding_desc(transfer[context.SOURCE]), ctx.binding_desc(transfer[context.RESULT]),
+                index=index, ocg_size=ocg_size, stride=op.stride, padding=op.padding, kernel_width=layout.shape[3],
+                sparse_lanes=layout.sparse_lanes, palette_bits=layout.palette_bits, bias=layout.bias,
+                nonlinear=NONLINEAR[op.nonlinear], source_dma=True,
+            ))
+        return
     if ctx.chained_sparse:
-        producer_modes = (((1280, 128, 1, 3), (0, window.left)),) if window is not None else (
-            ((32, 32, 1, 3), (0, 1)), ((1280, 128, 1, 3), (0, 0)),
-        )
-        if (depthwise or (shape, op.padding) not in producer_modes
+        source_binding = ctx.binding_desc(ctx.transfers[0][context.SOURCE])
+        profile = window if window is not None else position.INTERIOR
+        wide = (source_binding.shape, dst.shape) == (profile.source, profile.middle.shape)
+        short = window is None and source_binding.shape[1:] == isa.dma.SHORT_SPARSE_ROW and dst.shape == src.shape
+        if (not (wide or short) or layout.shape[2:] != (1, 3) or depthwise
+                or op.padding != (0, profile.left if wide else 1)
                 or layout.palette_bits != 6 or not layout.bias or op.nonlinear != tir.Nonlinear.GELU):
             raise ValueError("sparse continuation requires a verified p6 1×3 producer with bias and GELU")
-        source_binding = ctx.binding_desc(ctx.transfers[0][context.SOURCE])
         if window is not None:
             expected_right = None if window is position.INTERIOR else window.right
             if op.padding_right != expected_right:
                 raise ValueError("position producer padding disagrees with its verified geometry")
             ctx.emit(position.producer(window, source_binding, dst, layout.stride))
-            return
-        ctx.emit(intrinsic.sparse_chain_first(
-            source_binding, dst, coeff_stride=layout.stride,
-        ))
+        else:
+            ctx.emit(intrinsic.sparse_chain_first(source_binding, dst, coeff_stride=layout.stride))
         return
     base, producer = ctx.source(source)
     result_base, stored = ctx.result(destination)
@@ -130,13 +120,13 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
         intrinsic.convolution(
             src,
             context.written(dst, stored),
-            index=len(ctx.passes),
+            index=index,
             coeff_base=layout.base,
             ocg_size=ocg_size,
             read_config=False,
             coeff_stride=layout.stride,
-            kernel_width=shape[3],
-            kernel_height=shape[2],
+            kernel_width=layout.shape[3],
+            kernel_height=layout.shape[2],
             stride=op.stride,
             padding=op.padding,
             result_base=result_base,
@@ -146,8 +136,8 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
             palette_bits=layout.palette_bits,
             armed=(stored is not None and len(ctx.passes) + 1 == len(ctx.transfers)
                    if layout.streamed else None),
+            l2_barrier=layout.streamed and src.channels > dst.channels and producer == isa.Engine.NEURAL,
             streamed=layout.streamed,
-            staged_source=False,
             to_dram=stored is not None,
             address=ctx.address_of(stored),
         ),
