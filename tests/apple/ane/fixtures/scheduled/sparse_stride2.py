@@ -14,7 +14,7 @@ def pitch(shape, alignment, *, physical=False):
 
 def wide_sparse_chain():
     xi, mi, yi = (1, 128, 1, 643), (1, 1280, 1, 641), (1, 160, 1, 320)
-    xg, xl = pitch(xi, 32), pitch(xi, 8)
+    xg = pitch(xi, 32)
     ml, yg, yl = pitch(mi, 8), pitch(yi, 32), pitch(yi, 8)
     gelu = T.ane.Nonlinear.GELU
 
@@ -25,9 +25,8 @@ def wide_sparse_chain():
                  b1: ConstTensor[(1280,), "f16"], w2: ConstTensor[(1280, 1280, 1, 3), "f16p6"],
                  b2: ConstTensor[(160,), "f16"]):
             with Mesh(("engine",), layout=(1,), names=("engine",)):
-                staged = tf.schedule((x, tf.empty(Tensor[xi, "f16", xl, "smem"])), op=T.ane.load())
-                mid = tf.schedule((staged, w1, tf.empty(Tensor[mi, "f16", ml, "smem"]), b1),
-                                  op=T.ane.conv(nonlinear=gelu))
+                mid = tf.schedule((x, w1, tf.empty(Tensor[mi, "f16", ml, "smem"]), b1),
+                                  op=T.ane.conv(nonlinear=gelu, source_dma=True))
                 weight_window = tf.slice(w2, (0, 0, 0, 0), sizes=(160, 1280, 1, 3), strides=(1, 1, 1, 1))
                 result = tf.schedule((mid, weight_window, tf.empty(Tensor[yi, "f16", yl, "smem"]), b2),
                                      op=T.ane.conv(stride=(2, 2), nonlinear=gelu))
@@ -50,9 +49,8 @@ def short_sparse_chain():
         def main(x: Tensor[xi, "f16", xg, "gmem"], w: ConstTensor[(32, 32, 1, 3), "f16p6"],
                  b: ConstTensor[(32,), "f16"]):
             with Mesh(("engine",), layout=(1,), names=("engine",)):
-                staged = tf.schedule((x, tf.empty(Tensor[xi, "f16", xl, "smem"])), op=T.ane.load())
-                mid = tf.schedule((staged, w, tf.empty(Tensor[xi, "f16", xl, "smem"]), b),
-                                  op=T.ane.conv(padding=(0, 1), nonlinear=gelu))
+                mid = tf.schedule((x, w, tf.empty(Tensor[xi, "f16", xl, "smem"]), b),
+                                  op=T.ane.conv(padding=(0, 1), nonlinear=gelu, source_dma=True))
                 result = tf.schedule((mid, w, tf.empty(Tensor[yi, "f16", yl, "smem"]), b),
                                      op=T.ane.conv(stride=(1, 2), padding=(0, 1), nonlinear=gelu))
                 out = tf.schedule((result, tf.empty(Tensor[yi, "f16", yg, "gmem"])), op=T.ane.store())
@@ -67,7 +65,7 @@ def short_sparse(dtype, padding, bias, gelu):
     yg = pitch(yi, 32)
     shape = (32, 32, 1, 3)
     kind = T.ane.Nonlinear.GELU if gelu else T.ane.Nonlinear.NONE
-    operation = T.ane.conv(stride=(1, 2), padding=(0, padding), nonlinear=kind, direct=True)
+    operation = T.ane.conv(stride=(1, 2), padding=(0, padding), nonlinear=kind, source_dma=True)
     if bias:
         @module(entry="main", target=ane.Target("apple.m2_pro.ane"), topologies=(Topology("engine", 1),))
         class Program:

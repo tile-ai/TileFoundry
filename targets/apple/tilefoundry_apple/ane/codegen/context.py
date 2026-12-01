@@ -204,17 +204,22 @@ class Context:
             raise ValueError("T.ane.store: its source is read again after being written out; "
                              "store a copy made by T.ane.unary()")
         for root, call in produced:
-            if isinstance(call.target, tir.Conv) and call.target.direct:
-                source = call.args[0]
-                if self.address_of(source) or self.address_of(root):
-                    raise ValueError("direct sparse convolution requires complete source and result surfaces")
-                self.transfers.append({SOURCE: self.symbols.get(source, source), RESULT: root})
-                continue
             loaded = isinstance(call.target, tir.Load)
+            if isinstance(call.target, tir.Conv) and call.target.source_dma:
+                source = call.args[0]
+                if self.address_of(source) or self.address_of(root) and root.type.storage is expr.StorageKind.GMEM:
+                    raise ValueError("convolution source DMA requires complete source and result surfaces")
+                if root.type.storage is expr.StorageKind.GMEM:
+                    self.transfers.append({SOURCE: self.symbols.get(source, source), RESULT: root})
+                    continue
+                self.chained_sparse = True
+                loaded = True
             moved = call.args[0] if loaded else self.stores.get(root)
             register = SOURCE if loaded else RESULT
             if moved is not None:
-                self.views[self.symbols.get(moved, moved)] = tuple(root.type.shape)
+                self.views[self.symbols.get(moved, moved)] = tuple(
+                    moved.type.shape if loaded and isinstance(call.target, tir.Conv) else root.type.shape
+                )
             self.transfers.append({} if moved is None else {register: self.symbols.get(moved, moved)})
 
     def source(self, operand: expr.Expr) -> tuple[int, isa.Engine]:

@@ -92,7 +92,7 @@ class Conv(expr.Op):
     width_code = expr.ParamDef(kind="attribute", annotation=int, optional=True, default=None)
     ocg_size = expr.ParamDef(kind="attribute", annotation=int, optional=True, default=None)
     omit_ocg = expr.ParamDef(kind="attribute", annotation=bool, optional=True, default=False)
-    direct = expr.ParamDef(kind="attribute", annotation=bool, default=False)
+    source_dma = expr.ParamDef(kind="attribute", annotation=bool, default=False)
     src = expr.ParamDef(kind="input", effect=expr.MemoryEffect.READ, pattern=SRC)
     weight = expr.ParamDef(
         kind="input",
@@ -251,11 +251,14 @@ def _(call, ctx) -> None:
             call,
             f"dst, src and weight shapes must all be feature maps or all matrices, got ranks {ranks}",
         )
-    storage = expr.StorageKind.GMEM if call.target.direct else expr.StorageKind.SMEM
-    if src.storage != storage or dst.storage != storage:
-        ctx.error(call, f"conv src and dst must use {storage.name.lower()} for direct={call.target.direct}")
-    if call.target.direct and (ranks[0] != 4 or call.target.stride != (1, 2)):
-        ctx.error(call, "direct convolution requires the verified short-row sparse feature form")
+    source_dma = call.target.source_dma
+    source_storage = expr.StorageKind.GMEM if source_dma else expr.StorageKind.SMEM
+    if src.storage != source_storage or (not source_dma and dst.storage != expr.StorageKind.SMEM):
+        ctx.error(call, f"convolution source and destination storage disagree with source_dma={source_dma}")
+    if source_dma:
+        stride = (1, 2) if dst.storage == expr.StorageKind.GMEM else (1, 1)
+        if ranks[0] != 4 or call.target.stride != stride:
+            ctx.error(call, "convolution source DMA requires a verified strided direct pass or dense producer")
     check = check_matrix if ranks[0] == 2 else check_feature
     check(call, ctx, dst, src, weight, held[0] if held else None)
 

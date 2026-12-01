@@ -127,30 +127,12 @@ def emit(fn: core.PrimFunction, ctx: context.Context) -> None:
     calls = walker.calls
     sparse = [
         call for call in calls
-        if isinstance(call.target, tir.Conv) and not call.target.direct and call.target.stride != (1, 1)
+        if isinstance(call.target, tir.Conv) and not call.target.source_dma and call.target.stride != (1, 1)
     ]
     if sparse and any(isinstance(call.target, tir.Binary) for call in calls):
         if len(inputs) != 1 or len(outputs) != 1:
             raise ValueError(f"{label}: the position chain needs one input and one output")
         calls = fuse_position_windows(ctx, calls, sparse, label)
-    elif len(sparse) == 8:
-        if len(inputs) != 1 or len(outputs) != 1:
-            raise ValueError(f"{label}: the W641 sparse chain needs one input and one output")
-        calls = fuse_sparse_windows(ctx, calls, sparse, label)
-    elif sparse:
-        if (len(calls) != 4 or len(sparse) != 1 or not isinstance(calls[0].target, tir.Load)
-                or not isinstance(calls[-1].target, tir.Store) or calls[-2] is not sparse[0]
-                or not isinstance(calls[1].target, tir.Conv)
-                or calls[0].args[1] is not calls[1].args[0]
-                or calls[-1].args[0] is not sparse[0].args[2]
-                or len(inputs) != 1 or len(outputs) != 1
-                or ctx.address_of(calls[0].args[0]) or ctx.address_of(calls[-1].args[1])):
-            raise ValueError(f"{label}: sparse stride needs a complete GMEM load, convolution and store")
-        if calls[1].args[2] is not sparse[0].args[0] or ctx.transfers[1]:
-            raise ValueError(f"{label}: sparse convolution needs the preceding dense NE result as its only source")
-        ctx.chained_sparse = True
-        del ctx.transfers[1]
-        calls = calls[1:-1]
     for call in calls:
         ctx.emit_call(call, label)
     moved = [(register, buffer) for transfer in ctx.transfers for register, buffer in transfer.items()]
@@ -159,27 +141,6 @@ def emit(fn: core.PrimFunction, ctx: context.Context) -> None:
         raise ValueError(f"{label}: {which} must be written by T.ane.store or direct convolution")
     if any(buffer not in inputs for register, buffer in moved if register == context.SOURCE):
         raise ValueError(f"{label}: the schedule must read the function's inputs")
-
-
-def fuse_sparse_windows(ctx: context.Context, calls: list[expr.Call], sparse: list[expr.Call], label: str):
-    """Match a dense producer and the verified reverse channel stores."""
-    if (len(calls) != 2 + 2 * len(sparse) or not isinstance(calls[0].target, tir.Load)
-            or not isinstance(calls[1].target, tir.Conv) or calls[0].args[1] is not calls[1].args[0]
-            or ctx.address_of(calls[0].args[0]) or sparse != calls[2::2]):
-        raise ValueError(f"{label}: W641 sparse windows need one complete load and dense producer")
-    for index, (conv, store) in enumerate(zip(sparse, calls[3::2], strict=True)):
-        group = context.tensor_desc_of(store.args[1].type, "stored channels") if isinstance(store.target, tir.Store) else None
-        if (conv.target.stride != (2, 2) or conv.args[0] is not calls[1].args[2]
-                or group is None or conv.args[2] is not store.args[0]
-                or ctx.address_of(store.args[1]) != (len(sparse) - index - 1) * group.channels * group.channel):
-            raise ValueError(f"{label}: W641 sparse continuation needs the verified reverse W320 channel windows")
-    if ctx.transfers[1] or len(ctx.transfers) != len(sparse) + 2 or any(
-        tuple(transfer) != (context.RESULT,) for transfer in ctx.transfers[2:]
-    ):
-        raise ValueError(f"{label}: each W320 channel window must be directly stored")
-    ctx.chained_sparse = True
-    del ctx.transfers[1]
-    return [calls[1], *sparse]
 
 
 def fuse_position_windows(ctx: context.Context, calls: list[expr.Call], sparse: list[expr.Call], label: str):

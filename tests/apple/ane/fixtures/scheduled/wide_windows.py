@@ -6,7 +6,6 @@ from tilefoundry_apple import ane
 
 XI, MI, WI, OI = (1, 128, 1, 643), (1, 1280, 1, 641), (1, 160, 1, 320), (1, 1280, 1, 320)
 Input = Tensor[XI, "f16", pitch(XI, 32), "gmem"]
-LocalIn = Tensor[XI, "f16", pitch(XI, 8), "smem"]
 Middle = Tensor[MI, "f16", pitch(MI, 8), "smem"]
 WindowOut = Tensor[WI, "f16", pitch(WI, 32), "gmem"]
 LocalOut = Tensor[WI, "f16", pitch(WI, 8), "smem"]
@@ -22,8 +21,7 @@ class Program:
              b1: ConstTensor[(1280,), "f16"], w2: ConstTensor[(1280, 1280, 1, 3), "f16p6"],
              b2: ConstTensor[(1280,), "f16"]):
         with Mesh(("engine",), layout=(1,), names=("engine",)):
-            staged = tf.schedule((x, tf.empty(LocalIn)), op=T.ane.load())
-            mid = tf.schedule((staged, w1, tf.empty(Middle), b1), op=T.ane.conv(nonlinear=gelu))
+            mid = tf.schedule((x, w1, tf.empty(Middle), b1), op=T.ane.conv(nonlinear=gelu, source_dma=True))
             out = tf.empty(Output)
             c0 = tf.schedule((mid, w2[1120:1280, :, :, :], tf.empty(LocalOut), b2[1120:1280]), op=second)
             g0 = tf.schedule((c0, tf.empty(WindowOut)), op=T.ane.store())

@@ -33,8 +33,8 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
     if op.omit_ocg is not False:
         raise ValueError(f"T.ane.conv: omit_ocg={op.omit_ocg!r} is not decoded yet")
     source, weight, destination, *held = call.args
-    src = context.tensor_desc_of(source.type, "src", strided=op.direct)
-    dst = context.tensor_desc_of(destination.type, "dst", strided=op.direct)
+    src = context.tensor_desc_of(source.type, "src", strided=op.source_dma)
+    dst = context.tensor_desc_of(destination.type, "dst", strided=op.source_dma)
     if tuple(op.dilation) != (1, 1):
         raise ValueError("T.ane.conv: dilated convolution encoding is not decoded yet")
     window = ctx.position_window
@@ -71,6 +71,13 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
             if transfer or src.shape != window.middle.shape or dst.shape != window.group.shape:
                 raise ValueError("position ADD needs a verified sparse convolution left in L2")
             ctx.emit(position.convolution(src, dst, index, layout.base, layout.sparse_lanes))
+        elif op.source_dma:
+            ctx.emit(intrinsic.convolution(
+                src, dst,
+                index=index, ocg_size=ocg_size, stride=op.stride, padding=op.padding, kernel_width=layout.shape[3],
+                sparse_lanes=layout.sparse_lanes, palette_bits=layout.palette_bits, bias=layout.bias,
+                nonlinear=NONLINEAR[op.nonlinear], source_dma=True,
+            ))
         elif ctx.chained_sparse:
             if not layout.bias or layout.palette_bits != 6 or op.nonlinear != tir.Nonlinear.GELU:
                 raise ValueError("sparse continuation requires p6 with bias and GELU")
@@ -88,21 +95,16 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
                 src, written, coefficient_base=layout.base, lane_sizes=layout.sparse_lanes,
                 stride=op.stride, padding=op.padding, index=index, address=address, armed=not remaining,
             ))
-        elif op.direct:
-            ctx.emit(intrinsic.convolution(
-                src, dst,
-                index=index, ocg_size=ocg_size, stride=op.stride, padding=op.padding, kernel_width=layout.shape[3],
-                sparse_lanes=layout.sparse_lanes, palette_bits=layout.palette_bits, bias=layout.bias,
-                nonlinear=NONLINEAR[op.nonlinear], source_dma=True,
-            ))
         else:
             raise ValueError("sparse convolution needs a verified direct or L2 continuation form")
         return
-    if ctx.chained_sparse:
-        source_binding = ctx.binding_desc(ctx.transfers[0][context.SOURCE])
+    if op.source_dma or window is not None:
+        if index or tuple(ctx.transfers[index]) != (context.SOURCE,):
+            raise ValueError("sparse producer needs the initial source DMA and an L2 result")
+        source_binding = ctx.binding_desc(ctx.transfers[index][context.SOURCE])
         profile = window if window is not None else position.INTERIOR
         wide = (source_binding.shape, dst.shape) == (profile.source, profile.middle.shape)
-        short = window is None and source_binding.shape[1:] == isa.dma.SHORT_SPARSE_ROW and dst.shape == src.shape
+        short = window is None and source_binding.shape[1:] == isa.dma.SHORT_SPARSE_ROW and dst.shape == source_binding.shape
         if (not (wide or short) or layout.shape[2:] != (1, 3) or depthwise
                 or op.padding != (0, profile.left if wide else 1)
                 or layout.palette_bits != 6 or not layout.bias or op.nonlinear != tir.Nonlinear.GELU):
