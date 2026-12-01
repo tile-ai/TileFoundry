@@ -8,9 +8,9 @@ from tilefoundry.ir import core, expr, types
 from tilefoundry.ir.hir import tensor
 from tilefoundry.ir.tir import memory
 from tilefoundry_apple.ane import isa, target
-from tilefoundry_apple.ane.isa import position
 from tilefoundry_apple.ane.codegen import context, program
 from tilefoundry_apple.ane.ir import tir
+from tilefoundry_apple.ane.isa import position
 
 ENGINE_MESH = (("engine", 1),)
 FP16_BYTES = 2
@@ -125,7 +125,10 @@ def emit(fn: core.PrimFunction, ctx: context.Context) -> None:
     walker.visit(fn.body, label)
     ctx.plan(walker.calls)
     calls = walker.calls
-    sparse = [call for call in calls if isinstance(call.target, tir.Conv) and call.target.stride != (1, 1)]
+    sparse = [
+        call for call in calls
+        if isinstance(call.target, tir.Conv) and not call.target.direct and call.target.stride != (1, 1)
+    ]
     if sparse and any(isinstance(call.target, tir.Binary) for call in calls):
         if len(inputs) != 1 or len(outputs) != 1:
             raise ValueError(f"{label}: the position chain needs one input and one output")
@@ -135,7 +138,7 @@ def emit(fn: core.PrimFunction, ctx: context.Context) -> None:
             raise ValueError(f"{label}: the W641 sparse chain needs one input and one output")
         calls = fuse_sparse_windows(ctx, calls, sparse, label)
     elif sparse:
-        if (len(calls) not in (3, 4) or len(sparse) != 1 or not isinstance(calls[0].target, tir.Load)
+        if (len(calls) != 4 or len(sparse) != 1 or not isinstance(calls[0].target, tir.Load)
                 or not isinstance(calls[-1].target, tir.Store) or calls[-2] is not sparse[0]
                 or not isinstance(calls[1].target, tir.Conv)
                 or calls[0].args[1] is not calls[1].args[0]
@@ -143,20 +146,17 @@ def emit(fn: core.PrimFunction, ctx: context.Context) -> None:
                 or len(inputs) != 1 or len(outputs) != 1
                 or ctx.address_of(calls[0].args[0]) or ctx.address_of(calls[-1].args[1])):
             raise ValueError(f"{label}: sparse stride needs a complete GMEM load, convolution and store")
-        ctx.direct_sparse = len(calls) == 3
-        ctx.chained_sparse = (
-            len(calls) == 4 and calls[1].args[2] is sparse[0].args[0] and not ctx.transfers[1]
-        )
-        if not (ctx.direct_sparse or ctx.chained_sparse):
+        if calls[1].args[2] is not sparse[0].args[0] or ctx.transfers[1]:
             raise ValueError(f"{label}: sparse convolution needs the preceding dense NE result as its only source")
-        ctx.transfers[:2] = [ctx.transfers[0] | ctx.transfers[1]]
+        ctx.chained_sparse = True
+        del ctx.transfers[1]
         calls = calls[1:-1]
     for call in calls:
         ctx.emit_call(call, label)
     moved = [(register, buffer) for transfer in ctx.transfers for register, buffer in transfer.items()]
     if {buffer for register, buffer in moved if register == context.RESULT} != outputs:
         which = "the output" if len(outputs) == 1 else "each output"
-        raise ValueError(f"{label}: {which} must be written by T.ane.store")
+        raise ValueError(f"{label}: {which} must be written by T.ane.store or direct convolution")
     if any(buffer not in inputs for register, buffer in moved if register == context.SOURCE):
         raise ValueError(f"{label}: the schedule must read the function's inputs")
 

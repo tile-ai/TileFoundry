@@ -33,8 +33,8 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
     if op.omit_ocg is not False:
         raise ValueError(f"T.ane.conv: omit_ocg={op.omit_ocg!r} is not decoded yet")
     source, weight, destination, *held = call.args
-    src = context.tensor_desc_of(source.type, "src")
-    dst = context.tensor_desc_of(destination.type, "dst")
+    src = context.tensor_desc_of(source.type, "src", strided=op.direct)
+    dst = context.tensor_desc_of(destination.type, "dst", strided=op.direct)
     if tuple(op.dilation) != (1, 1):
         raise ValueError("T.ane.conv: dilated convolution encoding is not decoded yet")
     window = ctx.position_window
@@ -88,13 +88,15 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
                 src, written, coefficient_base=layout.base, lane_sizes=layout.sparse_lanes,
                 stride=op.stride, padding=op.padding, index=index, address=address, armed=not remaining,
             ))
-        else:
+        elif op.direct:
             ctx.emit(intrinsic.convolution(
-                ctx.binding_desc(transfer[context.SOURCE]), ctx.binding_desc(transfer[context.RESULT]),
+                src, dst,
                 index=index, ocg_size=ocg_size, stride=op.stride, padding=op.padding, kernel_width=layout.shape[3],
                 sparse_lanes=layout.sparse_lanes, palette_bits=layout.palette_bits, bias=layout.bias,
                 nonlinear=NONLINEAR[op.nonlinear], source_dma=True,
             ))
+        else:
+            raise ValueError("sparse convolution needs a verified direct or L2 continuation form")
         return
     if ctx.chained_sparse:
         source_binding = ctx.binding_desc(ctx.transfers[0][context.SOURCE])

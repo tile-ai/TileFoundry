@@ -22,8 +22,9 @@ PADDING = pattern.Sequence(
     *(pattern.Wildcard(f"padding_{axis}", predicates=(pattern.Range(lo=0),)) for axis in "hw")
 )
 GROUPS = pattern.Wildcard("groups", predicates=(pattern.Range(lo=1),))
-SRC = layout.activation("src", layout.SMEM_ONLY)
-DST = layout.activation("dst", layout.SMEM_ONLY)
+FEATURE_MEMORY = pattern.Or(expr.StorageKind.GMEM, expr.StorageKind.SMEM)
+SRC = layout.activation("src", FEATURE_MEMORY)
+DST = layout.activation("dst", FEATURE_MEMORY)
 WEIGHT = (layout.kernel_layout("weight"), layout.matrix_layout("weight", layout.WEIGHT_LIMITS))
 ACCUMULATOR_EXPONENT = -16
 ACCUMULATOR_STEP = 2.0**ACCUMULATOR_EXPONENT
@@ -91,6 +92,7 @@ class Conv(expr.Op):
     width_code = expr.ParamDef(kind="attribute", annotation=int, optional=True, default=None)
     ocg_size = expr.ParamDef(kind="attribute", annotation=int, optional=True, default=None)
     omit_ocg = expr.ParamDef(kind="attribute", annotation=bool, optional=True, default=False)
+    direct = expr.ParamDef(kind="attribute", annotation=bool, default=False)
     src = expr.ParamDef(kind="input", effect=expr.MemoryEffect.READ, pattern=SRC)
     weight = expr.ParamDef(
         kind="input",
@@ -249,6 +251,11 @@ def _(call, ctx) -> None:
             call,
             f"dst, src and weight shapes must all be feature maps or all matrices, got ranks {ranks}",
         )
+    storage = expr.StorageKind.GMEM if call.target.direct else expr.StorageKind.SMEM
+    if src.storage != storage or dst.storage != storage:
+        ctx.error(call, f"conv src and dst must use {storage.name.lower()} for direct={call.target.direct}")
+    if call.target.direct and (ranks[0] != 4 or call.target.stride != (1, 2)):
+        ctx.error(call, "direct convolution requires the verified short-row sparse feature form")
     check = check_matrix if ranks[0] == 2 else check_feature
     check(call, ctx, dst, src, weight, held[0] if held else None)
 

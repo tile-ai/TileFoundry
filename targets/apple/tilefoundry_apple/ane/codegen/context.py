@@ -57,7 +57,6 @@ class Context:
         self.stores: dict[expr.Expr, expr.Expr] = {}
         self.views: dict[expr.Expr, tuple[int, ...]] = {}
         self.constants = constants
-        self.direct_sparse = False
         self.chained_sparse = False
         self.position_windows = 0
         self.position_window: position.SpatialWindow | None = None
@@ -205,6 +204,12 @@ class Context:
             raise ValueError("T.ane.store: its source is read again after being written out; "
                              "store a copy made by T.ane.unary()")
         for root, call in produced:
+            if isinstance(call.target, tir.Conv) and call.target.direct:
+                source = call.args[0]
+                if self.address_of(source) or self.address_of(root):
+                    raise ValueError("direct sparse convolution requires complete source and result surfaces")
+                self.transfers.append({SOURCE: self.symbols.get(source, source), RESULT: root})
+                continue
             loaded = isinstance(call.target, tir.Load)
             moved = call.args[0] if loaded else self.stores.get(root)
             register = SOURCE if loaded else RESULT
