@@ -5,7 +5,7 @@ from types import MappingProxyType
 from tilefoundry import codegen
 from tilefoundry.ir import expr
 from tilefoundry_apple.ane import isa, target
-from tilefoundry_apple.ane.codegen import context, hwx
+from tilefoundry_apple.ane.codegen import context
 from tilefoundry_apple.ane.ir import tir
 from tilefoundry_apple.ane.isa import intrinsic
 
@@ -99,25 +99,3 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
             address=ctx.address_of(stored),
         ),
     )
-
-
-def weight_writer(
-    symbol: str, constant: expr.Var, blocks: list[tuple[hwx.CoefficientLayout, int, bool]]
-) -> str:
-    """Render the writer of one OIHW weight or bias constant with validated CPU fp16 geometry.
-
-    It fills each ``(layout, offset, bias)`` block from the window at byte ``offset``.
-    """
-    dims = tuple(expr.static_dim_value(n) for n in constant.type.shape)
-    shape = ", ".join(map(str, dims))
-    body = "\n".join(layout.writer_body(bias, offset) for layout, offset, bias in blocks)
-    return (
-        f"static int {symbol}(uint8_t *coefficients, const DLTensor *tensor) {{\n"
-        f"  static const int64_t shape[] = {{{shape}}};\n"
-        f"  if (!ane_check_tensor(tensor, shape, {len(dims)}, 16, true)) return ANE_BAD_ARGUMENT;\n"
-        "  const auto *source = static_cast<const uint8_t *>(tensor->data) + tensor->byte_offset;\n"
-        f"{body}\n  return ANE_OK;\n}}\n"
-    )
-
-
-__all__ = ["weight_writer"]

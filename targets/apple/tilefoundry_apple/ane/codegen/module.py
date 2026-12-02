@@ -9,9 +9,8 @@ from tilefoundry import codegen, target, utils
 from tilefoundry.ir import core, expr
 from tilefoundry_apple.ane import isa, runtime
 from tilefoundry_apple.ane import target as ane_target
-from tilefoundry_apple.ane.codegen.tir.ne import conv
 
-from . import hwx, program, tir
+from . import context, hwx, program, tir
 
 PREAMBLE = '#include "tilefoundry/runtime/ane/launcher.h"'
 LAUNCHER = "ane_launcher.cpp"
@@ -44,7 +43,10 @@ def function_image(
     Each DMA base pair is flagged with the I/O segment of the buffer its task moves;
     the segments hold the outputs, then the inputs.
     """
-    ctx = tir.build_context(fn, constants)
+    return assemble_image(fn, tir.build_context(fn, constants))
+
+
+def assemble_image(fn: core.PrimFunction, ctx: context.Context) -> hwx.Image:
     io = tuple(
         hwx.TensorBinding(param.name, ctx.binding_desc(param))
         for param in fn.params
@@ -111,26 +113,24 @@ def emit_function(
     fn: core.PrimFunction, sig: codegen.CallableSignature, entry_name: str,
     *, image: hwx.Image | None = None,
 ) -> codegen.LinkableFunction:
-    """Export a validated image, with weight writers for a mutable skeleton."""
-    bound = image is not None
-    image = image if bound else function_image(fn)
+    """Export a validated image and the range available for packed coefficients."""
+    ctx = tir.build_context(fn) if image is None else None
+    if ctx is not None:
+        image = assemble_image(fn, ctx)
+    blocks = []
+    if ctx is not None:
+        for (weight, bias, _, _, _), layout in ctx.coefficients.items():
+            blocks.append((
+                (layout.shape, layout.base, layout.lut.hex(), layout.bias, layout.depthwise, layout.palette_bits),
+                (weight.constant.name, tuple(map(expr.static_dim_value, weight.constant.type.shape)), weight.offset),
+                None if bias is None else (bias.constant.name, tuple(map(expr.static_dim_value, bias.constant.type.shape)), bias.offset),
+            ))
     payload = image.to_bytes()
     symbol = sig.name
-    fills: dict[expr.Var, list[tuple[hwx.CoefficientLayout, int, bool]]] = {}
-    if not bound:
-        ctx = tir.build_context(fn)
-        for (window, bias, _, _, _), layout in ctx.coefficients.items():
-            fills.setdefault(window.constant, []).append((layout, window.offset, False))
-            if bias is not None:
-                fills.setdefault(bias.constant, []).append((layout, bias.offset, True))
-    writers, weights = [], []
-    for index, (constant, blocks) in enumerate(fills.items()):
-        writer = f"{symbol}_weight_{index}"
-        writers.append(conv.weight_writer(writer, constant, blocks))
-        weights.append(f"  {{{json.dumps(constant.name)}, {writer}}},")
-    offset, size = hwx.coefficient_range(payload) if weights else (0, 0)
+    offset, size = hwx.coefficient_range(payload) if blocks else (0, 0)
     if offset and any(payload[offset + size:]):
         raise ValueError("expected only zero padding after the final coefficient section")
+    plan = json.dumps(json.dumps(blocks))
     params = ", ".join(f"DLTensor *arg_{index}" for index in range(len(sig.params)))
     declaration = f"void {symbol}(int64_t token, {params})"
     inputs = ", ".join(f"arg_{index}" for index in range(sig.input_count)) or "nullptr"
@@ -148,24 +148,20 @@ def emit_function(
     definition = (
         f"static const uint8_t {symbol}_image[] = {{\n{byte_rows(payload)}\n}};\n"
         f"static const TensorDesc {symbol}_io[] = {{\n{rows}\n}};\n"
-        + "\n".join(writers)
-        + (
-            f"static const AneWeight {symbol}_weights[] = {{\n" + "\n".join(weights) + "\n};\n"
-            if weights
-            else ""
-        )
-        + f"static const AneEntry {symbol}_entry = {{\n"
+        f"static const AneEntry {symbol}_entry = {{\n"
         f"  {symbol}_image, sizeof({symbol}_image), {offset},\n"
         f"  {symbol}_io, {len(image.io) - image.output_count}, {image.output_count},\n"
-        + (f"  {symbol}_weights, {len(weights)}, {size}\n" if weights else f"  nullptr, 0, {size}\n")
-        + f"}};\n{declaration} {{\n"
+        f"  {size}\n"
+        f"}};\n{declaration} {{\n"
         f"{validation}\n"
         f"  DLTensor *inputs[] = {{{inputs}}};\n"
         f"  DLTensor *outputs[] = {{{outputs}}};\n"
         f"  ane_token_launch(token, inputs, {sig.input_count}, outputs, {sig.output_count});\n}}\n"
         f"TVM_FFI_STATIC_INIT_BLOCK() {{\n"
         f'  ane_register("{entry_name}", &{symbol}_entry,\n'
-        f'    tvm::ffi::Function::FromTyped({symbol}, "{entry_name}"));\n}}\n'
+        f'    tvm::ffi::Function::FromTyped({symbol}, "{entry_name}"));\n'
+        f'  tvm::ffi::Function::SetGlobal("{entry_name}.coefficient_plan",\n'
+        f'    tvm::ffi::Function::FromTyped([]() {{ return tvm::ffi::String({plan}); }}), true);\n}}\n'
     )
     return codegen.LinkableFunction(fn.name, declaration + ";", definition)
 

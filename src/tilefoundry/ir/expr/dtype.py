@@ -15,7 +15,7 @@ class Member:
     class whose body states the member.
     """
 
-    def __init__(self, kind: str, **fields: int | bool) -> None:
+    def __init__(self, kind: str, **fields: int | bool | str) -> None:
         """State the kind and the fields of the member."""
         self.kind = kind
         self.fields = fields
@@ -43,9 +43,9 @@ class DType:
     f64 = Member("float", bit_width=64, exponent_bits=11, mantissa_bits=52)
     f32 = Member("float", bit_width=32, exponent_bits=8, mantissa_bits=23)
     f16 = Member("float", bit_width=16, exponent_bits=5, mantissa_bits=10)
-    f16p4 = Member("palette", bit_width=4, exponent_bits=5, mantissa_bits=10)
-    f16p6 = Member("palette", bit_width=6, exponent_bits=5, mantissa_bits=10)
-    f16p8 = Member("palette", bit_width=8, exponent_bits=5, mantissa_bits=10)
+    f16p4 = Member("palette", bit_width=4, exponent_bits=5, mantissa_bits=10, value_type="f16")
+    f16p6 = Member("palette", bit_width=6, exponent_bits=5, mantissa_bits=10, value_type="f16")
+    f16p8 = Member("palette", bit_width=8, exponent_bits=5, mantissa_bits=10, value_type="f16")
     bf16 = Member("float", bit_width=16, exponent_bits=8, mantissa_bits=7)
     fp8e4m3 = Member("float", bit_width=8, exponent_bits=4, mantissa_bits=3)
     f8e8m0 = Member("float", bit_width=8, exponent_bits=8, mantissa_bits=0)
@@ -95,11 +95,10 @@ class FloatDType(DType):
 
 @dataclass(frozen=True)
 class PaletteDType(FloatDType):
-    """An fp16 value stored as an index whose width is `bit_width`."""
-
+    value_type: str
     @property
     def value_dtype(self) -> DType:
-        return DType.f16
+        return DType.from_name(self.value_type)
 
 
 @dataclass(frozen=True)

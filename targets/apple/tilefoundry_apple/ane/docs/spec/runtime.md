@@ -21,13 +21,13 @@ class AneCompiledModule(runtime.CompiledModule):
     `create` MUST emit the entry with the launcher, link it with clang++ and bind it.
   - Export and reload MUST use the core library pair
     ([runtime §1.1](../../../../../../docs/spec/runtime.md#11-runtimemodulepy)).
-    `AneCompiledModule.from_library(path)` MUST read the weight names from the library.
+    `AneCompiledModule.from_library(path)` MUST read the coefficient packing plan from the library.
   - The signature MUST contain only activations and trailing outputs. Weights MUST come from the Resource.
     Entry calls MUST retain the inherited positional calling convention.
   - Each successful load MUST bind its token to the entry.
   - A non-None placement MUST report `is not decoded yet` before replacing the current instance.
   - Load MUST unbind the entry and destroy the previous token before creating a candidate.
-    It MUST read CPU fp16 weights and pass contiguous OIHW weights and bias vectors to the generated writers.
+    It MUST pack CPU fp16 weights and bias vectors in Python and pass the packed image to `set_image`.
   - `NOT_PROVISIONED` MUST raise `ProvisionRequiredError` with owned image bytes and the absolute cache path.
     Every failed candidate MUST be destroyed and leave the node unloaded.
     Other load failures MUST identify the operation and status.
@@ -47,8 +47,7 @@ with `Function::SetGlobal(..., override=true)`, as core registers CPU entries
 |---|---|---|
 | `<entry>` | `int64 token`, flattened activation and output tensors | Evaluate the loaded instance |
 | `<entry>.create` | None | Positive `int64` token owning a validated skeleton copy |
-| `<entry>.weights` | None | Array of the compiled weight names, in writer order |
-| `<entry>.set_weight` | `int64 token`, String name, `DLTensor*` tensor | Write the compiled weight |
+| `<entry>.coefficient_plan` | None | JSON coefficient layouts and input windows |
 | `<entry>.set_image` | Creation function, `int64 token`, Bytes image | Replace the compiled coefficient section of an unloaded instance |
 | `<entry>.load` | `int64 token` | Numeric `AneStatus`, including `NOT_PROVISIONED` |
 | `<entry>.cache_path` | `int64 token` | String containing the daemon cache path |
@@ -66,7 +65,7 @@ with `Function::SetGlobal(..., override=true)`, as core registers CPU entries
   - Each library owns its token table. A node MUST use its token only with the functions it captured.
   - Native lookup, use and destruction MUST be synchronized so destruction cannot free an instance in use.
     A pointer MUST NOT be reinterpreted as a token. No pointer handle or custom C++ object MUST cross FFI.
-  - Invalid weights MUST identify the required unloaded instance, compiled name, CPU fp16 dtype, contiguous OIHW or bias shape and bounded offsets.
+  - Invalid weights MUST identify the compiled name and expected CPU fp16 shape.
   - Invalid activations and outputs MUST identify the parameter, CPU fp16 shape, nonnegative strides and bounded offsets.
   - Other native failures MUST identify the operation and status. Undecoded behavior MUST report `is not decoded yet`.
   - Internal `ane_image` MAY borrow bytes. The FFI operation MUST return an owned copy.
@@ -75,7 +74,7 @@ with `Function::SetGlobal(..., override=true)`, as core registers CPU entries
 
 Declarations live in `codegen/include/tilefoundry/runtime/ane/launcher.h`.
 The `ane_token_*` helpers validate tokens before calling the internal C ABI.
-`ane_create` copies the skeleton. `ane_set_weight` dispatches by compiled weight name.
+`ane_create` copies the skeleton.
 Loaded instances reject weight mutation.
 `set_image` requires the owning creation function, an unloaded token and a complete image
 with the same length as the compiled entry. Only the bytes within
@@ -126,9 +125,7 @@ looking up the token to keep the operations local to the owning library.
 ## 3. Validation boundary
 
 Device tests MUST compare the assembled native image to the complete validated
-`hwx.Image.to_bytes()` result before provisioning. Generated writers are also
-compiled and exercised on CPU for single convolution, ReLU convolution and multiple
-weight layouts, including complete-image equality through FFI and cache hash checks.
+`hwx.Image.to_bytes()` result before provisioning.
 Device tests MUST compare auto-allocated, strided and caller-provided outputs from three
 successive calls to the same instance against the evaluator element by element; the strided
 call passes every activation and output through a view with no dense axis, so it takes the

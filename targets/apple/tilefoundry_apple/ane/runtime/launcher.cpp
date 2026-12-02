@@ -490,8 +490,6 @@ int ane_create(const AneEntry *entry, AneProgram **program) try {
     if (!program || *program || !entry || !entry->image || !entry->image_len ||
         !entry->io || entry->n_inputs < 0 || entry->n_outputs <= 0 ||
         entry->n_inputs > INT32_MAX - entry->n_outputs ||
-        entry->n_weights < 0 ||
-        (entry->n_weights && (!entry->weights || !entry->coefficient_size)) ||
         ((entry->coefficient_offset || entry->coefficient_size) &&
          (!entry->coefficient_offset || !entry->coefficient_size ||
           entry->coefficient_offset >= entry->image_len ||
@@ -499,22 +497,6 @@ int ane_create(const AneEntry *entry, AneProgram **program) try {
         return ANE_BAD_ARGUMENT;
     *program = new AneProgram(entry);
     return ANE_OK;
-} catch (...) {
-    return ANE_BAD_ARGUMENT;
-}
-
-int ane_set_weight(AneProgram *program, const char *name,
-                   const DLTensor *tensor) try {
-    if (!program || !name || program->loaded)
-        return ANE_BAD_ARGUMENT;
-    for (int i = 0; i < program->entry->n_weights; ++i) {
-        const auto &weight = program->entry->weights[i];
-        if (std::strcmp(name, weight.name) == 0)
-            return weight.write(program->image.data() +
-                                    program->entry->coefficient_offset,
-                                tensor);
-    }
-    return ANE_BAD_ARGUMENT;
 } catch (...) {
     return ANE_BAD_ARGUMENT;
 }
@@ -681,21 +663,6 @@ int64_t ane_token_create(const AneEntry *entry) {
     return token;
 }
 
-void ane_token_set_weight(int64_t token, tvm::ffi::String name,
-                          DLTensor *tensor) {
-    std::lock_guard<std::mutex> lock(programs.mutex);
-    const int status =
-        ane_set_weight(programs.find(token), name.c_str(), tensor);
-    if (status == ANE_BAD_ARGUMENT)
-        TVM_FFI_THROW(ValueError)
-            << "weight " << name
-            << " must name a compiled weight of an unloaded instance "
-               "and be a contiguous CPU fp16 tensor with the compiled "
-               "OIHW or bias shape and bounded offsets, of at most "
-               "2**palette_bits distinct values when palettized";
-    ane_check_status(status, "ane_set_weight");
-}
-
 int ane_token_load(int64_t token) {
     std::lock_guard<std::mutex> lock(programs.mutex);
     return ane_load(programs.find(token));
@@ -760,15 +727,6 @@ void ane_register(const char *name, const AneEntry *entry,
                                 TVM_FFI_THROW(ValueError) << "ANE image differs from the compiled entry outside the coefficient section";
                             std::memcpy(program->image.data() + offset, image + offset, size);
                         }), true);
-    Function::SetGlobal(prefix + ".weights", Function::FromTyped([entry]() {
-                            tvm::ffi::Array<tvm::ffi::String> names;
-                            for (int i = 0; i < entry->n_weights; ++i)
-                                names.push_back(entry->weights[i].name);
-                            return names;
-                        }),
-                        true);
-    Function::SetGlobal(prefix + ".set_weight",
-                        Function::FromTyped(ane_token_set_weight), true);
     Function::SetGlobal(prefix + ".load", Function::FromTyped(ane_token_load),
                         true);
     Function::SetGlobal(prefix + ".cache_path",

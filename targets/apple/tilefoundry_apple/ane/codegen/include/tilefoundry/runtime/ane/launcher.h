@@ -20,12 +20,6 @@ struct TensorDesc {
     int64_t host_shape[4];
 };
 
-/** @brief A named, generated coefficient writer. */
-struct AneWeight {
-    const char *name;
-    int (*write)(uint8_t *, const DLTensor *);
-};
-
 /** @brief Immutable compiled entry data shared by independent instances. */
 struct AneEntry {
     const uint8_t *image;
@@ -34,8 +28,6 @@ struct AneEntry {
     const TensorDesc *io;
     int n_inputs;
     int n_outputs;
-    const AneWeight *weights;
-    int n_weights;
     size_t coefficient_size = 0;
 };
 
@@ -58,9 +50,6 @@ bool ane_check_tensor(const DLTensor *tensor, const int64_t *shape, int ndim,
                       int bits, bool contiguous);
 /** @brief Copy the compiled skeleton into a new independent instance. */
 int ane_create(const AneEntry *entry, AneProgram **program);
-/** @brief Dispatch a named writer into this instance's coefficient segment. */
-int ane_set_weight(AneProgram *program, const char *name,
-                   const DLTensor *tensor);
 /** @brief Hash the complete image and return its daemon cache path. */
 int ane_cache_path(const AneProgram *program, char *path, size_t capacity);
 /** @brief Borrow the instance image until mutation or destruction. */
@@ -82,9 +71,6 @@ int ane_destroy(AneProgram **program);
 void ane_check_status(int status, const char *operation);
 /** @brief Create a library-owned instance and return its non-reused token. */
 int64_t ane_token_create(const AneEntry *entry);
-/** @brief Write one compiled weight into the instance selected by its token. */
-void ane_token_set_weight(int64_t token, tvm::ffi::String name,
-                          DLTensor *tensor);
 /** @brief Load the instance selected by a valid library-local token. */
 int ane_token_load(int64_t token);
 /** @brief Copy the complete image owned by a valid library-local token. */
