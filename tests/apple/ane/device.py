@@ -42,7 +42,7 @@ def strided(tensor):
     return wide[..., :-1]
 
 
-def run(module, lowered: core.Module, inputs: tuple) -> tuple:
+def run(module, lowered: core.Module, inputs: tuple, *, image: bytes | None = None) -> tuple:
     """Load *module*, provisioning the image when asked, call it three times and close it.
 
     The inputs whose parameter is constant are the weights; the rest are call arguments.
@@ -50,21 +50,30 @@ def run(module, lowered: core.Module, inputs: tuple) -> tuple:
     its output; the second passes strided arguments and output, which the launcher copies
     element by element; the third writes into a provided output. The calls reuse the
     instance's surfaces, so the first result must be unchanged after the last call.
+    A pinned image is the single-evaluation device gate.
     """
     bound = tuple(zip(lowered.entry_function().params, inputs, strict=False))
     weights = {param.name: value for param, value in bound if param.is_const}
     arguments = [value for param, value in bound if not param.is_const]
     cached = None
+
+    def provision(image, path):
+        nonlocal cached
+        cached = path
+        with tempfile.TemporaryDirectory() as workdir:
+            staged = Path(workdir) / "model.hwx"
+            staged.write_bytes(image)
+            subprocess.run(["sudo", "-n", "mkdir", "-p", str(cached.parent)], check=True)
+            subprocess.run(["sudo", "-n", "cp", str(staged), str(cached)], check=True)
+
     try:
+        if image is not None:
+            module.load_image(image, provision=provision)
+            return (module(*arguments),)
         try:
             module.load(runtime.DictResource(weights))
         except ane_runtime.ProvisionRequiredError as request:
-            cached = request.path
-            with tempfile.TemporaryDirectory() as workdir:
-                staged = Path(workdir) / "model.hwx"
-                staged.write_bytes(request.image)
-                subprocess.run(["sudo", "-n", "mkdir", "-p", str(cached.parent)], check=True)
-                subprocess.run(["sudo", "-n", "cp", str(staged), str(cached)], check=True)
+            provision(request.image, request.path)
             module.load(runtime.DictResource(weights))
         first = module(*arguments)
         kept = first.clone()

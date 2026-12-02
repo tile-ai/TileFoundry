@@ -7,6 +7,7 @@ is not evaluated.
 """
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, replace
 from hashlib import sha256
 from pathlib import Path
@@ -227,6 +228,31 @@ def _compare_image(case, lowered):
     assert actual == case.image, f"HWX SHA-256 {actual} != {case.image}"
 
 
+def _capture_device_result(case, lowered, directory):
+    """Compare one execution of the exact pinned image and retain both fp16 tensors."""
+    assert device.available(), "SUDO_NOT_PRIMED or device execution is disabled"
+    fn = lowered.entry_function()
+    image = case.image_bytes(fn)
+    assert sha256(image).hexdigest() == case.image
+    constants = case.constants() or {}
+    inputs = []
+    for param, value in zip(fn.params, case.inputs()):
+        if param.is_const:
+            raw = constants.get(param.name)
+            value = (utils.torch.zeros_like(value) if raw is None else
+                     utils.torch.from_numpy(np.frombuffer(raw, dtype="<f2").copy()).reshape(value.shape))
+        inputs.append(value)
+    expected = evaluator.evaluate(case.load(), *(value.clone() for value in inputs))
+    print(f"D5_DEVICE_BEGIN {case.id} {case.image}", flush=True)
+    (actual,) = device.run(tilefoundry.compile(lowered), lowered, tuple(inputs), image=image)
+    label = case.id.removeprefix("scheduled/")
+    np.savez(directory / f"{label}.npz", actual=actual.numpy(), expected=expected.numpy())
+    assert actual.shape == expected.shape and actual.dtype == expected.dtype
+    different = (actual.view(utils.torch.int16) != expected.view(utils.torch.int16)).count_nonzero().item()
+    print(f"D5_DEVICE_RESULT {case.id} {different}/{actual.numel()} different", flush=True)
+    assert different == 0, f"{different}/{actual.numel()} fp16 values differ bitwise"
+
+
 def _scheduled(case, problems):
     if case.refusal is not None:
         problems.run("load refusal", _refused, case)
@@ -245,7 +271,12 @@ def _scheduled(case, problems):
         reprinted = problems.run("reprint TIR", inspection.as_script, lowered)
         if case.exact_reprint:
             problems.expect("reprinted TIR", lambda text: text == printed, reprinted)
-    if case.runs:
+    capture = os.environ.get("TILEFOUNDRY_ANE_D5_DIR")
+    if capture and case.image is not None:
+        if case.inputs() is None:
+            pytest.fail(f"{case.id} has no existing evaluator inputs")
+        problems.run("D5 device capture", _capture_device_result, case, lowered, Path(capture))
+    elif case.runs:
         problems.run("emit", device.emit, lowered)
         if device.available():
             compiled = problems.run("compile", tilefoundry.compile, lowered)
