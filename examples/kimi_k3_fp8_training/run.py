@@ -14,7 +14,7 @@ from tilefoundry.analysis import RegionMemoryMetadata, analyze, check_program
 from tilefoundry.analysis.allocation import AllocationSummaryMetadata
 from tilefoundry.dsl import differentiate
 from tilefoundry.interfaces.evaluator import evaluate
-from tilefoundry.ir.expr import StorageKind, get_metadata
+from tilefoundry.ir.expr import get_metadata
 from tilefoundry.passes import transforms
 from tilefoundry.runtime import DictResource
 
