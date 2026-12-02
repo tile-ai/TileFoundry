@@ -300,7 +300,9 @@ class FloatDType(DType):
 
 
 class PaletteDType(FloatDType):
-    """Describe fp16 values stored as indices into a palette."""
+    """Describe floating-point values stored as indices into a palette of ``value_type`` values."""
+
+    value_type: str
 
 
 class IntegerDType(DType):
