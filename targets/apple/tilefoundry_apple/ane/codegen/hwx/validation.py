@@ -3,8 +3,7 @@
 from collections.abc import Mapping
 
 from tilefoundry_apple.ane import isa
-from tilefoundry_apple.ane.isa import intrinsic, row_rules, window_rules
-from tilefoundry_apple.ane.isa.serialize import TEXT_CONST_RELOCATION
+from tilefoundry_apple.ane.isa import intrinsic
 
 from .bindings import BINDING_ROLE_OUTPUT
 from .records import NAME_BYTES, PROCEDURE_BYTES
@@ -24,20 +23,13 @@ def field_value(values: Mapping[int, int], field: isa.BitField) -> int:
 
 
 def validate(image: "Image") -> None:
-    """Reject invalid procedure metadata, empty programs and incompatible I/O.
-
-    Packed profiles validate their PE patch and bounded L2 wrap in the spatial validator.
-    """
+    """Reject invalid procedure metadata, empty programs and incompatible I/O."""
     if not image.procedure or not image.procedure.isascii() or not image.procedure.isprintable():
         raise ValueError(f"invalid procedure name {image.procedure!r}")
     if not is_u32(image.record_count):
         raise ValueError(f"record count {image.record_count!r} is not a u32")
     if image.format_code is not None and not is_u32(image.format_code):
         raise ValueError(f"format code {image.format_code!r} is not a u32")
-    if not is_u32(image.scratch_bytes):
-        raise ValueError(f"scratch size {image.scratch_bytes!r} is not a u32")
-    if image.scratch_bytes and not image.whole_row:
-        raise ValueError("nonzero scratch_bytes mapping is not decoded yet")
     if len(image.procedure) >= PROCEDURE_BYTES:
         raise ValueError("procedure name overlaps the binding record symbol region")
     names = [item.name for item in image.io]
@@ -50,22 +42,14 @@ def validate(image: "Image") -> None:
         raise ValueError("image text must contain a descriptor")
     for item in image.io:
         item.validate(image.layout)
-    if image.whole_row:
-        require_whole_row(image, base_slots(image.program))
-        return
     outputs = {item.name for item in image.bindings() if item.role == BINDING_ROLE_OUTPUT}
     slots = base_slots(image.program)
     for reloc in image.relocs:
         slot = slots.get(reloc.word_offset)
         if slot is not None and slot[1] == DST and reloc.symbol not in outputs:
             raise ValueError(f"GMEM intermediate {reloc.symbol!r} mapping is not decoded yet")
-    if image.packed_spatial is not None:
-        require_packed(image, slots)
-        return
     for td in image.program.tds:
         td.validate()
-    if image.text_constants:
-        raise ValueError("text constants require a verified position schedule")
     isa.dma.check_continuations(td.values() for td in image.program.tds)
     require_relocated(image, slots)
 
@@ -104,15 +88,6 @@ def require_dma_bindings(
     """Bind each DMA base once, to the signature buffer whose window its transfer moves in range."""
     dma = {word for word, (_, addr, _) in slots.items() if addr in DMA_BASES}
     flags = {first: packet.flags for _, first, packet in packet_slots(image.program)}
-    for word in tuple(dma):
-        index, register, addend = slots[word]
-        if flags[word] != TEXT_CONST_RELOCATION:
-            continue
-        transfer = accesses.get((index, register))
-        if (register != isa.TileDMASrc.tile_dma_src2_base_addr_lo.addr or transfer is None or not image.text_constants
-                or addend + transfer.end > len(image.text_constants)):
-            raise ValueError("position DMA range leaves the mapped text constants")
-        dma.remove(word)
     bound = [reloc.word_offset for reloc in image.relocs]
     if len(bound) != len(set(bound)):
         raise ValueError("duplicate DMA binding")
@@ -225,119 +200,6 @@ def require_coefficient_bindings(image: "Image", slots: Mapping[int, tuple[int, 
                 raise ValueError("lookup table range leaves its planned block")
         else:
             raise ValueError(f"coefficient register {register:#x} read range is not decoded yet")
-
-
-def section_dma_slots(image, slots, section_flag):
-    """Resolve address packets to the mapped section or a signature binding."""
-    flags = {word: packet.flags for _, word, packet in packet_slots(image.program) if packet.flags}
-    external = {reloc.word_offset: reloc.symbol for reloc in image.relocs}
-    if len(external) != len(image.relocs):
-        raise ValueError("duplicate DMA signature binding")
-    bindings = {item.name: (index, item) for index, item in enumerate(image.bindings())}
-    for word, (index, register, address) in slots.items():
-        if register not in DMA_BASES:
-            continue
-        values = image.program.tds[index].values()
-        flag = flags.get(word)
-        if flag == section_flag:
-            yield values, register, address, None
-            continue
-        resolved = bindings.get(external.pop(word, None))
-        if resolved is None or flag != isa.io_relocation(resolved[0]):
-            raise ValueError("DMA address packet has no matching signature binding")
-        binding = resolved[1]
-        if (register == DST) != (binding.role == BINDING_ROLE_OUTPUT):
-            raise ValueError("DMA address packet has the wrong signature role")
-        yield values, register, address, binding
-    if external:
-        raise ValueError("DMA relocations name unused signature slots")
-
-
-def require_whole_row(image, slots) -> None:
-    """Check signature, hidden slab bounds and coefficient bindings for a whole row."""
-    row = row_rules.row_desc()
-    profile = row_rules.ROW
-    vector = isa.TensorDesc.from_shape("f16", (1, row.channels, 1, 1))
-    inputs, outputs = image.io[:-image.output_count], image.io[-image.output_count:]
-    spans = profile.projection_windows * len(outputs)
-    if (len(inputs) != 3 or len(outputs) != 3 or len(image.program.tds) != profile.descriptors
-            or sum(b.desc == row for b in inputs) != 1
-            or any(b.desc not in (row, vector) for b in inputs) or any(b.desc != row for b in outputs)
-            or image.record_count != row_rules.RECORD_COUNT or image.layout != "canonical"
-            or image.packed_spatial is not None or image.text_constants or image.format_code not in (None, 0xEA)
-            or image.scratch_bytes != profile.scratch_planes * row.storage_bytes
-            or len(image.coefficients) != len(spans)
-            or any(not block.layout.whole_row or block.layout.shape != (count, row.channels, 1, 1)
-                   or block.layout.bias != (i < 2 * len(profile.projection_windows))
-                   for i, (block, count) in enumerate(zip(image.coefficients, spans, strict=True)))):
-        raise ValueError("image does not match the verified whole-row signature and coefficient layout")
-    for values, register, address, binding in section_dma_slots(image, slots, row_rules.SCRATCH_RELOCATION):
-        common = isa.Common
-        if register == DST:
-            dims = common.cout, common.hout, common.wout
-        else:
-            dims = common.cin, common.hin, common.win
-        channels, height, width = (field_value(values, field) for field in dims)
-        extent = channels * height * width * row.element_bytes
-        if binding is None:
-            last = address + extent - 1
-            if (extent <= 0 or not 0 <= address <= last < image.scratch_bytes
-                    or address // row.storage_bytes != last // row.storage_bytes):
-                raise ValueError("whole-row DMA leaves its hidden scratch slab")
-            continue
-        if register == DST:
-            channel, remainder = divmod(address, binding.desc.channel)
-            fits = not remainder and (height, width) == (1, row.width) and 0 < channels <= row.channels - channel
-        else:
-            fits = address == 0 and (channels, height, width) == binding.desc.shape[1:]
-        if not fits or register == isa.TileDMASrc.tile_dma_src2_base_addr_lo.addr:
-            raise ValueError("whole-row DMA leaves its signature surface")
-    require_coefficient_bindings(image, slots)
-
-
-def require_packed(image, slots) -> None:
-    """Validate the packed signature and the external and embedded DMA spans."""
-    profile = image.packed_spatial
-    src, dst = isa.TileDMASrc, isa.TileDMADst
-    if (profile not in window_rules.POSITION_SCHEDULES.values() or image.output_count != 1
-            or tuple(slot.desc for slot in image.io) != (profile.input, profile.output)
-            or len(image.coefficients) != profile.channel_groups + 1
-            or len(image.program.tds) != profile.tasks or image.record_count != profile.record_count
-            or image.format_code not in (None, 0x2B)):
-        raise ValueError("packed spatial signature must match a verified profile")
-    const_end = 0
-    for values, register, start, binding in section_dma_slots(image, slots, TEXT_CONST_RELOCATION):
-        if binding is None:
-            if register not in (src.tile_dma_src2_base_addr_lo.addr, src.tile_dma_src_base_addr_lo.addr):
-                raise ValueError("invalid packed text source")
-            channels = field_value(values, isa.Common.cin)
-            width = field_value(values, isa.Common.win)
-            size = channels * width * profile.input.element_bytes
-            if start != const_end or start + size > len(image.text_constants):
-                raise ValueError("packed text DMA range leaves its constants")
-            if register == src.tile_dma_src_base_addr_lo.addr and any(image.text_constants[start:start + size]):
-                raise ValueError("packed tail constant must be zero")
-            const_end += size
-            continue
-        desc = binding.desc
-        if register == src.tile_dma_src_base_addr_lo.addr:
-            pitch = src.tile_dma_src_channel_stride
-            channels, width = (field_value(values, field) for field in (isa.Common.cin, isa.Common.win))
-        elif register == dst.tile_dma_dst_base_addr_lo.addr:
-            pitch = dst.tile_dma_dst_channel_stride
-            channels, width = (field_value(values, field) for field in (isa.Common.cout, isa.Common.wout))
-            if field_value(values, isa.Common.output_transpose):
-                channels, width = width, channels
-        else:
-            raise ValueError("unexpected packed signature register")
-        end = start + (channels - 1) * desc.channel + width * desc.element_bytes
-        if (field_value(values, pitch) != intrinsic.dram_units(desc.channel)
-                or not 0 < channels <= desc.channels or not 0 < width <= desc.width
-                or start < 0 or end > desc.storage_bytes):
-            raise ValueError("packed DMA range leaves its signature binding")
-    if const_end != len(image.text_constants):
-        raise ValueError("packed program has unused constant bytes")
-    require_coefficient_bindings(image, slots)
 
 
 def require_streamed(layout, values: Mapping[int, int], index: int, task_count: int) -> None:

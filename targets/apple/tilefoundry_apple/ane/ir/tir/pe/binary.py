@@ -7,7 +7,6 @@ from tilefoundry.interfaces import access, evaluator, schedule, typeinfer, verif
 from tilefoundry.ir import expr, pattern, types
 from tilefoundry.ir.hir import math
 from tilefoundry_apple.ane.ir.tir import evaluation, layout
-from tilefoundry_apple.ane.isa import window_rules
 
 KINDS = MappingProxyType(
     {
@@ -36,7 +35,7 @@ RHS = pattern.Tensor(
         pattern.Wildcard("rhs.shape[3]", predicates=((RHS_WIDTH == 1) | (RHS_WIDTH == WIDTH),)),
     ),
     dtype=layout.one_of("dtype", layout.FLOATS),
-    storage=layout.stored("rhs", pattern.Or(expr.StorageKind.SMEM, expr.StorageKind.GMEM)),
+    storage=layout.stored("rhs", layout.SMEM_ONLY),
     layout=pattern.Layout(
         strides=(pattern.Wildcard(), RHS_CHANNEL_STEP, pattern.Wildcard(), RHS_STEP),
         predicates=(
@@ -72,16 +71,11 @@ class Binary(expr.Op):
     width_code = expr.ParamDef(kind="attribute", annotation=int, optional=True, default=None)
     ocg_size = expr.ParamDef(kind="attribute", annotation=int, optional=True, default=None)
     omit_ocg = expr.ParamDef(kind="attribute", annotation=bool, optional=True, default=False)
-    window = expr.ParamDef(kind="attribute", annotation=tuple, optional=True, default=None)
-    interleave = expr.ParamDef(kind="attribute", annotation=int, optional=True, default=None)
-    row_stage = expr.ParamDef(kind="attribute", annotation=int, optional=True, default=None)
     lhs = expr.ParamDef(kind="input", effect=expr.MemoryEffect.READ,
-                        pattern=layout.feature("lhs", pattern.Or(expr.StorageKind.SMEM, expr.StorageKind.GMEM)))
+                        pattern=layout.feature("lhs", layout.SMEM_ONLY))
     rhs = expr.ParamDef(kind="input", effect=expr.MemoryEffect.READ, pattern=RHS)
     dst = expr.ParamDef(kind="input", effect=expr.MemoryEffect.WRITE,
-                        pattern=layout.feature("dst", pattern.Or(expr.StorageKind.SMEM, expr.StorageKind.GMEM)))
-    center = expr.ParamDef(kind="input", effect=expr.MemoryEffect.READ, optional=True,
-                           pattern=layout.feature("center", layout.SMEM_ONLY))
+                        pattern=layout.feature("dst", layout.SMEM_ONLY))
     between = (pattern.SameConstraint("shape", "lhs", "dst"),)
 
 
@@ -92,30 +86,9 @@ def _(call, ctx) -> types.TupleType:
 
 @verify.register(Binary)
 def _(call, ctx) -> None:
-    lhs, rhs, dst, *center = (ctx.type_of(arg) for arg in call.args)
-    op = call.target
-    if op.row_stage is not None:
-        if (op.row_stage not in (0, 1, 2) or op.interleave is not None or op.window is not None
-                or lhs.storage is not expr.StorageKind.GMEM or rhs.storage is not expr.StorageKind.SMEM
-                or rhs.shape != (*lhs.shape[:-1], 1)
-                or (dst.storage is expr.StorageKind.SMEM) != (op.row_stage == 0)
-                or bool(center) != (op.row_stage == 0) or center and center[0].shape != rhs.shape
-                or op.kind is not (expr.BinaryKind.ADD if op.row_stage == 2 else expr.BinaryKind.MUL)):
-            ctx.error(call, "whole-row binary operands disagree with the selected stage")
-        return
-    if (lhs.storage is not expr.StorageKind.SMEM or dst.storage is not expr.StorageKind.SMEM
-            or center or rhs.shape[-1] != lhs.shape[-1]):
-        ctx.error(call, "binary needs SMEM lhs and dst, and matching widths")
-    lanes = op.interleave
-    if (lanes is not None) != (rhs.storage is expr.StorageKind.GMEM) or (lanes is None) != (op.window is None):
-        ctx.error(call, "an interleaved rhs must be a GMEM position constant")
-    if lanes is not None and (
-        call.target.kind is not expr.BinaryKind.ADD
-        or lanes != window_rules.INTERLEAVE or not any(tuple(rhs.shape) == window.group.shape
-                                                  for window in window_rules.SPATIAL_WINDOWS)
-        or lhs.shape != rhs.shape or dst.shape != rhs.shape
-    ):
-        ctx.error(call, "GMEM rhs requires a verified H14 position ADD window")
+    lhs, rhs, _ = (ctx.type_of(arg) for arg in call.args)
+    if rhs.shape[-1] != lhs.shape[-1]:
+        ctx.error(call, "binary needs matching widths")
 
 
 access.register_relation(Binary)(access.identity_relations)
@@ -132,10 +105,8 @@ def compute(kind, lhs, rhs):
 
 @evaluator.register(Binary)
 def _(ctx):
-    left, right, dst, *center = ctx.args
+    left, right, dst = ctx.args
     lhs, rhs = (arg.data.to(utils.torch.float32) for arg in (left, right))
-    if center:
-        lhs = evaluation.significant(lhs - center[0].data.float())
     return evaluation.write(dst, compute(ctx.op.kind, lhs, rhs))
 
 

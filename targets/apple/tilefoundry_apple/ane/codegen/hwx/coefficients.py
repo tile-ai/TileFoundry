@@ -64,7 +64,6 @@ class CoefficientLayout:
     sparse_lanes: tuple[int, ...] = ()
     sparse_stride_height: int = 0
     sparse_codebook: bytes = b""
-    whole_row: bool = False
 
     def __post_init__(self) -> None:
         if len(self.shape) != 4 or any(type(n) is not int or n <= 0 for n in self.shape):
@@ -99,13 +98,7 @@ class CoefficientLayout:
             raise ValueError(
                 f"coefficient lane of {self.stride} bytes above {LANE_MEMORY} is not decoded yet"
             )
-        if self.whole_row and (
-            self.palette_bits != 6 or self.shape[2:] != (1, 1) or self.lut
-            or self.lanes != MAX_COEFF_LANES or self.shape[0] % (self.lanes * LANE_PASS_OUTPUTS)
-            or self.sparse_stride_height or self.sparse_lanes or self.streamed
-        ):
-            raise ValueError("whole-row coefficients require p6 pointwise windows of complete lane passes")
-        if (not self.bias and not self.depthwise and not self.streamed and not self.whole_row
+        if (not self.bias and not self.depthwise and not self.streamed
                 and sum(count for count, _ in self.passes) > 1):
             raise ValueError("coefficients of more than one pass without a bias are not decoded yet")
 
@@ -439,39 +432,6 @@ class Coefficient:
         return self.layout.pack_lanes(self.values, self.bias)
 
 
-@dataclass(frozen=True)
-class PaletteWindow:
-    """Adapt a shared preindexed tensor to the layout of one output window."""
-
-    layout: CoefficientLayout
-    codebook: bytes
-    indices: bytes
-    bias: bytes
-    start: int
-
-    def validate(self) -> None:
-        out, cin, _, _ = self.layout.shape
-        if not self.layout.whole_row:
-            raise ValueError("preindexed projection windows require a whole-row layout")
-        pass_channels = self.layout.lanes * LANE_PASS_OUTPUTS
-        pass_bytes = (self.layout.stored_bytes + self.layout.bias_bytes) // (out // pass_channels)
-        capacity = (LANE_MEMORY - self.layout.palette_bytes) // pass_bytes * pass_channels
-        if (self.start < 0 or self.start % capacity or out != min(capacity, cin - self.start)
-                or len(self.codebook) != self.layout.palette_bytes or len(self.indices) != cin * cin
-                or len(self.bias) != (2 * cin if self.layout.bias else 0)
-                or max(self.indices) >= 1 << self.layout.palette_bits):
-            raise ValueError("invalid whole-row p6 codebook, indices, or bias")
-
-    def pack(self) -> bytes:
-        self.validate()
-        out, cin, _, _ = self.layout.shape
-        end = self.start + out
-        return b"".join(self.layout.pack_lanes(
-            self.indices[self.start * cin : end * cin], self.bias[2 * self.start : 2 * end],
-            codebook=self.codebook,
-        ))
-
-
 def palette_data(values: bytes, bits: int) -> bytes:
     """Serialize the distinct fp16 values and pad the allocated palette."""
     table = palette(values, bits)
@@ -492,7 +452,7 @@ def palette(values: bytes, bits: int) -> tuple[int, ...]:
     return tuple(patterns)
 
 
-def coefficient_section(coefficients: tuple[Coefficient | PaletteWindow, ...]) -> bytes:
+def coefficient_section(coefficients: tuple[Coefficient, ...]) -> bytes:
     """Pack the blocks back to back; each block's planned base is its offset in the section."""
     return b"".join(coefficient.pack() for coefficient in coefficients)
 

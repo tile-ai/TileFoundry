@@ -3,7 +3,7 @@
 from collections.abc import Iterator
 
 from .bindings import BINDING_ROLE_INPUT, BINDING_ROLE_OUTPUT, TensorBinding
-from .macho import COMMAND, N_EXT, N_GSYM, N_LSYM, N_SECT, VM_BASE, Field, Record, load_command
+from .macho import COMMAND, N_EXT, N_GSYM, N_LSYM, N_SECT, Field, Record, load_command
 
 RESOURCE_SLOTS = 7
 NAME_BYTES = 8
@@ -26,7 +26,6 @@ SEGMENT_RECORD = Record(
     Field(0x00C, "I", default=0x222),
     Field(0x010, "Q", "text"),
     Field(0x020, "Q", "text_const"),
-    Field(0x040, "Q", "scratch"),
     Field(0x050, "Q8x" * RESOURCE_SLOTS, "resources", (0,) * RESOURCE_SLOTS),
     Field(0x810, "Q", "text"),
     Field(0x820, "I", default=4),
@@ -35,7 +34,6 @@ SEGMENT_RECORD = Record(
     Field(0x838, "II", default=(0xFFFFFFFF, 0xFFFFFFFF)),
     Field(0x844, "I", "traits", 0xFFFF),
     Field(0x848, "I", "procedure_offset", SEGMENT_PROCEDURE),
-    Field(0x858, "Q", "scratch_plane"),
     Field(0x860, "I", "record_count"),
     Field(0x868, "I", default=3),
     Field(0x870, "I", default=2),
@@ -135,8 +133,6 @@ def commands(
     )
     segment = load_command(
         SEGMENT_RECORD, text=text_address, text_const=const_address,
-        scratch=VM_BASE if image.scratch_bytes else 0,
-        scratch_plane=image.scratch_bytes // 3 if image.whole_row else 0,
         resources=resources + (0,) * (RESOURCE_SLOTS - len(resources)),
         task_words=len(text) // 4, task_count=tasks, record_count=image.record_count,
         format_code=format_code, procedure=image.procedure.encode("ascii"),
@@ -169,7 +165,7 @@ def symbols(
     the catalog, five per surface.
     """
     for index, binding in enumerate(bindings):
-        yield binding.name, N_SECT | N_EXT, index + 1 + bool(image.scratch_bytes), 0, binding.address
+        yield binding.name, N_SECT | N_EXT, index + 1, 0, binding.address
     token = image.kernel_digest or image.kernel_symbol
     prefixes = token if isinstance(token, tuple) else tuple(
         f"{token}_{index}" if len(image.coefficients) > 1 else token
@@ -183,7 +179,7 @@ def symbols(
             address = kernel_address + layout.base + offset
             desc = 2 if lane == 0 else 0
             lanes.append((f"{prefix}_ne_{lane}", N_SECT | N_EXT, kernel_section, desc, address))
-    if image.whole_row or any(coefficient.layout.sparse_lanes for coefficient in image.coefficients):
+    if any(coefficient.layout.sparse_lanes for coefficient in image.coefficients):
         lanes.sort(key=lambda entry: entry[3] != 2)
     yield from lanes
     for entry in ELEMENT_CATALOG:

@@ -10,7 +10,6 @@ from tilefoundry.ir import core, expr
 from tilefoundry_apple.ane import isa, runtime
 from tilefoundry_apple.ane import target as ane_target
 from tilefoundry_apple.ane.codegen.tir.ne import conv
-from tilefoundry_apple.ane.isa import row_rules
 
 from . import hwx, program, tir
 
@@ -49,7 +48,7 @@ def function_image(
     io = tuple(
         hwx.TensorBinding(param.name, ctx.binding_desc(param))
         for param in fn.params
-        if not getattr(param, "is_const", False) and param not in ctx.scratch_planes
+        if not getattr(param, "is_const", False)
     )
     outputs = fn.output_count
     if not 0 < outputs <= len(io):
@@ -57,37 +56,20 @@ def function_image(
     split = len(io) - outputs
     if split > 4 or outputs > 3 or len(io) > 6:
         raise ValueError(f"{fn.name}: more than four inputs, three outputs or six I/O slots is not decoded yet")
-    if ctx.whole_row:
-        io = tuple(sorted(io[:split], key=lambda item: item.name)) + tuple(sorted(io[split:], key=lambda item: item.name))
-        segments = sorted(binding.name for binding in io)
-    else:
-        segments = [binding.name for binding in (*io[split:], *io[:split])]
+    segments = [binding.name for binding in (*io[split:], *io[:split])]
     kernel_flags = dict.fromkeys(isa.COEFFICIENT_RELOCATIONS.keys() & isa.RELOCATION_SLOTS.keys(),
                                  isa.io_relocation(len(io)))
     flags = [kernel_flags | {register: isa.io_relocation(segments.index(tensor.name))
                             for register, tensor in moved.items()} for moved in ctx.transfers]
-    for index, slots in ctx.section_slots.items():
-        flags[index].update(slots)
-    stream = program.to_program(ctx.passes, flags,
-                                headers=ctx.task_headers, interleaved=ctx.interleaved_sources,
-                                merged_source_masks=ctx.merged_source_masks, sparse_profile=ctx.sparse_profile)
+    stream = program.to_program(ctx.passes, flags)
     relocs = tuple(
         hwx.Reloc(word, ctx.transfers[index][register].name)
         for word, (index, register, _) in hwx.base_slots(stream).items()
         if register not in isa.COEFFICIENT_RELOCATIONS
-        and register not in ctx.section_slots.get(index, ())
     )
 
     coefficients = []
-    for (window, bias, _, _, _, _), layout in ctx.coefficients.items():
-        if layout.whole_row:
-            if constants is None:
-                raise ValueError("whole-row projection requires the original palette and six-bit indices")
-            codebook, indices = constants[window.constant.name]
-            start = window.offset // (layout.shape[1] * row_rules.row_desc().element_bytes)
-            biases = b"" if bias is None else constants[bias.constant.name]
-            coefficients.append(hwx.coefficients.PaletteWindow(layout, codebook, indices, biases, start))
-            continue
+    for (window, bias, _, _, _), layout in ctx.coefficients.items():
         coefficients.append(hwx.Coefficient(
             layout,
             ctx.constant_bytes(window, layout.lanes * layout.lane_bytes),
@@ -96,26 +78,13 @@ def function_image(
     consumers = {
         index: tuple(ctx.coefficients).index(key) for key, index in ctx.weight_uses
     }
-    # A chained sparse image carries six shared records and fourteen per task.
-    record_count = 14 * len(stream.tds) + 6 if ctx.sparse_profile in ("short", "wide") else hwx.records.DEFAULT_RECORD_COUNT
-    if ctx.packed_spatial is not None:
-        record_count = ctx.packed_spatial.record_count
-    scratch_bytes = 0
-    if ctx.whole_row:
-        record_count = row_rules.RECORD_COUNT
-        scratch_bytes = row_rules.ROW.scratch_planes * row_rules.row_desc().storage_bytes
     return hwx.Image(
         stream,
         io,
         relocs,
         output_count=outputs,
-        record_count=record_count,
         coefficients=tuple(coefficients),
         coefficient_relocs=hwx.coefficient_relocations(stream, consumers),
-        text_constants=bytes(ctx.text_constants),
-        packed_spatial=ctx.packed_spatial,
-        scratch_bytes=scratch_bytes,
-        whole_row=ctx.whole_row,
     )
 
 
@@ -150,7 +119,7 @@ def emit_function(
     fills: dict[expr.Var, list[tuple[hwx.CoefficientLayout, int, bool]]] = {}
     if not bound:
         ctx = tir.build_context(fn)
-        for (window, bias, _, _, _, _), layout in ctx.coefficients.items():
+        for (window, bias, _, _, _), layout in ctx.coefficients.items():
             fills.setdefault(window.constant, []).append((layout, window.offset, False))
             if bias is not None:
                 fills.setdefault(bias.constant, []).append((layout, bias.offset, True))
@@ -159,7 +128,7 @@ def emit_function(
         writer = f"{symbol}_weight_{index}"
         writers.append(conv.weight_writer(writer, constant, blocks))
         weights.append(f"  {{{json.dumps(constant.name)}, {writer}}},")
-    offset, size = hwx.coefficient_range(payload) if weights or image.whole_row else (0, 0)
+    offset, size = hwx.coefficient_range(payload) if weights else (0, 0)
     if offset and any(payload[offset + size:]):
         raise ValueError("expected only zero padding after the final coefficient section")
     params = ", ".join(f"DLTensor *arg_{index}" for index in range(len(sig.params)))

@@ -10,7 +10,6 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from hashlib import sha256
 from pathlib import Path
-from struct import pack
 
 import numpy as np
 import pytest
@@ -24,7 +23,6 @@ from tilefoundry.ir import core, expr
 from tilefoundry.ir.hir import schedule as hir_schedule
 from tilefoundry.passes import transforms
 from tilefoundry.schedule import candidates, finalize
-from tilefoundry_apple.ane import target as ane_target
 from tilefoundry_apple.ane.codegen import module as ane_codegen
 from tilefoundry_apple.ane.ir import tir
 
@@ -995,7 +993,7 @@ class ReduceNorm(OpCase):
 class ConvStridedGrouped(OpCase):
     path: Path = VALUES
     name: str | None = "ConvStridedGrouped"
-    refusal: str = r"stride \(2,2\) requires a verified wide-row sparse"
+    refusal: str = r"stride \(2,2\) is outside the decoded convolution forms"
 
 
 @case
@@ -1191,59 +1189,9 @@ class SparseCase(AneCase):
         palette = (np.arange(-32, 32) / 256).astype("<f2")
         biases = (rng.integers(-16, 16, 640) / 256).astype("<f2")
         weights = {"w": palette[pattern[:32, :32]].tobytes()}
-        if self.name in ("PaletteBias", "PaletteGelu", "ShortChain"):
+        if self.name in ("PaletteBias", "PaletteGelu"):
             weights["b"] = biases[:32].tobytes()
         return weights
-
-
-class WideSparseCase(AneCase):
-    def constants(self):
-        inside, outside = pack("<e", 0.125), pack("<e", -0.25)
-        return {
-            "w1": inside * (1280 * 128 * 3),
-            "w2": inside * (160 * 1280 * 3) + outside * (1120 * 1280 * 3),
-            "b1": bytes(2560),
-            "b2": bytes(320 if self.name == "WideChain" else 2560),
-        }
-
-
-@dataclass(frozen=True)
-class PositionCase(WideSparseCase):
-    """The compose signature requires physical pitches that reloading normalizes."""
-
-    exact_reprint: bool = False
-
-    def window(self, fn, channels, width, start):
-        pos = ((np.arange(channels * width) + start) % 0x3c00).astype("<u2")
-        return ane_codegen.function_image(fn, self.constants() | {"pos": pos.tobytes()})
-
-    def image_bytes(self, fn):
-        channels = 320 if self.name == "Two" else 1280
-        width = 220 if self.name == "Tail" else 320
-        return self.window(fn, channels, width, 0).to_bytes()
-
-
-@dataclass(frozen=True)
-class PackedSpatialCase(PositionCase):
-    windows: int = 2
-    zero_tail: int = 0
-
-    @property
-    def id(self):
-        return f"scheduled/position_windows.Packed{self.windows}Tail{self.zero_tail}"
-
-    def constants(self):
-        constants = super().constants()
-        geometry = ((320, 1),) * 2 if self.windows == 2 else ((320, 0), *((320, 1),) * 3, (220, 2))
-        for index, (width, start) in enumerate(geometry):
-            pos = ((np.arange(1280 * width) + start) % 0x3c00).astype("<u2")
-            constants[f"p{index}"] = pos.tobytes()
-        if self.zero_tail:
-            constants["z"] = bytes(1280 * self.zero_tail * 2)
-        return constants
-
-    def image_bytes(self, fn):
-        return AneCase.image_bytes(self, fn)
 
 
 class PaletteWindowCase(AneCase):
@@ -1259,32 +1207,12 @@ class PaletteWindowCase(AneCase):
         }
 
 
-@case
-class WholeRowAttention(AneCase):
-    path: Path = SCHEDULED / "whole_row_attention.py"
-
-    def constants(self):
-        palette = pack("<64e", *(i / 32 for i in range(64)))
-        indices = bytes(range(64)) * (1280 * 1280 // 64)
-        bias = pack("<1280e", *(i / 512 for i in range(1280)))
-        return {f"w_{role}": (palette, indices) for role in ("q", "k", "v")} | {
-            "b_q": bias, "b_v": bias,
-        }
-
-
 SPARSE = SCHEDULED / "sparse_stride2.py"
-POSITION = SCHEDULED / "position_windows.py"
 MULTISLOT = SCHEDULED / "multislot.py"
 PALETTE = SCHEDULED / "ffn_palette_windows.py"
 NAMED = (
     *(SparseCase(SPARSE, name) for name in
-      ("Fp16Stride", "Fp16Padded", "PalettePadded", "PaletteBias", "PaletteGelu", "ShortChain")),
-    WideSparseCase(SPARSE, "WideChain"),
-    WideSparseCase(SCHEDULED / "wide_windows.py"),
-    *(PositionCase(POSITION, name) for name in ("Two", "Eight", "First", "Tail")),
-    PackedSpatialCase(POSITION, "Packed2"),
-    PackedSpatialCase(POSITION, "Packed5", windows=5),
-    PackedSpatialCase(POSITION, "Packed5Padded", windows=5, zero_tail=36),
+      ("Fp16Stride", "Fp16Padded", "PalettePadded", "PaletteBias", "PaletteGelu")),
     PaletteWindowCase(PALETTE, "Palette6"),
     PaletteWindowCase(PALETTE, "Palette8"),
     *(AneCase(MULTISLOT, name) for name in
@@ -1319,13 +1247,6 @@ IMAGES = {
     "scheduled/multislot.TwoInOneOut": "1aaccf051badf14d2262309660f653f008bb06966fe34bef44270f9bd6b77a97",
     "scheduled/pool": "cdc7c07fdee644e026df71242cca49499f9ec503ac8bc6a54a3657929620b808",
     "scheduled/pool_variants": "3b53c6ecc6fd216c0a97626218b05fd1c3533abfc0a4877c164f8ecbe155d5e7",
-    "scheduled/position_windows.Eight": "397eb1ef4832858fa829687a3edfce922c221a216d169d255c0c2c0f477427fb",
-    "scheduled/position_windows.First": "634400cc6ef5aee64347a6acef520dd382a7f130005ca41b49a4a509db2938b4",
-    "scheduled/position_windows.Packed2Tail0": "bb6e9b2440c0c2708d98deb5e8f27d2314e59948649c7974ef13182bc8c85424",
-    "scheduled/position_windows.Packed5Tail0": "37d494baba7509b3c10d0c9874cd17b812615eab39a8b59e59734a0a2901ef02",
-    "scheduled/position_windows.Packed5Tail36": "f9344e53e9c0c3c7d31117208c6947964d09c0c0417b1a9258845ffcf9114aac",
-    "scheduled/position_windows.Tail": "18797c87418b8dacef8f53d829731618f3f313afcb4387ece02760c51fad0d1c",
-    "scheduled/position_windows.Two": "ae76b7c5a45d2161a382cdd30d8545d13cc293c303279f04f538ba109b37ccb5",
     "scheduled/reduce_rows": "d155096ac74c531e2643ca9605586348ce84e7950a5354fcbf4d86340b446fa5",
     "scheduled/reduce_variants": "a6ed1df4636a0ffada080c6ec770a548878cb906da161bf270ccf6241c38f3b8",
     "scheduled/sparse_stride2.Fp16Padded": "793fd191abadec31c526df095c4bb6e6d82243fc5fb7808ff2b4b4e15332d86a",
@@ -1333,13 +1254,9 @@ IMAGES = {
     "scheduled/sparse_stride2.PaletteBias": "2a32b9c40bf1622201a3c55675be362aa34632631857a4ab256dbb1e63ba389a",
     "scheduled/sparse_stride2.PaletteGelu": "f75dd42b7417f4bcf7961a79141dccefbc72e9f7544d02dfedb85938bf3f3459",
     "scheduled/sparse_stride2.PalettePadded": "d5da17109a006c2ec38adcc517ca03d0320abb4d0e4806e1a80ceee58012d610",
-    "scheduled/sparse_stride2.ShortChain": "3b614a3718183fbd1f1690e0cf16ac3fdcb6425b28603bba44f14be07b09468e",
-    "scheduled/sparse_stride2.WideChain": "bdf2ff45bc4c2255392ef0c0aa8f231e725fa1a6c5506d390edb60575c27ae60",
     "scheduled/transpose_hwc": "d3b174cfda1f8c53f2dbd3fb3723bee16f58f925055d78aa10bf64cf058202cb",
     "scheduled/unary": "f7a73a3b2109e1f6adc00a753905b03451a8880ba957852a1e69a46c7c59e18f",
     "scheduled/unary_tiled": "061391d60405ab72fb9e5291ca6afef6ac071e1548ea99836e0b8bf3f52a6e67",
-    "scheduled/whole_row_attention": "c223cea6532623d54950bd51c0ae52791dfc70d9c37355f24594e0a444447f62",
-    "scheduled/wide_windows": "53cf86b4d144cf53c327549355557606063b0bff4a87e0d11b1dd1a670b21cf9",
 }
 NAMED_PATHS = {item.path for item in NAMED}
 _CASES = (

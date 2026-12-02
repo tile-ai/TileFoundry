@@ -14,8 +14,8 @@ IDENTITY = (0, 1, 2)
 SWAP = (2, 1, 0)
 PERMS = tuple(permutations(IDENTITY))
 OPERANDS = MappingProxyType({"src": "x", "dst": "result"})
-SRC = layout.activation("src", pattern.Or(expr.StorageKind.SMEM, expr.StorageKind.GMEM))
-DST = layout.activation("dst", pattern.Or(expr.StorageKind.SMEM, expr.StorageKind.GMEM))
+SRC = layout.activation("src", layout.SMEM_ONLY)
+DST = layout.activation("dst", layout.SMEM_ONLY)
 
 
 @expr.register_op(dialect="T", category="ne", namespace="ane", name="bypass")
@@ -44,8 +44,6 @@ class Bypass(expr.Op):
         ),
     )
 
-    row_stage = expr.ParamDef(kind="attribute", annotation=int, optional=True, default=None)
-    padding_stage = expr.ParamDef(kind="attribute", annotation=int, optional=True, default=None)
     perm = expr.ParamDef(
         kind="attribute", annotation=tuple, pattern=layout.one_of("perm", PERMS), default=IDENTITY
     )
@@ -88,16 +86,6 @@ def _(call, ctx):
 def _(call, ctx) -> None:
     op = call.target
     src, dst = (ctx.type_of(arg) for arg in call.args)
-    if (src.storage is expr.StorageKind.GMEM) != (op.padding_stage == 1 or op.row_stage == 0):
-        ctx.error(call, "the selected transpose form disagrees with source storage")
-    if (dst.storage is expr.StorageKind.GMEM) != (op.row_stage is not None):
-        ctx.error(call, "whole-row transpose requires a GMEM destination")
-    if op.row_stage is not None and (op.row_stage not in (0, 1) or op.padding_stage is not None
-                                     or op.perm != SWAP or op.nonlinear is not Nonlinear.NONE):
-        ctx.error(call, "row_stage requires a linear channel-width transpose")
-    if op.padding_stage is not None and (op.padding_stage not in (0, 1, 2) or op.perm != SWAP
-                                        or op.nonlinear is not Nonlinear.NONE):
-        ctx.error(call, "padding_stage requires a linear channel-width transpose")
     if len(dst.shape) != len(src.shape):
         ctx.error(
             call, f"dst shape {tuple(dst.shape)} and src shape {tuple(src.shape)} differ in rank"

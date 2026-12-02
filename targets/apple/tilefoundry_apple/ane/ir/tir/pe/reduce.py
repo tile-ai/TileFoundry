@@ -81,9 +81,8 @@ class Reduce(expr.Op):
     width_code = expr.ParamDef(kind="attribute", annotation=int, optional=True, default=None)
     ocg_size = expr.ParamDef(kind="attribute", annotation=int, optional=True, default=None)
     omit_ocg = expr.ParamDef(kind="attribute", annotation=bool, optional=True, default=False)
-    row_group = expr.ParamDef(kind="attribute", annotation=int, optional=True, default=None)
     src = expr.ParamDef(kind="input", effect=expr.MemoryEffect.READ,
-                        pattern=layout.feature("src", pattern.Or(expr.StorageKind.SMEM, expr.StorageKind.GMEM)))
+                        pattern=layout.feature("src", layout.SMEM_ONLY))
     dst = expr.ParamDef(
         kind="input",
         effect=expr.MemoryEffect.WRITE,
@@ -98,8 +97,6 @@ class Reduce(expr.Op):
         ),
     )
 
-    center = expr.ParamDef(kind="input", effect=expr.MemoryEffect.READ, optional=True,
-                           pattern=layout.feature("center", layout.SMEM_ONLY))
 
 
 @typeinfer.register(Reduce)
@@ -135,12 +132,8 @@ def reduced_shape(op, shape) -> tuple:
 
 @verify.register(Reduce)
 def _(call, ctx) -> None:
-    src, dst, *center = (ctx.type_of(arg) for arg in call.args)
+    src, dst = (ctx.type_of(arg) for arg in call.args)
     op = call.target
-    if (src.storage is expr.StorageKind.GMEM) != (op.row_group is not None):
-        ctx.error(call, "the selected reduction form disagrees with source storage")
-    if center and (op.row_group is None or not op.square or center[0].shape != dst.shape):
-        ctx.error(call, "centered square reduction needs mean values matching the row group")
     if op.to_width and (tuple(op.axes) != (3,) or not op.keepdim):
         ctx.error(call, f"to_width needs axes (3,) and keepdim, got {tuple(op.axes)} {op.keepdim}")
     expected = reduced_shape(op, src.shape)
@@ -220,10 +213,8 @@ def finished(total, op):
 @evaluator.register(Reduce)
 def _(ctx):
     op = ctx.op
-    src, dst, *center = ctx.args
+    src, dst = ctx.args
     value = src.data.double()
-    if center:
-        value = evaluation.significant(value - center[0].data.double())
     if op.square:
         value = evaluation.significant(value * value)
     if op.kind is expr.ReduceKind.SUM:

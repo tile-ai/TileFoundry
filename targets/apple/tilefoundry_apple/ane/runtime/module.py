@@ -92,11 +92,11 @@ class AneCompiledModule(runtime.CompiledModule):
             raise ValueError(f"tilefoundry.build: Module.entry {mod.entry!r} is not a lowered ANE entry")
         signature = codegen.signature.called_as(fn, codegen.mangle(mod, fn), target=tgt)
         ctx = codegen.EmitContext(codegen.registry, symbols={id(fn): signature}, target=tgt)
-        from tilefoundry_apple.ane.codegen.context import UnboundSparseWeights
+        from tilefoundry_apple.ane.codegen.context import UnboundSparseWeightsError
 
         try:
             unit = tgt.resolve(codegen.LinkableModule, mod, (fn,), ctx)
-        except UnboundSparseWeights:
+        except UnboundSparseWeightsError:
             return SparseModule(fn, replace(signature, name=entry_name(mod, fn)))
         linked = codegen.link_modules(
             (unit,),

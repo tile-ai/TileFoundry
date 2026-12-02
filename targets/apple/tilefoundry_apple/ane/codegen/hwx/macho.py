@@ -198,13 +198,13 @@ def symbol_table(symbols: Iterable[tuple[str, int, int, int, int]]) -> tuple[byt
     return bytes(entries), bytes(strings)
 
 
-def first_page(metadata_end: int, surfaces: int, *, whole_row: bool = False) -> int:
+def first_page(metadata_end: int, surfaces: int) -> int:
     """Pick the file offset of the first segment so that it clears the metadata.
 
     The reference compiler starts at 0x4000 for at most two surfaces and at 0x8000
     otherwise, and doubles the offset up to 0x20000 while the metadata does not fit.
     """
-    offset = 3 * PAGE if whole_row else PAGE if surfaces <= 2 else 2 * PAGE
+    offset = PAGE if surfaces <= 2 else 2 * PAGE
     while offset < metadata_end:
         offset *= 2
     if offset > 8 * PAGE:

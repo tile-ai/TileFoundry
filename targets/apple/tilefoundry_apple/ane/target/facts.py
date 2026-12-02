@@ -7,13 +7,9 @@ bandwidth at gmem. The engine's service facts also price the calibrated TD overh
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-
 from tilefoundry import target
 from tilefoundry.ir import expr
 from tilefoundry_apple.ane import isa
-from tilefoundry_apple.ane.isa import window_rules
-from tilefoundry_apple.ane.isa.row_rules import WholeRowAttentionFacts
 
 
 def memory_hierarchy(tgt: target.Target, query: object = None) -> target.MemoryHierarchyFacts:
@@ -60,11 +56,4 @@ def performance_service(tgt: target.Target) -> target.PerformanceServiceFacts:
     )
 
 
-@dataclass(frozen=True)
-class PackedSpatialFacts:
-    """Supported scheduled HIR profiles for packed spatial windows."""
-
-    profiles: tuple[window_rules.PackedSpatial, ...] = window_rules.PACKED_SPATIAL
-
-
-__all__ = ["PackedSpatialFacts", "WholeRowAttentionFacts", "memory_hierarchy", "performance_service", "throughput"]
+__all__ = ["memory_hierarchy", "performance_service", "throughput"]

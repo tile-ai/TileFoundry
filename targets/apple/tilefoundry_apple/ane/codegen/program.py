@@ -1,11 +1,9 @@
 """Bundle intrinsic register maps into immutable descriptors using the reset image."""
 
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import replace
 
 from tilefoundry_apple.ane import isa
-from tilefoundry_apple.ane.isa import window_rules
-from tilefoundry_apple.ane.isa.serialize import Packet, serialize, serialize_interleaved_source
+from tilefoundry_apple.ane.isa.serialize import serialize
 
 from . import header
 
@@ -40,11 +38,6 @@ class State:
 def to_program(
     passes: Iterable[Iterable[Mapping[int, int]]],
     relocations: Sequence[Mapping[int, int]] | None = None,
-    *,
-    headers: Mapping[int, Mapping[int, int]] | None = None,
-    interleaved: set[int] | None = None,
-    merged_source_masks: set[int] | None = None,
-    sparse_profile: str | None = None,
 ) -> isa.Program:
     """Bundle one descriptor per pass, in schedule order.
 
@@ -54,30 +47,16 @@ def to_program(
     todo = [isa.splice(*parts) for parts in passes]
     if not todo:
         raise ValueError("the schedule emits no passes")
-    if sparse_profile:
-        if headers or len(todo) not in window_rules.SPARSE_TASK_COUNTS[sparse_profile]:
-            raise ValueError("sparse stream leaves its verified profile")
-        headers = {i: window_rules.sparse_header(sparse_profile, i, len(todo)) for i in range(len(todo))}
-    if headers:
-        if headers.keys() != set(range(len(todo))):
-            raise ValueError("explicit task headers must cover the complete stream")
-        tasks = []
-        for index, image in enumerate(todo):
-            flags = isa.RELOCATION_SLOTS | (relocations[index] if relocations else {})
-            mixed = bool(interleaved and index in interleaved)
-            packets = serialize_interleaved_source(image, flags) if mixed else tuple(serialize(image, flags))
-            if merged_source_masks and index in merged_source_masks:
-                first, second = packets[1:3]
-                packets = (packets[0], Packet("mask", first.writes + second.writes), *packets[3:])
-            td = isa.TD(packets, tid=index)
-            if sparse_profile:
-                td.validate()
-            tasks.append(td)
-        stream = header.apply(isa.Program(tuple(tasks)))
-        return isa.Program(tuple(replace(td, header=td.header | headers[td.tid]) for td in stream.tds))
     todo[-1] = isa.splice(todo[-1], isa.end_of_network())
     for index, image in enumerate(todo):
-        state.emit(image, isa.RELOCATION_SLOTS | (relocations[index] if relocations else {}))
+        flags = isa.RELOCATION_SLOTS | (relocations[index] if relocations else {})
+        if isa.KernelDMA.kernel_sparse_fmt.get(image.get(isa.KernelDMA.kernel_sparse_fmt.addr, 0)):
+            # The direct sparse handler requests literal writes.
+            td = isa.TD(tuple(serialize(image, flags)), tid=index)
+            td.validate()
+            state.tds.append(td)
+        else:
+            state.emit(image, flags)
     return header.apply(isa.Program(tuple(state.tds)))
 
 

@@ -13,7 +13,6 @@ class Load(expr.Op):
 
     capability = expr.OpCapability("memory.load")
     execution_mesh = layout.ENGINE
-    row_stage = expr.ParamDef(kind="attribute", annotation=int, optional=True, default=None)
     src = expr.ParamDef(kind="input", effect=expr.MemoryEffect.READ, pattern=layout.activation("src", layout.GMEM_ONLY))
     dst = expr.ParamDef(kind="input", effect=expr.MemoryEffect.WRITE, pattern=layout.activation("dst", layout.SMEM_ONLY))
     between = (layout.SameFeatureConstraint("shape", "src", "dst"),)

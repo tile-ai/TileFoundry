@@ -7,7 +7,7 @@ from tilefoundry.ir import expr
 from tilefoundry_apple.ane import isa, target
 from tilefoundry_apple.ane.codegen import context, hwx
 from tilefoundry_apple.ane.ir import tir
-from tilefoundry_apple.ane.isa import intrinsic, row_rules, window_rules
+from tilefoundry_apple.ane.isa import intrinsic
 
 DEPTHWISE_CHANNELS = 32
 DEPTHWISE_KERNEL = (3, 3)
@@ -37,14 +37,6 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
     dst = context.tensor_desc_of(destination.type, "dst", strided=op.source_dma)
     if tuple(op.dilation) != (1, 1):
         raise ValueError("T.ane.conv: dilated convolution encoding is not decoded yet")
-    if op.row_stage is not None:
-        emit_projection(call, ctx, src, dst)
-        return
-    if op.window is not None:
-        emit_packed(call, ctx, src, dst)
-        return
-    if op.padding_right is not None:
-        raise ValueError("T.ane.conv: asymmetric right padding needs a verified edge position chain")
     depthwise = op.groups > 1
     ocg_size = 0 if depthwise else isa.rules.convolution_groups(dst.channels)
     if op.ocg_size is not None and (type(op.ocg_size) is not int or op.ocg_size != ocg_size):
@@ -71,43 +63,12 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
     )
     index = len(ctx.passes)
     if sparse:
-        transfer = ctx.transfers[index]
-        if op.source_dma:
-            ctx.emit(intrinsic.convolution(
-                src, dst,
-                index=index, ocg_size=ocg_size, stride=op.stride, padding=op.padding, kernel_width=layout.shape[3],
-                sparse_lanes=layout.sparse_lanes, palette_bits=layout.palette_bits, bias=layout.bias,
-                nonlinear=NONLINEAR[op.nonlinear], source_dma=True,
-            ))
-        elif ctx.sparse_profile in window_rules.SPARSE_PRODUCERS:
-            if not layout.bias or layout.palette_bits != 6 or op.nonlinear != tir.Nonlinear.GELU:
-                raise ValueError("sparse continuation requires p6 with bias and GELU")
-            output = ctx.binding_desc(transfer[context.RESULT])
-            stored = ctx.stores[destination]
-            written = context.written(dst, stored)
-            address = ctx.address_of(stored)
-            remaining = len(ctx.transfers) - index - 1
-            window_bytes = written.channels * output.channel
-            if (output.shape[2:] != written.shape[2:] or output.channel != written.channel
-                    or output.channels != (len(ctx.transfers) - 1) * written.channels
-                    or address != remaining * window_bytes):
-                raise ValueError("sparse continuation needs complete output channel coverage in reverse order")
-            ctx.emit(intrinsic.sparse_chain_last(
-                src, written, coefficient_base=layout.base, lane_sizes=layout.sparse_lanes,
-                stride=op.stride, padding=op.padding, index=index, address=address, armed=not remaining,
-            ))
-        else:
-            raise ValueError("sparse convolution needs a verified direct or L2 continuation form")
-        return
-    if op.source_dma:
-        if index or tuple(ctx.transfers[index]) != (context.SOURCE,):
-            raise ValueError("sparse producer needs the initial source DMA and an L2 result")
-        source_binding = ctx.binding_desc(ctx.transfers[index][context.SOURCE])
-        if ((source_binding.shape, dst.shape, op.padding) != window_rules.SPARSE_PRODUCERS.get(op.source_profile)
-                or layout.shape[2:] != (1, 3) or depthwise
-                or layout.palette_bits != 6 or not layout.bias or op.nonlinear != tir.Nonlinear.GELU):
-            raise ValueError("sparse continuation requires a verified p6 1×3 producer with bias and GELU")
-        ctx.emit(intrinsic.sparse_chain_first(source_binding, dst, coeff_stride=layout.stride))
+        ctx.emit(intrinsic.convolution(
+            src, dst,
+            index=index, ocg_size=ocg_size, stride=op.stride, padding=op.padding, kernel_width=layout.shape[3],
+            sparse_lanes=layout.sparse_lanes, palette_bits=layout.palette_bits, bias=layout.bias,
+            nonlinear=NONLINEAR[op.nonlinear], source_dma=True,
+        ))
         return
     base, producer = ctx.source(source)
     result_base, stored = ctx.result(destination)
@@ -138,110 +99,6 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
             address=ctx.address_of(stored),
         ),
     )
-
-
-def emit_packed(call, ctx, src, dst):
-    op = call.target
-    source, weight, _, *held = call.args
-    profile, window, count, ordinal, padded = ctx.position(op.window, 0 if op.source_dma else 1)
-    _, i, group = op.window
-    index = len(ctx.passes)
-    l2 = isa.L2
-    if (op.groups != 1 or op.nonlinear != tir.Nonlinear.GELU or len(held) != 1
-            or weight.type.dtype != expr.DType.f16p6 or op.padding != (0, window.left)):
-        raise ValueError("packed position requires its p6 1×3 convolution with bias and GELU")
-    start = 0 if group < 0 else (count - group - 1) * dst.channels
-    window_offset = start * src.channels * 3 * src.element_bytes
-    if ctx.window(weight).offset != window_offset or ctx.window(held[0]).offset != start * src.element_bytes:
-        raise ValueError("packed coefficient operands disagree with the scheduled channel group")
-    layout = ctx.coefficient_use(weight, tir.ne.nonlinear.TABLES[op.nonlinear], held[0],
-                                 sparse_height=2 if group >= 0 else 0)
-    if group < 0:
-        if (not op.source_dma or op.stride != (1, 1)
-                or (op.padding_right or 0) != window.right or dst.shape != window.middle.shape
-                or src.shape != window.source or layout.shape != (dst.channels, src.channels, 1, 3)
-                or ctx.binding_desc(ctx.transfers[index][context.SOURCE]) != profile.input
-                or ctx.address_of(source) != i * src.channels * profile.input.channel):
-            raise ValueError("packed source view disagrees with the verified input window")
-        source_desc = isa.TensorDesc.from_shape("f16", window.source)
-        words = intrinsic.sparse_chain_first(source_desc, dst, coeff_stride=layout.stride, profile=window)
-        dma = isa.TileDMASrc
-        words.put(dma.tile_dma_src_user_tag, index)
-        words.put(dma.tile_dma_src_base_addr_lo, ctx.address_of(source))
-        words.put(dma.tile_dma_src_channel_stride, intrinsic.dram_units(profile.input.channel))
-        if ordinal:
-            previous = profile.windows[i + 1]
-            for field in (l2.l2_src_alias_conv_src, l2.l2_src_alias_conv_rslt, l2.l2_src_alias_planar_rslt,
-                          l2.l2_result_alias_src, l2.l2_result_alias_rslt, l2.l2_result_alias_planar_src):
-                words.put(field, 0)
-            words.put(l2.l2_src_alias_planar_src, not previous.right)
-            words.put(l2.l2_result_alias_planar_rslt, ordinal % 3 == 2 or (not profile.zero_tail and previous.right))
-    else:
-        producer, = ctx.writers(source)
-        if (not isinstance(producer.target, tir.Conv) or producer.target.window != (*op.window[:2], -1)
-                or op.source_dma or op.stride != (2, 2) or op.padding_right is not None
-                or src.shape != window.middle.shape or dst.shape != window.group.shape
-                or layout.shape != (dst.channels, src.channels, 1, 3)):
-            raise ValueError("packed continuation disagrees with the verified sparse window")
-        words = intrinsic.sparse_chain_last(
-            src, dst, coefficient_base=layout.base, lane_sizes=layout.sparse_lanes,
-            stride=op.stride, padding=op.padding, index=2 * group + 1, to_dram=False,
-        )
-        if ordinal % 3 == 1:
-            conv_base, _, _ = window_rules.packed_bases(window, group, count, isa.dma.L2_CAPACITY)
-            words.put(isa.Common.l2_barrier, 0)
-            words.put(l2.l2_result_alias_planar_src, bool(group) or profile.windows[i + 1].left)
-            words.put(l2.l2_result_address, intrinsic.l2_units(conv_base))
-        if padded:
-            words.put(l2.l2_result_address, intrinsic.l2_units(window.middle.l2_extent + count * window.group.l2_extent))
-            if not group:
-                words.put(l2.l2_src_alias_conv_rslt, 0)
-                words.put(l2.l2_src_dependent, 1)
-    intrinsic.retag_coefficients(words, index)
-    ctx.emit(words)
-
-
-def emit_projection(call, ctx, source, output):
-    op = call.target
-    lhs, weight, destination, *held = call.args
-    row = row_rules.row_desc()
-    profile = row_rules.ROW
-    spans = profile.projection_windows
-    stage = op.row_stage
-    if (type(stage) is not int or not 0 <= stage < 3 * len(spans) or op.window is not None
-            or not op.source_dma or op.stride != (1, 1) or op.padding != (0, 0) or op.padding_right is not None
-            or op.nonlinear != tir.Nonlinear.NONE or op.groups != 1 or weight.type.dtype != expr.DType.f16p6):
-        raise ValueError("whole-row projection requires its verified pointwise p6 form")
-    count = spans[stage % len(spans)]
-    start = row.channels - count if stage % len(spans) == 0 else 0
-    if (source.shape != row.shape or output.shape != (1, count, 1, row.width)
-            or tuple(weight.type.shape) != (count, row.channels, 1, 1)
-            or bool(held) != (stage < 2 * len(spans))
-            or ctx.window(weight).offset != start * row.channels * row.element_bytes
-            or held and ctx.window(held[0]).offset != start * row.element_bytes):
-        raise ValueError("whole-row projection operands disagree with the scheduled window")
-    last = stage + 1 == 3 * len(spans)
-    index = ctx.row_task(profile.descriptors - 3 * len(spans) + stage)
-    address = ctx.row_surface(destination, context.RESULT)
-    if ctx.row_surface(lhs, context.SOURCE, plane=0) or address != start * output.channel:
-        raise ValueError("whole-row projection DMA is outside the verified window")
-    layout = ctx.coefficient_use(weight, bias=held[0] if held else None, whole_row=True)
-    channels, width = row.channels, row.width
-    words = intrinsic.convolution(row, output, index=index, ocg_size=4, coeff_stride=layout.stride,
-                          coeff_base=layout.base, palette_bits=6, bias=layout.bias, armed=last,
-                          streamed=True, result_base=channels * 256, address=address, read_config=False)
-    del words[isa.Common.dout.addr], words[isa.Common.kw.addr]
-    words.put(isa.Common.win, width)
-    words.put(isa.Common.hin, 1)
-    words.put(isa.L2.l2_src_channel_stride, intrinsic.l2_units(256))
-    words.merge(intrinsic.dma_source(width * 16, tag=index, interleave=8, hint=0x41 if last else 0xE1,
-                           cache=0x4E if last else 0xEE, phase=stage))
-    words.merge(intrinsic.dma_result(output.channel, tag=index, address=address))
-    words.merge(intrinsic.L2.pack(l2_src_type=isa.L2Access.DMA_READ, l2_src_dma_format=isa.TensorFormatMode.COMPRESSED,
-                          l2_src_interleave=8, l2_src_alias_planar_src=stage == 0))
-    for field in (isa.L2.l2_src_row_stride, isa.L2.l2_src_depth_stride, isa.L2.l2_src_group_stride):
-        words.put(field, intrinsic.l2_units(channels * 256))
-    ctx.emit(words)
 
 
 def weight_writer(

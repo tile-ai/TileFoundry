@@ -9,7 +9,6 @@ from tilefoundry.ir import utils as ir_utils
 from tilefoundry.ir.hir import nn
 from tilefoundry.ir.hir.nn.conv2d import conv2d_access
 from tilefoundry_apple.ane.ir.tir import evaluation, layout
-from tilefoundry_apple.ane.isa import dma, window_rules
 
 from .nonlinear import Nonlinear, apply
 
@@ -31,15 +30,6 @@ ACCUMULATOR_STEP = 2.0**ACCUMULATOR_EXPONENT
 FP16_MIN_EXPONENT = -14
 ACCUMULATOR_LIMIT = 2.0**15
 WEIGHT_DTYPES = (expr.DType.f16, expr.DType.f16p4, expr.DType.f16p6, expr.DType.f16p8)
-SHORT_SPARSE_MODES = frozenset((
-    (expr.DType.f16, (0, 0), False, Nonlinear.NONE),
-    (expr.DType.f16, (0, 1), False, Nonlinear.NONE),
-    (expr.DType.f16p6, (0, 1), False, Nonlinear.NONE),
-    (expr.DType.f16p6, (0, 1), True, Nonlinear.NONE),
-    (expr.DType.f16p6, (0, 1), True, Nonlinear.GELU),
-))
-
-
 @expr.register_op(dialect="T", category="ne", namespace="ane", name="conv")
 class Conv(expr.Op):
     """dst = nonlinear(conv2d(src, weight) + bias), the result rounded once to fp16.
@@ -76,10 +66,6 @@ class Conv(expr.Op):
         default=(1, 1),
     )
     padding = expr.ParamDef(kind="attribute", annotation=tuple, pattern=PADDING, default=(0, 0))
-    padding_right = expr.ParamDef(
-        kind="attribute", annotation=int, pattern=layout.one_of("padding_right", (0, 1)),
-        optional=True, default=None,
-    )
     dilation = expr.ParamDef(kind="attribute", annotation=tuple, pattern=DILATION, default=DILATION)
     groups = expr.ParamDef(kind="attribute", annotation=int, pattern=GROUPS, default=1)
     nonlinear = expr.ParamDef(
@@ -92,9 +78,6 @@ class Conv(expr.Op):
     width_code = expr.ParamDef(kind="attribute", annotation=int, optional=True, default=None)
     ocg_size = expr.ParamDef(kind="attribute", annotation=int, optional=True, default=None)
     omit_ocg = expr.ParamDef(kind="attribute", annotation=bool, optional=True, default=False)
-    window = expr.ParamDef(kind="attribute", annotation=tuple, optional=True, default=None)
-    row_stage = expr.ParamDef(kind="attribute", annotation=int, optional=True, default=None)
-    source_profile = expr.ParamDef(kind="attribute", annotation=str, optional=True, default=None)
     source_dma = expr.ParamDef(kind="attribute", annotation=bool, default=False)
     src = expr.ParamDef(kind="input", effect=expr.MemoryEffect.READ, pattern=SRC)
     weight = expr.ParamDef(
@@ -139,7 +122,6 @@ def _(call, ctx):
         )
         *reads, written = conv2d_access(
             expr.Call(hir, (*call.args[:2], *call.args[3:]), type=types.TupleType.Void), ctx,
-            result=ctx.type_of(call.args[2]).shape if op.padding_right is not None else None,
         )
     return *reads[:2], written, *reads[2 : len(call.args) - 1], written
 
@@ -168,27 +150,16 @@ def check_feature(call, ctx, dst, src, weight, bias) -> None:
     """Refuse a feature-form call whose channels, groups, padding or dst shape do not agree."""
     op = call.target
     channels, per_group, *kernel = weight.shape
-    mode = (weight.dtype, op.padding, bias is not None, op.nonlinear)
-    fused = op.groups == 1 and tuple(kernel) == (1, 3)
-    p6_gelu = fused and weight.dtype == expr.DType.f16p6 and bias is not None and op.nonlinear == Nonlinear.GELU
+    if op.stride == (2, 2):
+        ctx.error(call, "stride (2,2) is outside the decoded convolution forms")
     if op.stride == (1, 2) and (
-        not fused or tuple(src.shape[1:]) != dma.SHORT_SPARSE_ROW or channels != src.shape[1]
-        or mode not in SHORT_SPARSE_MODES
+        not op.source_dma or op.groups != 1 or tuple(kernel) != (1, 3)
+        or src.shape[1] != channels or src.shape[2] != 1
+        or op.padding not in ((0, 0), (0, 1)) or weight.dtype not in (expr.DType.f16, expr.DType.f16p6)
+        or op.nonlinear not in (Nonlinear.NONE, Nonlinear.GELU)
+        or op.nonlinear is Nonlinear.GELU and bias is None
     ):
-        ctx.error(call, "stride (1,2) requires the decoded short-row sparse 1×3 convolution")
-    if op.stride == (2, 2) and (
-        not p6_gelu or not any((tuple(src.shape), tuple(dst.shape), op.padding)
-                               == (window.middle.shape, window.group.shape, (0, window.left))
-                               for window in window_rules.SPATIAL_WINDOWS)
-    ):
-        ctx.error(call, "stride (2,2) requires a verified wide-row sparse p6 1×3 form with bias and GELU")
-    if op.padding_right is not None and (
-        not p6_gelu or op.stride != (1, 1)
-        or not any((tuple(src.shape), tuple(dst.shape), op.padding, op.padding_right)
-                   == (window.source, window.middle.shape, (0, window.left), window.right)
-                   for window in (window_rules.FIRST, window_rules.TAIL))
-    ):
-        ctx.error(call, "explicit right padding requires a verified edge position producer")
+        ctx.error(call, "stride (1,2) requires direct ungrouped fp16 or p6 convolution over a single row")
     if src.shape[1] % op.groups or channels % op.groups:
         ctx.error(
             call,
@@ -208,9 +179,8 @@ def check_feature(call, ctx, dst, src, weight, bias) -> None:
     if any(padding >= extent for padding, extent in zip(op.padding, kernel)):
         ctx.error(call, f"padding {tuple(op.padding)} must be less than the kernel {tuple(kernel)}")
     top, left = op.padding
-    right = left if op.padding_right is None else op.padding_right
     height = spatial(src.shape[2], kernel[0], op.stride[0], top)
-    width = (src.shape[3] + left + right - kernel[1]) // op.stride[1] + 1
+    width = spatial(src.shape[3], kernel[1], op.stride[1], left)
     expected = (1, channels, height, width)
     if tuple(dst.shape) != expected:
         ctx.error(call, f"dst shape {tuple(dst.shape)} differs from the convolved shape {expected}")
@@ -224,7 +194,6 @@ def check_matrix(call, ctx, dst, src, weight, bias) -> None:
     for name, value, plain in (
         ("stride", op.stride, (1, 1)),
         ("padding", op.padding, (0, 0)),
-        ("padding_right", op.padding_right, None),
         ("groups", op.groups, 1),
     ):
         if value != plain:
@@ -258,15 +227,9 @@ def _(call, ctx) -> None:
     source_storage = expr.StorageKind.GMEM if source_dma else expr.StorageKind.SMEM
     if src.storage != source_storage or (not source_dma and dst.storage != expr.StorageKind.SMEM):
         ctx.error(call, f"convolution source and destination storage disagree with source_dma={source_dma}")
-    if call.target.source_profile is not None and (
-        not source_dma or dst.storage is not expr.StorageKind.SMEM or call.target.window is not None
-        or call.target.source_profile not in window_rules.SPARSE_PRODUCERS
-    ):
-        ctx.error(call, "source_profile requires an explicit dense source DMA producer")
-    if source_dma and call.target.row_stage is None:
-        stride = (1, 2) if dst.storage == expr.StorageKind.GMEM else (1, 1)
-        if ranks[0] != 4 or call.target.stride != stride:
-            ctx.error(call, "convolution source DMA requires a verified strided direct pass or dense producer")
+    if source_dma and (ranks[0] != 4 or dst.storage is not expr.StorageKind.GMEM
+                       or call.target.stride != (1, 2)):
+        ctx.error(call, "convolution source DMA requires a direct stride (1,2) pass to GMEM")
     check = check_matrix if ranks[0] == 2 else check_feature
     check(call, ctx, dst, src, weight, held[0] if held else None)
 
@@ -315,10 +278,6 @@ def _(ctx):
     src, weight, *held = (arg.data.to(torch.float64) for arg in (src, weight, *held))
     if src.dim() == 4:
         padding = op.padding
-        if op.padding_right is not None:
-            top, left = padding
-            src = utils.F.pad(src, (left, op.padding_right, top, top))
-            padding = (0, 0)
         columns = utils.F.unfold(src, weight.shape[2:], padding=padding, stride=op.stride)
         columns = columns.unflatten(1, (op.groups, -1))
         kernels = weight.reshape(op.groups, weight.shape[0] // op.groups, -1)
