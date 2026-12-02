@@ -495,6 +495,87 @@ def convolution(
     return words
 
 
+def place_convolution(words, source, *, source_dma, source_view, result_view, shift):
+    """Encode selected physical pitches and routing for a convolution with explicit views."""
+    words.merge(COMMON.pack(win=source.width, hin=source.height))
+    if source_dma:
+        require_row_width(source, PLANAR_MIN_ROW_BYTES)
+        words.merge(dma_source(source.channel, row=source.dram_row_stride))
+    words.put(fields.L2.l2_src_type, fields.L2Access.DMA_READ if source_dma else fields.L2Access.L2_READ)
+    words.put(fields.L2.l2_src_dma_format, fields.TensorFormatMode.ELEMENT_16 if source_dma else 0)
+    words.put(fields.L2.l2_src_interleave, INTERLEAVE)
+    place_l2_views(words, source_view, result_view)
+    if shift is not None:
+        for field, value in zip((fields.Common.shift_minimum, fields.Common.shift_preferred,
+                                 fields.Common.shift_maximum), shift, strict=True):
+            if type(value) is not int or not 0 <= value <= rules.SHIFT_MAX:
+                raise ValueError("convolution shift choices must be quantized within 0..4")
+            words.put(field, value)
+
+
+def place_l2_views(words, source_view, result_view):
+    """Encode byte bases and pitches for two explicitly scheduled L2 views."""
+    for view, base, prefix in ((source_view, fields.L2.l2_src_base_address, 'l2_src_'),
+                               (result_view, fields.L2.l2_result_address, 'l2_result_')):
+        pitches = (fields.L2.fields[f'{prefix}{axis}_stride'] for axis in ('channel', 'row', 'depth', 'group'))
+        for field, byte_offset in zip((base, *pitches), view, strict=True):
+            if type(byte_offset) is not int:
+                raise ValueError("L2 view bases and pitches must be integer bytes")
+            if byte_offset:
+                words.put(field, l2_units(byte_offset))
+            else:
+                words.pop(field.addr, None)
+
+
+def grouped_width_sum(source, destination, source_view, result_view, patch, address):
+    """Reduce each L2 row over its width, and DMA one scalar per channel and group."""
+    if (destination.shape != (1, source.channels, source.height, 1)
+            or tuple(patch) != (rules.ceil_log2(source.width), 0)):
+        raise ValueError("grouped width sum geometry disagrees with the result or patch")
+    words = splice(
+        COMMON.pack(cin=source.channels, cout=source.channels, win=source.width, wout=source.width,
+                    hin=1, hout=1, tile_height=1, num_groups=source.height, unicast_cin=1,
+                    task_type=fields.TaskType.PE_EW_REDUCE_UNARY, source_routing=1,
+                    patch_width=patch[0], node_id=0),
+        L2.pack(l2_src_type=fields.L2Access.L2_READ, l2_src_interleave=INTERLEAVE,
+                l2_result_type=fields.L2Access.DMA_READ, l2_result_buffer_mode=1,
+                l2_result_dma_format=fields.TensorFormatMode.ELEMENT_16, l2_result_interleave=INTERLEAVE),
+        dma_result(destination.channel, address=address),
+        DST_DMA.pack(tile_dma_dst_group_stride=dram_units(destination.row)),
+    )
+    place_l2_views(words, source_view, result_view)
+    return words
+
+
+def dma_wait_distance(task: int, predecessor: int) -> int:
+    """Encode the number of intervening tasks in a TileDMA dependency."""
+    if (type(task) is not int or type(predecessor) is not int
+            or predecessor < 0 or not 0 <= task - predecessor - 1 < 16):
+        raise ValueError("TileDMA dependency requires a preceding task within 16 positions")
+    return task - predecessor - 1
+
+
+def source_raw(words, consumer: int, producer: int) -> None:
+    """Wait on the completed source-1 DRAM write of a preceding task."""
+    if fields.TileDMASrc.tile_dma_src_base_addr_lo.addr not in words:
+        raise ValueError("source DMA RAW requires an enabled source DMA")
+    words.put(fields.TileDMASrc.tile_dma_src_raw_mode, 1)
+    words.put(fields.TileDMASrc.tile_dma_src_raw_distance, dma_wait_distance(consumer, producer))
+
+
+def destination_war(words, writer: int, reader: int, reader_kinds: tuple[str, ...]) -> None:
+    """Encode a destination wait for a caller-validated overlapping DRAM read."""
+    dst = fields.TileDMADst
+    if dst.tile_dma_dst_base_addr_lo.addr not in words:
+        raise ValueError("destination DMA WAR requires an enabled destination DMA")
+    roles = set(reader_kinds)
+    if not roles or not roles <= {"src1", "src2", "coefficients"}:
+        raise ValueError("destination DMA WAR requires TileDMA or coefficient reader roles")
+    selector = int(bool(roles & {"src1", "src2"})) | (int("coefficients" in roles) << 1)
+    words.put(dst.tile_dma_dst_war_reader, selector)
+    words.put(dst.tile_dma_dst_war_distance, dma_wait_distance(writer, reader))
+
+
 def activation(
     source: TensorDesc,
     *,

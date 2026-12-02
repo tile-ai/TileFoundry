@@ -35,8 +35,9 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
     if op.omit_ocg is not False:
         raise ValueError(f"T.ane.conv: omit_ocg={op.omit_ocg!r} is not decoded yet")
     source, weight, destination, *held = call.args
-    src = context.tensor_desc_of(source.type, "src", strided=op.source_dma)
-    dst = context.tensor_desc_of(destination.type, "dst", strided=op.source_dma)
+    direct = context.direct_conv(call)
+    src = context.tensor_desc_of(source.type, "src", strided=direct)
+    dst = context.tensor_desc_of(destination.type, "dst", strided=direct)
     if tuple(op.dilation) != (1, 1):
         raise ValueError("T.ane.conv: dilated convolution encoding is not decoded yet")
     depthwise = op.groups > 1
@@ -63,6 +64,51 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
     isa.dma.check_coefficient_lanes(
         layout.lanes, min(src.channels, len(isa.KernelDMA.kernel_dma_src_coeff_dma_en))
     )
+    if op.l2_barriers is not None and (
+        len(op.l2_barriers) != 2 or any(type(value) is not bool for value in op.l2_barriers)
+    ):
+        raise ValueError("convolution L2 barriers require ordinary and forward boolean choices")
+    if op.l2_views is not None:
+        if sparse or depthwise or layout.shape[2:] != (1, 3) or layout.streamed:
+            raise ValueError("explicit convolution views require an ungrouped stride-one 1x3 kernel")
+        to_dram = destination.type.storage is expr.StorageKind.GMEM
+        source_view, result_view = op.l2_views
+        if (not op.source_dma and source_view[0] != ctx.address_of(source)
+                or not to_dram and result_view[0] != ctx.address_of(destination)):
+            raise ValueError("resident convolution view base must agree with its scheduled allocation")
+        words = intrinsic.convolution(
+            src, dst, ocg_size=ocg_size, coeff_stride=layout.stride, coeff_base=layout.base,
+            kernel_width=layout.shape[3], stride=op.stride, padding=op.padding,
+            nonlinear=NONLINEAR[op.nonlinear], bias=layout.bias, palette_bits=layout.palette_bits,
+            read_config=False, to_dram=to_dram, result_base=result_view[0],
+            address=ctx.address_of(destination) if to_dram else 0,
+        )
+        intrinsic.place_convolution(
+            words, src, source_dma=op.source_dma, source_view=source_view, result_view=result_view,
+            shift=op.shift_log2,
+        )
+        if op.l2_barriers is not None:
+            ordinary, forward = op.l2_barriers
+            words.put(isa.Common.l2_barrier, ordinary)
+            words.put(isa.Common.l2_forward_barrier, forward)
+        if op.raw_producer is not None:
+            if not op.source_dma:
+                raise ValueError("a convolution RAW producer requires source DMA")
+            intrinsic.source_raw(words, len(ctx.passes), op.raw_producer)
+        if op.source_hint is not None:
+            if not op.source_dma or type(op.source_hint) is not int:
+                raise ValueError("a convolution source hint requires source DMA and an integer")
+            words.put(isa.TileDMASrc.tile_dma_src_hint, op.source_hint)
+        if op.result_hint is not None:
+            if not to_dram or type(op.result_hint) is not int:
+                raise ValueError("a convolution result hint requires a DMA result and an integer")
+            words.put(isa.TileDMADst.tile_dma_dst_hint, op.result_hint)
+        ctx.emit(words, estimated_cycles=op.estimated_cycles, live_out=op.live_out,
+                 kernel_reuse=op.kernel_reuse, l2_aliases=op.l2_aliases)
+        return
+    if any(value is not None for value in (op.shift_log2, op.l2_aliases, op.raw_producer,
+                                           op.source_hint, op.result_hint, op.l2_barriers)):
+        raise ValueError("convolution DMA and L2 choices require explicit L2 views")
     if sparse:
         if dst.width > MAX_LARGE_SPARSE_LANE_POSITIONS and max(layout.sparse_lanes) > LANE_MEMORY:
             raise ValueError(
@@ -77,7 +123,7 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
             sparse_lanes=layout.sparse_lanes, palette_bits=layout.palette_bits, bias=layout.bias,
             nonlinear=NONLINEAR[op.nonlinear], source_dma=True,
             address=ctx.address_of(destination),
-        ), estimated_cycles=op.estimated_cycles)
+        ), estimated_cycles=op.estimated_cycles, live_out=op.live_out, kernel_reuse=op.kernel_reuse)
         return
     base, producer = ctx.source(source)
     result_base, stored = ctx.result(destination)
@@ -105,4 +151,6 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
             address=ctx.address_of(stored),
         ),
         estimated_cycles=op.estimated_cycles,
+        live_out=op.live_out,
+        kernel_reuse=op.kernel_reuse,
     )

@@ -3,5 +3,5 @@
 from . import coefficients, macho
 from .bindings import TensorBinding, segment_names
 from .coefficients import Coefficient, CoefficientLayout
-from .image import Image, coefficient_offset, coefficient_range
+from .image import Image, ScratchPlane, coefficient_offset, coefficient_range
 from .relocations import CoefficientReloc, Reloc, base_slots, coefficient_relocations

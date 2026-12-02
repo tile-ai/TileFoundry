@@ -9,6 +9,7 @@ from .records import NAME_BYTES, PROCEDURE_BYTES
 from .relocations import DMA_BASES, base_slots, packet_slots
 
 DST = isa.TileDMADst.tile_dma_dst_base_addr_lo.addr
+SCRATCH_EXT = 0x10C
 
 
 def is_u32(value: object) -> bool:
@@ -37,6 +38,18 @@ def validate(image: "Image") -> None:
             raise ValueError(f"I/O symbol {name!r} needs a NUL terminator in the {NAME_BYTES}-byte buffer reference")
     if len(set(names)) != len(names):
         raise ValueError("I/O names must be distinct")
+    for plane in image.scratch:
+        if (not plane.name or plane.name in names or type(plane.base) is not int
+                or type(plane.size) is not int or plane.base < 0 or plane.size <= 0
+                or plane.base % isa.SURFACE_ROW_ALIGN or plane.size % isa.SURFACE_ROW_ALIGN):
+            raise ValueError("scratch planes need distinct names and nonempty 64-byte aligned ranges")
+        names.append(plane.name)
+    planes = sorted(image.scratch, key=lambda plane: plane.base)
+    if any(left.base + left.size > right.base for left, right in zip(planes, planes[1:])):
+        raise ValueError("scratch plane allocations overlap")
+    if (type(image.scratch_logical_bytes) is not int
+            or not (bool(planes) <= image.scratch_logical_bytes <= image.scratch_bytes < 2**64)):
+        raise ValueError("logical scratch size must fit the allocated scratch section")
     if not image.program.tds:
         raise ValueError("image text must contain a descriptor")
     for item in image.io:
@@ -94,17 +107,49 @@ def require_dma_bindings(
     if set(bound) - dma:
         raise ValueError("DMA binding does not address a DMA slot")
     buffers = {item.name: item for item in image.io}
+    scratch = {plane.name: plane for plane in image.scratch}
     bindings = image.bindings()
     segments = [item.name for item in bindings]
     outputs = {item.name for item in bindings if item.role == BINDING_ROLE_OUTPUT}
+    writers, readers = {}, {}
     for reloc in image.relocs:
-        if reloc.symbol not in buffers:
-            raise ValueError(f"unknown I/O symbol {reloc.symbol!r}")
+        index, register, addend = slots[reloc.word_offset]
+        transfer = accesses.get((index, register))
+        if transfer is not None:
+            accessed = (reloc.symbol, addend, addend + transfer.end)
+            if register == DST:
+                writers[index] = accessed
+            else:
+                readers.setdefault(index, []).append(accessed)
+    for reloc in image.relocs:
         index, register, addend = slots[reloc.word_offset]
         transfer = accesses.get((index, register))
         if transfer is None:
             raise ValueError(f"DMA base {register:#x} has no enabled transfer")
-        if (register == DST) != (reloc.symbol in outputs):
+        src = isa.TileDMASrc
+        values = image.program.tds[index].values()
+        raw_binding = register == src.tile_dma_src_base_addr_lo.addr and field_value(values, src.tile_dma_src_raw_mode)
+        if raw_binding:
+            producer = index - 1 - field_value(values, src.tile_dma_src_raw_distance)
+            symbol, start, stop = writers.get(producer, (None, 0, 0))
+            if (raw_binding != 1 or reloc.symbol != symbol
+                    or not start <= addend or addend + transfer.end > stop):
+                raise ValueError("source DMA RAW does not name a preceding write covering its range")
+        dst = isa.TileDMADst
+        if register == DST and (war := field_value(values, dst.tile_dma_dst_war_reader)):
+            reader = index - 1 - field_value(values, dst.tile_dma_dst_war_distance)
+            if war != 1 or not any(symbol == reloc.symbol and low < addend + transfer.end and addend < high
+                                  for symbol, low, high in readers.get(reader, ())):
+                raise ValueError("result DMA WAR does not name a supported overlapping DRAM read")
+        if (plane := scratch.get(reloc.symbol)) is not None:
+            end = addend + transfer.end
+            if (flags[reloc.word_offset] != SCRATCH_EXT or addend % isa.SURFACE_ROW_ALIGN
+                    or not plane.base <= addend < end <= plane.base + plane.size):
+                raise ValueError(f"{transfer.name} DMA leaves scratch plane {plane.name!r}")
+            continue
+        if reloc.symbol not in buffers:
+            raise ValueError(f"unknown DMA binding {reloc.symbol!r}")
+        if (register == DST or bool(raw_binding)) != (reloc.symbol in outputs):
             raise ValueError(f"{transfer.name} DMA direction disagrees with the role of {reloc.symbol!r}")
         if flags[reloc.word_offset] != isa.io_relocation(segments.index(reloc.symbol)):
             raise ValueError(f"{transfer.name} DMA relocation flags do not name {reloc.symbol!r}")

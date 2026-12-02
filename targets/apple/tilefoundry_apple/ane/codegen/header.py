@@ -7,6 +7,8 @@ from types import MappingProxyType
 from tilefoundry_apple.ane import isa
 from tilefoundry_apple.ane.isa import fields
 
+L2_BANK_BYTES = 64 * 1024
+
 POSITION_MASKS: Mapping[str, tuple[int, int, int]] = MappingProxyType(
     {
         "single": (0x2A, 0x00FFF868, 0),
@@ -64,13 +66,33 @@ def header(index: int, count: int, td) -> dict[int, int]:
     return words
 
 
-def apply(program, estimated_cycles: Mapping[int, int] | None = None):
+def live_bank_mask(ranges: tuple) -> int:
+    """Encode inclusive end banks of the scheduled physical live intervals."""
+    capacity = isa.dma.L2_CAPACITY
+    banks = capacity // L2_BANK_BYTES
+    mask = 0
+    for start, span, circular in ranges:
+        if (type(start) is not int or type(span) is not int or type(circular) is not bool
+                or not 0 <= start < capacity or not 0 < span <= capacity
+                or start % isa.L2_ROW_ALIGN or span % isa.L2_ROW_ALIGN
+                or (not circular and start + span > capacity)):
+            raise ValueError(f"invalid L2 live-out interval {(start, span, circular)!r}")
+        for bank in range(start // L2_BANK_BYTES, (start + span) // L2_BANK_BYTES + 1):
+            mask |= 1 << (bank % banks)
+    return mask
+
+
+def apply(program, estimated_cycles=None, live_out=None):
     """Replace every descriptor header with the header for its stream position."""
     count = len(program.tds)
     cycles = {} if estimated_cycles is None else estimated_cycles
+    regions = {} if live_out is None else live_out
     return isa.Program(
         tuple(
-            replace(td, header=header(index, count, td) | {0x04: cycles.get(index, 0)})
+            replace(td, header=header(index, count, td) | {
+                0x04: cycles.get(index, 0),
+                0x18: live_bank_mask(regions.get(index, ())),
+            })
             for index, td in enumerate(program.tds)
         )
     )
@@ -80,6 +102,7 @@ __all__ = [
     "POSITION_MASKS",
     "apply",
     "header",
+    "live_bank_mask",
     "position_of",
     "task_type_of",
 ]

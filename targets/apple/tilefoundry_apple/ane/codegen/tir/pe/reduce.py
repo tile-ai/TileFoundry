@@ -45,7 +45,22 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
         raise ValueError(f"T.ane.reduce: omit_ocg={op.omit_ocg!r} is not decoded yet")
     source, destination = call.args
     src = context.tensor_desc_of(source.type, "src")
-    dst = context.tensor_desc_of(destination.type, "dst")
+    dst = context.tensor_desc_of(destination.type, "dst", strided=op.l2_views is not None)
+    if op.l2_views is not None:
+        if (destination.type.storage is not expr.StorageKind.GMEM
+                or tuple(op.axes) != WIDTH or not op.keepdim or op.to_width or src.height < 2
+                or op.kind is not expr.ReduceKind.SUM or op.square or op.scale != 1.0
+                or op.post is not tir.Post.NONE or op.epsilon or op.patch is None):
+            raise ValueError("explicit reduce views require a grouped width sum written to GMEM")
+        source_view, result_view = op.l2_views
+        if source_view[0] != ctx.address_of(source):
+            raise ValueError("resident reduce view base must agree with its scheduled allocation")
+        words = intrinsic.grouped_width_sum(src, dst, source_view, result_view, op.patch,
+                                            ctx.address_of(destination))
+        ctx.emit(words, l2_aliases=op.l2_aliases, estimated_cycles=op.estimated_cycles)
+        return
+    if op.l2_aliases is not None or op.estimated_cycles is not None:
+        raise ValueError("reduce alias and cycle choices require explicit L2 views")
     if tuple(op.axes) != (WIDTH if op.to_width else SPATIAL) or not op.keepdim:
         raise ValueError(f"T.ane.reduce: axes {tuple(op.axes)} is not decoded yet")
     if op.to_width and src.height != 1:

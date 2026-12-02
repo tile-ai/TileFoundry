@@ -47,6 +47,9 @@ class Context:
     def __init__(self, constants: Mapping[str, bytes] | None = None) -> None:
         self.passes: list[list[Mapping[int, int]]] = []
         self.estimated_cycles: dict[int, int] = {}
+        self.live_out: dict[int, tuple] = {}
+        self.kernel_reuse: dict[int, tuple] = {}
+        self.l2_aliases: dict[int, tuple] = {}
         self.transfers: list[Mapping[int, expr.Expr]] = []
         self.addresses: dict[expr.Expr, int] = {}
         self.symbols: dict[expr.Expr, expr.Expr] = {}
@@ -155,21 +158,6 @@ class Context:
         direct_windows = {}
         for call in calls:
             sources, destination = operands(call)
-            if isinstance(call.target, tir.Conv) and call.target.source_dma:
-                root = self.symbols.get(destination, destination)
-                window, whole = (tensor_desc_of(item.type, item.name, strided=True)
-                                 for item in (destination, root))
-                start = self.address_of(destination)
-                channel_start, remainder = divmod(start, whole.channel)
-                end = channel_start + window.channels
-                intervals = direct_windows.setdefault(root, [])
-                if (remainder or end > whole.channels or window.height != 1 or whole.height != 1
-                        or window.width != whole.width or window.channel != whole.channel
-                        or any(channel_start < high and low < end for low, high in intervals)):
-                    raise ValueError("direct convolution results must be disjoint full-row channel windows")
-                intervals.append((channel_start, end))
-                produced.append((root, call))
-                continue
             roots = tuple(self.symbols.get(operand, operand) for operand in sources)
             for operand, root in zip(sources, roots):
                 if root not in self.producers:
@@ -193,6 +181,20 @@ class Context:
                 continue
             read.update(roots)
             root = self.symbols.get(destination, destination)
+            if direct_transfer(call) and destination.type.storage is expr.StorageKind.GMEM:
+                window, whole = (tensor_desc_of(item.type, item.name, strided=True)
+                                 for item in (destination, root))
+                start = self.address_of(destination)
+                channel_start, remainder = divmod(start, whole.channel)
+                end = channel_start + window.channels
+                intervals = direct_windows.setdefault(root, [])
+                if (remainder or end > whole.channels or window.height != whole.height
+                        or window.width != whole.width or window.channel != whole.channel
+                        or any(channel_start < high and low < end for low, high in intervals)):
+                    raise ValueError("direct convolution results must be disjoint full-row channel windows")
+                intervals.append((channel_start, end))
+                produced.append((root, call))
+                continue
             if root in self.producers and (destination is root or root in read or root not in self.windows):
                 raise ValueError("L2 tensor must have exactly one producer")
             if destination is not root:
@@ -221,12 +223,23 @@ class Context:
                              "store a copy made by T.ane.unary()")
         for root, call in produced:
             loaded = isinstance(call.target, tir.Load)
-            if isinstance(call.target, tir.Conv) and call.target.source_dma:
-                source = call.args[0]
-                binding = self.symbols.get(source, source)
-                if self.address_of(source) or source.type != binding.type:
-                    raise ValueError("direct convolution DMA requires a complete source surface")
-                self.transfers.append({SOURCE: binding, RESULT: root})
+            if direct_transfer(call):
+                dma = {}
+                if isinstance(call.target, tir.Conv) and call.target.source_dma:
+                    source = call.args[0]
+                    binding = self.symbols.get(source, source)
+                    if self.address_of(source) or source.type != binding.type:
+                        raise ValueError("direct convolution DMA requires a complete source surface")
+                    producer = call.target.raw_producer
+                    if producer is not None and (type(producer) is not int or not 0 <= producer < len(self.transfers)
+                                                 or self.transfers[producer].get(RESULT) is not binding):
+                        raise ValueError("convolution RAW requires an earlier writer to its complete source")
+                    if binding in direct_windows and producer is None:
+                        raise ValueError("reading a program output by DMA requires an explicit RAW producer")
+                    dma[SOURCE] = binding
+                if root in direct_windows:
+                    dma[RESULT] = root
+                self.transfers.append(dma)
                 continue
             moved = call.args[0] if loaded else self.stores.get(root)
             register = SOURCE if loaded else RESULT
@@ -261,10 +274,21 @@ class Context:
         """Describe an entry buffer using the feature view issued by its transfer."""
         return tensor_desc_of(param.type, param.name, strided=True, view=self.views.get(param))
 
-    def emit(self, *parts: Mapping[int, int], estimated_cycles: int | None = None) -> None:
+    def emit(
+        self, *parts: Mapping[int, int], estimated_cycles: int | None = None,
+        live_out: tuple | None = None, kernel_reuse: tuple | None = None,
+        l2_aliases: tuple | None = None,
+    ) -> None:
         """Append one pass made of the register maps of its primitives."""
+        index = len(self.passes)
         if estimated_cycles is not None:
-            self.estimated_cycles[len(self.passes)] = estimated_cycles
+            self.estimated_cycles[index] = estimated_cycles
+        if live_out is not None:
+            self.live_out[index] = live_out
+        if kernel_reuse is not None:
+            self.kernel_reuse[index] = kernel_reuse
+        if l2_aliases is not None:
+            self.l2_aliases[index] = l2_aliases
         self.passes.append(list(parts))
 
     def emit_call(self, call: expr.Call, label: str) -> None:
@@ -275,6 +299,14 @@ class Context:
             name = expr.get_registered_name(type(call.target))
             raise dispatch.MissingHandlerError(f"{label}: no ANE emitter for {name}")
         handler(call, self)
+
+
+def direct_conv(call: expr.Call) -> bool:
+    return isinstance(call.target, tir.Conv) and (call.target.source_dma or call.target.l2_views is not None)
+
+
+def direct_transfer(call: expr.Call) -> bool:
+    return direct_conv(call) or isinstance(call.target, tir.Reduce) and call.target.l2_views is not None
 
 
 def feature_view(

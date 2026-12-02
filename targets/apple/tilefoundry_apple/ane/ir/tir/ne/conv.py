@@ -80,6 +80,15 @@ class Conv(expr.Op):
     omit_ocg = expr.ParamDef(kind="attribute", annotation=bool, optional=True, default=False)
     source_dma = expr.ParamDef(kind="attribute", annotation=bool, default=False)
     estimated_cycles = expr.ParamDef(kind="attribute", annotation=int, optional=True, default=None)
+    live_out = expr.ParamDef(kind="attribute", annotation=tuple, optional=True, default=None)
+    kernel_reuse = expr.ParamDef(kind="attribute", annotation=tuple, optional=True, default=None)
+    l2_views = expr.ParamDef(kind="attribute", annotation=tuple, optional=True, default=None)
+    shift_log2 = expr.ParamDef(kind="attribute", annotation=tuple, optional=True, default=None)
+    l2_aliases = expr.ParamDef(kind="attribute", annotation=tuple, optional=True, default=None)
+    raw_producer = expr.ParamDef(kind="attribute", annotation=int, optional=True, default=None)
+    source_hint = expr.ParamDef(kind="attribute", annotation=int, optional=True, default=None)
+    result_hint = expr.ParamDef(kind="attribute", annotation=int, optional=True, default=None)
+    l2_barriers = expr.ParamDef(kind="attribute", annotation=tuple, optional=True, default=None)
     src = expr.ParamDef(kind="input", effect=expr.MemoryEffect.READ, pattern=SRC)
     weight = expr.ParamDef(
         kind="input",
@@ -228,10 +237,22 @@ def _(call, ctx) -> None:
     cycles = call.target.estimated_cycles
     if cycles is not None and (type(cycles) is not int or not 0 <= cycles < 2**16):
         ctx.error(call, "convolution estimated_cycles must be an unsigned 16-bit integer")
+    intervals = call.target.live_out
+    if intervals is not None and any(not isinstance(interval, tuple) or len(interval) != 3
+                                     for interval in intervals):
+        ctx.error(call, "convolution live_out requires (byte base, byte span, circular) intervals")
+    reuse = call.target.kernel_reuse
+    if reuse is not None and len(reuse) != 2:
+        ctx.error(call, "convolution kernel_reuse requires (kernel ID, release after use)")
+    views = call.target.l2_views
+    if views is not None and (ranks[0] != 4 or len(views) != 2 or any(
+        not isinstance(view, tuple) or len(view) != 5 for view in views
+    )):
+        ctx.error(call, "convolution l2_views requires source and result (base, channel, row, depth, group)")
     source_storage = expr.StorageKind.GMEM if source_dma else expr.StorageKind.SMEM
-    if src.storage != source_storage or (not source_dma and dst.storage != expr.StorageKind.SMEM):
+    if src.storage != source_storage or (not source_dma and views is None and dst.storage != expr.StorageKind.SMEM):
         ctx.error(call, f"convolution source and destination storage disagree with source_dma={source_dma}")
-    if source_dma and (ranks[0] != 4 or dst.storage is not expr.StorageKind.GMEM
+    if source_dma and views is None and (ranks[0] != 4 or dst.storage is not expr.StorageKind.GMEM
                        or call.target.stride != (1, 2)):
         ctx.error(call, "convolution source DMA requires a direct stride (1,2) pass to GMEM")
     check = check_matrix if ranks[0] == 2 else check_feature

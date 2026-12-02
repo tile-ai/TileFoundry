@@ -128,8 +128,12 @@ def emit(fn: core.PrimFunction, ctx: context.Context) -> None:
     if {buffer for register, buffer in moved if register == context.RESULT} != outputs:
         which = "the output" if len(outputs) == 1 else "each output"
         raise ValueError(f"{label}: {which} must be written by T.ane.store or direct convolution")
-    if any(buffer not in inputs for register, buffer in moved if register == context.SOURCE):
-        raise ValueError(f"{label}: the schedule must read the function's inputs")
+    passes = [isa.splice(*parts) for parts in ctx.passes]
+    raw = isa.TileDMASrc.tile_dma_src_raw_mode
+    if any((buffer := transfer.get(context.SOURCE)) is not None and buffer not in inputs
+           and (buffer not in outputs or raw.get(words.get(raw.addr, 0)) != 1)
+           for transfer, words in zip(ctx.transfers, passes, strict=True)):
+        raise ValueError(f"{label}: the schedule must read an input or a preceding output with a RAW dependency")
 
 
 def build_context(fn: core.PrimFunction, constants: Mapping[str, bytes] | None = None) -> context.Context:
@@ -142,7 +146,8 @@ def build_context(fn: core.PrimFunction, constants: Mapping[str, bytes] | None =
 def build_program(fn: core.PrimFunction, constants: Mapping[str, bytes] | None = None) -> isa.Program:
     """The task descriptor stream of one lowered H14 entry."""
     ctx = build_context(fn, constants)
-    return program.to_program(ctx.passes, estimated_cycles=ctx.estimated_cycles)
+    return program.to_program(ctx.passes, estimated_cycles=ctx.estimated_cycles,
+                              live_out=ctx.live_out, kernel_reuse=ctx.kernel_reuse, l2_aliases=ctx.l2_aliases)
 
 
 __all__ = ["Walker", "build_context", "build_program", "view_binding"]

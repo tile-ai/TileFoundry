@@ -43,7 +43,7 @@ KEEPDIM = pattern.Wildcard(
         | pattern.In(pattern.Wildcard("axes"), ((2, 3),)),
     ),
 )
-RESULT = layout.feature("dst", layout.SMEM_ONLY)
+RESULT = layout.feature("dst", pattern.Or(expr.StorageKind.GMEM, expr.StorageKind.SMEM))
 TO_WIDTH = access.Relation(isl.map("{ [n, c, h, w] -> [n, w, h, c] }"))
 BOUND = MappingProxyType({name: pattern.Wildcard(name) for name in ("axes", "keepdim", "kind")})
 
@@ -81,6 +81,9 @@ class Reduce(expr.Op):
     width_code = expr.ParamDef(kind="attribute", annotation=int, optional=True, default=None)
     ocg_size = expr.ParamDef(kind="attribute", annotation=int, optional=True, default=None)
     omit_ocg = expr.ParamDef(kind="attribute", annotation=bool, optional=True, default=False)
+    l2_views = expr.ParamDef(kind="attribute", annotation=tuple, optional=True, default=None)
+    l2_aliases = expr.ParamDef(kind="attribute", annotation=tuple, optional=True, default=None)
+    estimated_cycles = expr.ParamDef(kind="attribute", annotation=int, optional=True, default=None)
     src = expr.ParamDef(kind="input", effect=expr.MemoryEffect.READ,
                         pattern=layout.feature("src", layout.SMEM_ONLY))
     dst = expr.ParamDef(
@@ -96,7 +99,6 @@ class Reduce(expr.Op):
             },
         ),
     )
-
 
 
 @typeinfer.register(Reduce)
@@ -134,6 +136,11 @@ def reduced_shape(op, shape) -> tuple:
 def _(call, ctx) -> None:
     src, dst = (ctx.type_of(arg) for arg in call.args)
     op = call.target
+    if dst.storage is not expr.StorageKind.SMEM and op.l2_views is None:
+        ctx.error(call, "a reduce result in GMEM requires explicit scheduled L2 views")
+    if op.estimated_cycles is not None and (type(op.estimated_cycles) is not int
+                                            or not 0 <= op.estimated_cycles < 2**16):
+        ctx.error(call, "reduce estimated_cycles must be an unsigned 16-bit integer")
     if op.to_width and (tuple(op.axes) != (3,) or not op.keepdim):
         ctx.error(call, f"to_width needs axes (3,) and keepdim, got {tuple(op.axes)} {op.keepdim}")
     expected = reduced_shape(op, src.shape)
