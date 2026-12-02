@@ -5,9 +5,10 @@ values that reach gmem; what it computes inside is the HIR equivalent of that ke
 not its schedule. The cuts sit where a configuration communicates, so they change
 with it: with ``ep > 1`` two all-to-alls cut the MoE into Router, Experts and
 Combine; with ``ep == 1`` there is no exchange and the MoE is one kernel. FSDP gathers
-and the CP gather of K and V sit between kernels, in the layer.
+sit between kernels; CPAttention owns the CP gather of K and V and the local attention
+kernel. The exporter can read that child transparently as a structural reference.
 
-    layer(h):  AttnIn → [gather K, V over cp] → FlashAttention → AttnOut
+    layer(h):  AttnIn → CPAttention([gather K, V over cp] → FlashAttention) → AttnOut
                → Router → [all-to-all] → Experts → [all-to-all] → Combine    (ep > 1)
                → MoE                                                         (ep == 1)
 """
@@ -246,6 +247,23 @@ def build_kernels(config: Config, size: Size, s: int) -> dict:
                         tf.reshape(o, new_shape=(B, T, H * D)), layout=O.layout, storage="gmem"
                     )
 
+    FlashAttention = dataclasses.replace(FlashAttention, name=f"FlashAttention{s}")
+
+    @module(entry="forward", target=TARGET, topologies=TOPOLOGIES)
+    class CPAttention:
+        """The context-parallel K/V exchange and the attention kernel at one boundary."""
+
+        mesh = Mesh(("gpu",), (pp, data, ep, cp), names=AXES)
+        attention = FlashAttention
+
+        @func
+        def forward(q: Q, k: KVt, v: KVt):
+            with mesh:
+                with Mesh(mesh[s], layout=(data, ep, cp), names=INNER) as _stage:
+                    k_all = tf.reshard(k, layout=KVall.layout, storage="gmem")
+                    v_all = tf.reshard(v, layout=KVall.layout, storage="gmem")
+                    return attention(q, k_all, v_all)
+
     @module(entry="forward", target=TARGET, topologies=TOPOLOGIES)
     class AttnOut:
         """The output projection, the residual add, and the MoE's RMSNorm."""
@@ -344,9 +362,11 @@ def build_kernels(config: Config, size: Size, s: int) -> dict:
                         tf.reshape(out, new_shape=(B, T, C)), layout=Hid.layout, storage="gmem"
                     )
 
-    AttnIn, FlashAttention, AttnOut, Router, Experts, Combine = (
+    CPAttention = dataclasses.replace(CPAttention, name=f"CPAttention{s}")
+
+    AttnIn, AttnOut, Router, Experts, Combine = (
         dataclasses.replace(kernel, name=f"{kernel.name}{s}")
-        for kernel in (AttnIn, FlashAttention, AttnOut, Router, Experts, Combine)
+        for kernel in (AttnIn, AttnOut, Router, Experts, Combine)
     )
 
     moe = None
@@ -407,7 +427,7 @@ def build_kernels(config: Config, size: Size, s: int) -> dict:
 
     named = {
         kernel.name.rstrip("0123456789"): kernel
-        for kernel in (AttnIn, FlashAttention, AttnOut, Router, Experts, Combine)
+        for kernel in (AttnIn, FlashAttention, CPAttention, AttnOut, Router, Experts, Combine)
     }
     for kernel in (Embed, Head):
         named[kernel.name] = dataclasses.replace(kernel, name=f"{kernel.name}{s}")
@@ -445,9 +465,9 @@ def build_stage(config: Config, size: Size, s: int):
         @module(entry="forward", target=TARGET, topologies=TOPOLOGIES)
         class Layer:
             mesh = Mesh(("gpu",), (pp, data, ep, cp), names=AXES)
-            attn_in, attention, attn_out = (
+            attn_in, cp_attention, attn_out = (
                 kernels["AttnIn"],
-                kernels["FlashAttention"],
+                kernels["CPAttention"],
                 kernels["AttnOut"],
             )
             router, experts, combine = kernels["Router"], kernels["Experts"], kernels["Combine"]
@@ -483,9 +503,7 @@ def build_stage(config: Config, size: Size, s: int):
                         q, k, v = attn_in(
                             h, wn1_full, wq_full, wk_full, wv_full, gq_full, gk_full, cos, sin, pos
                         )
-                        k_all = tf.reshard(k, layout=KVall.layout, storage="gmem")
-                        v_all = tf.reshard(v, layout=KVall.layout, storage="gmem")
-                        o = attention(q, k_all, v_all)
+                        o = cp_attention(q, k, v)
                         wo_full = tf.reshard(wo, layout=WoF.layout, storage="gmem")
                         wn2_full = tf.reshard(wn2, layout=NormF.layout, storage="gmem")
                         h1, x = attn_out(o, h, wo_full, wn2_full)
@@ -503,9 +521,9 @@ def build_stage(config: Config, size: Size, s: int):
         @module(entry="forward", target=TARGET, topologies=TOPOLOGIES)
         class Layer:
             mesh = Mesh(("gpu",), (pp, data, ep, cp), names=AXES)
-            attn_in, attention, attn_out, moe = (
+            attn_in, cp_attention, attn_out, moe = (
                 kernels["AttnIn"],
-                kernels["FlashAttention"],
+                kernels["CPAttention"],
                 kernels["AttnOut"],
                 kernels["MoE"],
             )
@@ -541,9 +559,7 @@ def build_stage(config: Config, size: Size, s: int):
                         q, k, v = attn_in(
                             h, wn1_full, wq_full, wk_full, wv_full, gq_full, gk_full, cos, sin, pos
                         )
-                        k_all = tf.reshard(k, layout=KVall.layout, storage="gmem")
-                        v_all = tf.reshard(v, layout=KVall.layout, storage="gmem")
-                        o = attention(q, k_all, v_all)
+                        o = cp_attention(q, k, v)
                         wo_full = tf.reshard(wo, layout=WoF.layout, storage="gmem")
                         wn2_full = tf.reshard(wn2, layout=NormF.layout, storage="gmem")
                         h1, x = attn_out(o, h, wo_full, wn2_full)

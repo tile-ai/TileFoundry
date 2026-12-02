@@ -11,8 +11,10 @@ Times. A FlashAttention node takes FA4's measured time (``calibration/compute.js
 FA4 is the whole kernel, and the HIR's roofline also counts the masked scores. A kernel
 measured by its GEMMs takes the GEMMs' time, never less than its fused roofline; under
 ``layer`` its backward runs its forward again, so it also takes the forward's GEMMs.
-Any other compute node takes its fused roofline (D62, D69). A communication node takes the
-time ``calibration/assumed.json`` states for its kind, group size and bytes; the
+Any other compute node takes its fused roofline (D62, D69). CPAttention uses its local
+FlashAttention measurement while its internal collectives remain separately timed nodes.
+A communication node takes the time ``calibration/assumed.json`` states for its kind,
+group size and bytes; the
 simulator cannot be told a time, so the node carries ``sim_bytes``, the size the
 simulator's network model spends that time on (D6, ``calibration/simulator.json``).
 The communication times are assumed, not measured.
@@ -131,14 +133,15 @@ class ComputeTimes:
     def time(self, config: str, recompute: str, node) -> tuple[int, str]:
         roofline = self.roofline(node.flops, node.bytes)
         entries = self.entries.get(config, {})
-        key = f"{node.op}/{node.phase}"
-        if node.op == "FlashAttention":
+        op = "FlashAttention" if node.op == "CPAttention" else node.op
+        key = f"{op}/{node.phase}"
+        if op == "FlashAttention":
             key += f"/cp{coords(node.rank, CONFIGS[config])[AXES.index('cp')]}"
         measured = entries.get(key)
         if measured is None:
             return max(roofline, 1), "roofline"
-        if node.op == "FlashAttention":
-            return measured, "measured"
+        if op == "FlashAttention":
+            return measured, "measured from FlashAttention" if node.op == "CPAttention" else "measured"
         if node.phase == "b" and node.op in FORWARD_AGAIN[recompute]:
             measured += entries.get(f"{node.op}/f", 0)
         return (measured, "measured") if measured >= roofline else (roofline, "roofline")

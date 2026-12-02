@@ -59,6 +59,52 @@ deadlocked, or, under `program`, its simulated peak differs from the graph's pea
 Open a `timeline.chrome.json` in <https://ui.perfetto.dev>: per rank, a compute lane,
 a communication lane, and a memory lane with the capacity and the peak.
 
+CPAttention contains its K/V gathers and local FlashAttention. The exporter names the
+local attention CPAttention and keeps its collectives as separate nodes, so groups,
+bytes, dependencies, and gathered-value lifetimes remain visible to the simulator.
+
+### What the CPAttention export preserves
+
+An opaque CPAttention boundary returns `Inside` before visiting its `Reshard`s. Across
+the full `cp` training step, that drops **256 forward all-gather rank records** and
+**256 backward reduce-scatter rank records**. A duration-only compute node would still
+lose the participant groups and dependencies the simulator needs. The composite export
+therefore has one named local compute per invocation and rank, plus explicit collectives.
+
+Forward, on rank 1, in the first microbatch, stage 0, layer 0:
+
+| node | kind | participant group | data dependencies | bytes |
+| --- | --- | --- | --- | ---: |
+| `k_all/all_gather` | `all_gather` | ranks `[0, 1]` | local `AttnIn` output | 33,554,432 |
+| `v_all/all_gather` | `all_gather` | ranks `[0, 1]` | local `AttnIn` output | 33,554,432 |
+| `CPAttention` | `compute` | — | `AttnIn`, both all-gathers | 671,088,640 |
+
+Each gathered value is **64 MiB** per rank and is retained for both local attention and
+the saved-value insertion used by backward:
+
+| value | producer | consumers |
+| --- | --- | --- |
+| `k_all` | K all-gather | `CPAttention`, K saved-value `insertslice` |
+| `v_all` | V all-gather | `CPAttention`, V saved-value `insertslice` |
+
+Backward, on rank 5, in the first microbatch, stage 1, layer 0, local attention produces
+one `CPAttention_b` compute. Its dK and dV results each feed a **32 MiB**
+`reduce_scatter` over ranks `[4, 5]`; those two gradient outputs feed the following
+backward computation. Forward gathers therefore precede local compute, while backward
+local compute precedes the gradient collectives.
+
+Timing remains separate: the local node uses the measured FlashAttention duration;
+each collective retains its own kind, group, bytes, and assumed-time record. The
+full-size `cp/none` export has **275,655,032,832 communication bytes**, a **51,741,663,232
+byte peak on rank 0**, and identical nodes, values, data edges, and groups to the
+original expanded graph after normalizing the CPAttention name.
+
+The regression independently authors expanded and composite complete training steps and
+compares generated forward and backward under `none` and `layer`. It checks distinct
+K/V producer and consumer edges, every node's fields and dependencies, value lifetimes,
+peaks, and all four scheduling policies. A separate print/parse test ensures the
+`FlashAttention0` selector still targets the attention called by CPAttention.
+
 ## The configurations
 
 The mesh is `(pp, data, ep, cp)` over 8 GPUs, `cp` varying fastest. `pp` is 2 in
@@ -100,10 +146,11 @@ Schedules (`policies.py`), each a set of order edges; the data edges never chang
 - **Compute.** A kernel with a ready-made implementation takes its time from
   `calibration/compute.json`, measured in BF16 on one H200 (`calibration/measure.py`,
   run in the venv of `calibration/requirements-fa.txt`). FlashAttention takes FA4's
-  time as is. A kernel measured by its cuBLAS GEMMs never takes less than its fused
-  roofline (`max(flops / peak, bytes / HBM)`), and under `layer` its backward also
-  takes its forward's GEMMs. A node with no measurement takes the roofline. The HIR
-  is f32: memory is f32, times are BF16.
+  time as is; CPAttention reuses that local attention measurement, while its internal
+  collectives remain separate timed nodes. A kernel measured by its cuBLAS GEMMs never
+  takes less than its fused roofline (`max(flops / peak, bytes / HBM)`), and under
+  `layer` its backward also takes its forward's GEMMs. A node with no measurement takes
+  the roofline. The HIR is f32: memory is f32, times are BF16.
 - **Communication.** `calibration/assumed.json` gives the time of each kind, group
   size and byte count. ASTRA-sim takes a size, not a time, so each node carries
   `sim_bytes`: the size at which the simulator's network spends the assumed time,

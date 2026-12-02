@@ -190,6 +190,7 @@ class Frame:
     phase: str
     backward: bool
     inside: bool = False
+    composite: str | None = None
 
 
 @dataclass
@@ -360,7 +361,14 @@ class Reader:
             return self.evaluate(function.body, env, Frame(**{**frame.__dict__, "module": module}))
         if kernel is None:
             segment, phase, backward = stage_segment(module.name, frame)
-            inner = Frame(module, frame.ranks, frame.path + segment, phase, backward)
+            inner = Frame(
+                module,
+                frame.ranks,
+                frame.path + segment,
+                phase,
+                backward,
+                composite="CPAttention" if module.name.startswith("CPAttention") else None,
+            )
             return self.evaluate(function.body, env, inner)
         phase = (
             "b"
@@ -371,6 +379,8 @@ class Reader:
             function.body, env, Frame(module, frame.ranks, frame.path, phase, False, inside=True)
         )
         flops = flops_of(node)
+        if frame.composite and kernel == "FlashAttention":
+            kernel = frame.composite
         name = frame.path + (kernel + ("" if phase != "b" else "_b"),)
         inputs = [leaf for leaf in leaves(given) if isinstance(leaf, Inst)]
         made: dict[int, Inst] = {}
