@@ -1,4 +1,7 @@
-"""Independent expanded and composite CPAttention training steps."""
+"""CPAttention training steps: the gathers written outside the kernel, and inside it.
+
+Each pair is one recompute choice. ``Stage0`` is the example's own first stage.
+"""
 
 from __future__ import annotations
 
@@ -79,13 +82,12 @@ class CompositeStage:
                 return inner(q, k, v)
 
 
-def training(name: str, recompute: str):
-    """A complete forward/backward training step for the selected authored boundary."""
-    source = ExpandedStage if name == "expanded" else CompositeStage
+def training(source, *layer: str):
+    """A complete forward/backward training step of *source*; *layer* also recomputes the stage."""
     generated_forward, generated_backward = differentiate(
         dataclasses.replace(source, name="Stage0"),
         wrt=("q", "k", "v"),
-        recompute=("FlashAttention0",) + (("Stage0",) if recompute == "layer" else ()),
+        recompute=("FlashAttention0", *layer),
     )
 
     @module(entry="step", target=model.TARGET, topologies=model.TOPOLOGIES)
@@ -102,3 +104,10 @@ def training(name: str, recompute: str):
                     return out, gq + dq, gk + dk, gv + dv
 
     return Step
+
+
+ExpandedNone = training(ExpandedStage)
+CompositeNone = training(CompositeStage)
+ExpandedLayer = training(ExpandedStage, "Stage0")
+CompositeLayer = training(CompositeStage, "Stage0")
+Stage0 = model.build_stage(CONFIG, SIZE, 0)

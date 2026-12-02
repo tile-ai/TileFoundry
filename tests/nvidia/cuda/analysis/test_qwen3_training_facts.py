@@ -5,9 +5,11 @@ from __future__ import annotations
 import dataclasses
 from pathlib import Path
 
-from examples.qwen3_training import facts, model, policies, step
-from examples.qwen3_training.configs import CONFIGS, FULL
-from tests.core._corpus import reload
+import pytest
+
+from examples.qwen3_training import facts, policies, step
+from examples.qwen3_training.configs import CONFIGS
+from tests.core._corpus import Case, case, check_case, reload, special
 from tilefoundry import cli, inspection
 from tilefoundry.dsl import differentiate
 
@@ -62,46 +64,64 @@ def check_cp_values(found: facts.Facts) -> None:
     assert not any(node.op == "CPAttention" and node.rank >= 4 for node in found.nodes)
 
 
-def test_cp_attention_preserves_expanded_graph():
-    config = CONFIGS["cp"]
-    for recompute in ("none", "layer"):
-        for name in ("expanded", "composite"):
-            training = cli.load_namespace(str(FIXTURE))[0]["training"]
-            module = training(name, recompute)
-            if name == "expanded":
-                expected = facts.facts(module, config, recompute)
-            else:
-                actual = facts.facts(module, config, recompute)
+class CPAttentionCase(Case):
+    """A program of the CPAttention fixture and what the Qwen3 example must keep of it."""
+
+
+class Conserved(CPAttentionCase):
+    """A step whose CPAttention is one kernel exports what the expanded step exports."""
+
+    expanded: str = ""
+    """The step of the same recompute choice with the gathers outside the kernel."""
+    recompute: str = "none"
+
+    def guard(self, module, problems):
+        config = CONFIGS["cp"]
+        expected = facts.facts(cli.load_authored_ir(f"{self.path}:{self.expanded}"), config, self.recompute)
+        actual = facts.facts(module, config, self.recompute)
         assert normalize(actual) == normalize(expected)
         check_cp_values(actual)
         for policy in policies.POLICIES:
             policies.check(actual, policies.POLICIES[policy](actual), policy)
 
 
-def test_cp_attention_selector_survives_roundtrip():
+@case
+class CompositeNone(Conserved):
+    path: Path = FIXTURE
+    name: str | None = "CompositeNone"
+    expanded: str = "ExpandedNone"
+
+
+@case
+class CompositeLayer(Conserved):
+    path: Path = FIXTURE
+    name: str | None = "CompositeLayer"
+    expanded: str = "ExpandedLayer"
+    recompute: str = "layer"
+
+
+@case
+class SelectorRoundTrip(CPAttentionCase):
     """The recompute selector resolves the live child after HIR printing and parsing."""
-    size = dataclasses.replace(
-        FULL,
-        layers=2,
-        hidden=64,
-        q_heads=4,
-        kv_heads=2,
-        head_dim=16,
-        experts=8,
-        top_k=2,
-        expert_hidden=32,
-        vocab=128,
-        tokens=16,
-    )
-    stage = reload(
-        inspection.as_script(model.build_stage(CONFIGS["cp"], size, 0)),
-        "Stage0",
-    )
-    layer = stage.children["layers"][0]
-    assert list(layer.children) == ["attn_in", "cp_attention", "attn_out", "moe"]
-    assert layer.cp_attention.children["attention"].name == "FlashAttention0"
-    differentiate(
-        stage,
-        wrt=("table",) + step.LAYER_WEIGHTS,
-        recompute=step.selectors("none", 0),
-    )
+
+    path: Path = FIXTURE
+    name: str | None = "Stage0"
+
+    def guard(self, module, problems):
+        stage = reload(inspection.as_script(module), "Stage0")
+        layer = stage.children["layers"][0]
+        assert list(layer.children) == ["attn_in", "cp_attention", "attn_out", "moe"]
+        assert layer.cp_attention.children["attention"].name == "FlashAttention0"
+        differentiate(
+            stage,
+            wrt=("table",) + step.LAYER_WEIGHTS,
+            recompute=step.selectors("none", 0),
+        )
+
+
+CASES = special(CPAttentionCase)
+
+
+@pytest.mark.parametrize("case", CASES, ids=lambda case: case.id)
+def test_cp_attention_case(case: CPAttentionCase) -> None:
+    check_case(case)
