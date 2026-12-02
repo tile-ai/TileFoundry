@@ -596,6 +596,11 @@ def sparse_chain_last(
     return words
 
 
+def planar_geometry(width, channels, *, height=1):
+    return COMMON.pack(win=width, hin=height, cin=channels, wout=width, hout=height, cout=channels,
+                         tile_height=height, node_id=0)
+
+
 def transpose_bypass(width, channels, stage):
     return splice(
         COMMON.pack(win=width, hin=1, cin=channels, wout=width, hout=1, cout=channels, num_groups=1,

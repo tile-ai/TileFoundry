@@ -93,6 +93,7 @@ class Conv(expr.Op):
     ocg_size = expr.ParamDef(kind="attribute", annotation=int, optional=True, default=None)
     omit_ocg = expr.ParamDef(kind="attribute", annotation=bool, optional=True, default=False)
     window = expr.ParamDef(kind="attribute", annotation=tuple, optional=True, default=None)
+    row_stage = expr.ParamDef(kind="attribute", annotation=int, optional=True, default=None)
     source_dma = expr.ParamDef(kind="attribute", annotation=bool, default=False)
     src = expr.ParamDef(kind="input", effect=expr.MemoryEffect.READ, pattern=SRC)
     weight = expr.ParamDef(
@@ -256,7 +257,7 @@ def _(call, ctx) -> None:
     source_storage = expr.StorageKind.GMEM if source_dma else expr.StorageKind.SMEM
     if src.storage != source_storage or (not source_dma and dst.storage != expr.StorageKind.SMEM):
         ctx.error(call, f"convolution source and destination storage disagree with source_dma={source_dma}")
-    if source_dma:
+    if source_dma and call.target.row_stage is None:
         stride = (1, 2) if dst.storage == expr.StorageKind.GMEM else (1, 1)
         if ranks[0] != 4 or call.target.stride != stride:
             ctx.error(call, "convolution source DMA requires a verified strided direct pass or dense producer")

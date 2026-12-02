@@ -2,16 +2,13 @@
 
 from collections.abc import Mapping
 
-from tilefoundry.utils import LazyModule
 from tilefoundry_apple.ane import isa
-from tilefoundry_apple.ane.isa import intrinsic, window_rules
+from tilefoundry_apple.ane.isa import intrinsic, row_rules, window_rules
 from tilefoundry_apple.ane.isa.serialize import TEXT_CONST_RELOCATION
 
 from .bindings import BINDING_ROLE_OUTPUT
 from .records import NAME_BYTES, PROCEDURE_BYTES
 from .relocations import DMA_BASES, base_slots, packet_slots
-
-whole_row = LazyModule("tilefoundry_apple.ane.codegen.whole_row")
 
 DST = isa.TileDMADst.tile_dma_dst_base_addr_lo.addr
 
@@ -54,7 +51,7 @@ def validate(image: "Image") -> None:
     for item in image.io:
         item.validate(image.layout)
     if image.whole_row:
-        whole_row.validate(image)
+        require_whole_row(image, base_slots(image.program))
         return
     outputs = {item.name for item in image.bindings() if item.role == BINDING_ROLE_OUTPUT}
     slots = base_slots(image.program)
@@ -232,6 +229,63 @@ def require_coefficient_bindings(image: "Image", slots: Mapping[int, tuple[int, 
                 raise ValueError("lookup table range leaves its planned block")
         else:
             raise ValueError(f"coefficient register {register:#x} read range is not decoded yet")
+
+
+def require_whole_row(image, slots) -> None:
+    """Check signature, hidden slab bounds and coefficient bindings for a whole row."""
+    row = row_rules.row_desc()
+    profile = row_rules.ROW
+    vector = isa.TensorDesc.from_shape("f16", (1, row.channels, 1, 1))
+    inputs, outputs = image.io[:-image.output_count], image.io[-image.output_count:]
+    spans = profile.projection_windows * len(outputs)
+    if (len(inputs) != 3 or len(outputs) != 3 or len(image.program.tds) != profile.descriptors
+            or sum(b.desc == row for b in inputs) != 1
+            or any(b.desc not in (row, vector) for b in inputs) or any(b.desc != row for b in outputs)
+            or image.record_count != row_rules.RECORD_COUNT or image.layout != "canonical"
+            or image.packed_spatial is not None or image.text_constants or image.format_code not in (None, 0xEA)
+            or image.scratch_bytes != profile.scratch_planes * row.storage_bytes
+            or len(image.coefficients) != len(spans)
+            or any(not block.layout.whole_row or block.layout.shape != (count, row.channels, 1, 1)
+                   or block.layout.bias != (i < 2 * len(profile.projection_windows))
+                   for i, (block, count) in enumerate(zip(image.coefficients, spans, strict=True)))):
+        raise ValueError("image does not match the verified whole-row signature and coefficient layout")
+    flags = {word: packet.flags for _, word, packet in packet_slots(image.program) if packet.flags}
+    external = {reloc.word_offset: reloc.symbol for reloc in image.relocs}
+    if len(external) != len(image.relocs):
+        raise ValueError("duplicate whole-row signature binding")
+    bindings = {item.name: (index, item) for index, item in enumerate(image.bindings())}
+    src2 = isa.TileDMASrc.tile_dma_src2_base_addr_lo.addr
+    for word, (index, register, address) in slots.items():
+        if register not in DMA_BASES:
+            continue
+        values = image.program.tds[index].values()
+        common = isa.Common
+        if register == DST:
+            dims = common.cout, common.hout, common.wout
+        else:
+            dims = common.cin, common.hin, common.win
+        channels, height, width = (field_value(values, field) for field in dims)
+        extent = channels * height * width * row.element_bytes
+        if flags.get(word) == row_rules.SCRATCH_RELOCATION:
+            last = address + extent - 1
+            if (word in external or extent <= 0 or not 0 <= address <= last < image.scratch_bytes
+                    or address // row.storage_bytes != last // row.storage_bytes):
+                raise ValueError("whole-row DMA leaves its hidden scratch slab")
+            continue
+        if register == src2 or word not in external or external[word] not in bindings:
+            raise ValueError("whole-row DMA has an unbound signature surface")
+        slot, binding = bindings[external.pop(word)]
+        if register == DST:
+            channel, remainder = divmod(address, binding.desc.channel)
+            fits = not remainder and width == row.width and channel + channels <= row.channels
+        else:
+            fits = address == 0 and (channels, height, width) == binding.desc.shape[1:]
+        if (not fits or flags.get(word) != isa.io_relocation(slot)
+                or (register == DST) != (binding.role == BINDING_ROLE_OUTPUT)):
+            raise ValueError("whole-row DMA leaves its signature surface")
+    if external:
+        raise ValueError("whole-row relocations name unused slots")
+    require_coefficient_bindings(image, slots)
 
 
 def require_packed(image, slots) -> None:

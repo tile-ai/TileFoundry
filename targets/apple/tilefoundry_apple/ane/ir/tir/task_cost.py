@@ -17,7 +17,7 @@ from .pe import Binary, Pool, Reduce, Unary
 def task_cost(call: expr.Call, ctx: cost.Context) -> cost.Cost:
     """These tasks write one destination; the HIR result aliases that operand."""
     boundaries = access.projected(access.relations_of(call, ctx), call, ctx)
-    params = (param for param in expr.signature_of(type(call.target)) if param.kind == "input")
+    params = tuple(param for param in expr.signature_of(type(call.target)) if param.kind == "input")[:len(call.args)]
     traffic = []
     for type_, param, boundary in zip(cost.input_types(call, ctx), params, boundaries[:-1], strict=True):
         elements = access.reached_elements(boundary)

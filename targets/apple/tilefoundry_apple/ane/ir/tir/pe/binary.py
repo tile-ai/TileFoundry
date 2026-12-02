@@ -23,6 +23,7 @@ KINDS = MappingProxyType(
 CHANNELS, HEIGHT, WIDTH = (pattern.Wildcard(f"dst.shape[{axis}]") for axis in (1, 2, 3))
 RHS_CHANNELS = pattern.Wildcard("rhs.shape[1]")
 RHS_STEP = pattern.Wildcard("rhs.strides[3]")
+RHS_WIDTH = pattern.Wildcard("rhs.shape[3]")
 RHS_CHANNEL_STEP = pattern.Wildcard("rhs.strides[1]")
 RHS_STORAGE = pattern.Wildcard("rhs.storage")
 RHS = pattern.Tensor(
@@ -32,14 +33,14 @@ RHS = pattern.Tensor(
             "rhs.shape[1]", predicates=((RHS_CHANNELS == 1) | (RHS_CHANNELS == CHANNELS),)
         ),
         HEIGHT,
-        WIDTH,
+        pattern.Wildcard("rhs.shape[3]", predicates=((RHS_WIDTH == 1) | (RHS_WIDTH == WIDTH),)),
     ),
     dtype=layout.one_of("dtype", layout.FLOATS),
     storage=layout.stored("rhs", pattern.Or(expr.StorageKind.SMEM, expr.StorageKind.GMEM)),
     layout=pattern.Layout(
         strides=(pattern.Wildcard(), RHS_CHANNEL_STEP, pattern.Wildcard(), RHS_STEP),
         predicates=(
-            (WIDTH == 1) | (RHS_STEP == 1),
+            (RHS_WIDTH == 1) | (RHS_STEP == 1),
             (RHS_STORAGE == int(expr.StorageKind.SMEM)) |
             ((RHS_CHANNELS == CHANNELS) & (HEIGHT == 1) & (RHS_CHANNEL_STEP == WIDTH)),
         ),
@@ -73,9 +74,14 @@ class Binary(expr.Op):
     omit_ocg = expr.ParamDef(kind="attribute", annotation=bool, optional=True, default=False)
     window = expr.ParamDef(kind="attribute", annotation=tuple, optional=True, default=None)
     interleave = expr.ParamDef(kind="attribute", annotation=int, optional=True, default=None)
-    lhs = expr.ParamDef(kind="input", effect=expr.MemoryEffect.READ, pattern=layout.feature("lhs", layout.SMEM_ONLY))
+    row_stage = expr.ParamDef(kind="attribute", annotation=int, optional=True, default=None)
+    lhs = expr.ParamDef(kind="input", effect=expr.MemoryEffect.READ,
+                        pattern=layout.feature("lhs", pattern.Or(expr.StorageKind.SMEM, expr.StorageKind.GMEM)))
     rhs = expr.ParamDef(kind="input", effect=expr.MemoryEffect.READ, pattern=RHS)
-    dst = expr.ParamDef(kind="input", effect=expr.MemoryEffect.WRITE, pattern=layout.feature("dst", layout.SMEM_ONLY))
+    dst = expr.ParamDef(kind="input", effect=expr.MemoryEffect.WRITE,
+                        pattern=layout.feature("dst", pattern.Or(expr.StorageKind.SMEM, expr.StorageKind.GMEM)))
+    center = expr.ParamDef(kind="input", effect=expr.MemoryEffect.READ, optional=True,
+                           pattern=layout.feature("center", layout.SMEM_ONLY))
     between = (pattern.SameConstraint("shape", "lhs", "dst"),)
 
 
@@ -86,8 +92,21 @@ def _(call, ctx) -> types.TupleType:
 
 @verify.register(Binary)
 def _(call, ctx) -> None:
-    lhs, rhs, dst = (ctx.type_of(arg) for arg in call.args)
-    lanes = call.target.interleave
+    lhs, rhs, dst, *center = (ctx.type_of(arg) for arg in call.args)
+    op = call.target
+    if op.row_stage is not None:
+        if (op.row_stage not in (0, 1, 2) or op.interleave is not None or op.window is not None
+                or lhs.storage is not expr.StorageKind.GMEM or rhs.storage is not expr.StorageKind.SMEM
+                or rhs.shape != (*lhs.shape[:-1], 1)
+                or (dst.storage is expr.StorageKind.SMEM) != (op.row_stage == 0)
+                or bool(center) != (op.row_stage == 0) or center and center[0].shape != rhs.shape
+                or op.kind is not (expr.BinaryKind.ADD if op.row_stage == 2 else expr.BinaryKind.MUL)):
+            ctx.error(call, "whole-row binary operands disagree with the selected stage")
+        return
+    if (lhs.storage is not expr.StorageKind.SMEM or dst.storage is not expr.StorageKind.SMEM
+            or center or rhs.shape[-1] != lhs.shape[-1]):
+        ctx.error(call, "binary needs SMEM lhs and dst, and matching widths")
+    lanes = op.interleave
     if (lanes is not None) != (rhs.storage is expr.StorageKind.GMEM):
         ctx.error(call, "an interleaved rhs must be a GMEM position constant")
     if lanes is not None and (
@@ -113,8 +132,10 @@ def compute(kind, lhs, rhs):
 
 @evaluator.register(Binary)
 def _(ctx):
-    *sources, dst = ctx.args
-    lhs, rhs = (arg.data.to(utils.torch.float32) for arg in sources)
+    left, right, dst, *center = ctx.args
+    lhs, rhs = (arg.data.to(utils.torch.float32) for arg in (left, right))
+    if center:
+        lhs = evaluation.significant(lhs - center[0].data.float())
     return evaluation.write(dst, compute(ctx.op.kind, lhs, rhs))
 
 

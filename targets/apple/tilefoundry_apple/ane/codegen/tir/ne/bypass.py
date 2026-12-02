@@ -11,7 +11,7 @@ from tilefoundry.ir import expr
 from tilefoundry_apple.ane import isa, target
 from tilefoundry_apple.ane.codegen import context
 from tilefoundry_apple.ane.ir import tir
-from tilefoundry_apple.ane.isa import intrinsic
+from tilefoundry_apple.ane.isa import intrinsic, row_rules
 
 NONLINEAR = MappingProxyType(
     {
@@ -28,6 +28,9 @@ IDENTITY_CHANNELS = 32
 @codegen.register(target.Target, codegen.Role.EMIT, tir.Bypass)
 def emit(call: expr.Call, ctx: context.Context) -> None:
     op = call.target
+    if op.row_stage is not None:
+        emit_row(call, ctx)
+        return
     if op.padding_stage is not None:
         emit_padding(call, ctx)
         return
@@ -87,6 +90,48 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
             swap_pitches=perm == HEIGHT_OUTER,
         ),
     )
+
+
+def emit_row(call, ctx):
+    source, destination = call.args
+    stage = call.target.row_stage
+    row = row_rules.row_desc()
+    channels, width = row.channels, row.width
+    transposed = (1, width, 1, channels)
+    shape = (tuple(source.type.shape), tuple(destination.type.shape))
+    if stage not in (0, 1) or shape != ((row.shape, transposed) if stage == 0 else (transposed, row.shape)):
+        raise ValueError("whole-row transpose requires its verified input and output geometry")
+    if stage == 0:
+        ctx.row_task(0, 0x73, log=8, debug=0x68, engine=0x50001)
+        if ctx.row_surface(source, context.SOURCE) or ctx.row_surface(
+            destination, context.RESULT, plane=0, write=True
+        ):
+            raise ValueError("whole-row input transpose needs complete source and scratch surfaces")
+        ctx.emit(dict(row_input(row)))
+        return
+    groups = width // row_rules.ROW.reduction_tokens
+    index = ctx.row_task(2 * groups + 2, debug=0, drams=0x7F, engine=0x50001)
+    base = ctx.row_surface(destination, context.RESULT, plane=1, write=True)
+    statistics = row_rules.norm_statistics()
+    row_pitch = width * 256
+    words = intrinsic.transpose_bypass(channels, width, 0)
+    words.merge(intrinsic.dma_result(width * 16, tag=index, interleave=8, address=base, hint=15))
+    words.update({0x0504: 0x103, 0x0508: statistics, 0x050C: 256,
+                   **dict.fromkeys((0x0510, 0x0514, 0x0518), row_pitch), 0x0530: 0x84A,
+                   0x0534: statistics + 2 * row_pitch})
+    ctx.emit(dict(words))
+
+
+def row_input(row):
+    channels, width = row.channels, row.width
+    pitch = (width * 2 + 63) // 64 * 64
+    lanes = 8
+    words = intrinsic.transpose_bypass(width, channels, 2)
+    words.merge(intrinsic.dma_source(pitch))
+    words.merge(intrinsic.dma_result(channels * 2 * lanes, interleave=lanes, hint=15))
+    words.update({0x0504: 0x00500172, 0x0530: 0x0050007A | (lanes << 8), 0x050C: 256, 0x0534: channels * 256,
+                  **dict.fromkeys((0x0510, 0x0514, 0x0518), channels * 256)})
+    return words
 
 
 def emit_padding(call, ctx):

@@ -1267,8 +1267,8 @@ class WholeRowAttention(AneCase):
         palette = pack("<64e", *(i / 32 for i in range(64)))
         indices = bytes(range(64)) * (1280 * 1280 // 64)
         bias = pack("<1280e", *(i / 512 for i in range(1280)))
-        return {role: (palette, indices) for role in ("q", "k", "v")} | {
-            "b_q": bias, "b_k": bytes(len(bias)), "b_v": bias,
+        return {f"w_{role}": (palette, indices) for role in ("q", "k", "v")} | {
+            "b_q": bias, "b_v": bias,
         }
 
 

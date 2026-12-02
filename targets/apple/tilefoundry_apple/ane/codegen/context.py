@@ -15,7 +15,7 @@ from tilefoundry import codegen, dispatch
 from tilefoundry.ir import expr, types
 from tilefoundry_apple.ane import isa, target
 from tilefoundry_apple.ane.ir import tir
-from tilefoundry_apple.ane.isa import window_rules
+from tilefoundry_apple.ane.isa import row_rules, window_rules
 
 from . import hwx
 
@@ -35,7 +35,7 @@ class Window:
     shape: tuple[int, ...]
 
 
-CoefficientKey = tuple[Window, Window | None, bytes, bool, int]
+CoefficientKey = tuple[Window, Window | None, bytes, bool, int, bool]
 
 
 class UnboundSparseWeights(ValueError):
@@ -65,6 +65,11 @@ class Context:
         self.task_headers: dict[int, dict[int, int]] = {}
         self.interleaved_sources: set[int] = set()
         self.text_sources: dict[int, int] = {}
+        self.whole_row = False
+        self.scratch_planes: dict[expr.Expr, int] = {}
+        self.scratch_slots: dict[int, set[int]] = {}
+        self.scratch_producers: dict[int, expr.Expr] = {}
+        self.merged_source_masks: set[int] = set()
 
     @property
     def fresh(self) -> bool:
@@ -89,6 +94,7 @@ class Context:
         depthwise: bool = False,
         *,
         sparse_height: int = 0,
+        whole_row: bool = False,
     ) -> hwx.CoefficientLayout:
         """Plan a constant window's first use, its lanes led by *lut* and *bias*; retain its passes.
 
@@ -96,13 +102,14 @@ class Context:
         """
         window = self.window(weight)
         biased = None if bias is None else self.window(bias)
-        key = (window, biased, lut, depthwise, sparse_height)
+        key = (window, biased, lut, depthwise, sparse_height, whole_row)
         layout = self.coefficients.get(key)
         if layout is None:
             dtype = weight.type.dtype
             palette_bits = dtype.bit_width if isinstance(dtype, expr.PaletteDType) else 0
             base = sum(item.size for item in self.coefficients.values())
-            layout = hwx.CoefficientLayout(window.shape, base, lut, bias is not None, depthwise, palette_bits)
+            layout = hwx.CoefficientLayout(window.shape, base, lut, bias is not None, depthwise, palette_bits,
+                                           whole_row=whole_row)
             _, inputs, kh, kw = layout.shape
             expected = (inputs * kh * kw, kh * kw, kw, 1)
             if not tir.layout.strided(weight.type, expected):
@@ -169,7 +176,9 @@ class Context:
             for operand, root in zip(sources, roots):
                 if root not in self.producers:
                     raise ValueError("L2 source requires a preceding producer")
-                if root.type != operand.type:
+                if root.type != operand.type and not (
+                    isinstance(call.target, tir.Reduce) and call.target.row_group is not None
+                ):
                     raise ValueError("L2 source must match producer geometry and layout")
                 if root in self.windows and sum(end - start for start, end in self.windows[root]) != (
                     tensor_desc_of(root.type, root.name).l2_extent
@@ -188,6 +197,10 @@ class Context:
                 continue
             read.update(roots)
             root = self.symbols.get(destination, destination)
+            if root.type.storage is expr.StorageKind.GMEM and getattr(call.target, "row_stage", None) is not None:
+                # Hidden and external addresses are determined by the issuing op.
+                produced.append((root, call))
+                continue
             if root in self.producers and (destination is root or root in read or root not in self.windows):
                 raise ValueError("L2 tensor must have exactly one producer")
             if destination is not root:
@@ -208,6 +221,9 @@ class Context:
             raise ValueError("T.ane.store: its source is read again after being written out; "
                              "store a copy made by T.ane.unary()")
         for root, call in produced:
+            if getattr(call.target, "row_stage", None) is not None or getattr(call.target, "row_group", None) is not None:
+                self.transfers.append({})
+                continue
             loaded = isinstance(call.target, tir.Load)
             if isinstance(call.target, tir.Conv) and call.target.source_dma:
                 source = call.args[0]
@@ -248,6 +264,8 @@ class Context:
 
     def binding_desc(self, param: expr.Var) -> isa.TensorDesc:
         """Describe an entry buffer and validate any lowered GMEM scratch views."""
+        if self.whole_row:
+            return isa.TensorDesc.from_shape(param.type.dtype.name, tuple(param.type.shape))
         if len(param.type.shape) != 1:
             return tensor_desc_of(param.type, param.name, strided=True, view=self.views.get(param))
         count = expr.static_dim_value(param.type.shape[0])
@@ -258,6 +276,38 @@ class Context:
                 if self.address_of(operand) + view.storage_bytes > count * desc.element_bytes:
                     raise ValueError("scratch view leaves its entry buffer")
         return desc
+
+    def row_task(self, expected, command=0, *, log=0, debug=0xFFF800, drams=0, engine=1):
+        index = len(self.passes)
+        if len(self.transfers) != row_rules.ROW.descriptors or index != expected or self.packed_spatial is not None:
+            raise ValueError("whole-row instruction is outside its verified stage")
+        self.whole_row = True
+        self.task_headers[index] = {0x04: command, 0x08: log, 0x10: debug, 0x18: drams, 0x1C: engine}
+        return index
+
+    def row_surface(self, operand, register, *, plane=None, write=False):
+        """Bind a DMA operand to its entry surface or to a produced hidden slab."""
+        idx = len(self.passes)
+        root = self.symbols.get(operand, operand)
+        address = self.address_of(operand)
+        if plane is None:
+            if len(root.type.shape) != 4:
+                raise ValueError("whole-row signature DMA requires a feature surface")
+            self.transfers[idx][register] = root
+            return address
+        span = row_rules.row_desc().storage_bytes
+        shape = tuple(expr.static_dim_value(d) for d in root.type.shape)
+        if shape != (span // 2,) or not 0 <= plane < row_rules.ROW.scratch_planes:
+            raise ValueError("whole-row DMA needs a row-sized hidden allocation")
+        if write:
+            if address or root in self.scratch_planes:
+                raise ValueError("whole-row hidden DMA must fill a new scratch value")
+            self.scratch_planes[root] = plane
+            self.scratch_producers[plane] = root
+        elif self.scratch_producers.get(plane) is not root:
+            raise ValueError("whole-row hidden source requires a preceding DMA producer")
+        self.scratch_slots.setdefault(idx, set()).add(register)
+        return plane * span + address
 
     def packed_position(self, placement):
         index = len(self.passes)

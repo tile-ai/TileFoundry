@@ -97,6 +97,8 @@ T.ane.load
   target             apple.m2_pro.ane
   target capability  memory.load
   execution mesh     Mesh(('engine',), Layout(((1,),), ((1,),)))
+  parameters
+    row_stage  any value (type int) or None (default None)
   operands
     src  Tensor(dtype=dtype where one of {f16}, storage=any value where one of {gmem}, layout=one of {Layout((1, src.shape[1], src.shape[2], src.shape[3]), (_, _, _, src.strides[3])) where src.shape[1] <= 65536; src.shape[2] <= 16384; src.shape[3] <= 16384; (src.shape[3] == 1) | (src.strides[3] == 1); Layout((src.shape[0], src.shape[1]), src.layout) where src.shape[0] <= 16384; src.shape[1] <= 65536})
     dst  Tensor(dtype=dtype where one of {f16}, storage=any value where one of {smem}, layout=one of {Layout((1, dst.shape[1], dst.shape[2], dst.shape[3]), (_, _, _, dst.strides[3])) where dst.shape[1] <= 65536; dst.shape[2] <= 16384; dst.shape[3] <= 16384; (dst.shape[3] == 1) | (dst.strides[3] == 1); Layout((dst.shape[0], dst.shape[1]), dst.layout) where dst.shape[0] <= 16384; dst.shape[1] <= 65536})
@@ -118,6 +120,8 @@ T.ane.bypass
   target capability  ne.bypass
   execution mesh     Mesh(('engine',), Layout(((1,),), ((1,),)))
   parameters
+    row_stage         any value (type int) or None (default None)
+    padding_stage     any value (type int) or None (default None)
     perm              any value where one of {(0, 1, 2); (0, 2, 1); (1, 0, 2); (1, 2, 0); (2, 0, 1); (2, 1, 0)} (type tuple) (default (0, 1, 2))
     nonlinear         any value in {T.ane.Nonlinear.NONE, T.ane.Nonlinear.RELU, T.ane.Nonlinear.SIGMOID, T.ane.Nonlinear.SILU, T.ane.Nonlinear.GELU, T.ane.Nonlinear.TANH} (default T.ane.Nonlinear.NONE)
     patch             any value (type tuple) or None (default None)
@@ -126,8 +130,8 @@ T.ane.bypass
     ocg_size          any value (type int) or None (default None)
     omit_ocg          any value (type bool) or None (default False)
   operands
-    src  Tensor(dtype=dtype where one of {f16}, storage=any value where one of {smem}, layout=one of {Layout((1, src.shape[1], src.shape[2], src.shape[3]), (_, _, _, src.strides[3])) where src.shape[1] <= 65536; src.shape[2] <= 16384; src.shape[3] <= 16384; (src.shape[3] == 1) | (src.strides[3] == 1); Layout((src.shape[0], src.shape[1]), src.layout) where src.shape[0] <= 16384; src.shape[1] <= 65536})
-    dst  Tensor(dtype=dtype where one of {f16}, storage=any value where one of {smem}, layout=one of {Layout((1, dst.shape[1], dst.shape[2], dst.shape[3]), (_, _, _, dst.strides[3])) where dst.shape[1] <= 65536; dst.shape[2] <= 16384; dst.shape[3] <= 16384; (dst.shape[3] == 1) | (dst.strides[3] == 1); Layout((dst.shape[0], dst.shape[1]), dst.layout) where dst.shape[0] <= 16384; dst.shape[1] <= 65536})
+    src  Tensor(dtype=dtype where one of {f16}, storage=any value where one of {smem; gmem}, layout=one of {Layout((1, src.shape[1], src.shape[2], src.shape[3]), (_, _, _, src.strides[3])) where src.shape[1] <= 65536; src.shape[2] <= 16384; src.shape[3] <= 16384; (src.shape[3] == 1) | (src.strides[3] == 1); Layout((src.shape[0], src.shape[1]), src.layout) where src.shape[0] <= 16384; src.shape[1] <= 65536})
+    dst  Tensor(dtype=dtype where one of {f16}, storage=any value where one of {smem; gmem}, layout=one of {Layout((1, dst.shape[1], dst.shape[2], dst.shape[3]), (_, _, _, dst.strides[3])) where dst.shape[1] <= 65536; dst.shape[2] <= 16384; dst.shape[3] <= 16384; (dst.shape[3] == 1) | (dst.strides[3] == 1); Layout((dst.shape[0], dst.shape[1]), dst.layout) where dst.shape[0] <= 16384; dst.shape[1] <= 65536})
 
 T.ane.conv
   target             apple.m2_pro.ane
@@ -144,10 +148,13 @@ T.ane.conv
     width_code     any value (type int) or None (default None)
     ocg_size       any value (type int) or None (default None)
     omit_ocg       any value (type bool) or None (default False)
+    window         any value (type tuple) or None (default None)
+    row_stage      any value (type int) or None (default None)
+    source_dma     any value (type bool) (default False)
   operands
-    src     Tensor(dtype=dtype where one of {f16}, storage=any value where one of {smem}, layout=one of {Layout((1, src.shape[1], src.shape[2], src.shape[3]), (_, _, _, src.strides[3])) where src.shape[1] <= 65536; src.shape[2] <= 16384; src.shape[3] <= 16384; (src.shape[3] == 1) | (src.strides[3] == 1); Layout((src.shape[0], src.shape[1]), src.layout) where src.shape[0] <= 16384; src.shape[1] <= 65536})
+    src     Tensor(dtype=dtype where one of {f16}, storage=any value where one of {gmem; smem}, layout=one of {Layout((1, src.shape[1], src.shape[2], src.shape[3]), (_, _, _, src.strides[3])) where src.shape[1] <= 65536; src.shape[2] <= 16384; src.shape[3] <= 16384; (src.shape[3] == 1) | (src.strides[3] == 1); Layout((src.shape[0], src.shape[1]), src.layout) where src.shape[0] <= 16384; src.shape[1] <= 65536})
     weight  Tensor(dtype=any value where one of {f16; f16p4; f16p6; f16p8}, storage=any value where one of {gmem}, layout=one of {Layout((weight.shape[0], weight.shape[1], weight.shape[2], weight.shape[3]), weight.layout) where weight.shape[0] <= 65536; weight.shape[1] <= 65536; weight.shape[2] <= 32; weight.shape[3] <= 32; Layout((weight.shape[0], weight.shape[1]), weight.layout) where weight.shape[0] <= 65536; weight.shape[1] <= 65536})
-    dst     Tensor(dtype=dtype where one of {f16}, storage=any value where one of {smem}, layout=one of {Layout((1, dst.shape[1], dst.shape[2], dst.shape[3]), (_, _, _, dst.strides[3])) where dst.shape[1] <= 65536; dst.shape[2] <= 16384; dst.shape[3] <= 16384; (dst.shape[3] == 1) | (dst.strides[3] == 1); Layout((dst.shape[0], dst.shape[1]), dst.layout) where dst.shape[0] <= 16384; dst.shape[1] <= 65536})
+    dst     Tensor(dtype=dtype where one of {f16}, storage=any value where one of {gmem; smem}, layout=one of {Layout((1, dst.shape[1], dst.shape[2], dst.shape[3]), (_, _, _, dst.strides[3])) where dst.shape[1] <= 65536; dst.shape[2] <= 16384; dst.shape[3] <= 16384; (dst.shape[3] == 1) | (dst.strides[3] == 1); Layout((dst.shape[0], dst.shape[1]), dst.layout) where dst.shape[0] <= 16384; dst.shape[1] <= 65536})
     bias    Tensor(shape=(any value where bias.shape[0] <= 65536,), dtype=dtype where one of {f16}, storage=any value where one of {gmem}, layout=any layout) or None (default None)
 
 T.relu
@@ -170,10 +177,14 @@ T.ane.binary
     width_code  any value (type int) or None (default None)
     ocg_size    any value (type int) or None (default None)
     omit_ocg    any value (type bool) or None (default False)
+    window      any value (type tuple) or None (default None)
+    interleave  any value (type int) or None (default None)
+    row_stage   any value (type int) or None (default None)
   operands
-    lhs  Tensor(shape=(1, any value where lhs.shape[1] <= 65536, any value where lhs.shape[2] <= 16384, any value where lhs.shape[3] <= 16384), dtype=dtype where one of {f16}, storage=any value where one of {smem}, layout=Layout(lhs.layout, (_, _, _, lhs.strides[3])) where (lhs.shape[3] == 1) | (lhs.strides[3] == 1))
-    rhs  Tensor(shape=(1, any value where (rhs.shape[1] == 1) | (rhs.shape[1] == dst.shape[1]), dst.shape[2], dst.shape[3]), dtype=dtype where one of {f16}, storage=any value where one of {smem; gmem}, layout=Layout(rhs.layout, (_, rhs.strides[1], _, rhs.strides[3])) where (dst.shape[3] == 1) | (rhs.strides[3] == 1); (rhs.storage == 3) | (rhs.shape[1] == 160) & (dst.shape[2] == 1) & ((dst.shape[3] == 320) | (dst.shape[3] == 220)) & (rhs.strides[1] == dst.shape[3]))
-    dst  Tensor(shape=(1, any value where dst.shape[1] <= 65536, any value where dst.shape[2] <= 16384, any value where dst.shape[3] <= 16384), dtype=dtype where one of {f16}, storage=any value where one of {smem}, layout=Layout(dst.layout, (_, _, _, dst.strides[3])) where (dst.shape[3] == 1) | (dst.strides[3] == 1))
+    lhs     Tensor(shape=(1, any value where lhs.shape[1] <= 65536, any value where lhs.shape[2] <= 16384, any value where lhs.shape[3] <= 16384), dtype=dtype where one of {f16}, storage=any value where one of {smem; gmem}, layout=Layout(lhs.layout, (_, _, _, lhs.strides[3])) where (lhs.shape[3] == 1) | (lhs.strides[3] == 1))
+    rhs     Tensor(shape=(1, any value where (rhs.shape[1] == 1) | (rhs.shape[1] == dst.shape[1]), dst.shape[2], any value where (rhs.shape[3] == 1) | (rhs.shape[3] == dst.shape[3])), dtype=dtype where one of {f16}, storage=any value where one of {smem; gmem}, layout=Layout(rhs.layout, (_, rhs.strides[1], _, rhs.strides[3])) where (rhs.shape[3] == 1) | (rhs.strides[3] == 1); (rhs.storage == 3) | (rhs.shape[1] == dst.shape[1]) & (dst.shape[2] == 1) & (rhs.strides[1] == dst.shape[3]))
+    dst     Tensor(shape=(1, any value where dst.shape[1] <= 65536, any value where dst.shape[2] <= 16384, any value where dst.shape[3] <= 16384), dtype=dtype where one of {f16}, storage=any value where one of {smem; gmem}, layout=Layout(dst.layout, (_, _, _, dst.strides[3])) where (dst.shape[3] == 1) | (dst.strides[3] == 1))
+    center  Tensor(shape=(1, any value where center.shape[1] <= 65536, any value where center.shape[2] <= 16384, any value where center.shape[3] <= 16384), dtype=dtype where one of {f16}, storage=any value where one of {smem}, layout=Layout(center.layout, (_, _, _, center.strides[3])) where (center.shape[3] == 1) | (center.strides[3] == 1)) or None
   between operands
     lhs.shape = dst.shape
 
@@ -213,11 +224,13 @@ T.ane.reduce
     width_code  any value (type int) or None (default None)
     ocg_size    any value (type int) or None (default None)
     omit_ocg    any value (type bool) or None (default False)
+    row_group   any value (type int) or None (default None)
   operands
-    src  Tensor(shape=(1, any value where src.shape[1] <= 65536, any value where src.shape[2] <= 16384, any value where src.shape[3] <= 16384), dtype=dtype where one of {f16}, storage=any value where one of {smem}, layout=Layout(src.layout, (_, _, _, src.strides[3])) where (src.shape[3] == 1) | (src.strides[3] == 1))
-    dst  switch keepdim:
-           keepdim=True: Tensor(shape=(1, any value where dst.shape[1] <= 65536, any value where dst.shape[2] <= 16384, any value where dst.shape[3] <= 16384), dtype=dtype where one of {f16}, storage=any value where one of {smem}, layout=Layout(dst.layout, (_, _, _, dst.strides[3])) where (dst.shape[3] == 1) | (dst.strides[3] == 1))
-           keepdim=False: Tensor(shape=(1, any value where dst.shape[1] <= 65536), dtype=dtype where one of {f16}, storage=any value where one of {smem}, layout=any layout)
+    src     Tensor(shape=(1, any value where src.shape[1] <= 65536, any value where src.shape[2] <= 16384, any value where src.shape[3] <= 16384), dtype=dtype where one of {f16}, storage=any value where one of {smem; gmem}, layout=Layout(src.layout, (_, _, _, src.strides[3])) where (src.shape[3] == 1) | (src.strides[3] == 1))
+    dst     switch keepdim:
+              keepdim=True: Tensor(shape=(1, any value where dst.shape[1] <= 65536, any value where dst.shape[2] <= 16384, any value where dst.shape[3] <= 16384), dtype=dtype where one of {f16}, storage=any value where one of {smem}, layout=Layout(dst.layout, (_, _, _, dst.strides[3])) where (dst.shape[3] == 1) | (dst.strides[3] == 1))
+              keepdim=False: Tensor(shape=(1, any value where dst.shape[1] <= 65536), dtype=dtype where one of {f16}, storage=any value where one of {smem}, layout=any layout)
+    center  Tensor(shape=(1, any value where center.shape[1] <= 65536, any value where center.shape[2] <= 16384, any value where center.shape[3] <= 16384), dtype=dtype where one of {f16}, storage=any value where one of {smem}, layout=Layout(center.layout, (_, _, _, center.strides[3])) where (center.shape[3] == 1) | (center.strides[3] == 1)) or None
 
 T.ane.unary
   target             apple.m2_pro.ane

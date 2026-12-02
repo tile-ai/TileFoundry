@@ -13,7 +13,7 @@ from tilefoundry_apple.ane import isa, target
 from tilefoundry_apple.ane.codegen import context
 from tilefoundry_apple.ane.codegen.hwx.constants import interleave
 from tilefoundry_apple.ane.ir import tir
-from tilefoundry_apple.ane.isa import intrinsic, window_rules
+from tilefoundry_apple.ane.isa import intrinsic, row_rules, window_rules
 
 OPS = MappingProxyType(
     {
@@ -35,6 +35,9 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
         raise ValueError(f"T.ane.binary: ocg_size={op.ocg_size!r} is not decoded yet")
     if op.omit_ocg is not False:
         raise ValueError(f"T.ane.binary: omit_ocg={op.omit_ocg!r} is not decoded yet")
+    if op.row_stage is not None:
+        emit_row(call, ctx)
+        return
     lhs, rhs, destination = call.args
     dst = context.tensor_desc_of(destination.type, "dst")
     if op.window is not None:
@@ -96,6 +99,49 @@ def emit_position(call: expr.Call, ctx: context.Context, dst: isa.TensorDesc) ->
         raise ValueError("position ADD needs a contiguous constant and matching output channel window")
     ctx.text_constants.extend(interleave(ctx.constant_bytes(constant, spatial.position_bytes), spatial.group, call.target.interleave))
     ctx.emit(intrinsic.add_interleaved(spatial.group, spatial.middle.l2_extent, index, count))
+
+
+def emit_row(call, ctx):
+    lhs, rhs, destination, *center = call.args
+    stage = call.target.row_stage
+    row = row_rules.row_desc()
+    channels, width = row.channels, row.width
+    groups = width // row_rules.ROW.reduction_tokens
+    if stage not in (0, 1, 2) or tuple(lhs.type.shape) != (
+        (1, width, 1, channels) if stage == 0 else row.shape
+    ) or lhs.type.shape != destination.type.shape or bool(center) != (stage == 0):
+        raise ValueError("whole-row arithmetic needs the verified row geometry")
+    if stage == 0:
+        index = ctx.row_task(2 * groups + 1, 0x39, engine=0)
+        if ctx.row_surface(lhs, context.SOURCE, plane=0):
+            raise ValueError("normalization must read the complete transposed row")
+        pitch, statistics = width * 256, row_rules.norm_statistics()
+        words = intrinsic.planar_geometry(channels, width)
+        words.merge(intrinsic.COMMON.pack(task_type=isa.TaskType.PE_GOC, patch_width=7,
+                                         pe_src2_transpose=1, source_routing=1))
+        words.merge(intrinsic.dma_source(channels * 16, tag=index, interleave=8, hint=0x41, cache=0x4E, phase=15))
+        words.update({0x0504: 0x400842, 0x0508: statistics + pitch, 0x050C: 256,
+                      **dict.fromkeys((0x0510, 0x0514, 0x0518), pitch), 0x0524: statistics // 2,
+                      0x0530: 0x103, 0x0534: statistics, 0x0538: 256,
+                      **dict.fromkeys((0x053C, 0x0540, 0x0544), pitch), 0x0900: 0xC0000})
+    else:
+        final = stage == 2
+        index = ctx.row_task(2 * groups + 2 + 2 * stage, 0x73, drams=1)
+        source = ctx.row_surface(lhs, context.SOURCE, plane=stage)
+        result = ctx.row_surface(destination, context.RESULT, plane=0 if final else 2, write=True)
+        vector, plane = channels * 16, channels * 1024
+        words = intrinsic.planar_geometry(width, channels)
+        words.merge(intrinsic.COMMON.pack(task_type=isa.TaskType.PE_EW_BINARY, patch_width=9, source_routing=1))
+        words[0x0034] = 0x10
+        words.merge(intrinsic.PE.pack(op=OPS[call.target.kind][0], second_source=2))
+        words.merge(intrinsic.dma_source(width * 16, tag=index, interleave=8, hint=0x41, cache=0x4E,
+                                         address=source, phase=1))
+        words.merge(intrinsic.dma_result(width * 16, tag=index, interleave=8, address=result,
+                                         hint=15, control=0x44000000 if final else 0))
+        words.update({0x0504: 0x872, 0x0508: vector, 0x050C: 1024,
+                      **dict.fromkeys((0x0510, 0x0514, 0x0518), plane),
+                      0x0520: 16, 0x0530: 0x84A, 0x0534: vector + plane})
+    ctx.emit(dict(words))
 
 
 def emit_packed(call, ctx, dst):

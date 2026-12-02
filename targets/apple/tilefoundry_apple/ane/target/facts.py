@@ -13,6 +13,7 @@ from tilefoundry import target
 from tilefoundry.ir import expr
 from tilefoundry_apple.ane import isa
 from tilefoundry_apple.ane.isa import window_rules
+from tilefoundry_apple.ane.isa.row_rules import WholeRowAttentionFacts
 
 
 def memory_hierarchy(tgt: target.Target, query: object = None) -> target.MemoryHierarchyFacts:
@@ -64,20 +65,6 @@ class PackedSpatialFacts:
     """Supported link schedules for separately lowered spatial position windows."""
 
     profiles: tuple[window_rules.PackedSpatial, ...] = window_rules.PACKED_SPATIAL
-
-
-@dataclass(frozen=True)
-class WholeRowAttentionFacts:
-    """Verified H14 tile profile for channel LayerNorm and three 6-bit projections."""
-
-    channels: int = 1280
-    width: int = 1536
-    epsilon: float = float.fromhex("0x1.5p-17")
-    reduction_tokens: int = 192
-    projection_windows: tuple[int, ...] = (256, 1024)
-    scratch_planes: int = 3
-    affine_channel_stride_bytes: int = 64
-    descriptors: int = 29
 
 
 __all__ = ["PackedSpatialFacts", "WholeRowAttentionFacts", "memory_hierarchy", "performance_service", "throughput"]

@@ -7,7 +7,7 @@ from tilefoundry.ir import expr
 from tilefoundry_apple.ane import isa, target
 from tilefoundry_apple.ane.codegen import context, hwx
 from tilefoundry_apple.ane.ir import tir
-from tilefoundry_apple.ane.isa import intrinsic, window_rules
+from tilefoundry_apple.ane.isa import intrinsic, row_rules, window_rules
 
 DEPTHWISE_CHANNELS = 32
 DEPTHWISE_KERNEL = (3, 3)
@@ -37,6 +37,9 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
     dst = context.tensor_desc_of(destination.type, "dst", strided=op.source_dma)
     if tuple(op.dilation) != (1, 1):
         raise ValueError("T.ane.conv: dilated convolution encoding is not decoded yet")
+    if op.row_stage is not None:
+        emit_projection(call, ctx, src, dst)
+        return
     if op.window is not None:
         emit_packed(call, ctx, src, dst)
         return
@@ -210,6 +213,50 @@ def emit_packed(call, ctx, src, dst):
                 words.put(l2.l2_src_alias_conv_rslt, 0)
                 words.put(l2.l2_src_dependent, 1)
     intrinsic.retag_coefficients(words, index)
+    ctx.emit(words)
+
+
+def emit_projection(call, ctx, source, output):
+    op = call.target
+    lhs, weight, destination, *held = call.args
+    row = row_rules.row_desc()
+    profile = row_rules.ROW
+    spans = profile.projection_windows
+    stage = op.row_stage
+    if (type(stage) is not int or not 0 <= stage < 3 * len(spans) or op.window is not None
+            or not op.source_dma or op.stride != (1, 1) or op.padding != (0, 0) or op.padding_right is not None
+            or op.nonlinear != tir.Nonlinear.NONE or op.groups != 1 or weight.type.dtype != expr.DType.f16p6):
+        raise ValueError("whole-row projection requires its verified pointwise p6 form")
+    count = spans[stage % len(spans)]
+    start = row.channels - count if stage % len(spans) == 0 else 0
+    if (source.shape != row.shape or output.shape != (1, count, 1, row.width)
+            or tuple(weight.type.shape) != (count, row.channels, 1, 1)
+            or bool(held) != (stage < 2 * len(spans))
+            or ctx.window(weight).offset != start * row.channels * row.element_bytes
+            or held and ctx.window(held[0]).offset != start * row.element_bytes):
+        raise ValueError("whole-row projection operands disagree with the scheduled window")
+    last = stage + 1 == 3 * len(spans)
+    index = ctx.row_task(profile.descriptors - 3 * len(spans) + stage, 0x49 if start else 0xEA,
+                         engine=0x50001, log=0x22 if last else 0, debug=0xFFF868 if last else 0xFFF800)
+    address = ctx.row_surface(destination, context.RESULT)
+    if ctx.row_surface(lhs, context.SOURCE, plane=0) or address != start * output.channel:
+        raise ValueError("whole-row projection DMA is outside the verified window")
+    layout = ctx.coefficient_use(weight, bias=held[0] if held else None, whole_row=True)
+    channels, width = row.channels, row.width
+    words = intrinsic.convolution(row, output, index=index, ocg_size=4, coeff_stride=layout.stride,
+                          coeff_base=layout.base, palette_bits=6, bias=layout.bias, armed=last,
+                          streamed=True, result_base=channels * 256, address=address, read_config=False)
+    del words[isa.Common.dout.addr], words[isa.Common.kw.addr]
+    words.put(isa.Common.win, width)
+    words.put(isa.Common.hin, 1)
+    words.put(isa.L2.l2_src_channel_stride, intrinsic.l2_units(256))
+    words.merge(intrinsic.dma_source(width * 16, tag=index, interleave=8, hint=0x41 if last else 0xE1,
+                           cache=0x4E if last else 0xEE, phase=stage))
+    words.merge(intrinsic.dma_result(output.channel, tag=index, address=address))
+    words.merge(intrinsic.L2.pack(l2_src_type=isa.L2Access.DMA_READ, l2_src_dma_format=isa.TensorFormatMode.COMPRESSED,
+                          l2_src_interleave=8, l2_src_alias_planar_src=stage == 0))
+    for field in (isa.L2.l2_src_row_stride, isa.L2.l2_src_depth_stride, isa.L2.l2_src_group_stride):
+        words.put(field, intrinsic.l2_units(channels * 256))
     ctx.emit(words)
 
 

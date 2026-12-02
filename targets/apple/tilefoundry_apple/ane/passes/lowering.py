@@ -5,7 +5,8 @@ from dataclasses import dataclass, replace
 from tilefoundry import analysis, target
 from tilefoundry.ir import core, expr, hir
 from tilefoundry.passes import transforms
-from tilefoundry_apple.ane import isa, target as ane_target
+from tilefoundry_apple.ane import isa
+from tilefoundry_apple.ane import target as ane_target
 
 
 @dataclass(frozen=True)
@@ -44,10 +45,6 @@ class Lowering(transforms.Lowering):
 
     def run(self):
         lowered = super().run()
-        from tilefoundry_apple.ane.codegen.whole_row import WholeRowAttention
-
-        if (schedule := expr.get_metadata(self.context.function, WholeRowAttention)) is not None:
-            lowered.attach_metadata(schedule)
         outputs = expr.get_metadata(self.context.function, OutputNames)
         if outputs is not None:
             split = len(lowered.params) - lowered.output_count
