@@ -43,8 +43,7 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
     if op.window is not None:
         emit_packed(call, ctx, src, dst)
         return
-    window = ctx.position_window
-    if op.padding_right is not None and window not in (window_rules.FIRST, window_rules.TAIL):
+    if op.padding_right is not None:
         raise ValueError("T.ane.conv: asymmetric right padding needs a verified edge position chain")
     depthwise = op.groups > 1
     ocg_size = 0 if depthwise else isa.rules.convolution_groups(dst.channels)
@@ -73,14 +72,7 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
     index = len(ctx.passes)
     if sparse:
         transfer = ctx.transfers[index]
-        if window is not None:
-            if transfer or src.shape != window.middle.shape or dst.shape != window.group.shape:
-                raise ValueError("position ADD needs a verified sparse convolution left in L2")
-            ctx.emit(intrinsic.sparse_chain_last(
-                src, dst, coefficient_base=layout.base, lane_sizes=layout.sparse_lanes,
-                stride=op.stride, padding=op.padding, index=index, to_dram=False,
-            ))
-        elif op.source_dma:
+        if op.source_dma:
             ctx.emit(intrinsic.convolution(
                 src, dst,
                 index=index, ocg_size=ocg_size, stride=op.stride, padding=op.padding, kernel_width=layout.shape[3],
@@ -111,17 +103,13 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
         if index or tuple(ctx.transfers[index]) != (context.SOURCE,):
             raise ValueError("sparse producer needs the initial source DMA and an L2 result")
         source_binding = ctx.binding_desc(ctx.transfers[index][context.SOURCE])
-        profile = window if window is not None else window_rules.INTERIOR
+        profile = window_rules.INTERIOR
         wide = (source_binding.shape, dst.shape) == (profile.source, profile.middle.shape)
-        short = window is None and source_binding.shape[1:] == isa.dma.SHORT_SPARSE_ROW and dst.shape == source_binding.shape
+        short = source_binding.shape[1:] == isa.dma.SHORT_SPARSE_ROW and dst.shape == source_binding.shape
         if (not (wide or short) or layout.shape[2:] != (1, 3) or depthwise
                 or op.padding != (0, profile.left if wide else 1)
                 or layout.palette_bits != 6 or not layout.bias or op.nonlinear != tir.Nonlinear.GELU):
             raise ValueError("sparse continuation requires a verified p6 1×3 producer with bias and GELU")
-        if window is not None:
-            expected_right = None if window is window_rules.INTERIOR else window.right
-            if op.padding_right != expected_right:
-                raise ValueError("position producer padding disagrees with its verified geometry")
         ctx.emit(intrinsic.sparse_chain_first(source_binding, dst, coeff_stride=layout.stride))
         return
     base, producer = ctx.source(source)
@@ -158,8 +146,8 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
 def emit_packed(call, ctx, src, dst):
     op = call.target
     source, weight, _, *held = call.args
-    profile, window, count, ordinal, padded = ctx.packed_position(op.window)
-    _, _, i, group = op.window
+    profile, window, count, ordinal, padded = ctx.position(op.window, 0 if op.source_dma else 1)
+    _, i, group = op.window
     index = len(ctx.passes)
     l2 = isa.L2
     if (op.groups != 1 or op.nonlinear != tir.Nonlinear.GELU or len(held) != 1
@@ -193,7 +181,7 @@ def emit_packed(call, ctx, src, dst):
             words.put(l2.l2_result_alias_planar_rslt, ordinal % 3 == 2 or (not profile.zero_tail and previous.right))
     else:
         producer, = ctx.producers[ctx.symbols.get(source, source)]
-        if (not isinstance(producer.target, tir.Conv) or producer.target.window != (*op.window[:3], -1)
+        if (not isinstance(producer.target, tir.Conv) or producer.target.window != (*op.window[:2], -1)
                 or op.source_dma or op.stride != (2, 2) or op.padding_right is not None
                 or src.shape != window.middle.shape or dst.shape != window.group.shape
                 or layout.shape != (dst.channels, src.channels, 1, 3)):

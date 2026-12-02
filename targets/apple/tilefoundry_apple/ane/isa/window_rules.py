@@ -57,6 +57,7 @@ class PackedSpatial:
     windows: tuple[SpatialWindow, ...]
     zero_tail: int
     record_count: int
+    channel_groups: int = 8
 
     @property
     def input(self) -> TensorDesc:
@@ -65,7 +66,7 @@ class PackedSpatial:
 
     @property
     def channels(self) -> int:
-        return self.windows[0].middle.channels
+        return self.windows[0].group.channels * self.channel_groups
 
     @property
     def output(self) -> TensorDesc:
@@ -74,7 +75,7 @@ class PackedSpatial:
 
     @property
     def tasks(self) -> int:
-        return sum(1 + 2 * (self.channels // window.group.channels) for window in self.windows) + (3 if self.zero_tail else 0)
+        return len(self.windows) * (1 + 2 * self.channel_groups) + (3 if self.zero_tail else 0)
 
 
 _EDGE_WINDOWS = (FIRST, *(INTERIOR,) * 3, TAIL)
@@ -89,12 +90,17 @@ def for_source(shape, count):
     return next((window for window in SPATIAL_WINDOWS if shape == window.source and count in window.counts), None)
 
 
-def header_fields(index: int, count: int, window: SpatialWindow) -> dict[int, int]:
-    """Return the engine and dependency header words for an alternating chain."""
-    return {
-        0x04: window.producer_code if index == 0 else window.sparse_code if index % 2 else 2,
-        0x18: window.dram_word >> 1 if index == 0 else 0 if index + 1 == count else window.dram_word,
-    }
+def isolated(window, groups=8):
+    return PackedSpatial((window,), 0, 14 * (1 + 2 * groups) + 6, groups)
+
+
+POSITION_SCHEDULES = {
+    "interior_two_groups": isolated(INTERIOR, 2),
+    "interior": isolated(INTERIOR),
+    "first": isolated(FIRST),
+    "tail": isolated(TAIL),
+    **dict(zip(("packed_pair", "packed_five", "packed_five_padding"), PACKED_SPATIAL, strict=True)),
+}
 
 
 def ring_headers(full, left, final):
@@ -109,27 +115,27 @@ def ring_headers(full, left, final):
 
 
 
-def packed_position(placement, task, length):
+def position(placement, stage, task, length):
     """Resolve a scheduled window and group against the observed reverse traversal."""
-    if len(placement) != 4 or any(type(value) is not int for value in placement):
-        raise ValueError("packed window requires four integer coordinates")
-    count, zeros, index, group = placement
-    profile = next((item for item in PACKED_SPATIAL if (len(item.windows), item.zero_tail) == (count, zeros)), None)
-    if profile is None or length != profile.tasks or not 0 <= index < count:
+    if len(placement) != 3 or type(placement[0]) is not str or any(type(value) is not int for value in placement[1:]):
+        raise ValueError("position window needs a schedule name and two integer coordinates")
+    name, index, group = placement
+    profile = POSITION_SCHEDULES.get(name)
+    if profile is None or length != profile.tasks or not 0 <= index < len(profile.windows):
         raise ValueError("unknown packed spatial schedule")
     window = profile.windows[index]
-    groups = window.middle.channels // window.group.channels
-    if not -1 <= group < groups:
+    groups = profile.channel_groups
+    if not -1 <= group < groups or (group == -1) != (stage == 0):
         raise ValueError("packed spatial group leaves the window")
-    ordinal = count - index - 1
-    padded = bool(zeros and window.right)
-    base = ordinal * (2 * groups + 1) + (3 if zeros and ordinal else 0)
-    if task not in ((base,) if group < 0 else (base + 2 * group + 1, base + 2 * group + 2)):
+    ordinal = len(profile.windows) - index - 1
+    padded = bool(profile.zero_tail and window.right)
+    base = ordinal * (2 * groups + 1) + (3 if profile.zero_tail and ordinal else 0)
+    if task != base + (0 if stage == 0 else 2 * group + stage):
         raise ValueError("packed position instructions must follow the verified traversal")
-    return profile, window, groups, ordinal, padded
+    return profile, window, groups, ordinal, padded, task - base
 
 
-def packed_dependency(window, ordinal, final, padded, local):
+def packed_dependency(window, ordinal, final, padded, local, count):
     full = window.dram_word
     if local == 0:
         return full >> 1
@@ -137,7 +143,7 @@ def packed_dependency(window, ordinal, final, padded, local):
         return (1 << 28) - 1
     if ordinal % 3 == 1:
         return ring_headers(full, bool(window.left), final)[local]
-    return 0 if final and local == 2 * max(window.counts) else full
+    return 0 if final and local == 2 * count else full
 
 
 def packed_bases(window, group, count, capacity):

@@ -8,18 +8,19 @@ from tilefoundry import cli
 
 def position_windows(count, *, edge=None):
     windows = []
-    for start in reversed(range(0, count * 160, 160)):
+    second_padding = ", padding=(0, 1)" if edge == "first" else ""
+    key = edge or ("interior_two_groups" if count == 2 else "interior")
+    for i, start in enumerate(reversed(range(0, count * 160, 160))):
         end = start + 160
         windows.append(f"""
-            conv = tf.schedule((mid, w2[{start}:{end}, :, :, :], tf.empty(LocalOut), b2[{start}:{end}]), op=second)
-            added = tf.schedule((conv, pos[:, {start}:{end}, :, :], tf.empty(LocalOut)), op=add)
+            conv = tf.schedule((mid, w2[{start}:{end}, :, :, :], tf.empty(LocalOut), b2[{start}:{end}]), op=T.ane.conv(stride=(2, 2), nonlinear=gelu{second_padding}, window=({key!r}, 0, {i})))
+            added = tf.schedule((conv, pos[:, {start}:{end}, :, :], tf.empty(LocalOut)), op=T.ane.binary(kind=BinaryKind.ADD, interleave=8, window=({key!r}, 0, {i})))
             stored = tf.schedule((added, tf.empty(WindowOut)), op=T.ane.store())
             out = tf.insert_slice(out, stored, (0, {start}, 0, 0))
 """)
     first_padding = {
         None: "", "first": ", padding=(0, 1), padding_right=0", "tail": ", padding_right=1",
     }[edge]
-    second_padding = ", padding=(0, 1)" if edge == "first" else ""
     input_width, middle_width, width = {None: (643, 641, 320), "first": (641, 640, 320), "tail": (442, 441, 220)}[edge]
     source = f"""from tilefoundry.dsl import ConstTensor, Mesh, T, Tensor, Topology, func, module, tf
 from tilefoundry.ir.expr import BinaryKind
@@ -35,8 +36,6 @@ xi, mi = (1, 128, 1, {input_width}), (1, 1280, 1, {middle_width})
 Input = Tensor[xi, "f16", pitch(xi, 32, physical=True), "gmem"]
 Middle = Tensor[mi, "f16", pitch(mi, 8), "smem"]
 gelu = T.ane.Nonlinear.GELU
-second = T.ane.conv(stride=(2, 2), nonlinear=gelu{second_padding})
-add = T.ane.binary(kind=BinaryKind.ADD, interleave=8)
 
 @module(entry="main", target=ane.Target("apple.m2_pro.ane"), topologies=(Topology("engine", 1),))
 class Program:
@@ -45,7 +44,7 @@ class Program:
              b1: ConstTensor[(1280,), "f16"], w2: ConstTensor[(1280, 1280, 1, 3), "f16p6"],
              b2: ConstTensor[(1280,), "f16"], pos: ConstTensor[shape, "f16"]):
         with Mesh(("engine",), layout=(1,), names=("engine",)):
-            mid = tf.schedule((x, w1, tf.empty(Middle), b1), op=T.ane.conv(nonlinear=gelu, source_dma=True{first_padding}))
+            mid = tf.schedule((x, w1, tf.empty(Middle), b1), op=T.ane.conv(nonlinear=gelu, source_dma=True, window=({key!r}, 0, -1){first_padding}))
             out = tf.empty(Output)
 {"".join(windows)}
             return out
@@ -69,6 +68,7 @@ def packed_windows(widths, *, zero_tail=0):
     constants = []
     declarations = []
     schedule = ["out = tf.empty(Output)"]
+    key = "packed_pair" if len(widths) == 2 else "packed_five_padding" if zero_tail else "packed_five"
     widths = tuple(widths)
     for i in reversed(range(len(widths))):
         width = widths[i]
@@ -78,7 +78,7 @@ def packed_windows(widths, *, zero_tail=0):
         in_width = mid_width + 2 - left - right
         middle = (1, 1280, 1, mid_width)
         group = (1, 160, 1, width)
-        placement = (len(widths), zero_tail, i)
+        placement = (key, i)
         padding = f", padding=(0, {left}), padding_right={right}" if left or right else ""
         second_padding = ", padding=(0, 1)" if left else ""
         constants.append(f"p{i}: ConstTensor[(1, 1280, 1, {width}), 'f16']")

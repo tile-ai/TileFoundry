@@ -65,7 +65,7 @@ def validate(image: "Image") -> None:
     for td in image.program.tds:
         td.validate()
     if image.text_constants:
-        require_position(image)
+        raise ValueError("text constants require a verified position schedule")
     isa.dma.check_continuations(td.values() for td in image.program.tds)
     require_relocated(image, slots)
 
@@ -204,11 +204,7 @@ def require_coefficient_bindings(image: "Image", slots: Mapping[int, tuple[int, 
             if layout.sparse_lanes:
                 if image.packed_spatial is not None:
                     continue  # The packed emitter checks the coefficient window at each use.
-                if image.text_constants:
-                    if td_index != 2 * reloc.coefficient - 1:
-                        raise ValueError("position convolution uses the wrong coefficient block")
-                else:
-                    require_sparse(image, layout, values, td_index)
+                require_sparse(image, layout, values, td_index)
                 continue
             if layout.streamed:
                 require_streamed(layout, values, td_index, len(image.program.tds))
@@ -292,7 +288,7 @@ def require_packed(image, slots) -> None:
     """Validate the packed signature and the external and embedded DMA spans."""
     profile = image.packed_spatial
     src, dst = isa.TileDMASrc, isa.TileDMADst
-    if (profile not in window_rules.PACKED_SPATIAL or image.output_count != 1
+    if (profile not in window_rules.POSITION_SCHEDULES.values() or image.output_count != 1
             or tuple(slot.desc for slot in image.io) != (profile.input, profile.output)
             or len(image.program.tds) != profile.tasks or image.record_count != profile.record_count
             or image.format_code not in (None, 0x2B)):
@@ -340,41 +336,6 @@ def require_packed(image, slots) -> None:
     if relocs or const_end != len(image.text_constants):
         raise ValueError("packed program has unused bindings or constant bytes")
     require_coefficient_bindings(image, slots)
-
-
-def require_position(image) -> None:
-    """Constrain embedded constants to byte-verified mixed-engine chains."""
-    count = len(image.program.tds) // 2
-    if (len(image.program.tds) != 2 * count + 1 or len(image.coefficients) != count + 1
-            or len(image.io) != 2 or image.output_count != 1):
-        raise ValueError("text constants need a verified position chain")
-    src, dst = (binding.desc for binding in image.io)
-    window = window_rules.for_source(src.shape, count)
-    if window is None or len(image.text_constants) != count * window.position_bytes:
-        raise ValueError("text constants need a verified position chain")
-    middle, group = window.middle, window.group
-    if dst.shape != (1, count * group.channels, 1, group.width):
-        raise ValueError("position chain source and result must match its verified bindings")
-    if any(any(td.header.get(addr) != word for addr, word in
-               window_rules.header_fields(index, 2 * count + 1, window).items())
-           for index, td in enumerate(image.program.tds)):
-        raise ValueError("position chain requires its verified TD headers")
-    first, *windows = (coefficient.layout for coefficient in image.coefficients)
-    if (first.shape != (middle.channels, src.channels, 1, 3) or first.sparse_lanes or first.streamed
-            or first.palette_bits != 6 or not first.bias or not first.lut):
-        raise ValueError("position chain needs its dense 1×3 producer")
-    producer = intrinsic.sparse_chain_first(src, middle, coeff_stride=first.stride)
-    require_sparse_words(image.program.tds[0], producer)
-    for index, layout in enumerate(windows, start=1):
-        if (layout.shape != (group.channels, middle.channels, 1, 3)
-                or not layout.sparse_lanes or layout.sparse_stride_height != 2 or layout.lut != first.lut
-                or layout.palette_bits != 6 or not layout.bias):
-            raise ValueError("position convolution needs matching sparse window coefficients")
-        require_sparse_words(image.program.tds[2 * index - 1], intrinsic.sparse_chain_last(
-            middle, group, coefficient_base=layout.base, lane_sizes=layout.sparse_lanes,
-            stride=(2, 2), padding=(0, window.left), index=2 * index - 1, to_dram=False,
-        ))
-        require_sparse_words(image.program.tds[2 * index], intrinsic.add_interleaved(group, middle.l2_extent, 2 * index, count))
 
 
 def require_sparse(image, layout, values: Mapping[int, int], index: int) -> None:

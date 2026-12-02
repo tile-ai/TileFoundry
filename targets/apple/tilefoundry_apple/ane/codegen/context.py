@@ -58,8 +58,6 @@ class Context:
         self.views: dict[expr.Expr, tuple[int, ...]] = {}
         self.constants = constants
         self.chained_sparse = False
-        self.position_windows = 0
-        self.position_window: window_rules.SpatialWindow | None = None
         self.text_constants = bytearray()
         self.packed_spatial: window_rules.PackedSpatial | None = None
         self.task_headers: dict[int, dict[int, int]] = {}
@@ -309,15 +307,14 @@ class Context:
         self.scratch_slots.setdefault(idx, set()).add(register)
         return plane * span + address
 
-    def packed_position(self, placement):
+    def position(self, placement, stage):
         index = len(self.passes)
-        profile, window, groups, ordinal, padded = window_rules.packed_position(placement, index, len(self.transfers))
+        profile, window, groups, ordinal, padded, local = window_rules.position(placement, stage, index, len(self.transfers))
         if self.packed_spatial not in (None, profile):
             raise ValueError("cannot mix packed window profiles")
         self.packed_spatial = profile
-        local = index - ordinal * (2 * groups + 1) - (3 if profile.zero_tail and ordinal else 0)
         command = window.producer_code if local == 0 else window.sparse_code if local % 2 else 1 if padded else 2
-        dependency = window_rules.packed_dependency(window, ordinal, placement[2] == 0, padded, local)
+        dependency = window_rules.packed_dependency(window, ordinal, placement[1] == 0, padded, local, groups)
         self.task_headers[index] = {0x04: command, 0x18: dependency}
         return profile, window, groups, ordinal, padded
 

@@ -9,8 +9,6 @@ from tilefoundry.ir.hir import tensor
 from tilefoundry.ir.tir import memory
 from tilefoundry_apple.ane import isa, target
 from tilefoundry_apple.ane.codegen import context, program
-from tilefoundry_apple.ane.ir import tir
-from tilefoundry_apple.ane.isa import window_rules
 
 ENGINE_MESH = (("engine", 1),)
 FP16_BYTES = 2
@@ -124,11 +122,6 @@ def emit(fn: core.PrimFunction, ctx: context.Context) -> None:
     walker = Walker(ctx)
     walker.visit(fn.body, label)
     ctx.plan(walker.calls)
-    positions = [call for call in walker.calls if isinstance(call.target, tir.Binary) and call.target.interleave and call.target.window is None]
-    if positions:
-        if len(inputs) != 1 or len(outputs) != 1:
-            raise ValueError(f"{label}: the position chain needs one input and one output")
-        check_position_windows(ctx, walker.calls, len(positions), label)
     for call in walker.calls:
         ctx.emit_call(call, label)
     moved = [(register, buffer) for transfer in ctx.transfers for register, buffer in transfer.items()]
@@ -137,25 +130,6 @@ def emit(fn: core.PrimFunction, ctx: context.Context) -> None:
         raise ValueError(f"{label}: {which} must be written by T.ane.store or direct convolution")
     if any(buffer not in inputs for register, buffer in moved if register == context.SOURCE):
         raise ValueError(f"{label}: the schedule must read the function's inputs")
-
-
-def check_position_windows(ctx: context.Context, calls: list[expr.Call], count: int, label: str) -> None:
-    """Verify the scheduled producer and its reverse channel windows."""
-    first = calls[0]
-    if len(calls) != 1 + 3 * count or not isinstance(first.target, tir.Conv) or not first.target.source_dma:
-        raise ValueError(f"{label}: position ADD requires one explicit source DMA producer")
-    window = window_rules.for_source(tuple(first.args[0].type.shape), count)
-    if window is None or (first.target.padding, first.target.padding_right or 0) != ((0, window.left), window.right):
-        raise ValueError(f"{label}: position ADD needs verified command words and L2 pitches for its geometry")
-    for index, (conv, add, store) in enumerate(zip(calls[1::3], calls[2::3], calls[3::3], strict=True)):
-        if (not isinstance(conv.target, tir.Conv) or conv.target.stride != (2, 2)
-                or conv.args[0] is not first.args[2] or not isinstance(add.target, tir.Binary)
-                or add.target.interleave != window_rules.INTERLEAVE or conv.args[2] is not add.args[0]
-                or not isinstance(store.target, tir.Store) or add.args[2] is not store.args[0]
-                or ctx.address_of(store.args[1]) != (count - index - 1) * window.group.channels * window.group.channel):
-            raise ValueError(f"{label}: position ADD requires reverse output channel windows and constant sources")
-    ctx.position_windows = count
-    ctx.position_window = window
 
 
 def build_context(fn: core.PrimFunction, constants: Mapping[str, bytes] | None = None) -> context.Context:
@@ -168,7 +142,7 @@ def build_context(fn: core.PrimFunction, constants: Mapping[str, bytes] | None =
 def build_program(fn: core.PrimFunction, constants: Mapping[str, bytes] | None = None) -> isa.Program:
     """The task descriptor stream of one lowered H14 entry."""
     ctx = build_context(fn, constants)
-    return program.to_program(ctx.passes, spatial_window=ctx.position_window, headers=ctx.task_headers, interleaved=ctx.interleaved_sources,
+    return program.to_program(ctx.passes, headers=ctx.task_headers, interleaved=ctx.interleaved_sources,
                               merged_source_masks=ctx.merged_source_masks)
 
 

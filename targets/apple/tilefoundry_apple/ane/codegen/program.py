@@ -4,7 +4,6 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace
 
 from tilefoundry_apple.ane import isa
-from tilefoundry_apple.ane.isa import window_rules
 from tilefoundry_apple.ane.isa.serialize import Packet, serialize, serialize_interleaved_source
 
 from . import header
@@ -41,7 +40,6 @@ def to_program(
     passes: Iterable[Iterable[Mapping[int, int]]],
     relocations: Sequence[Mapping[int, int]] | None = None,
     *,
-    spatial_window: window_rules.SpatialWindow | None = None,
     headers: Mapping[int, Mapping[int, int]] | None = None,
     interleaved: set[int] | None = None,
     merged_source_masks: set[int] | None = None,
@@ -54,22 +52,18 @@ def to_program(
     todo = [isa.splice(*parts) for parts in passes]
     if not todo:
         raise ValueError("the schedule emits no passes")
-    if headers or spatial_window is not None:
+    if headers:
         tasks = []
         for index, image in enumerate(todo):
             flags = isa.RELOCATION_SLOTS | (relocations[index] if relocations else {})
-            mixed = index in interleaved if interleaved is not None and headers else bool(index and index % 2 == 0)
+            mixed = bool(interleaved and index in interleaved)
             packets = serialize_interleaved_source(image, flags) if mixed else tuple(serialize(image, flags))
             if merged_source_masks and index in merged_source_masks:
                 first, second = packets[1:3]
                 packets = (packets[0], Packet("mask", first.writes + second.writes), *packets[3:])
             tasks.append(isa.TD(packets, tid=index))
         stream = header.apply(isa.Program(tuple(tasks)))
-        controls = headers if headers else {
-            index: window_rules.header_fields(index, len(tasks), spatial_window)
-            for index in range(len(tasks))
-        }
-        return isa.Program(tuple(replace(td, header=td.header | controls[td.tid]) for td in stream.tds))
+        return isa.Program(tuple(replace(td, header=td.header | headers[td.tid]) for td in stream.tds))
     sparse = isa.KernelDMA.kernel_sparse_fmt
     if len(todo) in (1, 2, 9) and sparse.get(todo[-1].get(sparse.addr, 0)):
         # These sparse programs close through the last task's armed kernel DMA.

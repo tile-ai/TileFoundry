@@ -107,7 +107,7 @@ def _(call, ctx) -> None:
             or center or rhs.shape[-1] != lhs.shape[-1]):
         ctx.error(call, "binary needs SMEM lhs and dst, and matching widths")
     lanes = op.interleave
-    if (lanes is not None) != (rhs.storage is expr.StorageKind.GMEM):
+    if (lanes is not None) != (rhs.storage is expr.StorageKind.GMEM) or (lanes is None) != (op.window is None):
         ctx.error(call, "an interleaved rhs must be a GMEM position constant")
     if lanes is not None and (
         call.target.kind is not expr.BinaryKind.ADD

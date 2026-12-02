@@ -71,7 +71,7 @@ def function_image(
         flags[index][register] = TEXT_CONST_RELOCATION
     for index, registers in ctx.scratch_slots.items():
         flags[index].update(dict.fromkeys(registers, row_rules.SCRATCH_RELOCATION))
-    stream = program.to_program(ctx.passes, flags, spatial_window=ctx.position_window,
+    stream = program.to_program(ctx.passes, flags,
                                 headers=ctx.task_headers, interleaved=ctx.interleaved_sources,
                                 merged_source_masks=ctx.merged_source_masks)
     relocs = tuple(
@@ -80,7 +80,6 @@ def function_image(
         if register not in isa.COEFFICIENT_RELOCATIONS
         and register not in ctx.scratch_slots.get(index, ())
         and register != ctx.text_sources.get(index)
-        and not (ctx.position_windows and register == isa.TileDMASrc.tile_dma_src2_base_addr_lo.addr)
     )
 
     coefficients = []
