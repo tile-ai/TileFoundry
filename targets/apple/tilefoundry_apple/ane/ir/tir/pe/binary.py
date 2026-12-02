@@ -95,10 +95,9 @@ access.register_relation(Binary)(access.identity_relations)
 
 
 def compute(kind, lhs, rhs):
+    """Round products to 11 significant bits before fp16 subnormal rounding."""
     value = KINDS[kind](lhs, rhs)
     if kind is expr.BinaryKind.MUL:
-        # The product is first rounded to 11 significant bits. This extra
-        # rounding is observable when storing a subnormal product as fp16.
         value = utils.torch.where(value.abs() < 2**-14, evaluation.significant(value), value)
     return evaluation.f16(value)
 

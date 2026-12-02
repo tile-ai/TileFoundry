@@ -27,3 +27,6 @@ class PositionSlice:
             raise ValueError("position slice is outside the table or has an incomplete eight-channel group")
         piece = table[c:c + channels, t:t + width]
         return piece.reshape(channels // POSITION_LANES, POSITION_LANES, width).transpose(0, 2, 1).tobytes()
+
+
+__all__ = ["PositionSlice"]

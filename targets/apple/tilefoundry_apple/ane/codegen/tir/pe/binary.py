@@ -65,3 +65,6 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
             to_dram=stored is not None,
         ),
     )
+
+
+__all__ = ["emit"]

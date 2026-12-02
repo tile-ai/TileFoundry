@@ -22,3 +22,6 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
         intrinsic.compute_pe(isa.TaskType.PE_EW_UNARY, dst, patch=context.raster_patch(dst)),
         intrinsic.store(dst, result_base=base, to_dram=False),
     )
+
+
+__all__ = ["emit"]

@@ -7,7 +7,6 @@ from tilefoundry.interfaces import access, cost, evaluator, schedule, typeinfer,
 from tilefoundry.ir import expr, pattern, types
 from tilefoundry.ir import utils as ir_utils
 from tilefoundry.ir.hir import nn
-from tilefoundry.ir.hir.nn.conv2d import conv2d_access
 from tilefoundry_apple.ane.ir.tir import evaluation, layout
 
 from .nonlinear import Nonlinear, apply
@@ -130,7 +129,7 @@ def _(call, ctx):
         hir = nn.Conv2D(
             stride=op.stride, padding=op.padding, dilation=op.dilation, groups=op.groups
         )
-        *reads, written = conv2d_access(
+        *reads, written = nn.conv2d.conv2d_access(
             expr.Call(hir, (*call.args[:2], *call.args[3:]), type=types.TupleType.Void), ctx,
         )
     return *reads[:2], written, *reads[2 : len(call.args) - 1], written

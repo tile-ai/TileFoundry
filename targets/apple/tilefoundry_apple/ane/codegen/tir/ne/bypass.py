@@ -84,3 +84,6 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
             swap_pitches=perm == HEIGHT_OUTER,
         ),
     )
+
+
+__all__ = ["emit"]

@@ -10,13 +10,13 @@ from typing import Callable
 from uuid import uuid4
 
 from tilefoundry import codegen, runtime, target, utils
-from tilefoundry.interfaces import valuation
 from tilefoundry.ir import core, expr, types
 from tilefoundry_apple.ane import target as ane_target
-from tilefoundry_apple.ane.codegen.context import UnboundSparseWeightsError
-from tilefoundry_apple.ane.codegen.hwx import Coefficient, CoefficientLayout, coefficient_range
+from tilefoundry_apple.ane.codegen import context, hwx
+from tilefoundry_apple.ane.codegen import module as ane_codegen
 
 tvm_ffi = utils.LazyModule("tvm_ffi")
+entry_name = ane_codegen.entry_name
 
 
 class Status(IntEnum):
@@ -51,15 +51,6 @@ def check(status: int, operation: str) -> None:
         raise RuntimeError(f"{operation} returned ANE status {status}")
 
 
-def entry_name(owner: core.Module, fn: core.PrimFunction) -> str:
-    """The dotted name *fn* and its lifecycle functions register under."""
-    ref = next(
-        ref for ref, reading in valuation.collect_functions(owner).items()
-        if reading.function is fn
-    )
-    return f"{owner.name}.{ref.qualified_name}"
-
-
 @target.bind(ane_target.Target, runtime.CompiledModule)
 class AneCompiledModule(runtime.CompiledModule):
     """A compiled entry whose FFI callable binds one library-owned instance token."""
@@ -84,9 +75,9 @@ class AneCompiledModule(runtime.CompiledModule):
         self.coefficient_plan = json.loads(str(plan())) if plan is not None else []
         legacy_weights = tvm_ffi.get_global_func(f"{type.name}.weights", allow_missing=True) if plan is None else None
         self.requires_rebuild = bool(legacy_weights is not None and legacy_weights())
-        self._set_image = tvm_ffi.get_global_func(f"{type.name}.set_image", allow_missing=True)
-        self._bind_surface = tvm_ffi.get_global_func(f"{type.name}.bind_surface", allow_missing=True)
-        self._launch_bound = tvm_ffi.get_global_func(f"{type.name}.run_bound", allow_missing=True)
+        self.set_image = tvm_ffi.get_global_func(f"{type.name}.set_image", allow_missing=True)
+        self.bind_surface = tvm_ffi.get_global_func(f"{type.name}.bind_surface", allow_missing=True)
+        self.launch_bound = tvm_ffi.get_global_func(f"{type.name}.run_bound", allow_missing=True)
         self.program = 0
         self.closed = False
 
@@ -101,7 +92,7 @@ class AneCompiledModule(runtime.CompiledModule):
 
         try:
             unit = tgt.resolve(codegen.LinkableModule, mod, (fn,), ctx)
-        except UnboundSparseWeightsError:
+        except context.UnboundSparseWeightsError:
             return SparseModule(fn, replace(signature, name=entry_name(mod, fn)))
         linked = codegen.link_modules(
             (unit,),
@@ -114,10 +105,8 @@ class AneCompiledModule(runtime.CompiledModule):
         return cls.from_library(linked.library_path, replace(signature, name=entry_name(mod, fn)))
 
     @classmethod
-    def link_image(cls, fn: core.PrimFunction, image, signature=None):
+    def from_image(cls, fn: core.PrimFunction, image, signature=None):
         """Link a compiler-validated fixed image with the normal ANE launcher."""
-        from tilefoundry_apple.ane.codegen import module as ane_codegen  # noqa: PLC0415
-
         symbol = f"ane_bound_{uuid4().hex}"
         if signature is None:
             params = tuple(
@@ -139,6 +128,8 @@ class AneCompiledModule(runtime.CompiledModule):
         )
         return cls.from_library(linked.library_path, signature)
 
+    link_image = from_image
+
     def load(
         self, resource: runtime.Resource, *, placement: "types.Placement | None" = None
     ) -> None:
@@ -148,40 +139,41 @@ class AneCompiledModule(runtime.CompiledModule):
         if self.requires_rebuild:
             raise ValueError(f"{self.name}: rebuild this ANE entry to load unpacked weights")
         if not self.coefficient_plan:
-            self._load()
+            self.load_instance()
             return
 
-        self._load(partial(self.pack_coefficients, resource=resource))
+        self.load_instance(partial(self.pack_coefficients, resource=resource))
 
     def pack_coefficients(self, candidate: int, resource: runtime.Resource) -> None:
         """Fill the coefficient section of an unloaded instance from the resource."""
         image = bytes(self.functions["image"](candidate))
-        start, size = coefficient_range(image)
+        start, size = hwx.coefficient_range(image)
         packed = bytearray(size)
         constants = {}
         for (shape, base, lut, biased, depthwise, bits), weight, bias in self.coefficient_plan:
-            layout = CoefficientLayout(tuple(shape), base, bytes.fromhex(lut), biased, depthwise, bits)
+            layout = hwx.CoefficientLayout(tuple(shape), base, bytes.fromhex(lut), biased, depthwise, bits)
             values = constant_window(resource, constants, weight, layout.lanes * layout.lane_bytes)
             biases = b"" if bias is None else constant_window(
                 resource, constants, bias, layout.lanes * layout.bias_bytes
             )
-            packed[base : base + layout.size] = Coefficient(layout, values, biases).pack()
-        self._set_image(self.functions["create"], candidate, image[:start] + packed + image[start + size:])
+            packed[base : base + layout.size] = hwx.Coefficient(layout, values, biases).pack()
+        self.set_image(self.functions["create"], candidate, image[:start] + packed + image[start + size:])
 
     def load_image(self, image: bytes, *, provision: Callable[[bytes, Path], None] | None = None) -> None:
         """Load a validated image of this compiled entry with its coefficients already packed."""
         def fill(candidate):
             if bytes(self.functions["image"](candidate)) == image:
                 return
-            if self._set_image is None:
+            if self.set_image is None:
                 raise RuntimeError(f"{self.name}: ANE library does not support packed images")
-            self._set_image(self.functions["create"], candidate, image)
+            self.set_image(self.functions["create"], candidate, image)
             if bytes(self.functions["image"](candidate)) != image:
                 raise ValueError(f"{self.name}: packed image differs from the native token")
 
-        self._load(fill, provision=provision)
+        self.load_instance(fill, provision=provision)
 
-    def _load(self, fill=None, *, provision=None) -> None:
+    def load_instance(self, fill=None, *, provision=None) -> None:
+        """Replace the active native instance and optionally provision its image."""
         if self.closed:
             raise RuntimeError(f"{self.name}: ANE module is closed")
         self.fn = partial(unavailable, "must be loaded before forward")
@@ -210,13 +202,13 @@ class AneCompiledModule(runtime.CompiledModule):
         """Retain an external IOSurface with the physical layout of the named I/O."""
         if not self.program or self.closed:
             raise RuntimeError(f"{self.name}: ANE module must be loaded before bind")
-        if self._bind_surface is None:
+        if self.bind_surface is None:
             raise RuntimeError(f"{self.name}: ANE library does not support external surfaces")
         if not isinstance(surface_id, int) or isinstance(surface_id, bool) or not 0 < surface_id < 2**32:
             raise ValueError(f"{self.name}: invalid IOSurface ID {surface_id!r}")
         for slot, param in enumerate(self.type.params):
             if param.name == name:
-                self._bind_surface(self.functions["create"], self.program, slot, surface_id)
+                self.bind_surface(self.functions["create"], self.program, slot, surface_id)
                 return
         raise ValueError(f"{self.name}: no I/O named {name!r}")
 
@@ -224,11 +216,11 @@ class AneCompiledModule(runtime.CompiledModule):
         """Synchronously evaluate over the bound IOSurfaces without host transfers."""
         if not self.program or self.closed:
             raise RuntimeError(f"{self.name}: ANE module must be loaded before run_bound")
-        if self._launch_bound is None:
+        if self.launch_bound is None:
             raise RuntimeError(f"{self.name}: ANE library does not support external surfaces")
         if not isinstance(allow_io_alias, bool):
             raise TypeError("allow_io_alias must be a bool")
-        self._launch_bound(self.functions["create"], self.program, allow_io_alias)
+        self.launch_bound(self.functions["create"], self.program, allow_io_alias)
 
     def close(self) -> None:
         """Unbind the entry and release the instance; repeated calls are safe."""
@@ -255,9 +247,7 @@ def constant_window(resource, constants, window, size) -> bytes:
 
 def pack_image(fn: core.PrimFunction, resource: runtime.Resource):
     """Read the entry's logical constants and assemble its packed image."""
-    from tilefoundry_apple.ane.codegen.module import function_image  # noqa: PLC0415
-
-    return function_image(fn, {
+    return ane_codegen.function_image(fn, {
         param.name: resource_bytes(resource, param.name, param.type.shape)
         for param in fn.params if getattr(param, "is_const", False)
     })
@@ -280,7 +270,7 @@ class SparseModule(runtime.CompiledModule):
         image = pack_image(self.entry_function, resource)
         payload = image.to_bytes()
         if payload != self.payload:
-            native = AneCompiledModule.link_image(self.entry_function, image, self.type)
+            native = AneCompiledModule.from_image(self.entry_function, image, self.type)
             if self.native is not None:
                 self.native.close()
             self.native, self.payload = native, payload

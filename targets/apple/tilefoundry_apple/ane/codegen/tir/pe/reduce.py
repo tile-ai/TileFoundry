@@ -109,3 +109,6 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
             pitched=not op.to_width,
         ),
     )
+
+
+__all__ = ["emit"]

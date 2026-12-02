@@ -126,19 +126,21 @@ IOSurfaceRef make_surface(size_t bytes) {
 bool matches_surface(const TensorDesc &desc, IOSurfaceRef surface) {
     const size_t bytes = IOSurfaceGetAllocSize(surface);
     const size_t width = IOSurfaceGetWidth(surface);
-    const auto base = reinterpret_cast<uintptr_t>(IOSurfaceGetBaseAddress(surface));
+    const auto base =
+        reinterpret_cast<uintptr_t>(IOSurfaceGetBaseAddress(surface));
     return desc.storage_bytes && bytes >= desc.storage_bytes &&
            bytes % SURFACE_ALIGN == 0 && base && base % SURFACE_ALIGN == 0 &&
            IOSurfaceGetPlaneCount(surface) == 0 &&
            IOSurfaceGetHeight(surface) == 1 &&
            IOSurfaceGetPixelFormat(surface) == 0 &&
            IOSurfaceGetBytesPerElement(surface) == 1 &&
-           width >= desc.storage_bytes && IOSurfaceGetBytesPerRow(surface) == width &&
-           width <= bytes;
+           width >= desc.storage_bytes &&
+           IOSurfaceGetBytesPerRow(surface) == width && width <= bytes;
 }
 
 bool same_geometry(const TensorDesc &a, const TensorDesc &b) {
-    return a.storage_bytes == b.storage_bytes && std::strcmp(a.dtype, b.dtype) == 0 &&
+    return a.storage_bytes == b.storage_bytes &&
+           std::strcmp(a.dtype, b.dtype) == 0 &&
            std::memcmp(a.shape, b.shape, sizeof a.shape) == 0 &&
            std::memcmp(a.strides, b.strides, sizeof a.strides) == 0;
 }
@@ -244,7 +246,8 @@ struct Surface {
         const size_t bytes = (desc.storage_bytes + SURFACE_ALIGN - 1) /
                              SURFACE_ALIGN * SURFACE_ALIGN;
         storage.ref = make_surface(bytes);
-        if (!storage.ref || IOSurfaceGetAllocSize(storage.ref) < desc.storage_bytes)
+        if (!storage.ref ||
+            IOSurfaceGetAllocSize(storage.ref) < desc.storage_bytes)
             return false;
         if (clear) {
             if (IOSurfaceLock(storage.ref, 0, nullptr) != kIOReturnSuccess)
@@ -286,7 +289,8 @@ struct Request {
 
     explicit Request(size_t count = 0) : slots(count) {}
 
-    /** @brief Publish private slots after all surfaces and the request are ready. */
+    /** @brief Publish private slots after all surfaces and the request are
+     * ready. */
     bool prepare(const AneEntry &entry) {
         if (prepared)
             return true;
@@ -306,11 +310,12 @@ struct Request {
         if (!procedure.ref)
             return false;
         const auto &inputs = candidate->inputs, &outputs = candidate->outputs;
-        id made = send<id>(class_named("_ANERequest"),
-                           "requestWithInputs:inputIndices:outputs:"
-                           "outputIndices:weightsBuffer:perfStats:procedureIndex:",
-                           inputs.objects.ref, inputs.indices.ref, outputs.objects.ref,
-                           outputs.indices.ref, (id) nullptr, (id) nullptr, procedure.ref);
+        id made = send<id>(
+            class_named("_ANERequest"),
+            "requestWithInputs:inputIndices:outputs:"
+            "outputIndices:weightsBuffer:perfStats:procedureIndex:",
+            inputs.objects.ref, inputs.indices.ref, outputs.objects.ref,
+            outputs.indices.ref, (id) nullptr, (id) nullptr, procedure.ref);
         if (!made)
             return false;
         candidate->request.ref = CFRetain(made);
@@ -343,7 +348,8 @@ int64_t now() {
 
 }
 
-/** @brief One owned image, its loaded model and its private and external requests. */
+/** @brief One owned image, its loaded model and its private and external
+ * requests. */
 struct AneProgram {
     const AneEntry *entry;
     std::vector<uint8_t> image;
@@ -356,7 +362,8 @@ struct AneProgram {
         &kCFTypeDictionaryValueCallBacks);
 
     explicit AneProgram(const AneEntry *entry)
-        : entry(entry), image(entry->image, entry->image + entry->image_len),
+        : entry(entry),
+          image(entry->image, entry->image + entry->image_len),
           bound(entry->n_inputs + entry->n_outputs) {}
 
     int unload() noexcept {
@@ -396,22 +403,26 @@ struct AneProgram {
         const int64_t start = now();
         if (copy)
             for (int i = 0; i < entry->n_inputs; ++i)
-                if (!transfer(entry->io[i], *inputs[i], active.slots[i].storage.ref, true))
+                if (!transfer(entry->io[i], *inputs[i],
+                              active.slots[i].storage.ref, true))
                     return ANE_EVALUATE_FAILED;
         const int64_t copied_at = copy ? now() : start;
         CFErrorRef error = nullptr;
-        if (!send<BOOL>(client, "evaluateWithModel:options:request:qos:error:",
-                        model, options, (id)active.prepared->request.ref, QOS, &error))
+        if (!send<BOOL>(client,
+                        "evaluateWithModel:options:request:qos:error:", model,
+                        options, (id)active.prepared->request.ref, QOS, &error))
             return ANE_EVALUATE_FAILED;
         const int64_t evaluated = now();
         if (copy)
             for (int i = 0; i < entry->n_outputs; ++i) {
                 const int slot = entry->n_inputs + i;
-                if (!transfer(entry->io[slot], *outputs[i], active.slots[slot].storage.ref, false))
+                if (!transfer(entry->io[slot], *outputs[i],
+                              active.slots[slot].storage.ref, false))
                     return ANE_EVALUATE_FAILED;
             }
         if (FILE *log = stage_log()) {
-            std::fprintf(log, "%lld %lld %lld\n", (long long)(copied_at - start),
+            std::fprintf(log, "%lld %lld %lld\n",
+                         (long long)(copied_at - start),
                          (long long)(evaluated - copied_at),
                          (long long)(copy ? now() - evaluated : 0));
             std::fflush(log);
@@ -492,7 +503,8 @@ int ane_create(const AneEntry *entry, AneProgram **program) try {
         ((entry->coefficient_offset || entry->coefficient_size) &&
          (!entry->coefficient_offset || !entry->coefficient_size ||
           entry->coefficient_offset >= entry->image_len ||
-          entry->coefficient_size > entry->image_len - entry->coefficient_offset)))
+          entry->coefficient_size >
+              entry->image_len - entry->coefficient_offset)))
         return ANE_BAD_ARGUMENT;
     *program = new AneProgram(entry);
     return ANE_OK;
@@ -607,7 +619,8 @@ int ane_bind_surface(AneProgram *program, int slot, uint32_t surface_id) try {
 }
 
 int ane_launch_bound(AneProgram *program, bool allow_io_alias) try {
-    if (!program || !program->loaded || !program->complete_bindings(allow_io_alias))
+    if (!program || !program->loaded ||
+        !program->complete_bindings(allow_io_alias))
         return ANE_BAD_ARGUMENT;
     return program->launch(program->bound);
 } catch (...) {
@@ -708,24 +721,32 @@ void ane_register(const char *name, const AneEntry *entry,
     using tvm::ffi::Function;
     const std::string prefix(name);
     Function::SetGlobal(prefix, launch, true);
-    const Function create = Function::FromTyped([entry]() { return ane_token_create(entry); });
+    const Function create =
+        Function::FromTyped([entry]() { return ane_token_create(entry); });
     Function::SetGlobal(prefix + ".create", create, true);
-    Function::SetGlobal(prefix + ".set_image",
-                        Function::FromTyped([create](Function owner, int64_t token, tvm::ffi::Bytes bytes) {
-                            if (!create.same_as(owner))
-                                TVM_FFI_THROW(ValueError) << "ANE image belongs to a different entry";
-                            std::lock_guard<std::mutex> lock(programs.mutex);
-                            auto *program = programs.find(token);
-                            const size_t offset = program->entry->coefficient_offset;
-                            const size_t size = program->entry->coefficient_size;
-                            const auto *image = reinterpret_cast<const uint8_t *>(bytes.data());
-                            if (program->loaded || bytes.size() != program->image.size() ||
-                                !size || std::memcmp(image, program->entry->image, offset) ||
-                                std::memcmp(image + offset + size, program->entry->image + offset + size,
-                                            bytes.size() - offset - size))
-                                TVM_FFI_THROW(ValueError) << "ANE image differs from the compiled entry outside the coefficient section";
-                            std::memcpy(program->image.data() + offset, image + offset, size);
-                        }), true);
+    Function::SetGlobal(
+        prefix + ".set_image",
+        Function::FromTyped([create](Function owner, int64_t token,
+                                     tvm::ffi::Bytes bytes) {
+            if (!create.same_as(owner))
+                TVM_FFI_THROW(ValueError)
+                    << "ANE image belongs to a different entry";
+            std::lock_guard<std::mutex> lock(programs.mutex);
+            auto *program = programs.find(token);
+            const size_t offset = program->entry->coefficient_offset;
+            const size_t size = program->entry->coefficient_size;
+            const auto *image = reinterpret_cast<const uint8_t *>(bytes.data());
+            if (program->loaded || bytes.size() != program->image.size() ||
+                !size || std::memcmp(image, program->entry->image, offset) ||
+                std::memcmp(image + offset + size,
+                            program->entry->image + offset + size,
+                            bytes.size() - offset - size))
+                TVM_FFI_THROW(ValueError)
+                    << "ANE image differs from the compiled entry outside the "
+                       "coefficient section";
+            std::memcpy(program->image.data() + offset, image + offset, size);
+        }),
+        true);
     Function::SetGlobal(prefix + ".load", Function::FromTyped(ane_token_load),
                         true);
     Function::SetGlobal(prefix + ".cache_path",
@@ -734,21 +755,30 @@ void ane_register(const char *name, const AneEntry *entry,
                         true);
     Function::SetGlobal(prefix + ".destroy",
                         Function::FromTyped(ane_token_destroy), true);
-    Function::SetGlobal(prefix + ".bind_surface",
-                        Function::FromTyped([create](Function owner, int64_t token, int slot,
-                                                     uint32_t surface_id) {
-                            if (!create.same_as(owner))
-                                TVM_FFI_THROW(ValueError) << "ANE library does not support external surfaces";
-                            std::lock_guard<std::mutex> lock(programs.mutex);
-                            ane_check_status(ane_bind_surface(programs.find(token), slot, surface_id),
-                                             "ane_bind_surface");
-                        }), true);
-    Function::SetGlobal(prefix + ".run_bound",
-                        Function::FromTyped([create](Function owner, int64_t token, bool allow_io_alias) {
-                            if (!create.same_as(owner))
-                                TVM_FFI_THROW(ValueError) << "ANE library does not support external surfaces";
-                            std::lock_guard<std::mutex> lock(programs.mutex);
-                            ane_check_status(ane_launch_bound(programs.find(token), allow_io_alias),
-                                             "ane_launch_bound");
-                        }), true);
+    Function::SetGlobal(
+        prefix + ".bind_surface",
+        Function::FromTyped([create](Function owner, int64_t token, int slot,
+                                     uint32_t surface_id) {
+            if (!create.same_as(owner))
+                TVM_FFI_THROW(ValueError)
+                    << "ANE library does not support external surfaces";
+            std::lock_guard<std::mutex> lock(programs.mutex);
+            ane_check_status(
+                ane_bind_surface(programs.find(token), slot, surface_id),
+                "ane_bind_surface");
+        }),
+        true);
+    Function::SetGlobal(
+        prefix + ".run_bound",
+        Function::FromTyped(
+            [create](Function owner, int64_t token, bool allow_io_alias) {
+                if (!create.same_as(owner))
+                    TVM_FFI_THROW(ValueError)
+                        << "ANE library does not support external surfaces";
+                std::lock_guard<std::mutex> lock(programs.mutex);
+                ane_check_status(
+                    ane_launch_bound(programs.find(token), allow_io_alias),
+                    "ane_launch_bound");
+            }),
+        true);
 }

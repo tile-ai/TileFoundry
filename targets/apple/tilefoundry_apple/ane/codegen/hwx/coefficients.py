@@ -7,7 +7,7 @@ from itertools import accumulate
 
 import numpy as np
 
-from tilefoundry_apple.ane.ir.tir.ne import nonlinear
+from tilefoundry_apple.ane.ir.tir import ne
 from tilefoundry_apple.ane.isa import arith, intrinsic, rules
 
 MAX_COEFF_LANES = 16
@@ -93,7 +93,7 @@ class CoefficientLayout:
             and self.lanes == MAX_COEFF_LANES and max(outputs, inputs) in (
                 min(outputs, inputs), 4 * min(outputs, inputs),
             )
-            and self.lut in (b"", nonlinear.TABLES[nonlinear.Nonlinear.GELU])
+            and self.lut in (b"", ne.nonlinear.TABLES[ne.Nonlinear.GELU])
         ):
             raise ValueError(
                 f"coefficient lane of {self.stride} bytes above {LANE_MEMORY} is not decoded yet"
@@ -243,7 +243,7 @@ class CoefficientLayout:
         """
         self.validate_bytes(weights, bias, indexed=bool(codebook))
         if self.encoding == Encoding.SPARSE:
-            return self._pack_sparse(weights, bias)
+            return self.pack_sparse_values(weights, bias)
         bits = self.palette_bits
         if codebook:
             if not bits or len(codebook) != self.palette_bytes or max(weights) >= 1 << bits:
@@ -281,7 +281,7 @@ class CoefficientLayout:
                     target[...] = packed
         return tuple(bytes(data[offset : offset + self.stride]) for offset in self.lane_offsets)
 
-    def _pack_sparse(self, values: bytes, bias: bytes) -> tuple[bytes, ...]:
+    def pack_sparse_values(self, values: bytes, bias: bytes) -> tuple[bytes, ...]:
         """Pack each pass's 16-slot presence masks and values before sizing aligned lanes."""
         outputs, inputs, kh, kw = self.shape
         lanes = self.lanes
@@ -388,5 +388,5 @@ def coefficient_section(coefficients: tuple[Coefficient, ...]) -> bytes:
 
 
 __all__ = [
-    "COEFF_LANE_ALIGN", "Coefficient", "CoefficientLayout", "Encoding", "coefficient_section",
+    "COEFF_LANE_ALIGN", "LANE_MEMORY", "Coefficient", "CoefficientLayout", "Encoding", "coefficient_section",
 ]

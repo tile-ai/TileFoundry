@@ -1,12 +1,11 @@
 """PE affine with products that round twice in the fp16 subnormal range."""
 
 from tilefoundry.dsl import *
-from tilefoundry.ir.types import Layout
+from tilefoundry.ir import types
 from tilefoundry_apple import ane
 
-
 SHAPE = (1, 32, 1, 64)
-LAYOUT = Layout(SHAPE, (2048, 64, 64, 1))
+LAYOUT = types.Layout(SHAPE, (2048, 64, 64, 1))
 
 
 @module(entry="affine", target=ane.Target("apple.m2_pro.ane"), topologies=(Topology("engine", 1),))

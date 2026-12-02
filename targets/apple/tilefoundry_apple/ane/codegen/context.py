@@ -407,5 +407,6 @@ def raster_patch(
 
 
 __all__ = [
-    "RESULT", "SOURCE", "Context", "Window", "operands", "raster_patch", "tensor_desc_of", "written",
+    "RESULT", "SOURCE", "Context", "UnboundSparseWeightsError", "Window", "direct_conv", "operands",
+    "raster_patch", "tensor_desc_of", "written",
 ]

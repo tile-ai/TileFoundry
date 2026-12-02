@@ -52,7 +52,7 @@ class Lowering(transforms.Lowering):
             if len(names) != len(lowered.params) or len(set(names)) != len(names):
                 raise transforms.LoweringError("ANE output names must be distinct from each other and the inputs")
             for param, name in zip(lowered.params[split:], outputs.names, strict=True):
-                param.name = name
+                param.relabel(name)
         return lowered
 
     def default_visit_T(self, call: expr.Call, op, operands, ctx) -> expr.Expr:

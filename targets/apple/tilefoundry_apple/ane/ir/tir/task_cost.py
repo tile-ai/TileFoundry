@@ -29,3 +29,6 @@ def task_cost(call: expr.Call, ctx: cost.Context) -> cost.Cost:
             write=size if param.effect & expr.MemoryEffect.WRITE else 0,
         ))
     return cost.Cost({}, (*traffic, cost.TrafficBytes()), {"ane_td": 1})
+
+
+__all__ = ["task_cost"]

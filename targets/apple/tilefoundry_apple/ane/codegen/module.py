@@ -6,8 +6,9 @@ from collections.abc import Mapping
 from importlib.resources import files
 
 from tilefoundry import codegen, target, utils
+from tilefoundry.interfaces import valuation
 from tilefoundry.ir import core, expr
-from tilefoundry_apple.ane import isa, runtime
+from tilefoundry_apple.ane import isa
 from tilefoundry_apple.ane import target as ane_target
 
 from . import context, hwx, program, tir
@@ -15,6 +16,15 @@ from . import context, hwx, program, tir
 PREAMBLE = '#include "tilefoundry/runtime/ane/launcher.h"'
 LAUNCHER = "ane_launcher.cpp"
 tvm_ffi = utils.LazyModule("tvm_ffi")
+
+
+def entry_name(owner: core.Module, fn: core.PrimFunction) -> str:
+    """The dotted name for the exported entry and its lifecycle registrations."""
+    ref = next(
+        ref for ref, reading in valuation.collect_functions(owner).items()
+        if reading.function is fn
+    )
+    return f"{owner.name}.{ref.qualified_name}"
 
 
 @codegen.register(ane_target.Target, codegen.Role.CALLEE, core.PrimFunction)
@@ -187,10 +197,10 @@ class AneLinkableModule(codegen.LinkableModule):
             if sig.leading or sig.trailing:
                 raise ValueError(f"{fn.name}: ANE launch geometry is not decoded yet")
             if ctx.codegen_context is not None:
-                entry_name = ctx.codegen_context.symbols.by_function[id(fn)].export_name
+                exported = ctx.codegen_context.symbols.by_function[id(fn)].export_name
             else:
-                entry_name = runtime.entry_name(owner, fn)
-            entries.append(emit_function(fn, sig, entry_name))
+                exported = entry_name(owner, fn)
+            entries.append(emit_function(fn, sig, exported))
         if not entries:
             raise ValueError("ANE codegen requires at least one function")
         return cls(target="ane", language="cpp", preamble=PREAMBLE, functions=tuple(entries))
@@ -202,7 +212,7 @@ class AneLinkableModule(codegen.LinkableModule):
         super().link(project)
         project.include(files(__package__).joinpath("include"))
         if LAUNCHER not in project.sources:
-            project.add_source(LAUNCHER, files(runtime).joinpath("launcher.cpp").read_text())
+            project.add_source(LAUNCHER, files(__package__).joinpath("launcher.cpp").read_text())
         project.append(
             'if(NOT APPLE OR NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")\n'
             '  message(FATAL_ERROR "ANE linking requires clang++ on macOS")\n'
@@ -225,4 +235,4 @@ class AneLinkedModule(codegen.LinkedModule):
         return cls(linked.library_path, linked.source, linked.functions)
 
 
-__all__ = ["AneLinkableModule", "AneLinkedModule", "function_image"]
+__all__ = ["AneLinkableModule", "AneLinkedModule", "PREAMBLE", "emit_function", "entry_name", "function_image"]

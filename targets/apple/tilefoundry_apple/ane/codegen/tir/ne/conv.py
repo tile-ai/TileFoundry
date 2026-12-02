@@ -6,7 +6,7 @@ from tilefoundry import codegen
 from tilefoundry.ir import expr
 from tilefoundry_apple.ane import isa, target
 from tilefoundry_apple.ane.codegen import context
-from tilefoundry_apple.ane.codegen.hwx.coefficients import LANE_MEMORY
+from tilefoundry_apple.ane.codegen.hwx import coefficients
 from tilefoundry_apple.ane.ir import tir
 from tilefoundry_apple.ane.isa import intrinsic
 
@@ -110,9 +110,9 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
                                            op.source_hint, op.result_hint, op.l2_barriers)):
         raise ValueError("convolution DMA and L2 choices require explicit L2 views")
     if sparse:
-        if dst.width > MAX_LARGE_SPARSE_LANE_POSITIONS and max(layout.sparse_lanes) > LANE_MEMORY:
+        if dst.width > MAX_LARGE_SPARSE_LANE_POSITIONS and max(layout.sparse_lanes) > coefficients.LANE_MEMORY:
             raise ValueError(
-                f"direct sparse convolution with lanes above {LANE_MEMORY} bytes is only "
+                f"direct sparse convolution with lanes above {coefficients.LANE_MEMORY} bytes is only "
                 f"supported up to {MAX_LARGE_SPARSE_LANE_POSITIONS} output positions; "
                 "schedule smaller output-channel groups"
             )
@@ -154,3 +154,6 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
         live_out=op.live_out,
         kernel_reuse=op.kernel_reuse,
     )
+
+
+__all__ = ["emit"]

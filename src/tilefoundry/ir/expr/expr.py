@@ -101,6 +101,10 @@ class Var(Expr):
         self.annotation = annotation
         self.retype(type)
 
+    def relabel(self, name: str) -> None:
+        """Change the binding's name while preserving its identity in uses."""
+        self.name = name
+
 
 @dataclass(unsafe_hash=True)
 class Constant(Expr):

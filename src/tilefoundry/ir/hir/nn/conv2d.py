@@ -379,4 +379,4 @@ def conv2d_cost(call: expr.Call, ctx: cost.Context) -> cost.Cost:
     )
 
 
-__all__ = ["Conv2D"]
+__all__ = ["Conv2D", "conv2d_access"]
