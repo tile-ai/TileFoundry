@@ -26,10 +26,10 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
     dst = context.tensor_desc_of(destination.type, "dst")
     if (src.channels, src.height, src.width) != (dst.channels, dst.height, dst.width):
         raise ValueError("T.ane.unary: dst shape must equal src shape")
-    base, producer = ctx.source(source)
+    base, _ = ctx.source(source)
     result_base, stored = ctx.result(destination)
     ctx.emit(
-        intrinsic.load_chained(src, producer=producer, address=base),
+        intrinsic.load_chained(src, address=base),
         intrinsic.compute_pe(
             isa.TaskType.PE_EW_UNARY,
             dst,
@@ -43,7 +43,7 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
         ),
         intrinsic.store(
             context.written(dst, stored), result_base=result_base, address=ctx.address_of(stored),
-            fresh=ctx.fresh, producer=producer, to_dram=stored is not None,
+            to_dram=stored is not None,
         ),
     )
 

@@ -312,7 +312,7 @@ def spatial_term(out_dim, kernel_dim, stride, pad, dilation, extent):
 
 
 @access.register_relation(Conv2D)
-def conv2d_access(call: "expr.Call", ctx) -> tuple[access.Relation, ...]:
+def conv2d_access(call: "expr.Call", ctx, *, result: tuple | None = None) -> tuple[access.Relation, ...]:
     """The receptive field, as one affine relation over the space it walks.
 
     Where a window sits moves affinely with the output coordinate, so this is a
@@ -327,7 +327,8 @@ def conv2d_access(call: "expr.Call", ctx) -> tuple[access.Relation, ...]:
     k_h = expr.static_dim_value(weight.shape[2])
     k_w = expr.static_dim_value(weight.shape[3])
     contraction = weight.shape[1]
-    result = output_shape(x, weight, op.stride, op.padding, op.dilation, k_h, k_w)
+    if result is None:
+        result = output_shape(x, weight, op.stride, op.padding, op.dilation, k_h, k_w)
     dims = ["n", "co", "oh", "ow", "ci", "kh", "kw"]
     domain = ", ".join(dims)
 
@@ -374,8 +375,8 @@ def conv2d_cost(call: expr.Call, ctx: cost.Context) -> cost.Cost:
         * logical_weight_shape[3]
     )
     return cost.Cost(
-        {input_.dtype: flops}, cost.traffic((input_, weight, bias), output)
+        {input_.dtype.value_dtype: flops}, cost.traffic((input_, weight, bias), output)
     )
 
 
-__all__ = ["Conv2D"]
+__all__ = ["Conv2D", "conv2d_access"]

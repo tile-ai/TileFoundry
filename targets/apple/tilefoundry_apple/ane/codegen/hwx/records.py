@@ -3,9 +3,9 @@
 from collections.abc import Iterator
 
 from .bindings import BINDING_ROLE_INPUT, BINDING_ROLE_OUTPUT, TensorBinding
-from .macho import COMMAND, N_EXT, N_GSYM, N_LSYM, N_SECT, Field, Record, load_command
+from .macho import COMMAND, N_EXT, N_GSYM, N_LSYM, N_SECT, VM_BASE, Field, Record, load_command
 
-RESOURCE_SLOTS = 5
+RESOURCE_SLOTS = 7
 NAME_BYTES = 8
 PROCEDURE_BYTES = 5
 SEGMENT_PROCEDURE = 0x898
@@ -26,6 +26,7 @@ SEGMENT_RECORD = Record(
     Field(0x00C, "I", default=0x222),
     Field(0x010, "Q", "text"),
     Field(0x020, "Q", "text_const"),
+    Field(0x040, "Q", "scratch"),
     Field(0x050, "Q8x" * RESOURCE_SLOTS, "resources", (0,) * RESOURCE_SLOTS),
     Field(0x810, "Q", "text"),
     Field(0x820, "I", default=4),
@@ -34,6 +35,7 @@ SEGMENT_RECORD = Record(
     Field(0x838, "II", default=(0xFFFFFFFF, 0xFFFFFFFF)),
     Field(0x844, "I", "traits", 0xFFFF),
     Field(0x848, "I", "procedure_offset", SEGMENT_PROCEDURE),
+    Field(0x858, "Q", "scratch_logical_bytes"),
     Field(0x860, "I", "record_count"),
     Field(0x868, "I", default=3),
     Field(0x870, "I", default=2),
@@ -115,7 +117,7 @@ def commands(
     then the kernel as resources, and binding records list inputs before outputs.
     """
     resources = tuple(binding.address for binding in bindings)
-    if kernel and len(resources) < RESOURCE_SLOTS:
+    if kernel:
         resources += (kernel_address,)
     if len(resources) > RESOURCE_SLOTS:
         raise ValueError(f"at most {RESOURCE_SLOTS} resources fit the segment record")
@@ -123,7 +125,7 @@ def commands(
     format_code = image.format_code
     if format_code is None:
         format_code = max(descriptor.header.get(0x04, 0) for descriptor in image.program.tds)
-    source = (
+    source = image.source_info if image.source_info is not None else (
         f"\n{image.tool}\ntilefoundry-version: {image.version}\n"
         f"ane-procedure: {image.procedure}\nane-task-count: {tasks}\n\0"
     )
@@ -133,6 +135,7 @@ def commands(
     )
     segment = load_command(
         SEGMENT_RECORD, text=text_address, text_const=const_address,
+        scratch=VM_BASE if image.scratch else 0, scratch_logical_bytes=image.scratch_logical_bytes,
         resources=resources + (0,) * (RESOURCE_SLOTS - len(resources)),
         task_words=len(text) // 4, task_count=tasks, record_count=image.record_count,
         format_code=format_code, procedure=image.procedure.encode("ascii"),
@@ -148,7 +151,9 @@ def commands(
         *references,
         segment,
         *records,
-        compiler_metadata(image.tool, image.version, len(kernel), surfaces, tasks),
+        (compiler_metadata(image.tool, image.version, len(kernel), surfaces, tasks)
+         if image.compiler_banner is None else
+         load_command(COMMAND, image.compiler_banner.encode("ascii") + b"\0", command=0x08)),
         tagged(b"src model info", source.encode("ascii")),
         tagged(b"rt.version", bytes((1, 0, 1, 0))),
     )
@@ -163,15 +168,23 @@ def symbols(
     the catalog, five per surface.
     """
     for index, binding in enumerate(bindings):
-        yield binding.name, N_SECT | N_EXT, index + 1, 0, binding.address
+        yield binding.name, N_SECT | N_EXT, index + 1 + bool(image.scratch), 0, binding.address
     token = image.kernel_digest or image.kernel_symbol
-    for index, coefficient in enumerate(image.coefficients):
-        prefix = f"{token}_{index}" if len(image.coefficients) > 1 else token
+    prefixes = token if isinstance(token, tuple) else tuple(
+        f"{token}_{index}" if len(image.coefficients) > 1 else token
+        for index in range(len(image.coefficients))
+    )
+    blocks = tuple(zip(prefixes, image.coefficients, strict=True))
+    lanes = []
+    for prefix, coefficient in blocks:
         layout = coefficient.layout
-        for lane in range(layout.lanes):
-            address = kernel_address + layout.base + lane * layout.stride
+        for lane, offset in enumerate(layout.lane_offsets):
+            address = kernel_address + layout.base + offset
             desc = 2 if lane == 0 else 0
-            yield f"{prefix}_ne_{lane}", N_SECT | N_EXT, kernel_section, desc, address
+            lanes.append((f"{prefix}_ne_{lane}", N_SECT | N_EXT, kernel_section, desc, address))
+    if any(coefficient.layout.sparse_lanes for coefficient in image.coefficients):
+        lanes.sort(key=lambda entry: entry[3] != 2)
+    yield from lanes
     for entry in ELEMENT_CATALOG:
         yield entry, N_LSYM, 0, 0, 0
     for index, binding in enumerate(bindings):

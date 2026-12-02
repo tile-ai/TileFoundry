@@ -176,7 +176,7 @@ def pool2d_cost(call: expr.Call, ctx: cost.Context) -> cost.Cost:
         raise ValueError("Pool2D cost requires tensor input and output")
     k_h, k_w = call.target.kernel_size
     flops = ir_utils.numel(output) * k_h * k_w
-    return cost.Cost({input_.dtype: flops}, cost.traffic((input_,), output))
+    return cost.Cost({input_.dtype.value_dtype: flops}, cost.traffic((input_,), output))
 
 
 __all__ = ["Pool2D"]

@@ -104,7 +104,9 @@ RESET_IMAGE: Mapping[int, int]
 ```
 
 - constraints:
-  - `isa.fields.RESET_IMAGE` MUST own reset words; codegen `DEFAULT_IMAGE` aliases it.
+  - `isa.fields.RESET_IMAGE` owns effective decoder defaults.
+    `COMPILER_ELIDABLE_WORDS` lists configuration words that codegen may omit when
+    they match the compiler initializer.
   - The image MUST hold the value every descriptor starts from, so a word that still holds it is
     not restated.
   - The image MUST NOT hold the node id, which every descriptor writes even at its default.
@@ -127,7 +129,7 @@ class TD:
   - A TD MUST retain its task ID and header as immutable construction values.
   - The header carries the task ID and word count. A dependency flag adds a dependency ID word.
   - `from_values` MUST apply raw words before fields and reject invalid configuration word addresses.
-  - Raw words MUST satisfy every named field domain, including before reset-value elision.
+  - Raw words MUST satisfy every named field domain, including before optional base-value elision.
   - Nonzero reserved bits MUST be rejected as not decoded yet.
   - `validate` MUST check every packet and the effective register map from `RESET_IMAGE` plus
     this TD's writes, including flagged address addends. No preceding TD supplies reset values.
@@ -163,9 +165,9 @@ when replacing a descriptor's header.
 
 The default control word enables task status. Codegen leaves cycle and DRAM event
 estimates at zero; they need network cost information beyond stream position.
-Convolution tasks set engine-enable bits 16–18. For active node counts 1, 2,
-3–4, 5–8 and above 8, the codes are respectively 1, 2, 3, 4 and 5; zero nodes
-leaves the code clear. Codegen defaults to 16 nodes for neural-engine tasks.
+Neural tasks set engine-enable bits 16–18 to
+`ceil_log2(selected nodes) + 1`, and planar tasks leave the code clear. The current NE
+schedule selects 16 nodes.
 
 | Position | Event mask | Debug mask | DRAM word |
 |---|---|---|---|
@@ -176,8 +178,8 @@ leaves the code clear. Codegen defaults to 16 nodes for neural-engine tasks.
 
 The debug-mask variant `0x68` selects event groups and remains outside the
 positional default. Each TD starts from the reset configuration independently;
-word elision never inherits a prior TD's writes. The node-ID word is absent from
-the reset image so it is always stated.
+word elision never inherits a prior TD's writes. Intended explicit operation,
+control and relocation writes remain present when they agree with a reset word.
 
 A packet's 32-bit header holds a base word address in bits 0–14. RUN uses bits
 15–20 for count minus one and bits 21–30 for relocation flags. MASK sets bit 31
@@ -202,11 +204,16 @@ encoding choice, so the serializer uses the applicable subset of these slots.
 ## 8. Field formulas and staging
 
 `rules.channel_groups` computes the log2 number of 16-channel groups, returning
-zero for one group. `active_nodes` stores node count minus one. `shift` clamps
-ceil-log2 of the work dimension to 0–4. `unicast_channels` rounds the number of
+zero for one group. `rules.convolution_groups` caps it at `OCG_MAX` = 4 for a
+convolution's OCG: a coefficient lane computes `2**OCG` of its outputs in each pass,
+at most 16. The OCG field resets to 3, so a descriptor whose OCG is 3 states no
+`0x001C` word. Apple's convolutions program `min(channel_groups, 4)` and omit the word
+at code 3 (80–128 output channels). `active_nodes` stores the ceil-log2 of selected
+NE nodes. `shift` clamps the ceil-log2 of a selected work-unit count to 0–4; the
+current schedule retains its supported geometry and shift policy. `unicast_channels` rounds the number of
 16-channel groups up to a power of two and caps it at 8; `rules.check` requires it,
 and fill-lower-nodes exactly when it exceeds 1, on a transposing bypass. These
-formulas are supported by compiler disassembly or descriptor comparisons.
+formulas follow the decoded encodings.
 
 With channel step `ch` and channel count `channels`, the staged depth is
 `channels × ch`. The L2 row stride is that depth on both engines: the device
@@ -229,10 +236,20 @@ and vertical stride, and left/top padding through the declared kernel-window
 fields. Its output offsets are both one. A bias selects `0x0D04[4] = 1` and is read
 from the coefficient lanes ahead of the weights. ReLU selects the native nonlinear mode
 and reserves no lookup-table bytes in the coefficient stream. A lookup-table
-nonlinear selects the listed mode `0x0D04[17:16] = 2`, leaves `0x0D00`, the LUT
+nonlinear selects the listed mode `0x0D04[17:16] = 2`, leaves the LUT-mode bit in `0x0D00`, the LUT
 enable `0x19E4` and its size and bases at reset, and reads the 128-byte table at
 the start of every coefficient lane, so the lane offsets and buffer sizes cover
-the table and the weights.
+the table, the bias words and the weights.
+`0x0D00` selects the kernel format in `[1:0]`, a palette in `[2]` and the stored
+index width in `[7:4]`. Dense fp16 weights leave the word at reset. A 4-bit palette
+programs `0x46`, as Apple's compiler does for `constexpr_lut_to_dense` weights; its
+1, 2, 6 and 8-bit palettes program `0x16`, `0x26`, `0x66` and `0x86`. Apple's int8
+weights program `0x81` (format 1, width 8): a per-tensor scale goes to the post scale
+`0x0D10` with binary point 0, a per-channel scale sets `0x0D04[14]` and leads each
+lane with one fp16 scale word per output, then bias words divided by the scale, then
+the int8 weights. Code generation emits 4-bit palettes and, for ordinary 1x1
+convolution with one table per weight window, 6- and 8-bit palettes. It does not
+emit 1- or 2-bit palettes or the int8 layout.
 
 ## 9. Verified transfer validation
 
@@ -242,7 +259,8 @@ source routing 1 for unary or 3 for binary, and second-stream plus PE second-sou
 2 (add, multiply, min, max) or 3 (subtract: first minus second source) for binary.
 Complete-height unary and neural-engine continuation additionally accepts L2_READ
 source, result or both, and so does a binary whose two sources are both L2_READ,
-with the second stream off and source routing 1. A pool and a spatial reduction
+with second-source access code 0 and source routing 1. The second-source access
+field occupies `0x0504[24:23]`, with code 2 for the supported second-source DMA route. A pool and a spatial reduction
 accept an L2_READ source and either result; a pool's L2 source keeps the task words of
 its DMA-source form, confirmed on the device. A convolution that reads L2 may change
 the channel count; one whose kernel is taller than one row may also shrink the map, and
@@ -253,14 +271,18 @@ geometry comes from the common block alone.
 An L2 result MUST disable destination DMA and buffer mode; an L2 source MUST omit
 source DMA. Its channel and row pitches MUST be explicit; depth/group pitches
 and source DMA format MUST stay at reset zero, matching the decoded
-`load_chained` form. Other access/routing combinations are rejected as not decoded yet.
+`load_chained` form. Two exceptions follow Apple's layer-normalization tasks: a
+reduction of a one-row map with `0x0034[10]` set keeps its result as one L2 row of
+`cout` values and programs no result pitches, and a resident binary with `0x0034[7]`
+set reads a one-channel second source with a row pitch and no channel pitch.
+Other access/routing combinations are rejected as not decoded yet.
 
 The verified transfer format is fp16, N=1, depth=1, common formats 2 and tile format
 `(format_mode, trunc, shift, memory_format, offset_ch, interleave, cmp_vec)` equal to
 `(1, 3, 0, 2, 0, 1, 0)`. Destination FIFO and both zero-pad flags are one.
 Depth/group DMA strides are zero. Other formats, transpose controls and padded
 footprints other than the convolution and pools below are rejected as not decoded
-yet. The transfer extent covers effective elements; it does not generalize to other
+yet. The DMA footprint includes the last effective row rounded up to 64 bytes; it does not generalize to other
 compressed or tiled encodings.
 
 Source and second-source geometry is `(cin, hin, win)`. Destination geometry is
@@ -270,8 +292,8 @@ geometry at both ends, uses the unicast count and fill-lower-nodes that
 `rules.check` relates to its channels, reads its source by DMA or from L2, and writes
 `(wout, hout, cout)` out by DMA or into L2, or `(hout, wout, cout)` when it exchanges the row
 and channel pitches of its result. DMA stride fields are in 64-byte units. A zero row stride in
-a singleton geometry uses its canonical padded row. Rows MUST cover width × 2;
-channel strides MUST cover height × row. `tile_height` MUST lie in `[1, hout]`.
+a singleton geometry uses its canonical padded row. Rows MUST cover width × 2 rounded up to 64 bytes; channel strides MUST cover
+height × row when the transfer spans multiple channels. `tile_height` MUST lie in `[1, hout]`.
 Elementwise declared geometries MUST agree; pool/conv output dimensions MUST
 match their positive kernel window, strides and padding, a pool's one window more when a
 last partial window starts inside the map. Only top and left padding
@@ -284,8 +306,8 @@ the pools that the Pool emitter admits; the source DMA reads the unpadded
 second-source and result intervals MUST end within that capacity and MUST be
 disjoint. L2 byte bases and strides are the fields multiplied by 16. The checked
 envelope reserves complete staged rows. A row stride MUST cover the staged depth
-`channels × align16(width × 2)`; channel, depth and group strides MUST equal the
-staged layout. Pool source rows include the kernel halo, up to the source height;
+`channels × align16(width × 2)`; channel strides MUST cover the aligned width. A stated depth or group stride
+MUST cover the staged depth. Pool source rows include the kernel halo, up to the source height;
 reduction reserves one result row. A DMA result that leaves its row stride zero occupies the depth, or
 one source row for a reduction. An L2-only result MUST explicitly program its
 channel and row pitches to the staging geometry that its consumer uses. Depth
@@ -294,18 +316,27 @@ Every overlapping live interval MUST be rejected, including equal-geometry 1×1
 convolution source/result intervals with alias bits set. The one exception is a
 planar unary that reads its source by DMA and keeps its result in L2: its result
 MAY occupy exactly the interval its source lands in, which the device computes
-correctly; a partial overlap is still rejected. Alias bits do not establish
-permission to overlap buffers. Their existing encoding is retained.
+correctly; a partial overlap is still rejected. Alias bits describe the relation
+between a task access and an earlier overlapping peer access.
 The result address field is `L2.l2_result_address` at `0x0534[20:4]` in 16-byte units.
 `validation.validate` MUST also
 require each L2 source to match an earlier result interval and shape that no
-intervening DMA staging or result write has overwritten.
+intervening DMA staging or result write has overwritten. A one-row source MAY instead be
+tiled by such results of its width: they follow each other without a gap over its interval,
+each spans its channels times `align16(width × 2)`, and their channels add up to its own.
+Apple's attention programs this: four convolutions write the channel windows of one L2 map
+and one task reads the map whole.
 
 Coefficient lane count MUST equal the number of enabled coefficient DMA slots.
 The emitter checks its planned count and the container checks the effective slot
 enable fields against the bound coefficient layout. Unequal counts are rejected
 as not decoded yet; packing and slot programming for equal counts stay unchanged.
-
+All enabled DMA transfers carry the low eight bits of the task's zero-based
+ordinal in their user tag. Kernel ID is allocated separately; the current schedule
+uses the task ordinal plus one for coefficient tasks. The last task sets the
+KernelDMA end-of-network bit. Streamed lanes use the same KernelDMA fields.
+Lane `i` starts at `i * stride` relative to the section base and reads `stride`
+bytes. Both fields store units of 64 bytes.
 
 ## 10. Runtime storage and host tensors
 
@@ -318,5 +349,5 @@ logical element's span for this reservation.
 Host I/O tensors MUST be CPU device 0 with matching fp16 dtype, four-dimensional
 shape and nonnegative strides. Positive noncontiguous strides and byte offsets
 are supported. Pointer, count, shape and index-overflow checks precede host copies.
-Weight writers require contiguous OIHW CPU fp16 tensors; Python makes a contiguous
-snapshot after checking device and dtype.
+Python packs contiguous OIHW fp16 weight bytes after checking the host tensor
+and taking a contiguous snapshot.

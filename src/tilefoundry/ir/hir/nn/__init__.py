@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from . import conv2d
 from .conv2d import Conv2D
 from .gelu import Gelu
 from .layer_norm import LayerNorm

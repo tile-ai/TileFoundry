@@ -167,9 +167,14 @@ class TensorDesc:
         return align_up(self.width * self.element_bytes, L2_ROW_ALIGN)
 
     @property
-    def l2_row(self) -> int:
-        """L2 row stride: every channel of one row, unpadded."""
+    def l2_depth(self) -> int:
+        """Bytes spanned by a row across all channels, before any guard."""
         return self.channels * self.l2_channel
+
+    @property
+    def l2_row(self) -> int:
+        """Pitch of the canonical unguarded L2 layout."""
+        return align_up(self.l2_depth, L2_ROW_ALIGN)
 
     @property
     def l2_extent(self) -> int:
@@ -177,4 +182,4 @@ class TensorDesc:
         return self.l2_row * self.height
 
 
-__all__ = ["Engine", "NE_CHANNEL_GROUP", "SURFACE_ROW_ALIGN", "TensorDesc"]
+__all__ = ["Engine", "L2_ROW_ALIGN", "NE_CHANNEL_GROUP", "SURFACE_ROW_ALIGN", "TensorDesc"]

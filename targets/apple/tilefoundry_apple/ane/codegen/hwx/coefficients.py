@@ -1,32 +1,61 @@
 """H14 coefficient layouts and lane packing shared by every container consumer."""
 
+import struct
 from dataclasses import dataclass
-from itertools import product
+from enum import Enum
+from itertools import accumulate
 
-from tilefoundry_apple.ane.isa import arith, intrinsic
+import numpy as np
+
+from tilefoundry_apple.ane.ir.tir import ne
+from tilefoundry_apple.ane.isa import arith, intrinsic, rules
 
 MAX_COEFF_LANES = 16
 COEFF_LANE_ALIGN = 64
-LUT_WEIGHT_BYTES = 0x80
+LANE_PASS_OUTPUTS = 1 << rules.OCG_MAX
+LANE_MEMORY = 0x10000
+STREAMED_LANE_LIMIT = 308_096
+PALETTE_BITS = (4, 6, 8)
+
+
+MAX_LARGE_SPARSE_LANE_POSITIONS = 128
+
+
+class Encoding(Enum):
+    DENSE = "dense"
+    PALETTE = "palette"
+    SPARSE = "sparse"
 
 
 @dataclass(frozen=True)
 class PackingAxis:
-    """A loop extent and its source/destination byte strides for one packing axis."""
+    """A loop extent with a source byte stride and a destination bit stride."""
 
     extent: int
     source_step: int
-    destination_step: int
+    destination_bit_step: int
+
+
+@dataclass(frozen=True)
+class PackingNest:
+    """Packing axes and the source byte and destination bit of the first iteration."""
+
+    axes: tuple[PackingAxis, ...]
+    source: int
+    destination_bit: int
 
 
 @dataclass(frozen=True)
 class CoefficientLayout:
     """One OIHW tensor's byte range within the coefficient section.
 
-    Each lane holds the optional lookup table, then one fp16 bias word per lane output
-    when the convolution adds a bias, then the weights. A depthwise layout gives output
-    channel ``slot * lanes + lane`` to slot ``slot`` of lane ``lane``, and each slot holds its
-    bias word, if any, directly before its kernel.
+    Each lane holds the optional lookup table and palette, then its passes. A lane computes
+    at most ``LANE_PASS_OUTPUTS`` outputs a pass: each pass gives every lane an equal share
+    of the next ``lanes * LANE_PASS_OUTPUTS`` channels, the last pass what remains. A pass
+    holds one fp16 bias word per output when the convolution adds a bias, then its weights.
+    A depthwise layout gives output ``slot * lanes + lane`` to slot ``slot`` of lane
+    ``lane``, each slot its bias word, if any, then its kernel. A palette, padded to 64
+    bytes, holds the window's distinct values in ascending order; weights are packed indices.
     """
 
     shape: tuple[int, int, int, int]
@@ -34,6 +63,10 @@ class CoefficientLayout:
     lut: bytes = b""
     bias: bool = False
     depthwise: bool = False
+    palette_bits: int = 0
+    sparse_lanes: tuple[int, ...] = ()
+    sparse_stride_height: int = 0
+    sparse_codebook: bytes = b""
 
     def __post_init__(self) -> None:
         if len(self.shape) != 4 or any(type(n) is not int or n <= 0 for n in self.shape):
@@ -48,12 +81,40 @@ class CoefficientLayout:
             )
         if self.lut and len(self.lut) != intrinsic.NE_LUT_BYTES:
             raise ValueError(f"lookup table must hold {intrinsic.NE_LUT_BYTES} bytes")
-        if self.lut and self.lane_bytes > LUT_WEIGHT_BYTES:
+        taps = self.shape[1] * self.shape[2] * self.shape[3]
+        if self.palette_bits and (
+            self.palette_bits not in PALETTE_BITS or self.depthwise
+            or any(outputs * taps * self.palette_bits % 8 for _, outputs in self.passes)
+        ):
             raise ValueError(
-                f"lookup-table lane over {LUT_WEIGHT_BYTES} weight bytes is not decoded yet"
+                f"a {self.palette_bits}-bit palette over {self.shape} coefficients"
+                f"{' of a depthwise convolution' if self.depthwise else ''} is not decoded yet"
             )
-        if self.lut and self.bias:
-            raise ValueError("lookup-table lane with a bias is not decoded yet")
+        outputs, inputs, _, _ = self.shape
+        if self.streamed and not (
+            self.stride <= STREAMED_LANE_LIMIT and self.palette_bits == 6 and self.shape[2:] == (1, 1)
+            and self.lanes == MAX_COEFF_LANES and max(outputs, inputs) in (
+                min(outputs, inputs), 4 * min(outputs, inputs),
+            )
+            and self.lut in (b"", ne.nonlinear.TABLES[ne.Nonlinear.GELU])
+        ):
+            raise ValueError(
+                f"coefficient lane of {self.stride} bytes above {LANE_MEMORY} is not decoded yet"
+            )
+        if (not self.bias and not self.depthwise and not self.streamed
+                and sum(count for count, _ in self.passes) > 1):
+            raise ValueError("coefficients of more than one pass without a bias are not decoded yet")
+
+    @property
+    def encoding(self) -> Encoding:
+        if self.sparse_stride_height:
+            return Encoding.SPARSE
+        return Encoding.PALETTE if self.palette_bits else Encoding.DENSE
+
+    @property
+    def streamed(self) -> bool:
+        """Whether a fixed-stride lane needs the streamed coefficient layout."""
+        return self.encoding is not Encoding.SPARSE and self.stride > LANE_MEMORY
 
     @property
     def lanes(self) -> int:
@@ -67,14 +128,33 @@ class CoefficientLayout:
         return outputs // self.lanes * inputs * kh * kw * 2
 
     @property
+    def stored_bytes(self) -> int:
+        """The bytes one lane stores its weights in: fp16 values, or palette indices."""
+        return self.lane_bytes * (self.palette_bits or 16) // 16
+
+    @property
+    def palette_bytes(self) -> int:
+        """The bytes of one lane's palette of ``2**palette_bits`` fp16 values, padded."""
+        return arith.align_up(2 << self.palette_bits, COEFF_LANE_ALIGN) if self.palette_bits else 0
+
+    @property
     def stride(self) -> int:
         """The aligned byte stride between consecutive lanes."""
-        return arith.align_up(len(self.lut) + self.bias_bytes + self.lane_bytes, COEFF_LANE_ALIGN)
+        return arith.align_up(
+            len(self.lut) + self.palette_bytes + self.bias_bytes + self.stored_bytes, COEFF_LANE_ALIGN
+        )
 
     @property
     def size(self) -> int:
         """The complete padded byte range of this tensor."""
-        return self.lanes * self.stride
+        return sum(self.sparse_lanes) if self.sparse_lanes else self.lanes * self.stride
+
+    @property
+    def lane_offsets(self) -> tuple[int, ...]:
+        """Byte positions relative to the first lane of the block."""
+        return tuple(accumulate(self.sparse_lanes[:-1], initial=0)) if self.sparse_lanes else tuple(
+            lane * self.stride for lane in range(self.lanes)
+        )
 
     @property
     def bias_bytes(self) -> int:
@@ -84,107 +164,240 @@ class CoefficientLayout:
     @property
     def slot_bytes(self) -> int:
         """The bytes of one depthwise slot: its bias word, if any, and its kernel."""
-        return self.weight_offset - len(self.lut) + self.shape[2] * self.shape[3] * 2
+        return (self.bias + self.shape[2] * self.shape[3]) * 2
 
     @property
-    def weight_offset(self) -> int:
-        """The first weight byte within each lane, after its lookup table and bias."""
-        return len(self.lut) + (2 * self.bias if self.depthwise else self.bias_bytes)
+    def passes(self) -> tuple[tuple[int, int], ...]:
+        """Runs of equal passes in output order, as ``(passes, outputs per lane)``."""
+        full, rest = divmod(self.shape[0] // self.lanes, LANE_PASS_OUTPUTS)
+        return tuple(run for run in ((full, LANE_PASS_OUTPUTS), (1, rest)) if all(run))
 
-    @property
-    def weight_axes(self) -> tuple[PackingAxis, ...]:
-        """Loop rules in lane, input, kernel row, kernel column, lane-output order.
+    def depthwise_axes(self, bias: bool) -> tuple[PackingAxis, ...]:
+        """Loop rules in lane, slot, kernel row, kernel column order, or lane, slot for the bias."""
+        _, _, kh, kw = self.shape
+        per_lane = self.shape[0] // self.lanes
+        if bias:
+            return (
+                PackingAxis(self.lanes, 2, self.stride * 8),
+                PackingAxis(per_lane, self.lanes * 2, self.slot_bytes * 8),
+            )
+        return (
+            PackingAxis(self.lanes, kh * kw * 2, self.stride * 8),
+            PackingAxis(per_lane, self.lanes * kh * kw * 2, self.slot_bytes * 8),
+            PackingAxis(kh, kw * 2, kw * 16),
+            PackingAxis(kw, 2, 16),
+        )
 
-        A depthwise layout runs lane, slot, kernel row, kernel column.
+    def packing(self, bias: bool = False) -> tuple[PackingNest, ...]:
+        """The weights' or bias words' loop nests, one per run of equal passes.
+
+        A weight nest runs pass, lane, input, kernel row, kernel column and pass output; a
+        bias nest runs pass, lane and pass output. A depthwise layout has one nest of its
+        ``depthwise_axes``; a layout without a bias has no bias nest.
         """
-        outputs, inputs, kh, kw = self.shape
+        if bias and not self.bias:
+            return ()
+        if self.depthwise:
+            first = len(self.lut) if bias else len(self.lut) + 2 * self.bias
+            return (PackingNest(self.depthwise_axes(bias), 0, first * 8),)
+        _, inputs, kh, kw = self.shape
+        taps = inputs * kh * kw
+        span = 1 if bias else taps
+        bits = self.palette_bits or 16
+        nests, first, offset = [], 0, (len(self.lut) + self.palette_bytes) * 8
+        for count, outputs in self.passes:
+            block = outputs * (taps * bits + 16 * self.bias)
+            axes = (
+                PackingAxis(count, self.lanes * outputs * span * 2, block),
+                PackingAxis(self.lanes, outputs * span * 2, self.stride * 8),
+            )
+            if bias:
+                nests.append(
+                    PackingNest((*axes, PackingAxis(outputs, 2, 16)), first * 2, offset)
+                )
+            else:
+                kernel = (
+                    PackingAxis(inputs, kh * kw * 2, kh * kw * outputs * bits),
+                    PackingAxis(kh, kw * 2, kw * outputs * bits),
+                    PackingAxis(kw, 2, outputs * bits),
+                    PackingAxis(outputs, taps * 2, bits),
+                )
+                nests.append(
+                    PackingNest(
+                        (*axes, *kernel), first * taps * 2, offset + outputs * 16 * self.bias
+                    )
+                )
+            first += count * self.lanes * outputs
+            offset += count * block
+        return tuple(nests)
+
+    def validate_bytes(self, weights: bytes, bias: bytes, *, indexed: bool = False) -> None:
+        if len(weights) * (2 if indexed else 1) != self.lanes * self.lane_bytes:
+            raise ValueError("coefficient bytes do not match the declared shape")
+        if len(bias) != self.lanes * self.bias_bytes:
+            raise ValueError("bias bytes do not match the layout's output channels")
+
+    def pack_lanes(
+        self, weights: bytes, bias: bytes = b"", *, codebook: bytes = b""
+    ) -> tuple[bytes, ...]:
+        """Pack complete lanes from fp16 weights or preindexed weights with their codebook.
+
+        The weight axes of each non-sparse pass are contiguous in destination order.
+        """
+        self.validate_bytes(weights, bias, indexed=bool(codebook))
+        if self.encoding == Encoding.SPARSE:
+            return self.pack_sparse_values(weights, bias)
+        bits = self.palette_bits
+        if codebook:
+            if not bits or len(codebook) != self.palette_bytes or max(weights) >= 1 << bits:
+                raise ValueError("invalid coefficient codebook or indices")
+            values = np.frombuffer(weights, dtype=np.uint8).astype("<u2")
+        else:
+            values = np.frombuffer(weights, dtype="<u2")
+            if bits:
+                table = palette(weights, bits)
+                codebook = struct.pack(f"<{len(table)}H", *table)
+                indices = np.zeros(1 << 16, dtype="<u2")
+                indices[list(table)] = range(len(table))
+                values = indices[values]
+        head = self.lut + codebook
+        data = bytearray(self.size)
+        for offset in self.lane_offsets:
+            data[offset : offset + len(head)] = head
+        for source, biased in ((values, False), (bias, True)):
+            width = 16 if biased else bits or 16
+            for nest in self.packing(biased):
+                shape = tuple(axis.extent for axis in nest.axes)
+                words = np.ndarray(shape, "<u2", source, nest.source,
+                                   strides=tuple(axis.source_step for axis in nest.axes))
+                strides = tuple(axis.destination_bit_step for axis in nest.axes)
+                if width == 16:
+                    target = np.ndarray(shape, "<u2", data, nest.destination_bit // 8,
+                                        strides=tuple(step // 8 for step in strides))
+                    target[...] = words
+                else:
+                    shifts = np.arange(width, dtype=np.uint16)
+                    bits_by_pass = ((words[..., None] >> shifts) & 1).reshape(*shape[:2], -1)
+                    packed = np.packbits(bits_by_pass, axis=-1, bitorder="little")
+                    target = np.ndarray(packed.shape, np.uint8, data, nest.destination_bit // 8,
+                                        strides=(*(step // 8 for step in strides[:2]), 1))
+                    target[...] = packed
+        return tuple(bytes(data[offset : offset + self.stride]) for offset in self.lane_offsets)
+
+    def sparse_passes(self) -> tuple[tuple[int, int, int], ...]:
+        """Return the output start, output count and slot stride of each lane pass."""
+        outputs, _, _, kw = self.shape
         per_lane = outputs // self.lanes
-        if self.depthwise:
-            return (
-                PackingAxis(self.lanes, kh * kw * 2, self.stride),
-                PackingAxis(per_lane, self.lanes * kh * kw * 2, self.slot_bytes),
-                PackingAxis(kh, kw * 2, kw * 2),
-                PackingAxis(kw, 2, 2),
-            )
-        return (
-            PackingAxis(self.lanes, per_lane * inputs * kh * kw * 2, self.stride),
-            PackingAxis(inputs, kh * kw * 2, kh * kw * per_lane * 2),
-            PackingAxis(kh, kw * 2, kw * per_lane * 2),
-            PackingAxis(kw, 2, per_lane * 2),
-            PackingAxis(per_lane, inputs * kh * kw * 2, 2),
+        scale = (1 << (kw - 1).bit_length()) * self.sparse_stride_height
+        return tuple(
+            (first, count, max(8, max(count, 2) * scale))
+            for first in range(0, per_lane, LANE_PASS_OUTPUTS)
+            for count in (min(LANE_PASS_OUTPUTS, per_lane - first),)
         )
 
-    @property
-    def bias_axes(self) -> tuple[PackingAxis, ...]:
-        """Loop rules in lane, lane-output order for the bias words; empty without a bias."""
-        if self.depthwise:
-            return (
-                PackingAxis(self.lanes, 2, self.stride),
-                PackingAxis(self.bias_bytes // 2, self.lanes * 2, self.slot_bytes),
-            )
-        return (
-            PackingAxis(self.lanes, self.bias_bytes, self.stride),
-            PackingAxis(self.bias_bytes // 2, 2, 2),
-        )
+    def empty_sparse_lane_size(self) -> int:
+        """Size one lane with no nonzero coefficients, for the descriptor skeleton."""
+        length = len(self.lut) + self.palette_bytes
+        for _, count, width in self.sparse_passes():
+            length += 2 * count * self.bias + 3 + 2 * (-(-self.shape[1] * width // 16))
+        return arith.align_up(length, COEFF_LANE_ALIGN)
 
-    def packing(self, bias: bool = False) -> tuple[tuple[PackingAxis, ...], int]:
-        """The loop rules and first lane byte of the weights, or of the bias words."""
-        return (self.bias_axes, len(self.lut)) if bias else (self.weight_axes, self.weight_offset)
+    def pack_sparse_values(self, values: bytes, bias: bytes) -> tuple[bytes, ...]:
+        """Pack each pass's 16-slot presence masks and values before sizing aligned lanes."""
+        _, inputs, kh, kw = self.shape
+        lanes = self.lanes
+        if (kh != 1 or kw not in (1, 3) or self.sparse_stride_height not in (1, 2)
+                or self.palette_bits not in (0, 6) or self.depthwise):
+            raise ValueError("sparse stride-two coefficient geometry is not decoded yet")
+        codebook = self.sparse_codebook or (palette_data(values, self.palette_bits) if self.palette_bits else b"")
+        if len(codebook) != self.palette_bytes:
+            raise ValueError("sparse convolution needs a complete six-bit codebook when present")
+        weights = struct.unpack(f"<{len(values) // 2}H", values)
+        indices = {}
+        for i, (word,) in enumerate(struct.iter_unpack("<H", codebook)):
+            indices.setdefault(word, i)
+        value_bits = self.palette_bits or 16
+        phases = (*range(0, kw, 2), *range(1, kw, 2))
+        packed_lanes = []
+        for lane in range(lanes):
+            packed = bytearray(self.lut + codebook)
+            for first, count, width in self.sparse_passes():
+                output = first * lanes + lane * count
+                if bias:
+                    packed.extend(bias[2 * output : 2 * (output + count)])
+                slots = [0] * (inputs * width)
+                for channel in range(inputs):
+                    for phase, column in enumerate(phases):
+                        for position in range(count):
+                            source = ((output + position) * inputs + channel) * kw + column
+                            slots[channel * width + phase * max(count, 2) + position] = weights[source]
 
-    def writer_body(self, bias: bool = False) -> str:
-        """Generate constant-bound C++ loops from the same axes as offline packing."""
-        axes, offset = self.packing(bias)
-        lines = []
-        for index, axis in enumerate(axes):
-            lines.append(f"  for (size_t i{index} = 0; i{index} < {axis.extent}; ++i{index}) {{")
-        source = " + ".join(
-            f"i{index} * {axis.source_step}" for index, axis in enumerate(axes)
-        )
-        destination = " + ".join(
-            f"i{index} * {axis.destination_step}" for index, axis in enumerate(axes)
-        )
-        lines.append(
-            f"    std::memcpy(coefficients + {self.base + offset} + {destination}, "
-            f"source + {source}, 2);"
-        )
-        lines.extend("  }" for _ in axes)
-        return "\n".join(lines)
+                payload, pending, pending_bits = bytearray(), 0, 0
+                for start in range(0, len(slots), 16):
+                    mask, record, record_bits = 0, 0, 16
+                    for slot, word in enumerate(slots[start : start + 16]):
+                        if word & 0x7FFF:
+                            mask |= 1 << slot
+                            value = indices.get(word) if codebook else word
+                            if value is None:
+                                raise ValueError(f"fp16 coefficient {word:#06x} is absent from the codebook")
+                            record |= value << record_bits
+                            record_bits += value_bits
+                    pending |= (mask | record) << pending_bits
+                    pending_bits += record_bits
+                    whole_bytes = pending_bits // 8
+                    payload.extend((pending & ((1 << (8 * whole_bytes)) - 1)).to_bytes(whole_bytes, "little"))
+                    pending >>= 8 * whole_bytes
+                    pending_bits %= 8
+                if pending_bits:
+                    payload.append(pending)
+                packed.extend(len(payload).to_bytes(3, "little"))
+                packed.extend(payload)
+            packed.extend(bytes(-len(packed) % COEFF_LANE_ALIGN))
+            packed_lanes.append(bytes(packed))
+        return tuple(packed_lanes)
 
 
 @dataclass(frozen=True)
 class Coefficient:
-    """Weight and bias values bound to the same layout used by emission, symbols and relocations."""
+    """Values bound to a layout used by emission, symbols and relocations."""
 
     layout: CoefficientLayout
     values: bytes
     bias: bytes = b""
 
     def validate(self) -> None:
-        """Require a complete tensor and, for a layout with a bias, a complete bias."""
-        if len(self.values) != self.layout.lanes * self.layout.lane_bytes:
-            raise ValueError("coefficient bytes do not match the declared shape")
-        if len(self.bias) != self.layout.lanes * self.layout.bias_bytes:
-            raise ValueError("bias bytes do not match the layout's output channels")
+        self.layout.validate_bytes(self.values, self.bias)
 
     def pack(self) -> bytes:
-        """Reorder little-endian fp16 values into aligned lane streams led by the table and bias."""
-        self.validate()
-        layout = self.layout
-        out = bytearray(layout.size)
-        for lane in range(layout.lanes):
-            out[lane * layout.stride : lane * layout.stride + len(layout.lut)] = layout.lut
-        for values, bias in ((self.values, False), (self.bias, True)):
-            axes, offset = layout.packing(bias)
-            for indices in product(*(range(axis.extent) for axis in axes)):
-                source = sum(
-                    index * axis.source_step for index, axis in zip(indices, axes, strict=True)
-                )
-                destination = offset + sum(
-                    index * axis.destination_step
-                    for index, axis in zip(indices, axes, strict=True)
-                )
-                out[destination : destination + 2] = values[source : source + 2]
-        return bytes(out)
+        lanes = self.layout.pack_lanes(self.values, self.bias)
+        if self.layout.sparse_lanes and tuple(map(len, lanes)) != self.layout.sparse_lanes:
+            raise ValueError("sparse coefficient bytes disagree with the planned lane lengths")
+        return b"".join(lanes)
+
+    def pack_sparse(self) -> tuple[bytes, ...]:
+        """Plan the lane lengths before constructing the coefficient block."""
+        return self.layout.pack_lanes(self.values, self.bias)
+
+
+def palette_data(values: bytes, bits: int) -> bytes:
+    """Serialize the distinct fp16 values and pad the allocated palette."""
+    table = palette(values, bits)
+    return struct.pack(f"<{len(table)}H", *table).ljust(arith.align_up(2 << bits, COEFF_LANE_ALIGN), b"\0")
+
+
+def palette(values: bytes, bits: int) -> tuple[int, ...]:
+    """The distinct fp16 bit patterns of *values* in ascending order, -0 before +0.
+
+    More than ``2**bits`` of them is an error: the weights do not fit the palette.
+    """
+    patterns = sorted(
+        set(struct.unpack(f"<{len(values) // 2}H", values)),
+        key=lambda value: ~value & 0xFFFF if value & 0x8000 else value | 0x8000,
+    )
+    if len(patterns) > 1 << bits:
+        raise ValueError(f"{len(patterns)} distinct weights do not fit a {bits}-bit palette")
+    return tuple(patterns)
 
 
 def coefficient_section(coefficients: tuple[Coefficient, ...]) -> bytes:
@@ -193,5 +406,5 @@ def coefficient_section(coefficients: tuple[Coefficient, ...]) -> bytes:
 
 
 __all__ = [
-    "COEFF_LANE_ALIGN", "Coefficient", "CoefficientLayout", "coefficient_section",
+    "COEFF_LANE_ALIGN", "LANE_MEMORY", "MAX_LARGE_SPARSE_LANE_POSITIONS", "Coefficient", "CoefficientLayout", "Encoding", "coefficient_section",
 ]

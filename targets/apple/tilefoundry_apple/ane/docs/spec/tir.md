@@ -19,7 +19,7 @@ The ANE TIR Ops are the tasks that one Apple Neural Engine runs. Each Op is one 
   `load` and `store` also admit an `[R, C]` matrix opposite the `[1, R / H, H, C]` map of its rows:
   row `m` is row `m % H` of channel `m // H`, and the value written is the source in row-major order.
 - `weight` and `bias` are in `gmem`. The kernel height and width of a `weight` are at most 32.
-- The public nonlinear modes are `NONE`, `RELU`, `SIGMOID` and `SILU` ([Nonlinear](#nonlinear)).
+- The public nonlinear modes are `NONE`, `RELU`, `SIGMOID`, `SILU`, `GELU` and `TANH` ([Nonlinear](#nonlinear)).
   Pairing gives SiLU, sigmoid and tanh no `T.ane` candidate.
 - Single-operator runs on `apple.m2_pro.ane` checked the value ranges of this page. Its architecture is `apple.h14`.
   No other ANE generation is checked.
@@ -97,18 +97,26 @@ class Nonlinear(Enum):
     RELU = "relu"
     SIGMOID = "sigmoid"
     SILU = "silu"
+    GELU = "gelu"
+    TANH = "tanh"
 ```
 
 - constraints:
   - The DSL name is `T.ane.Nonlinear`.
   - NONE keeps the value. RELU gives `max(x, 0)`. Neither rounds.
-  - SIGMOID and SILU look `x` up in the 128-byte table the engine holds for each (`TABLES` in `ir/tir/ne/nonlinear.py`).
-    The table has 33 fp16 samples at `x * 2 + 16 == i` for `i` in 0..32. Between two samples the value is
-    interpolated linearly and rounded once to fp16. Below and above the samples a line gives
-    `f16(f16(slope * x) + offset)`. At or below `x_lo`, and at or above `x_hi`, the table's fixed outputs apply.
+  - SIGMOID, SILU, GELU and TANH look `x` up in the 128-byte table Apple's compiler emits for each (`TABLES` in
+    `ir/tir/ne/nonlinear.py`; GELU's is the table Apple emits for both the exact and the tanh form). The table has
+    33 fp16 samples, a shift and a mode. In the centred mode of SIGMOID, SILU and GELU sample `i` sits at
+    `x * 2**shift + 16 == i`; in the odd mode of TANH it sits at `|x| * 2**shift == i` and the result takes the sign of
+    `x`. Between two samples the value steps from the sample nearer the origin, `A`, toward the other, `B`, by the
+    fraction `g` of the step: `f16(A + r(f16(B - A) * g))`, where `r` keeps 11 significant bits even below the
+    smallest normal fp16. Below and above the samples a line gives `f16(f16(slope * a) + offset)` for the looked-up
+    `a`. At or below `x_lo`, and at or above `x_hi`, the table's fixed outputs apply. Each rounding takes a tie away
+    from zero. This reproduces every element of Apple's device runs of the five tables it emits for these four
+    functions and erf, from `-3e4` to `3e4`.
   - A table approximates its function: SILU is within `2**-6` of `x * sigmoid(x)` and gives `-0.0017` at 0;
-    SIGMOID is within `2**-8` of `sigmoid(x)`.
-  - The last bit of a value interpolated between two samples is not decoded. Samples, lines and fixed outputs are.
+    SIGMOID is within `2**-8` of `sigmoid(x)`; GELU is within `2**-7` of the exact GELU; TANH is within `2**-9` of
+    `tanh(x)`.
 
 #### Conv
 
@@ -141,9 +149,12 @@ class Conv(Op):
 
 - constraints:
   - The feature form is `dst = nonlinear(f16(conv2d(src, weight) + bias))`. The matrix form is `dst = nonlinear(f16(src @ weight + bias))`.
-  - The sum is held in signed 16.16 fixed point: each product is rounded to a multiple of `2**-16`, a tie away from zero, and the rounded products add exactly. A product whose operands' binary exponents sum below -16 contributes nothing; an fp16 subnormal carries the exponent -14. The products add in channel order; the first partial sum outside `[-2**15, 2**15)` makes the result infinite with that sum's sign. A single product of magnitude `2**15` or more MUST be rejected by the evaluator as not decoded yet.
+  - The sum is held in signed 16.16 fixed point: each product is rounded to a multiple of `2**-16`, a tie away from zero, and the rounded products add exactly. A product whose operands' binary exponents sum below -16 contributes nothing; an fp16 subnormal carries the exponent -14. The products add in channel order; the first partial sum outside `[-2**15, 2**15)` makes the result infinite with that sum's sign. A single product of magnitude `2**15` or more MUST be rejected by the evaluator as not decoded yet. The bias joins the sum rounded to a multiple of `2**-16`, a tie away from zero, whatever its exponent: 57,344 sums of the device probes for 64 to 5,120 input channels and the 163,840 results of `ffn_tile`, whose two biases in `[2**-17, 2**-16)` round to `±2**-16`, agree. A bias that moves a finite sum outside `[-2**15, 2**15)` is not decoded yet.
   - The Op rounds once, after it adds `bias`. `nonlinear` applies to the rounded value; a table rounds again.
   - `bias` is optional and part of the instruction. Its shape MUST be `(O,)` in the feature form and `(N,)` in the matrix form.
+  - The compute cost is two FLOPs of `src`'s dtype per multiply-accumulate: `2 * O * H' * W' * C / groups * KH * KW`
+    in the feature form and `2 * M * N * K` in the matrix form. `src`, `weight` and `bias` are read and `dst` is written.
+  - `weight` in the feature form MAY use `f16p4`, `f16p6` or `f16p8`. The engine stores each weight as an index into a palette of distinct fp16 values, up to `2**weight.dtype.bit_width`. The evaluator consumes the same fp16 weights and gives the same result as the `f16` weight form. Code generation supports single-table 6- and 8-bit palettes for ordinary 1x1 convolution. The fp16 values are checked when the program loads. The matrix form and the other operands use `f16`.
   - In the feature form, `src` is `[1, C, H, W]`, `weight` is `[O, C / groups, KH, KW]` and `dst` is `[1, O, H', W']`.
   - `H'` is `(H + 2 * padding[0] - KH) // stride[0] + 1`. `W'` is the same rule with the width values.
   - `stride` MUST be in `STRIDES`. Each element is 1 or 2.
@@ -320,8 +331,9 @@ class Binary(Op):
 - constraints:
   - `kind` MUST be ADD, SUB, MUL, MIN or MAX.
   - The Op computes `dst = f16(lhs <kind> rhs)`.
-  - `dst`, `lhs` and `rhs` MUST have one shape.
-  - Broadcasting and division are not one instruction. Pairing refuses them.
+  - `dst` and `lhs` MUST have one shape. `rhs` MUST have that shape, or one channel and the
+    height and width of `dst`; a one-channel `rhs` applies to every channel.
+  - Other broadcasting and division are not one instruction. Pairing refuses them.
 
 #### Post
 
@@ -337,13 +349,22 @@ class Post(Enum):
 
 - constraints:
   - The DSL name is `T.ane.Post`.
-  - NONE gives `x`. INVERSE gives `1 / x`. SQRT gives `sqrt(x)`. RSQRT gives `1 / sqrt(x)`.
+  - NONE gives `x`. INVERSE gives `1 / x`. SQRT gives `sqrt(x)`. RSQRT gives `1 / sqrt(x)`, each as the engine
+    computes it (`TABLES` in `ir/tir/pe/post.py`): for `x = m * 2**e` with `m` in `[1, 2)`, `e mod period` picks a
+    binade and the top bits of `m`'s 10-bit fraction a segment, whose line gives
+    `floor((start + step * j) / 32 + 1/2)` units of `2**-bits` at the segment's j-th input, scaled by
+    `2**(direction * (e - e mod period) / period)` and rounded to 11 significant bits, then to fp16. RSQRT has 16
+    segments of 64 inputs per binade over two binades, SQRT 32 of 32 over two, INVERSE 32 of 32 over one; each is
+    within 1.5 units in the last place of the exact function. 0 gives inf for RSQRT and INVERSE and 0 for SQRT; a
+    negative input gives 0, except INVERSE, which is odd. These reproduce every output of the device probes: all
+    8,067 inputs of ten settings.
+  - An input below `2**-30` in magnitude, or infinite, is not decoded yet.
 
 #### Reduce
 
 ```python
 class Reduce(Op):
-    """Effect form; dst = post(scale * reduce(square(src))) over axes.
+    """Effect form; dst = post(scale * reduce(square(src)) + epsilon) over axes.
 
     Attributes:
         axes: attribute; the reduced axes of the feature map.
@@ -352,6 +373,8 @@ class Reduce(Op):
         square: attribute; square each element before the reduction.
         scale: attribute; the factor applied to the reduction.
         post: attribute; the step after the scale.
+        epsilon: attribute; the value added before post.
+        to_width: attribute; lay the results of the channels along the width.
         src: input; R; feature map.
         dst: input; W; feature map, or `[1, C]`.
     """
@@ -362,26 +385,38 @@ class Reduce(Op):
     square: bool = False
     scale: float = 1.0
     post: Post = Post.NONE
+    epsilon: float = 0.0
+    to_width: bool = False
     src: Tensor
     dst: Tensor
 ```
 
 - constraints:
-  - The Op applies these steps in order:
+  - The Op applies these steps in order, `scale` being fp32 and `epsilon` fp16:
 
     ```text
-    v = f16(src * src) when square, else src
-    r = f16(reduce_kind(v, axes))
-    s = f16(scale * r)
-    dst = f16(post(s))
+    v = significant(src * src) when square, else src
+    r = reduce_kind(v, axes)                                  # a sum as below
+    dst = f16(significant(scale * r))                         when post is NONE
+    dst = post(significant(significant(scale * r) + epsilon))  otherwise
     ```
 
+  - `significant` rounds to 11 significant bits at any exponent, a tie away from zero. A sum adds units of 8
+    columns. Along one row a unit adds as `((x0 + x1) + x2) + ((x3 + x4) + x5)` and then `+ (x6 + x7)`; a sum over
+    `(2, 3)` of 2 or 4 rows adds the unit's 8 columns of every row in the order `FOLDS` in `ir/tir/pe/reduce.py`
+    gives. Each step keeps 11 significant bits. The units then go in column order alternately into two fp32
+    accumulators, which add in fp32 at the end; `r` is not rounded before `scale`. These reproduce every output of
+    the device probes that the evaluator accepts: 307,784 random, block, structured and ordering sums of 1 row of
+    16 to 256 columns, 2 rows of 16 to 256 and 4 rows of 16 and 64, and 80,667 post probe inputs.
+  - A sum over channels, over a height other than 1, 2 and 4, or along a width that is not a multiple of 8 or
+    exceeds 256, is not decoded yet: the evaluator MUST reject it unless every partial sum is an fp16 value whatever
+    the order, which holds when the magnitudes add up to at most `2**11` of the finest step the values share.
+  - With `to_width`, `axes` MUST be `(3,)` and `keepdim` true, and `dst` is `[1, 1, H, C]` for a
+    `[1, C, H, W]` `src`: the result of channel `c` of row `h` is `dst[0, 0, h, c]`.
   - `axes` MUST be one of `(2, 3)`, `(3,)`, `(1, 2, 3)` and `(1, 3)`.
   - `keepdim` MUST be true, unless `axes` is `(2, 3)`.
   - With `keepdim`, each reduced axis of `dst` has extent 1. Without it, `dst` is `[1, C]`.
   - `kind` MUST be SUM, MAX or MIN.
-  - The last-bit rounding of the `post` step is not verified against hardware. It can differ by one unit in the last place.
-  - Rounding `r` before `scale` is not verified against hardware for a sum that fp16 does not hold exactly.
   - A reduction over only the height or only the channel axis is not one instruction. Pairing refuses it.
   - Pairing refuses the kinds MEAN and ABS_MAX.
   - Pairing leaves `square`, `scale` and `post` at their defaults.

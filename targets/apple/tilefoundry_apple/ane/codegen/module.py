@@ -7,15 +7,15 @@ from importlib.resources import files
 
 from tilefoundry import codegen, target, utils
 from tilefoundry.ir import core, expr
-from tilefoundry_apple.ane import isa, runtime
+from tilefoundry_apple.ane import abi, isa
 from tilefoundry_apple.ane import target as ane_target
-from tilefoundry_apple.ane.codegen.tir.ne import conv
 
-from . import hwx, program, tir
+from . import context, hwx, plan, program, tir
 
 PREAMBLE = '#include "tilefoundry/runtime/ane/launcher.h"'
-LAUNCHER = "ane_launcher.cpp"
+SDK_SOURCES = ("launcher.cpp", "coefficients.cpp")
 tvm_ffi = utils.LazyModule("tvm_ffi")
+entry_name = abi.entry_name
 
 
 @codegen.register(ane_target.Target, codegen.Role.CALLEE, core.PrimFunction)
@@ -42,9 +42,12 @@ def function_image(
     """Assemble an entry with supplied weights and biases, or zeros for its compiled skeleton.
 
     Each DMA base pair is flagged with the I/O segment of the buffer its task moves;
-    the segments hold the outputs, then the inputs.
+    the segments are ordered by external symbol name.
     """
-    ctx = tir.build_context(fn)
+    return assemble_image(fn, tir.build_context(fn, constants))
+
+
+def assemble_image(fn: core.PrimFunction, ctx: context.Context) -> hwx.Image:
     io = tuple(
         hwx.TensorBinding(param.name, ctx.binding_desc(param))
         for param in fn.params
@@ -53,38 +56,31 @@ def function_image(
     outputs = fn.output_count
     if not 0 < outputs <= len(io):
         raise ValueError(f"{fn.name}: output count {outputs} does not fit {len(io)} parameters")
-    if len(io) - outputs > 2 or outputs > 1:
-        raise ValueError(f"{fn.name}: more than two inputs or one output is not decoded yet")
     split = len(io) - outputs
-    segments = [binding.name for binding in (*io[split:], *io[:split])]
-    flags = [
-        {register: isa.io_relocation(segments.index(tensor.name)) for register, tensor in moved.items()}
-        for moved in ctx.transfers
-    ]
-    stream = program.to_program(ctx.passes, flags)
+    if split > 4 or outputs > 3 or len(io) > 6:
+        raise ValueError(f"{fn.name}: more than four inputs, three outputs or six I/O slots is not decoded yet")
+    segments = hwx.segment_names(io)
+    kernel_flags = dict.fromkeys(isa.COEFFICIENT_RELOCATIONS.keys() & isa.RELOCATION_SLOTS.keys(),
+                                 isa.io_relocation(len(io)))
+    flags = [kernel_flags | {register: isa.io_relocation(segments.index(tensor.name))
+                            for register, tensor in moved.items()} for moved in ctx.transfers]
+    stream = program.to_program(ctx.passes, flags, estimated_cycles=ctx.estimated_cycles,
+                                live_out=ctx.live_out, kernel_reuse=ctx.kernel_reuse, l2_aliases=ctx.l2_aliases)
     relocs = tuple(
         hwx.Reloc(word, ctx.transfers[index][register].name)
         for word, (index, register, _) in hwx.base_slots(stream).items()
         if register not in isa.COEFFICIENT_RELOCATIONS
     )
 
-    def supplied(constant: expr.Expr, size: int) -> bytes:
-        if constants is None:
-            return bytes(size)
-        if constant.name not in constants:
-            raise ValueError(f"{fn.name}: no bytes supplied for constant {constant.name}")
-        return constants[constant.name]
-
     coefficients = []
-    for weight, layout in ctx.coefficients.items():
-        bias = ctx.biases.get(weight)
+    for (window, bias, _, _, _), layout in ctx.coefficients.items():
         coefficients.append(hwx.Coefficient(
             layout,
-            supplied(weight, layout.lanes * layout.lane_bytes),
-            b"" if bias is None else supplied(bias, layout.lanes * layout.bias_bytes),
+            ctx.constant_bytes(window, layout.lanes * layout.lane_bytes),
+            b"" if bias is None else ctx.constant_bytes(bias, layout.lanes * layout.bias_bytes),
         ))
     consumers = {
-        index: tuple(ctx.coefficients).index(weight) for weight, index, _ in ctx.weight_uses
+        index: tuple(ctx.coefficients).index(key) for key, index in ctx.weight_uses
     }
     return hwx.Image(
         stream,
@@ -104,70 +100,62 @@ def byte_rows(image: bytes) -> str:
     )
 
 
-def tensor_row(desc: isa.TensorDesc, host_shape: tuple[int, ...]) -> str:
+def tensor_row(desc: isa.TensorDesc, host_shape: tuple[int, ...], binding_index: int) -> str:
     """Render one initializer compatible with the launcher header."""
     shape = ", ".join(map(str, desc.shape))
     strides = ", ".join(map(str, desc.strides))
     host = ", ".join(map(str, host_shape))
     return (
         f"  {{{json.dumps(desc.dtype)}, {{{shape}}}, {{{strides}}}, {desc.storage_bytes}, "
-        f"{len(host_shape)}, {{{host}}}}},"
+        f"{len(host_shape)}, {{{host}}}, {binding_index}}},"
     )
 
 
 def emit_function(
-    fn: core.PrimFunction, sig: codegen.CallableSignature, entry_name: str
+    fn: core.PrimFunction, sig: codegen.CallableSignature, exported: str,
 ) -> codegen.LinkableFunction:
-    """Export a validated skeleton, I/O descriptors and per-weight generated writers."""
-    image = function_image(fn)
-    payload = image.to_bytes()
+    """Export the immutable image prefix and the SDK's data tables."""
+    ctx = tir.build_context(fn, defer_sparse=True)
+    image = assemble_image(fn, ctx)
+    payload = image.to_bytes(skeleton=True)
     symbol = sig.name
-    ctx = tir.build_context(fn)
-    writers, weights = [], []
-    for index, (weight, layout) in enumerate(ctx.coefficients.items()):
-        writer = f"{symbol}_weight_{index}"
-        writers.append(conv.weight_writer(writer, layout))
-        weights.append(f"  {{{json.dumps(weight.name)}, {writer}}},")
-        if weight in ctx.biases:
-            writer = f"{symbol}_bias_{index}"
-            writers.append(conv.weight_writer(writer, layout, bias=True))
-            weights.append(f"  {{{json.dumps(ctx.biases[weight].name)}, {writer}}},")
-    offset = hwx.coefficient_offset(payload) if weights else 0
+    offset = hwx.coefficient_offset(payload) if ctx.coefficients else 0
+    definitions, plan_pointer = plan.emit(symbol, ctx, image, payload)
+    if offset:
+        payload = payload[:offset]
     params = ", ".join(f"DLTensor *arg_{index}" for index in range(len(sig.params)))
     declaration = f"void {symbol}(int64_t token, {params})"
     inputs = ", ".join(f"arg_{index}" for index in range(sig.input_count)) or "nullptr"
     outputs = ", ".join(f"arg_{index}" for index in range(sig.input_count, len(sig.params)))
     validation = "\n".join(
         f"  if (!ane_check_tensor(arg_{index}, {symbol}_io[{index}].host_shape, {symbol}_io[{index}].ndim, 16, false))\n"
-        f'    TVM_FFI_THROW(ValueError) << "{entry_name}: {param.name} must be a CPU fp16 '
+        f'    TVM_FFI_THROW(ValueError) << "{exported}: {param.name} must be a CPU fp16 '
         f'tensor of shape {tuple(param.type.shape)} with nonnegative strides and bounded offsets";'
         for index, param in enumerate(sig.params)
     )
+    inputs_by_name = sorted(item.name for item in image.io[:sig.input_count])
+    outputs_by_name = sorted(item.name for item in image.io[sig.input_count:])
+    indices = {name: index for group in (inputs_by_name, outputs_by_name) for index, name in enumerate(group)}
     rows = "\n".join(
-        tensor_row(binding.desc, tuple(expr.static_dim_value(n) for n in param.type.shape))
+        tensor_row(binding.desc, tuple(expr.static_dim_value(n) for n in param.type.shape), indices[binding.name])
         for binding, param in zip(image.io, sig.params)
     )
     definition = (
+        f"{definitions}"
         f"static const uint8_t {symbol}_image[] = {{\n{byte_rows(payload)}\n}};\n"
         f"static const TensorDesc {symbol}_io[] = {{\n{rows}\n}};\n"
-        + "\n".join(writers)
-        + (
-            f"static const AneWeight {symbol}_weights[] = {{\n" + "\n".join(weights) + "\n};\n"
-            if weights
-            else ""
-        )
-        + f"static const AneEntry {symbol}_entry = {{\n"
+        f"static const AneEntry {symbol}_entry = {{\n"
         f"  {symbol}_image, sizeof({symbol}_image), {offset},\n"
         f"  {symbol}_io, {len(image.io) - image.output_count}, {image.output_count},\n"
-        + (f"  {symbol}_weights, {len(weights)}\n" if weights else "  nullptr, 0\n")
-        + f"}};\n{declaration} {{\n"
+        f"  {plan_pointer}\n"
+        f"}};\n{declaration} {{\n"
         f"{validation}\n"
         f"  DLTensor *inputs[] = {{{inputs}}};\n"
         f"  DLTensor *outputs[] = {{{outputs}}};\n"
         f"  ane_token_launch(token, inputs, {sig.input_count}, outputs, {sig.output_count});\n}}\n"
         f"TVM_FFI_STATIC_INIT_BLOCK() {{\n"
-        f'  ane_register("{entry_name}", &{symbol}_entry,\n'
-        f'    tvm::ffi::Function::FromTyped({symbol}, "{entry_name}"));\n}}\n'
+        f'  ane_register("{exported}", &{symbol}_entry,\n'
+        f'    tvm::ffi::Function::FromTyped({symbol}, "{exported}"));\n}}\n'
     )
     return codegen.LinkableFunction(fn.name, declaration + ";", definition)
 
@@ -189,10 +177,10 @@ class AneLinkableModule(codegen.LinkableModule):
             if sig.leading or sig.trailing:
                 raise ValueError(f"{fn.name}: ANE launch geometry is not decoded yet")
             if ctx.codegen_context is not None:
-                entry_name = ctx.codegen_context.symbols.by_function[id(fn)].export_name
+                exported = ctx.codegen_context.symbols.by_function[id(fn)].export_name
             else:
-                entry_name = runtime.entry_name(owner, fn)
-            entries.append(emit_function(fn, sig, entry_name))
+                exported = entry_name(owner, fn)
+            entries.append(emit_function(fn, sig, exported))
         if not entries:
             raise ValueError("ANE codegen requires at least one function")
         return cls(target="ane", language="cpp", preamble=PREAMBLE, functions=tuple(entries))
@@ -203,8 +191,10 @@ class AneLinkableModule(codegen.LinkableModule):
             raise RuntimeError("ANE link: 'clang++' not on PATH")
         super().link(project)
         project.include(files(__package__).joinpath("include"))
-        if LAUNCHER not in project.sources:
-            project.add_source(LAUNCHER, files(runtime).joinpath("launcher.cpp").read_text())
+        for source in SDK_SOURCES:
+            name = f"ane_{source}"
+            if name not in project.sources:
+                project.add_source(name, files(__package__).joinpath(source).read_text())
         project.append(
             'if(NOT APPLE OR NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")\n'
             '  message(FATAL_ERROR "ANE linking requires clang++ on macOS")\n'
@@ -227,4 +217,4 @@ class AneLinkedModule(codegen.LinkedModule):
         return cls(linked.library_path, linked.source, linked.functions)
 
 
-__all__ = ["AneLinkableModule", "AneLinkedModule", "function_image"]
+__all__ = ["AneLinkableModule", "AneLinkedModule", "PREAMBLE", "assemble_image", "emit_function", "entry_name", "function_image"]

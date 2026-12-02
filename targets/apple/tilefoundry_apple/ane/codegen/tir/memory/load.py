@@ -18,10 +18,10 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
     dst = context.tensor_desc_of(destination.type, "dst")
     base, _ = ctx.result(destination)
     ctx.emit(
-        intrinsic.load(src, address=ctx.address_of(source), fresh=ctx.fresh, l2_base=base),
+        intrinsic.load(src, address=ctx.address_of(source), l2_base=base),
         intrinsic.compute_pe(isa.TaskType.PE_EW_UNARY, dst, patch=context.raster_patch(dst)),
         intrinsic.store(dst, result_base=base, to_dram=False),
     )
 
 
-__all__: list[str] = []
+__all__ = ["emit"]

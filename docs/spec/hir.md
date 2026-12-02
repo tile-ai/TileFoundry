@@ -1076,6 +1076,7 @@ class Cast(Op):
   - `Cast` is the conversion boundary for the low-precision dtypes (`fp8e4m3` /
     `f8e8m0` / `f4e2m1`, see [types §3](./types.md#3-dtype)), accepted as either
     the input or the target dtype.
+  - Type inference MUST reject palette types as inputs or targets of `Cast`.
   - The evaluator supports `{f32, f64, f16, bf16, fp8e4m3, f8e8m0, i8, i16, i32,
     i64, u8, u16, u32, bool}`; a `Cast` involving another dtype (e.g. `f4e2m1`)
     raises an unsupported-dtype error.

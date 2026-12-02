@@ -10,8 +10,9 @@ from tilefoundry.ir import expr
 from tilefoundry_apple.ane.ir.tir import evaluation
 
 SAMPLES = 33
-ORIGIN = 16
 CENTRED = 1
+ODD = 0x60
+ORIGINS = MappingProxyType({CENTRED: 16, ODD: 0})
 
 
 @expr.register_type(dialect="T", namespace="ane")
@@ -22,6 +23,8 @@ class Nonlinear(Enum):
     RELU = "relu"
     SIGMOID = "sigmoid"
     SILU = "silu"
+    GELU = "gelu"
+    TANH = "tanh"
 
 
 TABLES = MappingProxyType(
@@ -38,19 +41,30 @@ TABLES = MappingProxyType(
             "fc457e46fe467f47ff475d9491a1003c009c0100010000000000000000000000"
             "0000000000000000000000000000000000000000000000000000000000000000"
         ),
+        Nonlinear.GELU: bytes.fromhex(
+            "66c4007c0000007c00008a8e30925797f09b11a0bfa3eca6bfa975ac67ae3db0"
+            "1eb184b104b1cfae2d9298307e359f38b83a783c9a3db93ed23f7240f8407c41"
+            "fe417f4200438043004400000000003c00000200010000000000000000000000"
+            "0000000000000000000000000000000000000000000000000000000000000000"
+        ),
+        Nonlinear.TANH: bytes.fromhex(
+            "000000440000003c0000f52fd633bc35653770381539a239183a793ac93a0a3b"
+            "3e3b673b883ba23bb63bc63bd33bdd3be53beb3bef3bf33bf63bf83bfa3bfb3b"
+            "fc3bfd3bfe3bfe3bff3b000000000000003c0300600000000000000000000000"
+            "0000000000000000000000000000000000000000000000000000000000000000"
+        ),
     }
 )
 
 
 def lookup(table: bytes, x):
-    """Evaluate a centred lookup table at x.
+    """Evaluate a lookup table at x as the engine does.
 
-    The table is 64 little-endian halfwords: fp16 ``x_lo`` and ``x_hi``, the outputs
-    at or below ``x_lo`` and at or above ``x_hi``, 33 fp16 samples, the left and
-    right lines as fp16 slope and offset, then the integer shift and mode. Sample i
-    sits at ``x * 2**shift + 16 == i``; between samples the value is interpolated
-    linearly and rounded once to fp16. At or left of sample 0 and right of sample 32
-    a line gives ``f16(f16(slope * x) + offset)``.
+    The 64 halfwords hold fp16 ``x_lo``, ``x_hi``, the outputs at or beyond them, 33 samples,
+    the left and right lines, the shift and the mode. Sample i sits at ``a * 2**shift +
+    origin``: ``a = x`` and origin 16 in centred mode 1, ``a = |x|``, origin 0 and the sign of x
+    in odd mode 0x60. Between samples ``f16(A + significant(f16(B - A) * g))`` steps from the
+    sample A nearer the origin; beyond them a line gives ``f16(f16(slope * a) + offset)``.
     """
     torch = utils.torch
     halves = torch.frombuffer(bytearray(table), dtype=torch.float16).double()
@@ -58,19 +72,29 @@ def lookup(table: bytes, x):
     samples = halves[4 : 4 + SAMPLES]
     left, left_offset, right, right_offset = halves[4 + SAMPLES : 8 + SAMPLES]
     shift, mode = struct.unpack_from("<2H", table, 2 * (8 + SAMPLES))
-    if mode != CENTRED:
+    if mode not in ORIGINS:
         raise ValueError(f"lookup-table mode {mode:#x} is not decoded yet")
     x = x.double()
-    position = x * 2**shift + ORIGIN
-    index = position.clamp(0, SAMPLES - 2).floor().nan_to_num().long()
-    fraction = position.clamp(0, SAMPLES - 1) - index
-    y = evaluation.f16(samples[index] + (samples[index + 1] - samples[index]) * fraction)
-    y = torch.where(position <= 0, evaluation.f16(evaluation.f16(left * x) + left_offset), y)
-    y = torch.where(
-        position > SAMPLES - 1, evaluation.f16(evaluation.f16(right * x) + right_offset), y
+    a = x.abs() if mode == ODD else x
+    origin = ORIGINS[mode]
+    position = a * 2**shift + origin
+    steps = a.abs() * 2**shift
+    whole = steps.floor()
+    toward = torch.where(a < 0, -1.0, 1.0)
+    near, far = (
+        (origin + toward * index).clamp(0, SAMPLES - 1).nan_to_num().long()
+        for index in (whole, whole + 1)
     )
-    y = torch.where(x <= low, below, y)
-    return torch.where(x >= high, above, y)
+    start = samples[near]
+    step = evaluation.f16(samples[far] - start)
+    y = evaluation.f16(start + evaluation.significant(step * (steps - whole)))
+    y = torch.where(position <= 0, evaluation.f16(evaluation.f16(left * a) + left_offset), y)
+    y = torch.where(
+        position > SAMPLES - 1, evaluation.f16(evaluation.f16(right * a) + right_offset), y
+    )
+    y = torch.where(a <= low, below, y)
+    y = torch.where(a >= high, above, y)
+    return torch.copysign(y, x) if mode == ODD else y
 
 
 KINDS = MappingProxyType(

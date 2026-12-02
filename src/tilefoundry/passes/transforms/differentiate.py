@@ -256,7 +256,11 @@ def called(value: expr.Expr) -> expr.Call | None:
 def is_float(type_: types.Type) -> bool:
     if isinstance(type_, types.TupleType):
         return any(is_float(item) for item in type_.fields)
-    return isinstance(type_, types.TensorType) and isinstance(type_.dtype, expr.FloatDType)
+    return (
+        isinstance(type_, types.TensorType)
+        and isinstance(type_.dtype, expr.FloatDType)
+        and not isinstance(type_.dtype, expr.PaletteDType)
+    )
 
 
 def gradient_type(type_: types.Type) -> types.Type:
@@ -566,7 +570,7 @@ def wrt_indices(module: core.Module, function: core.Function, wrt: tuple[str, ..
                 f"differentiate: wrt {name!r} is a ConstTensor, a constant with no gradient; "
                 "declare a trained weight as an ordinary parameter"
             )
-        if not all(isinstance(leaf.dtype, expr.FloatDType) for leaf in ir_utils.leaves_of(param.type)):
+        if not all(is_float(leaf) for leaf in ir_utils.leaves_of(param.type)):
             raise ValueError(
                 f"differentiate: wrt {name!r} is not a floating point tensor or a tuple of them"
             )

@@ -128,6 +128,22 @@ class SliceLayouts(RoundtripCase):
         ]
 
 
+@case
+class PaletteDTypes(RoundtripCase):
+    path: Path = FIXTURES / "parser" / "palette_dtypes.py"
+
+    def guard(self, state, problems):
+        printed = inspection.as_script(state)
+        again = reload(printed, state.name)
+        assert inspection.as_script(again) == printed
+        for param, width in zip(again.entry_function().params, (4, 6, 8), strict=True):
+            dtype = param.type.dtype
+            assert dtype is expr.DType.from_name(f"f16p{width}")
+            assert isinstance(dtype, expr.PaletteDType)
+            assert (dtype.bit_width, dtype.exponent_bits, dtype.mantissa_bits) == (width, 5, 10)
+            assert dtype.value_dtype is expr.DType.f16
+
+
 CASES = special(RoundtripCase)
 
 

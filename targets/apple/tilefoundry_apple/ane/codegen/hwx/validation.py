@@ -9,6 +9,7 @@ from .records import NAME_BYTES, PROCEDURE_BYTES
 from .relocations import DMA_BASES, base_slots, packet_slots
 
 DST = isa.TileDMADst.tile_dma_dst_base_addr_lo.addr
+SCRATCH_EXT = 0x10C
 
 
 def is_u32(value: object) -> bool:
@@ -29,27 +30,37 @@ def validate(image: "Image") -> None:
         raise ValueError(f"record count {image.record_count!r} is not a u32")
     if image.format_code is not None and not is_u32(image.format_code):
         raise ValueError(f"format code {image.format_code!r} is not a u32")
-    if not is_u32(image.scratch_bytes):
-        raise ValueError(f"scratch size {image.scratch_bytes!r} is not a u32")
-    if image.scratch_bytes:
-        raise ValueError("nonzero scratch_bytes mapping is not decoded yet")
     if len(image.procedure) >= PROCEDURE_BYTES:
         raise ValueError("procedure name overlaps the binding record symbol region")
-    short = [item.name[:NAME_BYTES] for item in image.io]
-    if len(set(short)) != len(short):
-        raise ValueError("I/O names collide after truncation to eight bytes")
+    names = [item.name for item in image.io]
+    for name in names:
+        if len(name) >= NAME_BYTES:
+            raise ValueError(f"I/O symbol {name!r} needs a NUL terminator in the {NAME_BYTES}-byte buffer reference")
+    if len(set(names)) != len(names):
+        raise ValueError("I/O names must be distinct")
+    for plane in image.scratch:
+        if (not plane.name or plane.name in names or type(plane.base) is not int
+                or type(plane.size) is not int or plane.base < 0 or plane.size <= 0
+                or plane.base % isa.SURFACE_ROW_ALIGN or plane.size % isa.SURFACE_ROW_ALIGN):
+            raise ValueError("scratch planes need distinct names and nonempty 64-byte aligned ranges")
+        names.append(plane.name)
+    planes = sorted(image.scratch, key=lambda plane: plane.base)
+    if any(left.base + left.size > right.base for left, right in zip(planes, planes[1:])):
+        raise ValueError("scratch plane allocations overlap")
+    if (type(image.scratch_logical_bytes) is not int
+            or not (bool(planes) <= image.scratch_logical_bytes <= image.scratch_bytes < 2**64)):
+        raise ValueError("logical scratch size must fit the allocated scratch section")
     if not image.program.tds:
         raise ValueError("image text must contain a descriptor")
     for item in image.io:
         item.validate(image.layout)
-    outputs = {item.name for item in image.bindings() if item.role == BINDING_ROLE_OUTPUT}
     slots = base_slots(image.program)
-    for reloc in image.relocs:
-        slot = slots.get(reloc.word_offset)
-        if slot is not None and slot[1] == DST and reloc.symbol not in outputs:
-            raise ValueError(f"GMEM intermediate {reloc.symbol!r} mapping is not decoded yet")
+    tids = set()
     for td in image.program.tds:
+        if td.tid in tids or td.dependency is not None and td.dependency not in tids:
+            raise ValueError("task IDs must be distinct and dependencies must name an earlier task")
         td.validate()
+        tids.add(td.tid)
     isa.dma.check_continuations(td.values() for td in image.program.tds)
     require_relocated(image, slots)
 
@@ -87,6 +98,7 @@ def require_dma_bindings(
 ) -> None:
     """Bind each DMA base once, to the signature buffer whose window its transfer moves in range."""
     dma = {word for word, (_, addr, _) in slots.items() if addr in DMA_BASES}
+    flags = {first: packet.flags for _, first, packet in packet_slots(image.program)}
     bound = [reloc.word_offset for reloc in image.relocs]
     if len(bound) != len(set(bound)):
         raise ValueError("duplicate DMA binding")
@@ -95,32 +107,62 @@ def require_dma_bindings(
     if set(bound) - dma:
         raise ValueError("DMA binding does not address a DMA slot")
     buffers = {item.name: item for item in image.io}
+    scratch = {plane.name: plane for plane in image.scratch}
     bindings = image.bindings()
     segments = [item.name for item in bindings]
     outputs = {item.name for item in bindings if item.role == BINDING_ROLE_OUTPUT}
-    flags = {first: packet.flags for _, first, packet in packet_slots(image.program)}
+    writers, readers = {}, {}
     for reloc in image.relocs:
-        if reloc.symbol not in buffers:
-            raise ValueError(f"unknown I/O symbol {reloc.symbol!r}")
+        index, register, addend = slots[reloc.word_offset]
+        transfer = accesses.get((index, register))
+        if transfer is not None:
+            accessed = (reloc.symbol, addend, addend + transfer.end)
+            if register == DST:
+                writers[index] = accessed
+            else:
+                readers.setdefault(index, []).append(accessed)
+    for reloc in image.relocs:
         index, register, addend = slots[reloc.word_offset]
         transfer = accesses.get((index, register))
         if transfer is None:
             raise ValueError(f"DMA base {register:#x} has no enabled transfer")
-        if (register == DST) != (reloc.symbol in outputs):
-            raise ValueError(f"{transfer.name} DMA symbol-to-signature mapping is not decoded yet")
+        src = isa.TileDMASrc
+        values = image.program.tds[index].values()
+        raw_binding = register == src.tile_dma_src_base_addr_lo.addr and field_value(values, src.tile_dma_src_raw_mode)
+        if raw_binding:
+            producer = index - 1 - field_value(values, src.tile_dma_src_raw_distance)
+            symbol, start, stop = writers.get(producer, (None, 0, 0))
+            if (raw_binding != 1 or reloc.symbol != symbol
+                    or not start <= addend or addend + transfer.end > stop):
+                raise ValueError("source DMA RAW does not name a preceding write covering its range")
+        dst = isa.TileDMADst
+        if register == DST and (war := field_value(values, dst.tile_dma_dst_war_reader)):
+            reader = index - 1 - field_value(values, dst.tile_dma_dst_war_distance)
+            if war != 1 or not any(symbol == reloc.symbol and low < addend + transfer.end and addend < high
+                                  for symbol, low, high in readers.get(reader, ())):
+                raise ValueError("result DMA WAR does not name a supported overlapping DRAM read")
+        if (plane := scratch.get(reloc.symbol)) is not None:
+            end = addend + transfer.end
+            if (flags[reloc.word_offset] != SCRATCH_EXT or addend % isa.SURFACE_ROW_ALIGN
+                    or not plane.base <= addend < end <= plane.base + plane.size):
+                raise ValueError(f"{transfer.name} DMA leaves scratch plane {plane.name!r}")
+            continue
+        if reloc.symbol not in buffers:
+            raise ValueError(f"unknown DMA binding {reloc.symbol!r}")
+        if (register == DST or bool(raw_binding)) != (reloc.symbol in outputs):
+            raise ValueError(f"{transfer.name} DMA direction disagrees with the role of {reloc.symbol!r}")
         if flags[reloc.word_offset] != isa.io_relocation(segments.index(reloc.symbol)):
             raise ValueError(f"{transfer.name} DMA relocation flags do not name {reloc.symbol!r}")
         desc = buffers[reloc.symbol].desc
         desc.validate_feature()
-        if not desc.is_canonical:
-            raise ValueError("declared DMA tensor layout is not decoded yet")
         if any(extent > whole for extent, whole in
                zip((transfer.channels, transfer.height, transfer.width), desc.shape[1:])):
             raise ValueError(f"{transfer.name} DMA geometry leaves TensorDesc {reloc.symbol!r}")
-        if (transfer.row, transfer.channel) != (desc.row, desc.channel):
+        if (transfer.height > 1 and transfer.row != desc.row
+                or transfer.channels > 1 and transfer.channel != desc.channel):
             raise ValueError(f"{transfer.name} DMA strides contradict TensorDesc {reloc.symbol!r}")
         end = addend + transfer.end
-        if addend < 0 or end > desc.storage_bytes:
+        if addend % isa.SURFACE_ROW_ALIGN or end > desc.storage_bytes:
             raise ValueError(f"{transfer.name} DMA range [{addend}, {end}) exceeds "
                              f"TensorDesc {reloc.symbol!r} storage_bytes {desc.storage_bytes}")
 
@@ -154,11 +196,21 @@ def require_coefficient_bindings(image: "Image", slots: Mapping[int, tuple[int, 
             raise ValueError("coefficient binding names a missing block")
         layout = image.coefficients[reloc.coefficient].layout
         td_index, register, addend = slots[reloc.word_offset]
-        values = {addr: value for packet in image.program.tds[td_index].packets
-                  for addr, value in packet.writes}
+        values = image.program.tds[td_index].values()
         if register == kernel.kernel_dma_src_base_lo.addr:
             if addend != layout.base:
                 raise ValueError("coefficient base disagrees with its planned block")
+            if (field_value(values, isa.Common.task_type) == isa.TaskType.NE
+                    and field_value(values, isa.NE.op) == isa.NEOp.CONV):
+                bits = layout.palette_bits
+                if (field_value(values, isa.NE.kernel_palettized) != bool(bits)
+                        or field_value(values, isa.NE.kernel_palette_bits)
+                        != (bits or (8 if layout.sparse_lanes else 0))
+                        or field_value(values, isa.NE.kernel_format)
+                        != (isa.KernelFormat.FP16 if bits or layout.sparse_lanes else 0)
+                        or field_value(values, isa.NE.kernel_sparse_fmt) != bool(layout.sparse_lanes)
+                        or field_value(values, kernel.kernel_sparse_fmt) != bool(layout.sparse_lanes)):
+                    raise ValueError("kernel palette format disagrees with its coefficient layout")
             isa.dma.check_coefficient_lanes(layout.lanes, sum(
                 field_value(values, field) for field in kernel.kernel_dma_src_coeff_dma_en
             ))
@@ -166,17 +218,22 @@ def require_coefficient_bindings(image: "Image", slots: Mapping[int, tuple[int, 
                 raise ValueError("lookup-table mode disagrees with its coefficient lanes")
             if field_value(values, isa.NE.ne_bias) != layout.bias:
                 raise ValueError("bias mode disagrees with its coefficient lanes")
-            for enabled, offset, size in zip(
-                kernel.kernel_dma_src_coeff_dma_en,
-                kernel.kernel_dma_src_coeff_base_offset,
-                kernel.kernel_dma_src_coeff_mem_buffer_size,
-            ):
-                if not field_value(values, enabled):
-                    continue
-                start = field_value(values, offset) * 64
-                length = field_value(values, size) * 64 or 64
-                if start % layout.stride or length != layout.stride or start + length > layout.size:
-                    raise ValueError("coefficient DMA range leaves its planned block")
+            if layout.sparse_lanes:
+                common = isa.Common
+                geometry = (common.cout, common.cin, common.kh, common.kw)
+                if tuple(field_value(values, field) for field in geometry) != layout.shape:
+                    raise ValueError("sparse coefficient shape disagrees with the convolution")
+            lanes = tuple(
+                (field_value(values, offset) * 64, field_value(values, size) * 64 or 64)
+                for enabled, offset, size in zip(
+                    kernel.kernel_dma_src_coeff_dma_en,
+                    kernel.kernel_dma_src_coeff_base_offset,
+                    kernel.kernel_dma_src_coeff_mem_buffer_size,
+                )
+                if field_value(values, enabled)
+            )
+            if lanes != tuple(zip(layout.lane_offsets, layout.sparse_lanes or (layout.stride,) * layout.lanes)):
+                raise ValueError("coefficient DMA lanes do not match their planned block")
         elif register == kernel.kernel_dma_lut_base.addr and layout.lut:
             length = field_value(values, kernel.nonlinear_lut_size) * 64
             if not length or not layout.base <= addend < addend + length <= layout.base + layout.size:
@@ -185,4 +242,4 @@ def require_coefficient_bindings(image: "Image", slots: Mapping[int, tuple[int, 
             raise ValueError(f"coefficient register {register:#x} read range is not decoded yet")
 
 
-__all__ = ["require_relocated", "validate"]
+__all__ = ["field_value", "require_relocated", "validate"]

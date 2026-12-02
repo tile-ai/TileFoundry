@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from types import MappingProxyType
 
-__all__ = ["BoolDType", "DType", "FloatDType", "IntegerDType", "Member", "dtype_members"]
+__all__ = ["BoolDType", "DType", "FloatDType", "IntegerDType", "Member", "PaletteDType", "dtype_members"]
 
 
 class Member:
@@ -15,7 +15,7 @@ class Member:
     class whose body states the member.
     """
 
-    def __init__(self, kind: str, **fields: int | bool) -> None:
+    def __init__(self, kind: str, **fields: int | bool | str) -> None:
         """State the kind and the fields of the member."""
         self.kind = kind
         self.fields = fields
@@ -43,6 +43,9 @@ class DType:
     f64 = Member("float", bit_width=64, exponent_bits=11, mantissa_bits=52)
     f32 = Member("float", bit_width=32, exponent_bits=8, mantissa_bits=23)
     f16 = Member("float", bit_width=16, exponent_bits=5, mantissa_bits=10)
+    f16p4 = Member("palette", bit_width=4, exponent_bits=5, mantissa_bits=10, value_type="f16")
+    f16p6 = Member("palette", bit_width=6, exponent_bits=5, mantissa_bits=10, value_type="f16")
+    f16p8 = Member("palette", bit_width=8, exponent_bits=5, mantissa_bits=10, value_type="f16")
     bf16 = Member("float", bit_width=16, exponent_bits=8, mantissa_bits=7)
     fp8e4m3 = Member("float", bit_width=8, exponent_bits=4, mantissa_bits=3)
     f8e8m0 = Member("float", bit_width=8, exponent_bits=8, mantissa_bits=0)
@@ -55,6 +58,11 @@ class DType:
     u32 = Member("integer", bit_width=32, signed=False)
     i64 = Member("integer", bit_width=64, signed=True)
     bool = Member("bool", bit_width=1)
+
+    @property
+    def value_dtype(self) -> DType:
+        """The dtype of a decoded value."""
+        return self
 
     @classmethod
     def from_name(cls, name: str) -> DType:
@@ -86,6 +94,14 @@ class FloatDType(DType):
 
 
 @dataclass(frozen=True)
+class PaletteDType(FloatDType):
+    value_type: str
+    @property
+    def value_dtype(self) -> DType:
+        return DType.from_name(self.value_type)
+
+
+@dataclass(frozen=True)
 class IntegerDType(DType):
     """An integer type: whether it is signed."""
 
@@ -97,4 +113,6 @@ class BoolDType(DType):
     """The boolean type."""
 
 
-KINDS = MappingProxyType({"float": FloatDType, "integer": IntegerDType, "bool": BoolDType})
+KINDS = MappingProxyType({
+    "float": FloatDType, "palette": PaletteDType, "integer": IntegerDType, "bool": BoolDType
+})
