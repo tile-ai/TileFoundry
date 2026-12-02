@@ -10,6 +10,7 @@ from tilefoundry.ir import core, expr
 from tilefoundry_apple.ane import isa, runtime
 from tilefoundry_apple.ane import target as ane_target
 from tilefoundry_apple.ane.codegen.tir.ne import conv
+from tilefoundry_apple.ane.isa.serialize import TEXT_CONST_RELOCATION
 
 from . import hwx, program, tir
 
@@ -65,11 +66,15 @@ def function_image(
                                  isa.io_relocation(len(io)))
     flags = [kernel_flags | {register: isa.io_relocation(segments.index(tensor.name))
                             for register, tensor in moved.items()} for moved in ctx.transfers]
-    stream = program.to_program(ctx.passes, flags, spatial_window=ctx.position_window)
+    for index, register in ctx.text_sources.items():
+        flags[index][register] = TEXT_CONST_RELOCATION
+    stream = program.to_program(ctx.passes, flags, spatial_window=ctx.position_window,
+                                headers=ctx.task_headers, interleaved=ctx.interleaved_sources)
     relocs = tuple(
         hwx.Reloc(word, ctx.transfers[index][register].name)
         for word, (index, register, _) in hwx.base_slots(stream).items()
         if register not in isa.COEFFICIENT_RELOCATIONS
+        and register != ctx.text_sources.get(index)
         and not (ctx.position_windows and register == isa.TileDMASrc.tile_dma_src2_base_addr_lo.addr)
     )
 
@@ -85,6 +90,8 @@ def function_image(
     }
     # A chained sparse image carries six shared records and fourteen per task.
     record_count = 14 * len(stream.tds) + 6 if ctx.chained_sparse else hwx.records.DEFAULT_RECORD_COUNT
+    if ctx.packed_spatial is not None:
+        record_count = ctx.packed_spatial.record_count
     return hwx.Image(
         stream,
         io,
@@ -94,6 +101,7 @@ def function_image(
         coefficients=tuple(coefficients),
         coefficient_relocs=hwx.coefficient_relocations(stream, consumers),
         text_constants=bytes(ctx.text_constants),
+        packed_spatial=ctx.packed_spatial,
     )
 
 

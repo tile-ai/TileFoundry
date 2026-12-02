@@ -71,6 +71,7 @@ class Binary(expr.Op):
     width_code = expr.ParamDef(kind="attribute", annotation=int, optional=True, default=None)
     ocg_size = expr.ParamDef(kind="attribute", annotation=int, optional=True, default=None)
     omit_ocg = expr.ParamDef(kind="attribute", annotation=bool, optional=True, default=False)
+    window = expr.ParamDef(kind="attribute", annotation=tuple, optional=True, default=None)
     interleave = expr.ParamDef(kind="attribute", annotation=int, optional=True, default=None)
     lhs = expr.ParamDef(kind="input", effect=expr.MemoryEffect.READ, pattern=layout.feature("lhs", layout.SMEM_ONLY))
     rhs = expr.ParamDef(kind="input", effect=expr.MemoryEffect.READ, pattern=RHS)

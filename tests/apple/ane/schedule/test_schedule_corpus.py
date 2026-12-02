@@ -26,7 +26,6 @@ from tilefoundry.passes import transforms
 from tilefoundry.schedule import candidates, finalize
 from tilefoundry_apple.ane import target as ane_target
 from tilefoundry_apple.ane.codegen import module as ane_codegen
-from tilefoundry_apple.ane.codegen import spatial
 from tilefoundry_apple.ane.ir import tir
 
 ROOT = Path(__file__).parents[1] / "fixtures"
@@ -1233,21 +1232,18 @@ class PackedSpatialCase(PositionCase):
     def id(self):
         return f"scheduled/position_windows.Packed{self.windows}Tail{self.zero_tail}"
 
+    def constants(self):
+        constants = super().constants()
+        geometry = ((320, 1),) * 2 if self.windows == 2 else ((320, 0), *((320, 1),) * 3, (220, 2))
+        for index, (width, start) in enumerate(geometry):
+            pos = ((np.arange(1280 * width) + start) % 0x3c00).astype("<u2")
+            constants[f"p{index}"] = pos.tobytes()
+        if self.zero_tail:
+            constants["z"] = bytes(1280 * self.zero_tail * 2)
+        return constants
+
     def image_bytes(self, fn):
-        profile = next(p for p in fn.target.get_facts(ane_target.PackedSpatialFacts).profiles
-                       if (len(p.windows), p.zero_tail) == (self.windows, self.zero_tail))
-        middle = self.window(fn, 1280, 320, 1)
-        windows = (middle, middle)
-        if self.windows == 5:
-            edges = []
-            for name, width, start in (("First", 320, 0), ("Tail", 220, 2)):
-                edge = replace(self, name=name)
-                program = edge.load()
-                checked = analysis.check_program(program, program.entry_function())
-                lowered = _finalize(edge, checked)
-                edges.append(self.window(lowered.entry_function(), 1280, width, start))
-            windows = (edges[0], middle, middle, middle, edges[1])
-        return spatial.compose(profile, windows).to_bytes()
+        return AneCase.image_bytes(self, fn)
 
 
 class PaletteWindowCase(AneCase):
@@ -1286,9 +1282,9 @@ NAMED = (
     WideSparseCase(SPARSE, "WideChain"),
     WideSparseCase(SCHEDULED / "wide_windows.py"),
     *(PositionCase(POSITION, name) for name in ("Two", "Eight", "First", "Tail")),
-    PackedSpatialCase(POSITION, "Eight"),
-    PackedSpatialCase(POSITION, "Eight", windows=5),
-    PackedSpatialCase(POSITION, "Eight", windows=5, zero_tail=36),
+    PackedSpatialCase(POSITION, "Packed2"),
+    PackedSpatialCase(POSITION, "Packed5", windows=5),
+    PackedSpatialCase(POSITION, "Packed5Padded", windows=5, zero_tail=36),
     PaletteWindowCase(PALETTE, "Palette6"),
     PaletteWindowCase(PALETTE, "Palette8"),
     *(AneCase(MULTISLOT, name) for name in

@@ -545,10 +545,13 @@ def convolution(
     return words
 
 
-def sparse_chain_first(source: TensorDesc, middle: TensorDesc, *, coeff_stride: int) -> dict[int, int]:
+def sparse_chain_first(source: TensorDesc, middle: TensorDesc, *, coeff_stride: int, profile=None) -> dict[int, int]:
     """Fuse a GMEM read with the dense p6 producer of a verified sparse continuation."""
-    profile = next((window for window in window_rules.SPATIAL_WINDOWS
-                    if (source.shape, middle.shape) == (window.source, window.middle.shape)), None)
+    if profile is not None and (source.shape, middle.shape) != (profile.source, profile.middle.shape):
+        raise ValueError("sparse producer operands disagree with the verified window")
+    if profile is None:
+        profile = next((window for window in window_rules.SPATIAL_WINDOWS
+                        if (source.shape, middle.shape) == (window.source, window.middle.shape)), None)
     if profile is None and (source.shape[1:] != dma.SHORT_SPARSE_ROW or middle.shape != source.shape):
         raise ValueError("sparse continuation requires the decoded short-row or interior producer")
     words = splice(
@@ -591,6 +594,23 @@ def sparse_chain_last(
         if index > 1:
             words.put(L2.l2_result_alias_planar_src, 1)
     return words
+
+
+def transpose_bypass(width, channels, stage):
+    return splice(
+        COMMON.pack(win=width, hin=1, cin=channels, wout=width, hout=1, cout=channels, num_groups=1,
+                      unicast_en=1, unicast_cin=8, tile_height=1, source_routing=1, task_type=fields.TaskType.NE,
+                      shift_preferred=bool(stage), shift_minimum=stage == 1, shift_maximum=bool(stage),
+                      active_nodes=4, output_transpose=1, fill_lower_nodes_first=1, node_id=1),
+        NE.pack(op=fields.NEOp.BYPASS, kernel_mode=1, ne_binary_point=NE_BINARY_POINT,
+                  arg_output_select=NE_OUTPUT_SELECT, post_scale=fp16(1.0, "post_scale")),
+    )
+
+
+def retag_coefficients(words, index):
+    for field in fields.KernelDMA.kernel_dma_src_coeff_tag:
+        words.put(field, index)
+    words.put(fields.KernelDMA.kernel_dma_coeff_tag, index + 1)
 
 
 def add_interleaved(group, base, index, count):

@@ -11,7 +11,6 @@ from tilefoundry_apple.ane.target.facts import WholeRowAttentionFacts
 from . import hwx
 from .hwx.coefficients import LANE_MEMORY, LANE_PASS_OUTPUTS, MAX_COEFF_LANES
 from .hwx.relocations import packet_slots
-from .spatial import transpose_bypass
 
 FACTS = WholeRowAttentionFacts()
 SCRATCH = 0x10C
@@ -46,7 +45,7 @@ def transpose_input(row, surface):
     channels, width = row.channels, row.width
     pitch = (width * 2 + 63) // 64 * 64
     lanes = 8
-    words = transpose_bypass(width, channels, 2)
+    words = intrinsic.transpose_bypass(width, channels, 2)
     words.merge(intrinsic.dma_source(pitch))
     words.merge(intrinsic.dma_result(channels * 2 * lanes, interleave=lanes, hint=15))
     words.update({0x0504: 0x00500172, 0x0530: 0x0050007A | (lanes << 8), 0x050C: 256, 0x0534: channels * 256,
@@ -111,7 +110,7 @@ def normalize_output(index, feature):
                  **dict.fromkeys((0x0510, 0x0514, 0x0518), row), 0x0524: statistics // 2,
                  0x0530: 0x103, 0x0534: statistics, 0x0538: 256,
                  **dict.fromkeys((0x053C, 0x0540, 0x0544), row), 0x0900: 0xC0000})
-    transposed = transpose_bypass(channels, width, 0)
+    transposed = intrinsic.transpose_bypass(channels, width, 0)
     transposed.merge(intrinsic.dma_result(width * 16, tag=index + 1, interleave=8, address=feature.storage_bytes, hint=15))
     transposed.update({0x0504: 0x103, 0x0508: statistics, 0x050C: 256,
                        **dict.fromkeys((0x0510, 0x0514, 0x0518), row), 0x0530: 0x84A,

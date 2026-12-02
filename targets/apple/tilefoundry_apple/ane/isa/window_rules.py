@@ -95,3 +95,59 @@ def header_fields(index: int, count: int, window: SpatialWindow) -> dict[int, in
         0x04: window.producer_code if index == 0 else window.sparse_code if index % 2 else 2,
         0x18: window.dram_word >> 1 if index == 0 else 0 if index + 1 == count else window.dram_word,
     }
+
+
+def ring_headers(full, left, final):
+    """Encode the dependency transitions of the verified four-slot rotation."""
+    phase = full | (3 << 27)
+    third = phase | (1 << 29) | (int(not left) << 30)
+    fourth = (third & ~(3 << 26)) | (3 << 30)
+    released = fourth & ~((1 if left else 3) << 28)
+    half = (phase, phase, third, third & ~(3 << 26), fourth)
+    return (full >> 1, full, full, *half, released, released | (1 << 26), full, *half,
+            0 if final else 3 << 30)
+
+
+
+def packed_position(placement, task, length):
+    """Resolve a scheduled window and group against the observed reverse traversal."""
+    if len(placement) != 4 or any(type(value) is not int for value in placement):
+        raise ValueError("packed window requires four integer coordinates")
+    count, zeros, index, group = placement
+    profile = next((item for item in PACKED_SPATIAL if (len(item.windows), item.zero_tail) == (count, zeros)), None)
+    if profile is None or length != profile.tasks or not 0 <= index < count:
+        raise ValueError("unknown packed spatial schedule")
+    window = profile.windows[index]
+    groups = window.middle.channels // window.group.channels
+    if not -1 <= group < groups:
+        raise ValueError("packed spatial group leaves the window")
+    ordinal = count - index - 1
+    padded = bool(zeros and window.right)
+    base = ordinal * (2 * groups + 1) + (3 if zeros and ordinal else 0)
+    if task not in ((base,) if group < 0 else (base + 2 * group + 1, base + 2 * group + 2)):
+        raise ValueError("packed position instructions must follow the verified traversal")
+    return profile, window, groups, ordinal, padded
+
+
+def packed_dependency(window, ordinal, final, padded, local):
+    full = window.dram_word
+    if local == 0:
+        return full >> 1
+    if padded:
+        return (1 << 28) - 1
+    if ordinal % 3 == 1:
+        return ring_headers(full, bool(window.left), final)[local]
+    return 0 if final and local == 2 * max(window.counts) else full
+
+
+def packed_bases(window, group, count, capacity):
+    """The L2 circular slot addresses for a packed convolution and ADD group."""
+    base, slot = window.middle.l2_extent, window.group.l2_extent
+    phase = group % 4
+    conv = base + phase * slot
+    if group == count - 1:
+        return conv, base + 4 * slot, (base + 5 * slot) % capacity
+    if phase == 3:
+        return conv, base, base + 4 * slot
+    src2 = base + (phase + 1) * slot + 64
+    return conv, src2, src2 + slot

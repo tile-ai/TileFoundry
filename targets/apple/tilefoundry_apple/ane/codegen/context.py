@@ -61,6 +61,10 @@ class Context:
         self.position_windows = 0
         self.position_window: window_rules.SpatialWindow | None = None
         self.text_constants = bytearray()
+        self.packed_spatial: window_rules.PackedSpatial | None = None
+        self.task_headers: dict[int, dict[int, int]] = {}
+        self.interleaved_sources: set[int] = set()
+        self.text_sources: dict[int, int] = {}
 
     @property
     def fresh(self) -> bool:
@@ -207,7 +211,9 @@ class Context:
             loaded = isinstance(call.target, tir.Load)
             if isinstance(call.target, tir.Conv) and call.target.source_dma:
                 source = call.args[0]
-                if self.address_of(source) or self.address_of(root) and root.type.storage is expr.StorageKind.GMEM:
+                if call.target.window is None and (
+                    self.address_of(source) or self.address_of(root) and root.type.storage is expr.StorageKind.GMEM
+                ):
                     raise ValueError("convolution source DMA requires complete source and result surfaces")
                 if root.type.storage is expr.StorageKind.GMEM:
                     self.transfers.append({SOURCE: self.symbols.get(source, source), RESULT: root})
@@ -252,6 +258,18 @@ class Context:
                 if self.address_of(operand) + view.storage_bytes > count * desc.element_bytes:
                     raise ValueError("scratch view leaves its entry buffer")
         return desc
+
+    def packed_position(self, placement):
+        index = len(self.passes)
+        profile, window, groups, ordinal, padded = window_rules.packed_position(placement, index, len(self.transfers))
+        if self.packed_spatial not in (None, profile):
+            raise ValueError("cannot mix packed window profiles")
+        self.packed_spatial = profile
+        local = index - ordinal * (2 * groups + 1) - (3 if profile.zero_tail and ordinal else 0)
+        command = window.producer_code if local == 0 else window.sparse_code if local % 2 else 1 if padded else 2
+        dependency = window_rules.packed_dependency(window, ordinal, placement[2] == 0, padded, local)
+        self.task_headers[index] = {0x04: command, 0x18: dependency}
+        return profile, window, groups, ordinal, padded
 
     def emit(self, *parts: Mapping[int, int]) -> None:
         """Append one pass made of the register maps of its primitives."""

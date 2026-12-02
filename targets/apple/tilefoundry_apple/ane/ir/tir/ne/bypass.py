@@ -14,7 +14,7 @@ IDENTITY = (0, 1, 2)
 SWAP = (2, 1, 0)
 PERMS = tuple(permutations(IDENTITY))
 OPERANDS = MappingProxyType({"src": "x", "dst": "result"})
-SRC = layout.activation("src", layout.SMEM_ONLY)
+SRC = layout.activation("src", pattern.Or(expr.StorageKind.SMEM, expr.StorageKind.GMEM))
 DST = layout.activation("dst", layout.SMEM_ONLY)
 
 
@@ -44,6 +44,7 @@ class Bypass(expr.Op):
         ),
     )
 
+    padding_stage = expr.ParamDef(kind="attribute", annotation=int, optional=True, default=None)
     perm = expr.ParamDef(
         kind="attribute", annotation=tuple, pattern=layout.one_of("perm", PERMS), default=IDENTITY
     )
@@ -86,6 +87,11 @@ def _(call, ctx):
 def _(call, ctx) -> None:
     op = call.target
     src, dst = (ctx.type_of(arg) for arg in call.args)
+    if (src.storage is expr.StorageKind.GMEM) != (op.padding_stage == 1):
+        ctx.error(call, "only a zero-tail transpose reads a GMEM constant")
+    if op.padding_stage is not None and (op.padding_stage not in (0, 1, 2) or op.perm != SWAP
+                                        or op.nonlinear is not Nonlinear.NONE):
+        ctx.error(call, "padding_stage requires a linear channel-width transpose")
     if len(dst.shape) != len(src.shape):
         ctx.error(
             call, f"dst shape {tuple(dst.shape)} and src shape {tuple(src.shape)} differ in rank"

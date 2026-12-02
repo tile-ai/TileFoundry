@@ -124,7 +124,7 @@ def emit(fn: core.PrimFunction, ctx: context.Context) -> None:
     walker = Walker(ctx)
     walker.visit(fn.body, label)
     ctx.plan(walker.calls)
-    positions = [call for call in walker.calls if isinstance(call.target, tir.Binary) and call.target.interleave]
+    positions = [call for call in walker.calls if isinstance(call.target, tir.Binary) and call.target.interleave and call.target.window is None]
     if positions:
         if len(inputs) != 1 or len(outputs) != 1:
             raise ValueError(f"{label}: the position chain needs one input and one output")
@@ -168,7 +168,7 @@ def build_context(fn: core.PrimFunction, constants: Mapping[str, bytes] | None =
 def build_program(fn: core.PrimFunction, constants: Mapping[str, bytes] | None = None) -> isa.Program:
     """The task descriptor stream of one lowered H14 entry."""
     ctx = build_context(fn, constants)
-    return program.to_program(ctx.passes, spatial_window=ctx.position_window)
+    return program.to_program(ctx.passes, spatial_window=ctx.position_window, headers=ctx.task_headers, interleaved=ctx.interleaved_sources)
 
 
 __all__ = ["Walker", "build_context", "build_program", "view_binding"]

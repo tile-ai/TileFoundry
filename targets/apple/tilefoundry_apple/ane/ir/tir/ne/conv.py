@@ -92,6 +92,7 @@ class Conv(expr.Op):
     width_code = expr.ParamDef(kind="attribute", annotation=int, optional=True, default=None)
     ocg_size = expr.ParamDef(kind="attribute", annotation=int, optional=True, default=None)
     omit_ocg = expr.ParamDef(kind="attribute", annotation=bool, optional=True, default=False)
+    window = expr.ParamDef(kind="attribute", annotation=tuple, optional=True, default=None)
     source_dma = expr.ParamDef(kind="attribute", annotation=bool, default=False)
     src = expr.ParamDef(kind="input", effect=expr.MemoryEffect.READ, pattern=SRC)
     weight = expr.ParamDef(
