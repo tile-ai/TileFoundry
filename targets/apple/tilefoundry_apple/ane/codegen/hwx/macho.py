@@ -214,7 +214,7 @@ def first_page(metadata_end: int, surfaces: int) -> int:
 
 __all__ = [
     "COMMAND", "HEADER", "LC_SEGMENT_64", "LC_SYMTAB", "N_EXT", "N_GSYM", "N_LSYM", "N_SECT",
-    "PAGE", "PAGEZERO", "RELOCATION", "SEGMENT", "SG_FVMLIB", "SG_NORELOC", "SYMBOL", "SYMTAB",
+    "PAGE", "PAGEZERO", "RELOCATION", "SECTION", "SEGMENT", "SG_FVMLIB", "SG_NORELOC", "SYMBOL", "SYMTAB",
     "VM_BASE", "Field", "Record", "Section", "Segment", "first_page", "load_command",
     "symbol_table",
 ]

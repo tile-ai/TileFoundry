@@ -192,7 +192,7 @@ def rope_cost(call: expr.Call, ctx: cost.Context) -> cost.Cost:
     if not isinstance(query, types.TensorType):
         raise ValueError("RoPE cost requires a tensor query input")
     return cost.Cost(
-        {query.dtype: 3 * ir_utils.numel(output)},
+        {query.dtype.value_dtype: 3 * ir_utils.numel(output)},
         (
             cost.TrafficBytes(read=ir_utils.tensor_bytes(query)),
             cost.TrafficBytes(read=ir_utils.tensor_bytes(key)),

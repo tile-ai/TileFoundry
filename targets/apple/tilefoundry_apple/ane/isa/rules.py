@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from . import dma, fields
 
 NE_CHANNEL_GROUP = 16
+OCG_MAX = 4
 SHIFT_MAX = 4
 UNICAST_MAX = 8
 
@@ -19,13 +20,22 @@ def channel_groups(channels: int) -> int:
     return 0 if groups <= 1 else (groups - 1).bit_length()
 
 
+def convolution_groups(channels: int) -> int:
+    """The OCG code of a convolution: ``channel_groups`` of its outputs, at most ``OCG_MAX``.
+
+    A coefficient lane computes ``2**code`` of its output channels in each pass.
+    """
+    return min(channel_groups(channels), OCG_MAX)
+
+
 def unicast_channels(channels: int) -> int:
     """The unicast count of a transposing pass: its channel groups rounded up to a power of two."""
     return min(UNICAST_MAX, 1 << ceil_log2(-(-channels // NE_CHANNEL_GROUP)))
 
 
 def active_nodes(engine_nodes: int) -> int:
-    return engine_nodes - 1
+    """Encode the number of selected NE nodes in the common block."""
+    return ceil_log2(engine_nodes)
 
 
 def shift(work_unit_dim: int) -> int:
@@ -54,7 +64,7 @@ def check(image: Mapping[int, int]) -> None:
             raise CheckError(f"shift slices out of order: min={mn} pref={pf} max={mx}")
         if mx > SHIFT_MAX:
             raise CheckError(f"shift_maximum {mx} exceeds {SHIFT_MAX}")
-        if read(image, common.small_source_mode) and not mn == pf == mx:
+        if read(image, common.small_source_mode) == 1 and not mn == pf == mx:
             raise CheckError(f"small source mode needs equal shift slices: min={mn} pref={pf} max={mx}")
 
     row = read(image, l2.l2_src_row_stride)
@@ -75,12 +85,14 @@ def check(image: Mapping[int, int]) -> None:
 __all__ = [
     "CheckError",
     "NE_CHANNEL_GROUP",
+    "OCG_MAX",
     "SHIFT_MAX",
     "UNICAST_MAX",
     "active_nodes",
     "ceil_log2",
     "channel_groups",
     "check",
+    "convolution_groups",
     "read",
     "shift",
     "unicast_channels",

@@ -18,6 +18,7 @@ class Device(target.Device):
     name: str
     core_count: int
     unified_memory_capacity_bytes: int
+    unified_memory_bandwidth_bytes_per_second: int
     f16_throughput: int
 
 

@@ -3,7 +3,7 @@
 from types import MappingProxyType
 
 from tilefoundry import utils
-from tilefoundry.interfaces import access, evaluator, schedule, typeinfer
+from tilefoundry.interfaces import access, evaluator, schedule, typeinfer, verify
 from tilefoundry.ir import expr, pattern, types
 from tilefoundry.ir.hir import math
 from tilefoundry_apple.ane.ir.tir import evaluation, layout
@@ -19,9 +19,40 @@ KINDS = MappingProxyType(
 )
 
 
+CHANNELS, HEIGHT, WIDTH = (pattern.Wildcard(f"dst.shape[{axis}]") for axis in (1, 2, 3))
+RHS_CHANNELS = pattern.Wildcard("rhs.shape[1]")
+RHS_STEP = pattern.Wildcard("rhs.strides[3]")
+RHS_WIDTH = pattern.Wildcard("rhs.shape[3]")
+RHS_CHANNEL_STEP = pattern.Wildcard("rhs.strides[1]")
+RHS_STORAGE = pattern.Wildcard("rhs.storage")
+RHS = pattern.Tensor(
+    shape=(
+        1,
+        pattern.Wildcard(
+            "rhs.shape[1]", predicates=((RHS_CHANNELS == 1) | (RHS_CHANNELS == CHANNELS),)
+        ),
+        HEIGHT,
+        pattern.Wildcard("rhs.shape[3]", predicates=((RHS_WIDTH == 1) | (RHS_WIDTH == WIDTH),)),
+    ),
+    dtype=layout.one_of("dtype", layout.FLOATS),
+    storage=layout.stored("rhs", layout.SMEM_ONLY),
+    layout=pattern.Layout(
+        strides=(pattern.Wildcard(), RHS_CHANNEL_STEP, pattern.Wildcard(), RHS_STEP),
+        predicates=(
+            (RHS_WIDTH == 1) | (RHS_STEP == 1),
+            (RHS_STORAGE == int(expr.StorageKind.SMEM)) |
+            ((RHS_CHANNELS == CHANNELS) & (HEIGHT == 1) & (RHS_CHANNEL_STEP == WIDTH)),
+        ),
+    ),
+)
+
+
 @expr.register_op(dialect="T", category="pe", namespace="ane", name="binary")
 class Binary(expr.Op):
-    """dst = lhs <kind> rhs, rounded to fp16; the three operands have one shape."""
+    """dst = lhs <kind> rhs, rounded to fp16; rhs has the shape of lhs and dst, or one channel.
+
+    A one-channel rhs applies to every channel of lhs.
+    """
 
     capability = expr.OpCapability("pe.binary")
     execution_mesh = layout.ENGINE
@@ -40,13 +71,12 @@ class Binary(expr.Op):
     width_code = expr.ParamDef(kind="attribute", annotation=int, optional=True, default=None)
     ocg_size = expr.ParamDef(kind="attribute", annotation=int, optional=True, default=None)
     omit_ocg = expr.ParamDef(kind="attribute", annotation=bool, optional=True, default=False)
-    lhs = expr.ParamDef(kind="input", effect=expr.MemoryEffect.READ, pattern=layout.feature("lhs", layout.SMEM_ONLY))
-    rhs = expr.ParamDef(kind="input", effect=expr.MemoryEffect.READ, pattern=layout.feature("rhs", layout.SMEM_ONLY))
-    dst = expr.ParamDef(kind="input", effect=expr.MemoryEffect.WRITE, pattern=layout.feature("dst", layout.SMEM_ONLY))
-    between = (
-        pattern.SameConstraint("shape", "lhs", "dst"),
-        pattern.SameConstraint("shape", "rhs", "dst"),
-    )
+    lhs = expr.ParamDef(kind="input", effect=expr.MemoryEffect.READ,
+                        pattern=layout.feature("lhs", layout.SMEM_ONLY))
+    rhs = expr.ParamDef(kind="input", effect=expr.MemoryEffect.READ, pattern=RHS)
+    dst = expr.ParamDef(kind="input", effect=expr.MemoryEffect.WRITE,
+                        pattern=layout.feature("dst", layout.SMEM_ONLY))
+    between = (pattern.SameConstraint("shape", "lhs", "dst"),)
 
 
 @typeinfer.register(Binary)
@@ -54,14 +84,29 @@ def _(call, ctx) -> types.TupleType:
     return types.TupleType.Void
 
 
+@verify.register(Binary)
+def _(call, ctx) -> None:
+    lhs, rhs, _ = (ctx.type_of(arg) for arg in call.args)
+    if rhs.shape[-1] != lhs.shape[-1]:
+        ctx.error(call, "binary needs matching widths")
+
+
 access.register_relation(Binary)(access.identity_relations)
+
+
+def compute(kind, lhs, rhs):
+    """Round products to 11 significant bits before fp16 subnormal rounding."""
+    value = KINDS[kind](lhs, rhs)
+    if kind is expr.BinaryKind.MUL:
+        value = utils.torch.where(value.abs() < 2**-14, evaluation.significant(value), value)
+    return evaluation.f16(value)
 
 
 @evaluator.register(Binary)
 def _(ctx):
-    *sources, dst = ctx.args
-    lhs, rhs = (arg.data.to(utils.torch.float32) for arg in sources)
-    return evaluation.write(dst, evaluation.f16(KINDS[ctx.op.kind](lhs, rhs)))
+    left, right, dst = ctx.args
+    lhs, rhs = (arg.data.to(utils.torch.float32) for arg in (left, right))
+    return evaluation.write(dst, compute(ctx.op.kind, lhs, rhs))
 
 
 __all__ = ["Binary"]

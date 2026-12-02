@@ -55,8 +55,8 @@ def base_slots(program: isa.Program) -> dict[int, tuple[int, int, int]]:
         for low, width in widths.items():
             if width == 8 and low + 4 in addresses and low not in addresses:
                 raise ValueError(f"base register {low:#x} has an orphan high word")
-        if (packet.flags and addresses[0] not in DMA_BASES
-                and packet.flags != isa.RELOCATION_SLOTS.get(addresses[0])):
+        if packet.flags and (addresses[0] not in isa.RELOCATION_SLOTS
+                             or widths[addresses[0]] != 4 * len(addresses)):
             raise ValueError("relocation packet flags disagree with its base register")
         for index, (addr, value) in enumerate(packet.writes):
             if addr in DMA_BASES and (not packet.flags or len(packet.writes) != 2):

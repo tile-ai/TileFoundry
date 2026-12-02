@@ -1,7 +1,7 @@
 """Codegen for ``T.ane.binary``: one planar engine pass over two operands.
 
 ``OPS`` gives each binary kind its planar engine op and its second-source select.
-Both sources come from L2 buffers that tasks of one engine filled.
+A resident one-channel rhs applies to every channel.
 """
 
 from types import MappingProxyType
@@ -38,30 +38,33 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
     left = context.tensor_desc_of(lhs.type, "lhs")
     right = context.tensor_desc_of(rhs.type, "rhs")
     extent = (dst.channels, dst.height, dst.width)
-    for name, operand in (("lhs", left), ("rhs", right)):
-        if (operand.channels, operand.height, operand.width) != extent:
-            raise ValueError(f"T.ane.binary: {name} shape must equal dst shape")
+    if (left.channels, left.height, left.width) != extent:
+        raise ValueError("T.ane.binary: lhs shape must equal dst shape")
+    broadcast = (right.channels, right.height, right.width) == (1, *extent[1:]) != extent
+    if (right.channels, right.height, right.width) != extent and not broadcast:
+        raise ValueError("T.ane.binary: rhs shape must equal dst shape or have one channel")
     if op.kind not in OPS:
         raise ValueError(f"T.ane.binary: {op.kind} has no planar engine encoding")
     engine_op, second_source = OPS[op.kind]
-    base, producer = ctx.source(lhs)
-    second, other = ctx.source(rhs)
+    base, _ = ctx.source(lhs)
+    second, _ = ctx.source(rhs)
     result_base, stored = ctx.result(destination)
     ctx.emit(
-        intrinsic.load_chained(left, producer=producer, second=other, address=base),
-        intrinsic.load_second_chained(right, address=second),
+        intrinsic.load_chained(left, address=base),
+        intrinsic.load_second_chained(right, address=second, broadcast=broadcast),
         intrinsic.compute_pe(
             isa.TaskType.PE_EW_BINARY,
             dst,
             op=engine_op,
             second_source=second_source,
             patch=context.raster_patch(dst, op.patch),
+            broadcast=broadcast,
         ),
         intrinsic.store(
             context.written(dst, stored), result_base=result_base, address=ctx.address_of(stored),
-            fresh=ctx.fresh, producer=producer, second=other, to_dram=stored is not None,
+            to_dram=stored is not None,
         ),
     )
 
 
-__all__: list[str] = []
+__all__ = ["emit"]

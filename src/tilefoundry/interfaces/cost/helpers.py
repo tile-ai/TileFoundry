@@ -13,7 +13,7 @@ def operation(dtype: expr.DType, count: int, traffic: tuple[TrafficBytes, ...]) 
         return Cost({}, traffic, {"integer": count})
     if isinstance(dtype, expr.BoolDType):
         return Cost({}, traffic, {"predicate": count})
-    return Cost({dtype: count}, traffic)
+    return Cost({dtype.value_dtype: count}, traffic)
 
 
 def input_types(call: expr.Call, ctx: Context) -> tuple[types.Type, ...]:

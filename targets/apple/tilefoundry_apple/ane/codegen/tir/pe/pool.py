@@ -71,10 +71,10 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
         raise ValueError(f"patch {patch!r} must contain two integers within [0, 15]")
     if patch != patch_for(dst.height):
         raise ValueError(f"T.ane.pool: patch {patch} for this tile is not decoded yet")
-    base, producer = ctx.source(source)
+    base, _ = ctx.source(source)
     result_base, stored = ctx.result(destination)
     ctx.emit(
-        intrinsic.load_chained(src, producer=producer, address=base),
+        intrinsic.load_chained(src, address=base),
         intrinsic.compute_pe(
             isa.TaskType.PE_POOL_UNARY,
             dst,
@@ -88,7 +88,7 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
         ),
         intrinsic.store(
             context.written(dst, stored), result_base=result_base, address=ctx.address_of(stored),
-            fresh=ctx.fresh, producer=producer, to_dram=stored is not None, declare=False,
+            to_dram=stored is not None, declare=False,
         ),
     )
 

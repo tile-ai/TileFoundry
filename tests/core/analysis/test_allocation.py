@@ -30,6 +30,9 @@ from tilefoundry.ir import expr, types
             48,
         ),
         (types.Layout((3,), (9,)), expr.DType.bool, 3),
+        (types.Layout((3,), (1,)), expr.DType.f16p4, 2),
+        (types.Layout((3,), (1,)), expr.DType.f16p6, 3),
+        (types.Layout((3,), (1,)), expr.DType.f16p8, 3),
     ],
 )
 def test_smem_capacity_covers_the_applied_layout(layout, dtype, capacity):

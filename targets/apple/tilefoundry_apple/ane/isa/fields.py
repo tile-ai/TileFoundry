@@ -1,4 +1,8 @@
-"""Bit fields and configuration blocks for the H14 ANE."""
+"""Bit fields and configuration blocks for the H14 ANE.
+
+Canonical handlers may inherit words listed in COMPILER_ELIDABLE_WORDS from
+the compiler initializer. Control, relocation and operation writes stay explicit.
+"""
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -194,8 +198,9 @@ class TensorFormatMode(IntEnum):
     """Format mode of a transferred surface."""
 
     NONE = 0
-    COMPRESSED = 1
-    LOSSY = 2
+    ELEMENT_16 = 1
+    CODE_2 = 2
+    CODE_3 = 3
 
 
 class TensorMemoryFormat(IntEnum):
@@ -242,6 +247,7 @@ class Common(Block, base=0x0000, end=0x004C, pipeline_rank=1):
     tile_height = BitField(0x002C, 14, 0)
     patch_width = BitField(0x0030, 3, 0)
     patch_height = BitField(0x0030, 7, 4)
+    pe_src2_broadcast = BitField(0x0034, 7, 7)
     pe_src1_transpose = BitField(0x0034, 8, 8)
     pe_src2_transpose = BitField(0x0034, 9, 9)
     pe_output_cto_w = BitField(0x0034, 10, 10)
@@ -274,7 +280,7 @@ class L2(Block, base=0x0500, end=0x0564, pipeline_rank=3):
     l2_src_interleave = BitField(0x0504, 11, 8)
     l2_src_alias_planar_src = BitField(0x0504, 20, 20)
     l2_src_alias_planar_rslt = BitField(0x0504, 22, 22)
-    l2_src_second_stream = BitField(0x0504, 24, 24)
+    l2_src2_type = BitField(0x0504, 24, 23, L2Access)
     l2_src_compression = BitField(0x0504, 28, 27)
     l2_src_base_address = BitField(0x0508, 20, 4)
     l2_src_channel_stride = BitField(0x050C, 20, 4)
@@ -289,9 +295,9 @@ class L2(Block, base=0x0500, end=0x0564, pipeline_rank=3):
 
     l2_result_type = BitField(0x0530, 1, 0, L2Access)
     l2_result_buffer_mode = BitField(0x0530, 3, 3)
-    l2_result_alias_src = BitField(0x0530, 4, 4)
-    l2_result_alias_rslt = BitField(0x0530, 5, 5)
-    l2_result_dma_fmt = BitField(0x0530, 7, 6)
+    l2_result_alias_conv_src = BitField(0x0530, 4, 4)
+    l2_result_alias_conv_rslt = BitField(0x0530, 5, 5)
+    l2_result_dma_format = BitField(0x0530, 7, 6)
     l2_result_interleave = BitField(0x0530, 11, 8)
     l2_result_alias_planar_src = BitField(0x0530, 20, 20)
     l2_result_alias_planar_rslt = BitField(0x0530, 22, 22)
@@ -326,7 +332,8 @@ class NE(Block, base=0x0D00, end=0x0D14, pipeline_rank=5):
     """Neural engine operation, kernel format and activation fields."""
 
     kernel_format = BitField(0x0D00, 1, 0, KernelFormat)
-    ne_lut_select = BitField(0x0D00, 7, 7)
+    kernel_palettized = BitField(0x0D00, 2, 2)
+    kernel_palette_bits = BitField(0x0D00, 7, 4)
     kernel_sparse_fmt = BitField(0x0D00, 8, 8)
     ne_lut_mode = BitField(0x0D00, 16, 16)
     op = BitField(0x0D04, 2, 0, NEOp)
@@ -346,6 +353,8 @@ class TileDMASrc(Block, base=0x1100, end=0x11D4, pipeline_rank=2):
     tile_dma_src_hint = BitField(0x1100, 7, 0)
     tile_dma_src_data_set_id = BitField(0x1100, 15, 8)
     tile_dma_src_user_tag = BitField(0x1100, 23, 16)
+    tile_dma_src_raw_distance = BitField(0x1100, 27, 24)
+    tile_dma_src_raw_mode = BitField(0x1100, 29, 28)
     tile_dma_src_cache_hint = BitField(0x1108, 7, 0)
     tile_dma_src_base_addr_lo = BitField(0x1110, 31, 0)
     tile_dma_src_base_addr_hi = BitField(0x1114, 31, 0)
@@ -385,6 +394,8 @@ class TileDMADst(Block, base=0x1500, end=0x1528, pipeline_rank=6):
     tile_dma_dst_data_set_id = BitField(0x1500, 15, 8)
     tile_dma_dst_user_tag = BitField(0x1500, 23, 16)
     tile_dma_dst_fifo_mode = BitField(0x1500, 24, 24)
+    tile_dma_dst_war_reader = BitField(0x1500, 27, 26)
+    tile_dma_dst_war_distance = BitField(0x1500, 31, 28)
     tile_dma_dst_base_addr_lo = BitField(0x1508, 31, 0)
     tile_dma_dst_base_addr_hi = BitField(0x150C, 31, 0)
     tile_dma_dst_row_stride = BitField(0x1510, 31, 6)
@@ -406,10 +417,11 @@ class TileDMADst(Block, base=0x1500, end=0x1528, pipeline_rank=6):
 class KernelDMA(Block, base=0x1900, end=0x1A18, pipeline_rank=0):
     """Kernel DMA coefficient streams and auxiliary tables."""
 
+    kernel_sparse_fmt = BitField(0x1900, 5, 5)
     kernel_dma_src_enable = BitField(0x1900, 6, 6)
-    kernel_dma_armed = BitField(0x1900, 7, 7)
-    kernel_dma_coeff_present = BitField(0x1900, 9, 9)
-    kernel_dma_coeff_tag = BitField(0x1900, 23, 16)
+    kernel_dma_end_of_network = BitField(0x1900, 7, 7)
+    kernel_dma_src_no_reuse_hint = BitField(0x1900, 9, 9)
+    kernel_dma_id = BitField(0x1900, 31, 16)
     kernel_dma_src_base_lo = BitField(0x1908, 31, 0)
     kernel_dma_src_base_hi = BitField(0x190C, 31, 0)
     kernel_dma_table_base = BitField(0x19E8, 31, 0)
@@ -418,8 +430,8 @@ class KernelDMA(Block, base=0x1900, end=0x1A18, pipeline_rank=0):
     kernel_dma_table_base_hi = BitField(0x19FC, 31, 0)
     kernel_stride_registers = (BitField(0x1910, 31, 6), BitField(0x1914, 31, 6))
     kernel_dma_src_coeff_dma_en = tuple(BitField(addr, 0, 0) for addr in range(0x1918, 0x1958, 4))
-    kernel_dma_src_coeff_loaded = tuple(BitField(addr, 5, 5) for addr in range(0x1918, 0x1958, 4))
-    kernel_dma_src_coeff_tag = tuple(BitField(addr, 23, 16) for addr in range(0x1918, 0x1958, 4))
+    kernel_dma_src_coeff_cache = tuple(BitField(addr, 7, 5) for addr in range(0x1918, 0x1958, 4))
+    kernel_dma_src_coeff_user_tag = tuple(BitField(addr, 23, 16) for addr in range(0x1918, 0x1958, 4))
     kernel_dma_src_coeff_base_offset = tuple(
         BitField(addr, 31, 6) for addr in range(0x1958, 0x1998, 4)
     )
@@ -427,7 +439,7 @@ class KernelDMA(Block, base=0x1900, end=0x1A18, pipeline_rank=0):
         BitField(addr, 31, 6) for addr in range(0x1998, 0x19D8, 4)
     )
     nonlinear_lut_enable = BitField(0x19E4, 0, 0)
-    nonlinear_lut_loaded = BitField(0x19E4, 5, 5)
+    nonlinear_lut_cache = BitField(0x19E4, 7, 5)
     nonlinear_lut_size = BitField(0x1A14, 31, 6)
 
 
@@ -477,6 +489,7 @@ RESET_IMAGE: Mapping[int, int] = MappingProxyType(
         Common.cin.addr: 0x00000010,
         Common.cout.addr: 0x00000010,
         Common.dout.addr: 0x00000001,
+        Common.ne_ocg_size.addr: 0x00000003,
         L2.pe_src1_re_lu.addr: 0x00000000,
         L2.l2_src_base_address.addr: 0x00000000,
         PE.op.addr: 0x00000000,
@@ -486,6 +499,20 @@ RESET_IMAGE: Mapping[int, int] = MappingProxyType(
         NE.op.addr: 0x00000000,
     }
 )
+
+COMPILER_ELIDABLE_WORDS = MappingProxyType({
+    Common.din.addr: 1,
+    Common.common_in_fmt.addr: 0x2A,
+    Common.cin.addr: 16,
+    Common.cout.addr: 16,
+    Common.dout.addr: 1,
+    Common.ne_ocg_size.addr: 3,
+    L2.pe_src1_re_lu.addr: 0,
+    L2.l2_src_base_address.addr: 0,
+    PE.scale.addr: 0x3C000000,
+    PE.pre_scale.addr: 0x3C000000,
+    PE.clamp_low.addr: 0x7C000000,
+})
 
 TID = BitField(0, 15, 0)
 TASK_SIZE = BitField(0, 26, 16)
@@ -499,6 +526,7 @@ __all__ = [
     "Block",
     "CONFIG_BLOCKS",
     "COEFFICIENT_RELOCATIONS",
+    "COMPILER_ELIDABLE_WORDS",
     "Common",
     "DEPENDENCY_ENABLE",
     "DEPENDENCY_ID",

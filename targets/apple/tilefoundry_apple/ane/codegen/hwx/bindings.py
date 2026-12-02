@@ -51,4 +51,9 @@ class TensorBinding:
         )
 
 
-__all__ = ["BINDING_ROLE_INPUT", "BINDING_ROLE_OUTPUT", "TensorBinding"]
+def segment_names(io: tuple[TensorBinding, ...]) -> tuple[str, ...]:
+    """External symbols in the order used by surface segments and relocation slots."""
+    return tuple(sorted(item.name for item in io))
+
+
+__all__ = ["BINDING_ROLE_INPUT", "BINDING_ROLE_OUTPUT", "TensorBinding", "segment_names"]

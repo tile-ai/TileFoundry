@@ -67,17 +67,13 @@ TORCH_DTYPE = MappingProxyType({
 
 def to_torch_dtype(dtype: expr.DType) -> utils.torch.dtype:
     try:
-        return getattr(utils.torch, TORCH_DTYPE[dtype])
+        return getattr(utils.torch, TORCH_DTYPE[dtype.value_dtype])
     except KeyError:
         raise EvalError(f"evaluator: unsupported dtype {dtype}") from None
 
 
 def from_torch_dtype(dtype: utils.torch.dtype) -> expr.DType:
-    """The declared dtype a torch dtype stands for.
-
-    The declared dtype a torch dtype stands for -- ``to_torch_dtype`` inverted,
-    off the same table, so a name reported back cannot drift from one accepted.
-    """
+    """The direct representation of a torch dtype, independent of any storage declaration."""
     for declared, name in TORCH_DTYPE.items():
         if getattr(utils.torch, name) == dtype:
             return declared
@@ -86,7 +82,9 @@ def from_torch_dtype(dtype: utils.torch.dtype) -> expr.DType:
 
 def tensor_type_of(data: utils.torch.Tensor, *, like: types.TensorType) -> types.TensorType:
     """Describe a concrete tensor using the declaration's non-shape fields."""
-    return replace(like, shape=tuple(data.shape), dtype=from_torch_dtype(data.dtype))
+    value_dtype = from_torch_dtype(data.dtype)
+    dtype = like.dtype if value_dtype == like.dtype.value_dtype else value_dtype
+    return replace(like, shape=tuple(data.shape), dtype=dtype)
 
 
 __all__ = [

@@ -157,15 +157,15 @@ def eval_matmul(ctx):
     The operand-dtype product serves when the result keeps that dtype and the
     operand is not an 8-bit float, which torch cannot multiply.
     """
-    operand = ctx.args[0].type.dtype
-    fp8 = isinstance(operand, expr.FloatDType) and operand.bit_width == 8
+    operand = ctx.args[0].type.dtype.value_dtype
+    fp8 = operand in (expr.DType.fp8e4m3, expr.DType.f8e8m0)
 
     def matmul(lhs, rhs):
         if ctx.op.a_layout == "KM":
             lhs = lhs.transpose(-1, -2)
         if ctx.op.b_layout == "NK":
             rhs = rhs.transpose(-1, -2)
-        if ctx.result_type.dtype == operand and not fp8:
+        if ctx.result_type.dtype.value_dtype == operand and not fp8:
             return utils.torch.matmul(lhs, rhs)
         return utils.torch.matmul(lhs.float(), rhs.float()).to(evaluator.to_torch_dtype(ctx.result_type.dtype))
 
@@ -199,7 +199,7 @@ def matmul_cost(call: expr.Call, ctx: cost.Context) -> cost.Cost:
         if logical_axis == k_axis
     )
     flops = 2 * ir_utils.numel(output) * k
-    return cost.Cost({lhs.dtype: flops}, cost.traffic((lhs, rhs), output))
+    return cost.Cost({lhs.dtype.value_dtype: flops}, cost.traffic((lhs, rhs), output))
 
 
 @autodiff.register(MatMul)

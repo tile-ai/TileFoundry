@@ -15,7 +15,7 @@ from typing import Any, Callable, Mapping, Protocol, Union
 
 from tilefoundry import utils
 from tilefoundry.interfaces import evaluator
-from tilefoundry.ir import core, types
+from tilefoundry.ir import core, expr, types
 
 safetensors = utils.LazyModule("safetensors")
 
@@ -366,6 +366,10 @@ def draw_tensor(declared: types.TensorType, generator: utils.torch.Generator, de
     shape = extents(declared)
     dtype = declared.dtype
     torch_dtype = evaluator.to_torch_dtype(dtype)
+    if isinstance(dtype, expr.PaletteDType):
+        size = 1 << dtype.bit_width
+        indices = utils.torch.randint(-size // 2, size // 2, shape, generator=generator, device=device)
+        return indices.to(torch_dtype) / size
     if torch_dtype.is_floating_point:
         return utils.torch.randn(shape, generator=generator, device=device).to(torch_dtype)
     if torch_dtype == utils.torch.bool:
