@@ -11,7 +11,8 @@ from tilefoundry.ir import expr
 from tilefoundry_apple.ane import isa, target
 from tilefoundry_apple.ane.codegen import context
 from tilefoundry_apple.ane.ir import tir
-from tilefoundry_apple.ane.isa import intrinsic, row_rules
+from tilefoundry_apple.ane.isa import intrinsic, row_rules, window_rules
+from tilefoundry_apple.ane.isa.serialize import TEXT_CONST_RELOCATION
 
 NONLINEAR = MappingProxyType(
     {
@@ -102,15 +103,18 @@ def emit_row(call, ctx):
     if stage not in (0, 1) or shape != ((row.shape, transposed) if stage == 0 else (transposed, row.shape)):
         raise ValueError("whole-row transpose requires its verified input and output geometry")
     if stage == 0:
-        ctx.row_task(0, 0x73, log=8, debug=0x68, engine=0x50001)
+        ctx.row_task(0)
         if ctx.row_surface(source, context.SOURCE) or ctx.row_surface(
             destination, context.RESULT, plane=0, write=True
         ):
             raise ValueError("whole-row input transpose needs complete source and scratch surfaces")
         ctx.emit(dict(row_input(row)))
         return
-    groups = width // row_rules.ROW.reduction_tokens
-    index = ctx.row_task(2 * groups + 2, debug=0, drams=0x7F, engine=0x50001)
+    producer, = ctx.writers(source)
+    if not isinstance(producer.target, tir.Binary) or producer.target.row_stage != 0:
+        raise ValueError("whole-row result transpose must consume the normalization")
+    groups = row_rules.ROW.reduction_groups
+    index = ctx.row_task(2 * groups + 2)
     base = ctx.row_surface(destination, context.RESULT, plane=1, write=True)
     statistics = row_rules.norm_statistics()
     row_pitch = width * 256
@@ -185,7 +189,7 @@ def emit_padding(call, ctx):
         words.merge(intrinsic.dma_source(zeros * src.element_bytes * 8, tag=index, interleave=8,
                                          address=len(ctx.text_constants)))
         ctx.text_constants.extend(data)
-        ctx.text_sources[index] = context.SOURCE
+        ctx.section_slot(context.SOURCE, TEXT_CONST_RELOCATION)
     else:
         start = (profile.output.width - padded) * src.element_bytes
         if ctx.address_of(output) != start or ctx.binding_desc(ctx.transfers[index][context.RESULT]) != profile.output:
@@ -196,8 +200,8 @@ def emit_padding(call, ctx):
                             l2_result_dma_fmt=isa.TensorFormatMode.COMPRESSED, l2_result_interleave=1,
                             l2_result_address=unit(zero_base)))
         words.merge(intrinsic.dma_result(profile.output.channel, tag=index, interleave=1, address=start))
-    mask = (1 << (17 if stage == 0 else 26)) - 1
-    ctx.task_headers[index] = {0x04: (3, 1, 9)[stage], 0x10: 0, 0x18: (~mask & 0xFFFFFFFF) | 31}
+    command, dependency = window_rules.PADDING_HEADERS[stage]
+    ctx.task_headers[index] = {0x04: command, 0x10: 0, 0x18: dependency}
     ctx.emit(words)
 
 

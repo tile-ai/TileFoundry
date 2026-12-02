@@ -94,6 +94,7 @@ class Conv(expr.Op):
     omit_ocg = expr.ParamDef(kind="attribute", annotation=bool, optional=True, default=False)
     window = expr.ParamDef(kind="attribute", annotation=tuple, optional=True, default=None)
     row_stage = expr.ParamDef(kind="attribute", annotation=int, optional=True, default=None)
+    source_profile = expr.ParamDef(kind="attribute", annotation=str, optional=True, default=None)
     source_dma = expr.ParamDef(kind="attribute", annotation=bool, default=False)
     src = expr.ParamDef(kind="input", effect=expr.MemoryEffect.READ, pattern=SRC)
     weight = expr.ParamDef(
@@ -257,6 +258,11 @@ def _(call, ctx) -> None:
     source_storage = expr.StorageKind.GMEM if source_dma else expr.StorageKind.SMEM
     if src.storage != source_storage or (not source_dma and dst.storage != expr.StorageKind.SMEM):
         ctx.error(call, f"convolution source and destination storage disagree with source_dma={source_dma}")
+    if call.target.source_profile is not None and (
+        not source_dma or dst.storage is not expr.StorageKind.SMEM or call.target.window is not None
+        or call.target.source_profile not in window_rules.SPARSE_PRODUCERS
+    ):
+        ctx.error(call, "source_profile requires an explicit dense source DMA producer")
     if source_dma and call.target.row_stage is None:
         stride = (1, 2) if dst.storage == expr.StorageKind.GMEM else (1, 1)
         if ranks[0] != 4 or call.target.stride != stride:

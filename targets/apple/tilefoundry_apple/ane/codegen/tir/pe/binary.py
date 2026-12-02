@@ -14,6 +14,7 @@ from tilefoundry_apple.ane.codegen import context
 from tilefoundry_apple.ane.codegen.hwx.constants import interleave
 from tilefoundry_apple.ane.ir import tir
 from tilefoundry_apple.ane.isa import intrinsic, row_rules, window_rules
+from tilefoundry_apple.ane.isa.serialize import TEXT_CONST_RELOCATION
 
 OPS = MappingProxyType(
     {
@@ -80,13 +81,17 @@ def emit_row(call, ctx):
     stage = call.target.row_stage
     row = row_rules.row_desc()
     channels, width = row.channels, row.width
-    groups = width // row_rules.ROW.reduction_tokens
+    groups = row_rules.ROW.reduction_groups
     if stage not in (0, 1, 2) or tuple(lhs.type.shape) != (
         (1, width, 1, channels) if stage == 0 else row.shape
     ) or lhs.type.shape != destination.type.shape or bool(center) != (stage == 0):
         raise ValueError("whole-row arithmetic needs the verified row geometry")
     if stage == 0:
-        index = ctx.row_task(2 * groups + 1, 0x39, engine=0)
+        for source, square in ((rhs, True), (center[0], False)):
+            if not all(isinstance(writer.target, tir.Reduce) and writer.target.square == square
+                       for writer in ctx.writers(source)):
+                raise ValueError("normalization needs the matching inverse deviation and mean")
+        index = ctx.row_task(2 * groups + 1)
         if ctx.row_surface(lhs, context.SOURCE, plane=0):
             raise ValueError("normalization must read the complete transposed row")
         pitch, statistics = width * 256, row_rules.norm_statistics()
@@ -99,8 +104,11 @@ def emit_row(call, ctx):
                       0x0530: 0x103, 0x0534: statistics, 0x0538: 256,
                       **dict.fromkeys((0x053C, 0x0540, 0x0544), pitch), 0x0900: 0xC0000})
     else:
+        load, = ctx.writers(rhs)
+        if not isinstance(load.target, tir.Load) or load.target.row_stage != stage:
+            raise ValueError("affine arithmetic needs its scheduled channel vector")
         final = stage == 2
-        index = ctx.row_task(2 * groups + 2 + 2 * stage, 0x73, drams=1)
+        index = ctx.row_task(2 * groups + 2 + 2 * stage)
         source = ctx.row_surface(lhs, context.SOURCE, plane=stage)
         result = ctx.row_surface(destination, context.RESULT, plane=0 if final else 2, write=True)
         vector, plane = channels * 16, channels * 1024
@@ -123,7 +131,7 @@ def emit_packed(call, ctx, dst):
     index = len(ctx.passes)
     profile, window, count, ordinal, padded = ctx.position(call.target.window, 2)
     _, i, group = call.target.window
-    producer, = ctx.producers[ctx.symbols.get(lhs, lhs)]
+    producer, = ctx.writers(lhs)
     constant = ctx.window(rhs)
     _, output = ctx.result(destination)
     prefix = sum(item.group.width for item in profile.windows[:i])
@@ -177,7 +185,7 @@ def emit_packed(call, ctx, dst):
                 del words[register]
     ctx.text_constants.extend(interleave(ctx.constant_bytes(constant, window.position_bytes),
                                          window.group, call.target.interleave))
-    ctx.text_sources[index] = src.tile_dma_src2_base_addr_lo.addr
+    ctx.section_slot(src.tile_dma_src2_base_addr_lo.addr, TEXT_CONST_RELOCATION)
     ctx.interleaved_sources.add(index)
     ctx.emit(words)
 

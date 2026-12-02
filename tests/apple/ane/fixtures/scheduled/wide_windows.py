@@ -21,7 +21,7 @@ class Program:
              b1: ConstTensor[(1280,), "f16"], w2: ConstTensor[(1280, 1280, 1, 3), "f16p6"],
              b2: ConstTensor[(1280,), "f16"]):
         with Mesh(("engine",), layout=(1,), names=("engine",)):
-            mid = tf.schedule((x, w1, tf.empty(Middle), b1), op=T.ane.conv(nonlinear=gelu, source_dma=True))
+            mid = tf.schedule((x, w1, tf.empty(Middle), b1), op=T.ane.conv(nonlinear=gelu, source_dma=True, source_profile="wide"))
             out = tf.empty(Output)
             c0 = tf.schedule((mid, w2[1120:1280, :, :, :], tf.empty(LocalOut), b2[1120:1280]), op=second)
             g0 = tf.schedule((c0, tf.empty(WindowOut)), op=T.ane.store())

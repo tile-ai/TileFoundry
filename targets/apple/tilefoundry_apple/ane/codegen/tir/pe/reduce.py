@@ -104,7 +104,7 @@ def emit_row(call, ctx):
     source, destination, *center = call.args
     row = row_rules.row_desc()
     count = row_rules.ROW.reduction_tokens
-    groups = row.width // count
+    groups = row_rules.ROW.reduction_groups
     if (type(op.row_group) is not int or not 0 <= op.row_group < groups
             or tuple(source.type.shape) != (1, count, 1, row.channels)
             or tuple(destination.type.shape) != (1, count, 1, 1)
@@ -113,13 +113,18 @@ def emit_row(call, ctx):
             or bool(center) != op.square
             or (op.epsilon, op.post) != ((row_rules.ROW.epsilon, tir.Post.RSQRT) if center else (0.0, tir.Post.NONE))):
         raise ValueError("whole-row reduction operands disagree with the verified group")
-    index = ctx.row_task(1 + op.row_group + (groups if center else 0), 7, drams=1)
+    index = ctx.row_task(1 + op.row_group + (groups if center else 0))
     group = groups - 1 - op.row_group
     register = isa.TileDMASrc.tile_dma_src2_base_addr_lo.addr if center else context.SOURCE
     address = ctx.row_surface(source, register, plane=0)
     if address != group * count * row.channels * row.element_bytes:
         raise ValueError("whole-row reduction source is outside its verified interval")
     if center:
+        mean, = center
+        if (not all(isinstance(writer.target, tir.Reduce) and not writer.target.square for writer in ctx.writers(mean))
+                or ctx.address_of(mean) - ctx.address_of(ctx.symbols.get(mean, mean))
+                != group * context.tensor_desc_of(mean.type, "center").l2_extent):
+            raise ValueError("centered reduction must read the matching mean window")
         ctx.merged_source_masks.add(index)
         ctx.emit(dict(variance_group(index, group, row, count, op.epsilon)))
     else:

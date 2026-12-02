@@ -11,7 +11,6 @@ from tilefoundry_apple.ane import isa, runtime
 from tilefoundry_apple.ane import target as ane_target
 from tilefoundry_apple.ane.codegen.tir.ne import conv
 from tilefoundry_apple.ane.isa import row_rules
-from tilefoundry_apple.ane.isa.serialize import TEXT_CONST_RELOCATION
 
 from . import hwx, program, tir
 
@@ -67,19 +66,16 @@ def function_image(
                                  isa.io_relocation(len(io)))
     flags = [kernel_flags | {register: isa.io_relocation(segments.index(tensor.name))
                             for register, tensor in moved.items()} for moved in ctx.transfers]
-    for index, register in ctx.text_sources.items():
-        flags[index][register] = TEXT_CONST_RELOCATION
-    for index, registers in ctx.scratch_slots.items():
-        flags[index].update(dict.fromkeys(registers, row_rules.SCRATCH_RELOCATION))
+    for index, slots in ctx.section_slots.items():
+        flags[index].update(slots)
     stream = program.to_program(ctx.passes, flags,
                                 headers=ctx.task_headers, interleaved=ctx.interleaved_sources,
-                                merged_source_masks=ctx.merged_source_masks)
+                                merged_source_masks=ctx.merged_source_masks, sparse_profile=ctx.sparse_profile)
     relocs = tuple(
         hwx.Reloc(word, ctx.transfers[index][register].name)
         for word, (index, register, _) in hwx.base_slots(stream).items()
         if register not in isa.COEFFICIENT_RELOCATIONS
-        and register not in ctx.scratch_slots.get(index, ())
-        and register != ctx.text_sources.get(index)
+        and register not in ctx.section_slots.get(index, ())
     )
 
     coefficients = []
@@ -101,7 +97,7 @@ def function_image(
         index: tuple(ctx.coefficients).index(key) for key, index in ctx.weight_uses
     }
     # A chained sparse image carries six shared records and fourteen per task.
-    record_count = 14 * len(stream.tds) + 6 if ctx.chained_sparse else hwx.records.DEFAULT_RECORD_COUNT
+    record_count = 14 * len(stream.tds) + 6 if ctx.sparse_profile in ("short", "wide") else hwx.records.DEFAULT_RECORD_COUNT
     if ctx.packed_spatial is not None:
         record_count = ctx.packed_spatial.record_count
     scratch_bytes = 0

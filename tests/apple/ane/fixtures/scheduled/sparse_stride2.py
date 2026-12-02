@@ -26,7 +26,7 @@ def wide_sparse_chain():
                  b2: ConstTensor[(160,), "f16"]):
             with Mesh(("engine",), layout=(1,), names=("engine",)):
                 mid = tf.schedule((x, w1, tf.empty(Tensor[mi, "f16", ml, "smem"]), b1),
-                                  op=T.ane.conv(nonlinear=gelu, source_dma=True))
+                                  op=T.ane.conv(nonlinear=gelu, source_dma=True, source_profile="wide"))
                 weight_window = tf.slice(w2, (0, 0, 0, 0), sizes=(160, 1280, 1, 3), strides=(1, 1, 1, 1))
                 result = tf.schedule((mid, weight_window, tf.empty(Tensor[yi, "f16", yl, "smem"]), b2),
                                      op=T.ane.conv(stride=(2, 2), nonlinear=gelu))
@@ -50,7 +50,7 @@ def short_sparse_chain():
                  b: ConstTensor[(32,), "f16"]):
             with Mesh(("engine",), layout=(1,), names=("engine",)):
                 mid = tf.schedule((x, w, tf.empty(Tensor[xi, "f16", xl, "smem"]), b),
-                                  op=T.ane.conv(padding=(0, 1), nonlinear=gelu, source_dma=True))
+                                  op=T.ane.conv(padding=(0, 1), nonlinear=gelu, source_dma=True, source_profile="short"))
                 result = tf.schedule((mid, w, tf.empty(Tensor[yi, "f16", yl, "smem"]), b),
                                      op=T.ane.conv(stride=(1, 2), padding=(0, 1), nonlinear=gelu))
                 out = tf.schedule((result, tf.empty(Tensor[yi, "f16", yg, "gmem"])), op=T.ane.store())

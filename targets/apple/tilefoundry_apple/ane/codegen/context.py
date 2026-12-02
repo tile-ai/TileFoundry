@@ -57,15 +57,14 @@ class Context:
         self.stores: dict[expr.Expr, expr.Expr] = {}
         self.views: dict[expr.Expr, tuple[int, ...]] = {}
         self.constants = constants
-        self.chained_sparse = False
+        self.sparse_profile: str | None = None
         self.text_constants = bytearray()
         self.packed_spatial: window_rules.PackedSpatial | None = None
         self.task_headers: dict[int, dict[int, int]] = {}
         self.interleaved_sources: set[int] = set()
-        self.text_sources: dict[int, int] = {}
+        self.section_slots: dict[int, dict[int, int]] = {}
         self.whole_row = False
         self.scratch_planes: dict[expr.Expr, int] = {}
-        self.scratch_slots: dict[int, set[int]] = {}
         self.scratch_producers: dict[int, expr.Expr] = {}
         self.merged_source_masks: set[int] = set()
 
@@ -230,9 +229,15 @@ class Context:
                 ):
                     raise ValueError("convolution source DMA requires complete source and result surfaces")
                 if root.type.storage is expr.StorageKind.GMEM:
+                    if self.sparse_profile is not None:
+                        raise ValueError("direct sparse convolution requires its own descriptor stream")
+                    self.sparse_profile = "direct"
                     self.transfers.append({SOURCE: self.symbols.get(source, source), RESULT: root})
                     continue
-                self.chained_sparse = True
+                if call.target.window is None:
+                    if self.sparse_profile is not None or call.target.source_profile not in window_rules.SPARSE_PRODUCERS:
+                        raise ValueError("dense source DMA needs an explicit sparse continuation profile")
+                    self.sparse_profile = call.target.source_profile
                 loaded = True
             moved = call.args[0] if loaded else self.stores.get(root)
             register = SOURCE if loaded else RESULT
@@ -242,11 +247,14 @@ class Context:
                 )
             self.transfers.append({} if moved is None else {register: self.symbols.get(moved, moved)})
 
+    def writers(self, operand: expr.Expr) -> list[expr.Call]:
+        return self.producers[self.symbols.get(operand, operand)]
+
     def source(self, operand: expr.Expr) -> tuple[int, isa.Engine]:
         """The L2 base of an SMEM source and the engine that produced it."""
         engines = {
             isa.Engine.NEURAL if isinstance(producer.target, NEURAL) else isa.Engine.PLANAR
-            for producer in self.producers[self.symbols.get(operand, operand)]
+            for producer in self.writers(operand)
         }
         if len(engines) != 1:
             raise ValueError("an L2 source written in channel windows by both engines is not decoded yet")
@@ -275,12 +283,13 @@ class Context:
                     raise ValueError("scratch view leaves its entry buffer")
         return desc
 
-    def row_task(self, expected, command=0, *, log=0, debug=0xFFF800, drams=0, engine=1):
+    def row_task(self, expected):
         index = len(self.passes)
-        if len(self.transfers) != row_rules.ROW.descriptors or index != expected or self.packed_spatial is not None:
+        if (len(self.transfers) != row_rules.ROW.descriptors or index != expected
+                or not 0 <= index < len(row_rules.HEADERS) or self.packed_spatial is not None):
             raise ValueError("whole-row instruction is outside its verified stage")
         self.whole_row = True
-        self.task_headers[index] = {0x04: command, 0x08: log, 0x10: debug, 0x18: drams, 0x1C: engine}
+        self.task_headers[index] = dict(zip(row_rules.HEADER_FIELDS, row_rules.HEADERS[index], strict=True))
         return index
 
     def row_surface(self, operand, register, *, plane=None, write=False):
@@ -304,8 +313,11 @@ class Context:
             self.scratch_producers[plane] = root
         elif self.scratch_producers.get(plane) is not root:
             raise ValueError("whole-row hidden source requires a preceding DMA producer")
-        self.scratch_slots.setdefault(idx, set()).add(register)
+        self.section_slot(register, row_rules.SCRATCH_RELOCATION)
         return plane * span + address
+
+    def section_slot(self, register: int, flags: int) -> None:
+        self.section_slots.setdefault(len(self.passes), {})[register] = flags
 
     def position(self, placement, stage):
         index = len(self.passes)

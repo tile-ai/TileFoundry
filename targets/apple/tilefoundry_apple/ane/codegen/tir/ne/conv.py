@@ -79,7 +79,7 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
                 sparse_lanes=layout.sparse_lanes, palette_bits=layout.palette_bits, bias=layout.bias,
                 nonlinear=NONLINEAR[op.nonlinear], source_dma=True,
             ))
-        elif ctx.chained_sparse:
+        elif ctx.sparse_profile in window_rules.SPARSE_PRODUCERS:
             if not layout.bias or layout.palette_bits != 6 or op.nonlinear != tir.Nonlinear.GELU:
                 raise ValueError("sparse continuation requires p6 with bias and GELU")
             output = ctx.binding_desc(transfer[context.RESULT])
@@ -103,11 +103,8 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
         if index or tuple(ctx.transfers[index]) != (context.SOURCE,):
             raise ValueError("sparse producer needs the initial source DMA and an L2 result")
         source_binding = ctx.binding_desc(ctx.transfers[index][context.SOURCE])
-        profile = window_rules.INTERIOR
-        wide = (source_binding.shape, dst.shape) == (profile.source, profile.middle.shape)
-        short = source_binding.shape[1:] == isa.dma.SHORT_SPARSE_ROW and dst.shape == source_binding.shape
-        if (not (wide or short) or layout.shape[2:] != (1, 3) or depthwise
-                or op.padding != (0, profile.left if wide else 1)
+        if ((source_binding.shape, dst.shape, op.padding) != window_rules.SPARSE_PRODUCERS.get(op.source_profile)
+                or layout.shape[2:] != (1, 3) or depthwise
                 or layout.palette_bits != 6 or not layout.bias or op.nonlinear != tir.Nonlinear.GELU):
             raise ValueError("sparse continuation requires a verified p6 1×3 producer with bias and GELU")
         ctx.emit(intrinsic.sparse_chain_first(source_binding, dst, coeff_stride=layout.stride))
@@ -180,7 +177,7 @@ def emit_packed(call, ctx, src, dst):
             words.put(l2.l2_src_alias_planar_src, not previous.right)
             words.put(l2.l2_result_alias_planar_rslt, ordinal % 3 == 2 or (not profile.zero_tail and previous.right))
     else:
-        producer, = ctx.producers[ctx.symbols.get(source, source)]
+        producer, = ctx.writers(source)
         if (not isinstance(producer.target, tir.Conv) or producer.target.window != (*op.window[:2], -1)
                 or op.source_dma or op.stride != (2, 2) or op.padding_right is not None
                 or src.shape != window.middle.shape or dst.shape != window.group.shape
@@ -224,8 +221,7 @@ def emit_projection(call, ctx, source, output):
             or held and ctx.window(held[0]).offset != start * row.element_bytes):
         raise ValueError("whole-row projection operands disagree with the scheduled window")
     last = stage + 1 == 3 * len(spans)
-    index = ctx.row_task(profile.descriptors - 3 * len(spans) + stage, 0x49 if start else 0xEA,
-                         engine=0x50001, log=0x22 if last else 0, debug=0xFFF868 if last else 0xFFF800)
+    index = ctx.row_task(profile.descriptors - 3 * len(spans) + stage)
     address = ctx.row_surface(destination, context.RESULT)
     if ctx.row_surface(lhs, context.SOURCE, plane=0) or address != start * output.channel:
         raise ValueError("whole-row projection DMA is outside the verified window")

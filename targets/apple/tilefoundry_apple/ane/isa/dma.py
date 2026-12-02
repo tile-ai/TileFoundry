@@ -8,7 +8,7 @@ from .arith import align_up
 
 L2_CAPACITY = 2 * 1024 * 1024
 PADDED_CONV = (3, 3, 1, 1, 1, 1)
-SHORT_SPARSE_ROW = (32, 1, 66)
+SHORT_SPARSE_ROW = window_rules.SHORT_SPARSE_ROW
 WIDE_SPARSE_SOURCE = 0x120
 
 
@@ -279,11 +279,6 @@ def sparse_producer(image: Mapping[int, int]) -> window_rules.SpatialWindow | tu
     pitch = value(image, l2.l2_src_channel_stride) * 16
     return next((window for window in window_rules.SPATIAL_WINDOWS if (source, result, left, pitch)
                  == (window.source[1:], window.middle.shape[1:], window.left, window.source_l2_pitch)), None)
-
-
-def wide_sparse_producer(image: Mapping[int, int]) -> bool:
-    """Whether the dense producer uses the decoded wide-window local pitch."""
-    return isinstance(sparse_producer(image), window_rules.SpatialWindow)
 
 
 def sparse_window(image: Mapping[int, int], stored: bool) -> bool:

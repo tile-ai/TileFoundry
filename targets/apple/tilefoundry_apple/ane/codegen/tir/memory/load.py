@@ -36,8 +36,8 @@ def emit_affine(call, ctx):
                                   for tensor in (source, destination)):
         raise ValueError("whole-row affine load needs a verified channel vector")
     final = stage == 2
-    groups = profile.width // profile.reduction_tokens
-    index = ctx.row_task(2 * groups + 1 + 2 * stage, 4, drams=1, debug=0, engine=0x50001)
+    groups = profile.reduction_groups
+    index = ctx.row_task(2 * groups + 1 + 2 * stage)
     if ctx.row_surface(source, context.SOURCE):
         raise ValueError("whole-row affine load needs a complete signature binding")
     vector = channels * 16

@@ -6,6 +6,12 @@ from .tensor_desc import TensorDesc
 
 INTERLEAVE = 8
 WINDOW_COUNTS = (2, 8)
+SHORT_SPARSE_ROW = (32, 1, 66)
+PADDING_HEADERS = (
+    (3, 0xFFFE001F),
+    (1, 0xFC00001F),
+    (9, 0xFC00001F),
+)
 
 
 @dataclass(frozen=True)
@@ -50,9 +56,22 @@ INTERIOR, FIRST, TAIL = SPATIAL_WINDOWS = tuple(
     )
 )
 
+SPARSE_PRODUCERS = {
+    "short": ((1, *SHORT_SPARSE_ROW), (1, *SHORT_SPARSE_ROW), (0, 1)),
+    "wide": (INTERIOR.source, INTERIOR.middle.shape, (0, INTERIOR.left)),
+}
+SPARSE_TASK_COUNTS = {"direct": (1,), "short": (2,), "wide": (2, 9)}
+
+
+def sparse_header(profile, index, count):
+    if profile == "wide":
+        return {0x04: 0x2B if index == 0 else 0x1B, 0x18: 0 if index + 1 == count else 0x03FFFFFF}
+    return {0x18: 1} if profile == "short" and index == 0 else {}
+
+
 @dataclass(frozen=True)
 class PackedSpatial:
-    """A device-verified composition of spatial windows with one input/output binding."""
+    """A verified spatial schedule with one input and one output binding."""
 
     windows: tuple[SpatialWindow, ...]
     zero_tail: int
@@ -84,10 +103,6 @@ PACKED_SPATIAL = (
     PackedSpatial(_EDGE_WINDOWS, 0, 1196),
     PackedSpatial(_EDGE_WINDOWS, 36, 1199),
 )
-
-
-def for_source(shape, count):
-    return next((window for window in SPATIAL_WINDOWS if shape == window.source and count in window.counts), None)
 
 
 def isolated(window, groups=8):

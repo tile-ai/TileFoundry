@@ -4,6 +4,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace
 
 from tilefoundry_apple.ane import isa
+from tilefoundry_apple.ane.isa import window_rules
 from tilefoundry_apple.ane.isa.serialize import Packet, serialize, serialize_interleaved_source
 
 from . import header
@@ -43,6 +44,7 @@ def to_program(
     headers: Mapping[int, Mapping[int, int]] | None = None,
     interleaved: set[int] | None = None,
     merged_source_masks: set[int] | None = None,
+    sparse_profile: str | None = None,
 ) -> isa.Program:
     """Bundle one descriptor per pass, in schedule order.
 
@@ -52,7 +54,13 @@ def to_program(
     todo = [isa.splice(*parts) for parts in passes]
     if not todo:
         raise ValueError("the schedule emits no passes")
+    if sparse_profile:
+        if headers or len(todo) not in window_rules.SPARSE_TASK_COUNTS[sparse_profile]:
+            raise ValueError("sparse stream leaves its verified profile")
+        headers = {i: window_rules.sparse_header(sparse_profile, i, len(todo)) for i in range(len(todo))}
     if headers:
+        if headers.keys() != set(range(len(todo))):
+            raise ValueError("explicit task headers must cover the complete stream")
         tasks = []
         for index, image in enumerate(todo):
             flags = isa.RELOCATION_SLOTS | (relocations[index] if relocations else {})
@@ -61,29 +69,12 @@ def to_program(
             if merged_source_masks and index in merged_source_masks:
                 first, second = packets[1:3]
                 packets = (packets[0], Packet("mask", first.writes + second.writes), *packets[3:])
-            tasks.append(isa.TD(packets, tid=index))
-        stream = header.apply(isa.Program(tuple(tasks)))
-        return isa.Program(tuple(replace(td, header=td.header | headers[td.tid]) for td in stream.tds))
-    sparse = isa.KernelDMA.kernel_sparse_fmt
-    if len(todo) in (1, 2, 9) and sparse.get(todo[-1].get(sparse.addr, 0)):
-        # These sparse programs close through the last task's armed kernel DMA.
-        tasks = []
-        for index, image in enumerate(todo):
-            flags = isa.RELOCATION_SLOTS | (relocations[index] if relocations else {})
-            td = isa.TD(tuple(serialize(image, flags)), tid=index)
-            td.validate()
+            td = isa.TD(packets, tid=index)
+            if sparse_profile:
+                td.validate()
             tasks.append(td)
         stream = header.apply(isa.Program(tuple(tasks)))
-        if len(todo) > 1 and isa.dma.wide_sparse_producer(todo[0]):
-            # This exact W641 profile uses Apple's long-row TD headers.
-            stream = isa.Program(tuple(replace(td, header={
-                **td.header, 0x04: 0x2B if index == 0 else 0x1B,
-                0x18: 0 if index + 1 == len(todo) else 0x03FFFFFF,
-            }) for index, td in enumerate(stream.tds)))
-        elif len(todo) == 2:
-            first, last = stream.tds
-            stream = isa.Program((replace(first, header={**first.header, 0x18: 1}), last))
-        return stream
+        return isa.Program(tuple(replace(td, header=td.header | headers[td.tid]) for td in stream.tds))
     todo[-1] = isa.splice(todo[-1], isa.end_of_network())
     for index, image in enumerate(todo):
         state.emit(image, isa.RELOCATION_SLOTS | (relocations[index] if relocations else {}))

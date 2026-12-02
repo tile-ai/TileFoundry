@@ -202,29 +202,55 @@ def require_coefficient_bindings(image: "Image", slots: Mapping[int, tuple[int, 
             if field_value(values, isa.NE.ne_bias) != layout.bias:
                 raise ValueError("bias mode disagrees with its coefficient lanes")
             if layout.sparse_lanes:
-                if image.packed_spatial is not None:
-                    continue  # The packed emitter checks the coefficient window at each use.
-                require_sparse(image, layout, values, td_index)
-                continue
-            if layout.streamed:
+                common = isa.Common
+                geometry = (common.cout, common.cin, common.kh, common.kw)
+                if tuple(field_value(values, field) for field in geometry) != layout.shape:
+                    raise ValueError("sparse coefficient shape disagrees with the convolution")
+            elif layout.streamed:
                 require_streamed(layout, values, td_index, len(image.program.tds))
-            for enabled, offset, size in zip(
-                kernel.kernel_dma_src_coeff_dma_en,
-                kernel.kernel_dma_src_coeff_base_offset,
-                kernel.kernel_dma_src_coeff_mem_buffer_size,
-            ):
-                if not field_value(values, enabled):
-                    continue
-                start = field_value(values, offset) * 64
-                length = field_value(values, size) * 64 or 64
-                if start % layout.stride or length != layout.stride or start + length > layout.size:
-                    raise ValueError("coefficient DMA range leaves its planned block")
+            lanes = tuple(
+                (field_value(values, offset) * 64, field_value(values, size) * 64 or 64)
+                for enabled, offset, size in zip(
+                    kernel.kernel_dma_src_coeff_dma_en,
+                    kernel.kernel_dma_src_coeff_base_offset,
+                    kernel.kernel_dma_src_coeff_mem_buffer_size,
+                )
+                if field_value(values, enabled)
+            )
+            if lanes != tuple(zip(layout.lane_offsets, layout.sparse_lanes or (layout.stride,) * layout.lanes)):
+                raise ValueError("coefficient DMA lanes do not match their planned block")
         elif register == kernel.kernel_dma_lut_base.addr and layout.lut:
             length = field_value(values, kernel.nonlinear_lut_size) * 64
             if not length or not layout.base <= addend < addend + length <= layout.base + layout.size:
                 raise ValueError("lookup table range leaves its planned block")
         else:
             raise ValueError(f"coefficient register {register:#x} read range is not decoded yet")
+
+
+def section_dma_slots(image, slots, section_flag):
+    """Resolve address packets to the mapped section or a signature binding."""
+    flags = {word: packet.flags for _, word, packet in packet_slots(image.program) if packet.flags}
+    external = {reloc.word_offset: reloc.symbol for reloc in image.relocs}
+    if len(external) != len(image.relocs):
+        raise ValueError("duplicate DMA signature binding")
+    bindings = {item.name: (index, item) for index, item in enumerate(image.bindings())}
+    for word, (index, register, address) in slots.items():
+        if register not in DMA_BASES:
+            continue
+        values = image.program.tds[index].values()
+        flag = flags.get(word)
+        if flag == section_flag:
+            yield values, register, address, None
+            continue
+        resolved = bindings.get(external.pop(word, None))
+        if resolved is None or flag != isa.io_relocation(resolved[0]):
+            raise ValueError("DMA address packet has no matching signature binding")
+        binding = resolved[1]
+        if (register == DST) != (binding.role == BINDING_ROLE_OUTPUT):
+            raise ValueError("DMA address packet has the wrong signature role")
+        yield values, register, address, binding
+    if external:
+        raise ValueError("DMA relocations name unused signature slots")
 
 
 def require_whole_row(image, slots) -> None:
@@ -245,16 +271,7 @@ def require_whole_row(image, slots) -> None:
                    or block.layout.bias != (i < 2 * len(profile.projection_windows))
                    for i, (block, count) in enumerate(zip(image.coefficients, spans, strict=True)))):
         raise ValueError("image does not match the verified whole-row signature and coefficient layout")
-    flags = {word: packet.flags for _, word, packet in packet_slots(image.program) if packet.flags}
-    external = {reloc.word_offset: reloc.symbol for reloc in image.relocs}
-    if len(external) != len(image.relocs):
-        raise ValueError("duplicate whole-row signature binding")
-    bindings = {item.name: (index, item) for index, item in enumerate(image.bindings())}
-    src2 = isa.TileDMASrc.tile_dma_src2_base_addr_lo.addr
-    for word, (index, register, address) in slots.items():
-        if register not in DMA_BASES:
-            continue
-        values = image.program.tds[index].values()
+    for values, register, address, binding in section_dma_slots(image, slots, row_rules.SCRATCH_RELOCATION):
         common = isa.Common
         if register == DST:
             dims = common.cout, common.hout, common.wout
@@ -262,25 +279,19 @@ def require_whole_row(image, slots) -> None:
             dims = common.cin, common.hin, common.win
         channels, height, width = (field_value(values, field) for field in dims)
         extent = channels * height * width * row.element_bytes
-        if flags.get(word) == row_rules.SCRATCH_RELOCATION:
+        if binding is None:
             last = address + extent - 1
-            if (word in external or extent <= 0 or not 0 <= address <= last < image.scratch_bytes
+            if (extent <= 0 or not 0 <= address <= last < image.scratch_bytes
                     or address // row.storage_bytes != last // row.storage_bytes):
                 raise ValueError("whole-row DMA leaves its hidden scratch slab")
             continue
-        if register == src2 or word not in external or external[word] not in bindings:
-            raise ValueError("whole-row DMA has an unbound signature surface")
-        slot, binding = bindings[external.pop(word)]
         if register == DST:
             channel, remainder = divmod(address, binding.desc.channel)
-            fits = not remainder and width == row.width and channel + channels <= row.channels
+            fits = not remainder and (height, width) == (1, row.width) and 0 < channels <= row.channels - channel
         else:
             fits = address == 0 and (channels, height, width) == binding.desc.shape[1:]
-        if (not fits or flags.get(word) != isa.io_relocation(slot)
-                or (register == DST) != (binding.role == BINDING_ROLE_OUTPUT)):
+        if not fits or register == isa.TileDMASrc.tile_dma_src2_base_addr_lo.addr:
             raise ValueError("whole-row DMA leaves its signature surface")
-    if external:
-        raise ValueError("whole-row relocations name unused slots")
     require_coefficient_bindings(image, slots)
 
 
@@ -290,21 +301,13 @@ def require_packed(image, slots) -> None:
     src, dst = isa.TileDMASrc, isa.TileDMADst
     if (profile not in window_rules.POSITION_SCHEDULES.values() or image.output_count != 1
             or tuple(slot.desc for slot in image.io) != (profile.input, profile.output)
+            or len(image.coefficients) != profile.channel_groups + 1
             or len(image.program.tds) != profile.tasks or image.record_count != profile.record_count
             or image.format_code not in (None, 0x2B)):
         raise ValueError("packed spatial signature must match a verified profile")
-    offsets = {first: packet.flags for _, first, packet in packet_slots(image.program) if packet.flags}
-    names = {binding.name: (index, binding.desc) for index, binding in enumerate(image.bindings())}
-    relocs = {reloc.word_offset: reloc.symbol for reloc in image.relocs}
-    if len(relocs) != len(image.relocs):
-        raise ValueError("duplicate packed DMA binding")
     const_end = 0
-    for word, (index, register, start) in slots.items():
-        if register not in DMA_BASES:
-            continue
-        flags = offsets.get(word)
-        values = image.program.tds[index].values()
-        if flags == TEXT_CONST_RELOCATION:
+    for values, register, start, binding in section_dma_slots(image, slots, TEXT_CONST_RELOCATION):
+        if binding is None:
             if register not in (src.tile_dma_src2_base_addr_lo.addr, src.tile_dma_src_base_addr_lo.addr):
                 raise ValueError("invalid packed text source")
             channels = field_value(values, isa.Common.cin)
@@ -316,9 +319,7 @@ def require_packed(image, slots) -> None:
                 raise ValueError("packed tail constant must be zero")
             const_end += size
             continue
-        if word not in relocs or relocs[word] not in names:
-            raise ValueError("packed DMA has no signature binding")
-        slot, desc = names[relocs.pop(word)]
+        desc = binding.desc
         if register == src.tile_dma_src_base_addr_lo.addr:
             pitch = src.tile_dma_src_channel_stride
             channels, width = (field_value(values, field) for field in (isa.Common.cin, isa.Common.win))
@@ -330,58 +331,13 @@ def require_packed(image, slots) -> None:
         else:
             raise ValueError("unexpected packed signature register")
         end = start + (channels - 1) * desc.channel + width * desc.element_bytes
-        if (flags != isa.io_relocation(slot) or field_value(values, pitch) != intrinsic.dram_units(desc.channel)
+        if (field_value(values, pitch) != intrinsic.dram_units(desc.channel)
+                or not 0 < channels <= desc.channels or not 0 < width <= desc.width
                 or start < 0 or end > desc.storage_bytes):
             raise ValueError("packed DMA range leaves its signature binding")
-    if relocs or const_end != len(image.text_constants):
-        raise ValueError("packed program has unused bindings or constant bytes")
+    if const_end != len(image.text_constants):
+        raise ValueError("packed program has unused constant bytes")
     require_coefficient_bindings(image, slots)
-
-
-def require_sparse(image, layout, values: Mapping[int, int], index: int) -> None:
-    """Require the proven sparse route, lane flags and exact DMA spans."""
-    src, dst = (binding.desc for binding in image.io)
-    count = len(image.program.tds)
-    stride = (layout.sparse_stride_height, 2)
-    padding = (0, field_value(values, isa.Common.pad_left))
-    if count == 1 and layout.shape == (dst.channels, src.channels, 1, 3):
-        require_sparse_words(image.program.tds[0], intrinsic.convolution(
-            src, dst, index=0, ocg_size=isa.rules.convolution_groups(dst.channels),
-            kernel_width=3, stride=stride, padding=padding, sparse_lanes=layout.sparse_lanes,
-            palette_bits=layout.palette_bits, bias=layout.bias,
-            nonlinear=isa.NENonlinear.LUT if layout.lut else isa.NENonlinear.NONE, source_dma=True,
-        ))
-        return
-    if not (0 < index < count == len(image.coefficients) and layout.palette_bits == 6
-            and layout.bias and layout.lut):
-        raise ValueError("sparse coefficient routing requires a direct transfer or a dense p6 NE producer")
-    producer = image.coefficients[0].layout
-    profile = window_rules.INTERIOR
-    wide = stride == (2, 2)
-    mid = profile.middle if wide else src
-    channels = layout.shape[0]
-    windows = count - 1
-    source_matches = src.shape == profile.source if wide else src.shape[1:] == isa.dma.SHORT_SPARSE_ROW
-    window_counts = (1, max(profile.counts)) if wide else (1,)
-    if (windows not in window_counts or not source_matches
-            or padding != (0, profile.left if wide else 1) or dst.channels != windows * channels
-            or producer.shape != (mid.channels, src.channels, 1, 3)
-            or layout.shape != (channels, mid.channels, 1, 3)):
-        raise ValueError("sparse continuation requires complete channel windows matching the dense producer")
-    if producer.sparse_lanes or not producer.bias or producer.palette_bits != 6 or producer.lut != layout.lut:
-        raise ValueError("the sparse continuation needs a dense p6 producer with bias and GELU")
-    if index == 1:
-        require_sparse_words(image.program.tds[0], intrinsic.sparse_chain_first(src, mid, coeff_stride=producer.stride))
-    window = dst if channels == dst.channels else isa.TensorDesc.from_shape("f16", (1, channels, *dst.shape[2:]))
-    require_sparse_words(image.program.tds[index], intrinsic.sparse_chain_last(
-        mid, window, coefficient_base=layout.base, lane_sizes=layout.sparse_lanes, stride=stride, padding=padding,
-        index=index, address=(count - index - 1) * channels * dst.channel, armed=index + 1 == count,
-    ))
-
-
-def require_sparse_words(td: isa.TD, words: Mapping[int, int]) -> None:
-    if {addr: word for packet in td.packets for addr, word in packet.writes} != words:
-        raise ValueError("sparse coefficients require the validated TD registers")
 
 
 def require_streamed(layout, values: Mapping[int, int], index: int, task_count: int) -> None:

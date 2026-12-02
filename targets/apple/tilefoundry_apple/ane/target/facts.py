@@ -62,7 +62,7 @@ def performance_service(tgt: target.Target) -> target.PerformanceServiceFacts:
 
 @dataclass(frozen=True)
 class PackedSpatialFacts:
-    """Supported link schedules for separately lowered spatial position windows."""
+    """Supported scheduled HIR profiles for packed spatial windows."""
 
     profiles: tuple[window_rules.PackedSpatial, ...] = window_rules.PACKED_SPATIAL
 
