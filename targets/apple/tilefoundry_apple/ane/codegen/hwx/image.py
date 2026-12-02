@@ -89,7 +89,7 @@ class Image:
             address += item.size
         return tuple(placed)
 
-    def to_bytes(self) -> bytes:
+    def to_bytes(self, *, skeleton: bool = False) -> bytes:
         """Validate the image, then lay out and encode the container.
 
         Virtual memory holds the surfaces from ``VM_BASE``, the text reservation and the
@@ -102,7 +102,8 @@ class Image:
         validate(self)
         bindings = self.bindings()
         text = self.program.to_bytes()
-        kernel = coefficient_section(self.coefficients)
+        kernel = (bytes(sum(block.layout.size for block in self.coefficients))
+                  if skeleton else coefficient_section(self.coefficients))
         scratch_span = arith.align_up(self.scratch_bytes, PAGE)
         text_address = VM_BASE + scratch_span + sum(binding.size for binding in bindings)
         const_address = text_address + arith.align_up(len(text), TEXT_CONST_ALIGN)

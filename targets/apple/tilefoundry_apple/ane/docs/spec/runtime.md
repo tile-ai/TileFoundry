@@ -10,6 +10,8 @@ class AneCompiledModule(runtime.CompiledModule):
     @classmethod
     def create(cls, tgt, mod: core.Module, options) -> AneCompiledModule: ...
     def load(self, resource: runtime.Resource, *, placement: types.Placement | None = None) -> None: ...
+    def packed_image(self, resource: runtime.Resource) -> bytes: ...
+    def load_image(self, image: bytes, *, provision: Callable[[bytes, Path], None] | None = None) -> None: ...
     def bind(self, name: str, surface_id: int) -> None: ...
     def run_bound(self, *, allow_io_alias: bool = False) -> None: ...
     def close(self) -> None: ...
@@ -21,13 +23,15 @@ class AneCompiledModule(runtime.CompiledModule):
     `create` MUST emit the entry with the launcher, link it with clang++ and bind it.
   - Export and reload MUST use the core library pair
     ([runtime §1.1](../../../../../../docs/spec/runtime.md#11-runtimemodulepy)).
-    `AneCompiledModule.from_library(path)` MUST read the coefficient packing plan from the library.
+    `AneCompiledModule.from_library(path)` MUST read the ordered weight names from the library.
   - The signature MUST contain only activations and trailing outputs. Weights MUST come from the Resource.
     Entry calls MUST retain the inherited positional calling convention.
   - Each successful load MUST bind its token to the entry.
   - A non-None placement MUST report `is not decoded yet` before replacing the current instance.
   - Load MUST unbind the entry and destroy the previous token before creating a candidate.
-    It MUST pack CPU fp16 weights and bias vectors in Python and pass the packed image to `set_image`.
+    It MUST pass CPU fp16 weights and bias vectors to the native SDK before attempting device load.
+    `packed_image` MUST run the same SDK without opening the device and return the complete image.
+    `load_image` MUST validate a packed cache image through `set_image` before attempting device load.
   - `NOT_PROVISIONED` MUST raise `ProvisionRequiredError` with owned image bytes and the absolute cache path.
     Every failed candidate MUST be destroyed and leave the node unloaded.
     Other load failures MUST identify the operation and status.
@@ -47,8 +51,10 @@ with `Function::SetGlobal(..., override=true)`, as core registers CPU entries
 |---|---|---|
 | `<entry>` | `int64 token`, flattened activation and output tensors | Evaluate the loaded instance |
 | `<entry>.create` | None | Positive `int64` token owning a validated skeleton copy |
-| `<entry>.coefficient_plan` | None | JSON coefficient layouts and input windows |
-| `<entry>.set_image` | Creation function, `int64 token`, Bytes image | Replace the compiled coefficient section of an unloaded instance |
+| `<entry>.weight_names` | None | Ordered names of the resource tensors |
+| `<entry>.set_weight` | `int64 token`, integer weight index, CPU fp16 tensor | Copy a tensor into the unloaded candidate |
+| `<entry>.pack_weights` | `int64 token` | Pack the candidate's coefficients and apply its image patches |
+| `<entry>.set_image` | Creation function, `int64 token`, Bytes image | Admit a complete packed image for the same compiled entry |
 | `<entry>.load` | `int64 token` | Numeric `AneStatus`, including `NOT_PROVISIONED` |
 | `<entry>.cache_path` | `int64 token` | String containing the daemon cache path |
 | `<entry>.image` | `int64 token` | Owned Bytes containing the complete image |
@@ -74,15 +80,24 @@ with `Function::SetGlobal(..., override=true)`, as core registers CPU entries
 
 Declarations live in `codegen/include/tilefoundry/runtime/ane/launcher.h`.
 The `ane_token_*` helpers validate tokens before calling the internal C ABI.
-`ane_create` copies the skeleton.
-Loaded instances reject weight mutation.
-`set_image` requires the owning creation function, an unloaded token and a complete image
-with the same length as the compiled entry. Only the bytes within
-`[coefficient_offset, coefficient_offset + coefficient_size)` may differ. The compiler
-obtains this range from the HWX coefficient section. Header, TDs, symbols, relocations and
-every byte outside that range MUST match the compiled image before the instance is modified.
-Canonical HWX places the coefficient section last, followed only by zero alignment bytes.
-Codegen checks these bytes and `set_image` treats them as immutable.
+`ane_create` copies the compiled image prefix. A candidate with weights MUST have
+a successfully packed or validated image before device load. Loaded instances
+MUST reject weight mutation.
+
+Each weighted entry carries a versioned coefficient plan declared in
+`codegen/include/tilefoundry/runtime/ane/coefficients.h`. The compiled C++ SDK
+MUST use the declared tensor windows, copy axes, lane headers and sparse passes.
+For sparse blocks the SDK MUST use packed lane lengths to patch the recorded TD
+fields, coefficient base relocation addends, lane symbols, and the kernel section
+and segment sizes. It MUST preserve the container alignment and compiler size
+metadata. A lane larger than the limit in the plan MUST be refused.
+
+`set_image` MUST verify the owning entry and reject changes outside the exact
+coefficient section for fixed layouts. For sparse layouts it MUST derive the lane
+sizes from the packed passes and regenerate the weight-dependent fields using the
+compiled plan. Header, TD, symbol and relocation bytes MUST match that regenerated
+prefix. Bytes after the coefficient section MUST match the zero alignment padding.
+The candidate MUST only adopt the image after validation succeeds.
 `ane_cache_path` hashes the complete image and combines it with the signing identifier, OS build and fixed suffix.
 Python `Status` retains the numeric `AneStatus` values from the launcher header.
 `ane_load` returns `ANE_NOT_PROVISIONED` when the daemon has no matching cache entry.

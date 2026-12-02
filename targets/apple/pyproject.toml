@@ -32,6 +32,7 @@ include = ["tilefoundry_apple", "tilefoundry_apple.*"]
     "docs/spec/*.md",
     "codegen/include/tilefoundry/runtime/ane/*.h",
     "codegen/launcher.cpp",
+    "codegen/coefficients.cpp",
 ]
 "tilefoundry_apple.metal" = [
     "docs/spec/*.md",

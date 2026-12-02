@@ -12,7 +12,6 @@ from tilefoundry_apple.ane.isa import intrinsic
 
 DEPTHWISE_CHANNELS = 32
 DEPTHWISE_KERNEL = (3, 3)
-MAX_LARGE_SPARSE_LANE_POSITIONS = 128
 NONLINEAR = MappingProxyType(
     {
         tir.Nonlinear.NONE: isa.NENonlinear.NONE,
@@ -110,10 +109,11 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
                                            op.source_hint, op.result_hint, op.l2_barriers)):
         raise ValueError("convolution DMA and L2 choices require explicit L2 views")
     if sparse:
-        if dst.width > MAX_LARGE_SPARSE_LANE_POSITIONS and max(layout.sparse_lanes) > coefficients.LANE_MEMORY:
+        if (not ctx.defer_sparse and dst.width > coefficients.MAX_LARGE_SPARSE_LANE_POSITIONS
+                and max(layout.sparse_lanes) > coefficients.LANE_MEMORY):
             raise ValueError(
                 f"direct sparse convolution with lanes above {coefficients.LANE_MEMORY} bytes is only "
-                f"supported up to {MAX_LARGE_SPARSE_LANE_POSITIONS} output positions; "
+                f"supported up to {coefficients.MAX_LARGE_SPARSE_LANE_POSITIONS} output positions; "
                 "schedule smaller output-channel groups"
             )
         ctx.emit(intrinsic.convolution(

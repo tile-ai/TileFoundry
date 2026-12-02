@@ -136,9 +136,11 @@ def emit(fn: core.PrimFunction, ctx: context.Context) -> None:
         raise ValueError(f"{label}: the schedule must read an input or a preceding output with a RAW dependency")
 
 
-def build_context(fn: core.PrimFunction, constants: Mapping[str, bytes] | None = None) -> context.Context:
+def build_context(
+    fn: core.PrimFunction, constants: Mapping[str, bytes] | None = None, *, defer_sparse: bool = False
+) -> context.Context:
     """Emit the passes and retain their symbolic operands."""
-    ctx = context.Context(constants)
+    ctx = context.Context(constants, defer_sparse=defer_sparse)
     emit(fn, ctx)
     return ctx
 

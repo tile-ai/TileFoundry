@@ -7,6 +7,8 @@
 #include <tvm/ffi/container/tensor.h>
 #include <tvm/ffi/function.h>
 
+#include "tilefoundry/runtime/ane/coefficients.h"
+
 /**
  * @brief A feature map, its complete padded storage reservation and the host
  * tensor of `ndim` axes that holds the same elements in row-major order.
@@ -29,7 +31,7 @@ struct AneEntry {
     const TensorDesc *io;
     int n_inputs;
     int n_outputs;
-    size_t coefficient_size = 0;
+    const AneCoefficientPlan *coefficients;
 };
 
 struct AneProgram;

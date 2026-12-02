@@ -242,4 +242,4 @@ def require_coefficient_bindings(image: "Image", slots: Mapping[int, tuple[int, 
             raise ValueError(f"coefficient register {register:#x} read range is not decoded yet")
 
 
-__all__ = ["require_relocated", "validate"]
+__all__ = ["field_value", "require_relocated", "validate"]

@@ -18,6 +18,9 @@ STREAMED_LANE_LIMIT = 308_096
 PALETTE_BITS = (4, 6, 8)
 
 
+MAX_LARGE_SPARSE_LANE_POSITIONS = 128
+
+
 class Encoding(Enum):
     DENSE = "dense"
     PALETTE = "palette"
@@ -281,9 +284,27 @@ class CoefficientLayout:
                     target[...] = packed
         return tuple(bytes(data[offset : offset + self.stride]) for offset in self.lane_offsets)
 
+    def sparse_passes(self) -> tuple[tuple[int, int, int], ...]:
+        """Return the output start, output count and slot stride of each lane pass."""
+        outputs, _, _, kw = self.shape
+        per_lane = outputs // self.lanes
+        scale = (1 << (kw - 1).bit_length()) * self.sparse_stride_height
+        return tuple(
+            (first, count, max(8, max(count, 2) * scale))
+            for first in range(0, per_lane, LANE_PASS_OUTPUTS)
+            for count in (min(LANE_PASS_OUTPUTS, per_lane - first),)
+        )
+
+    def empty_sparse_lane_size(self) -> int:
+        """Size one lane with no nonzero coefficients, for the descriptor skeleton."""
+        length = len(self.lut) + self.palette_bytes
+        for _, count, width in self.sparse_passes():
+            length += 2 * count * self.bias + 3 + 2 * (-(-self.shape[1] * width // 16))
+        return arith.align_up(length, COEFF_LANE_ALIGN)
+
     def pack_sparse_values(self, values: bytes, bias: bytes) -> tuple[bytes, ...]:
         """Pack each pass's 16-slot presence masks and values before sizing aligned lanes."""
-        outputs, inputs, kh, kw = self.shape
+        _, inputs, kh, kw = self.shape
         lanes = self.lanes
         if (kh != 1 or kw not in (1, 3) or self.sparse_stride_height not in (1, 2)
                 or self.palette_bits not in (0, 6) or self.depthwise):
@@ -297,16 +318,13 @@ class CoefficientLayout:
             indices.setdefault(word, i)
         value_bits = self.palette_bits or 16
         phases = (*range(0, kw, 2), *range(1, kw, 2))
-        per_lane = outputs // lanes
         packed_lanes = []
         for lane in range(lanes):
             packed = bytearray(self.lut + codebook)
-            for first in range(0, per_lane, LANE_PASS_OUTPUTS):
-                count = min(LANE_PASS_OUTPUTS, per_lane - first)
+            for first, count, width in self.sparse_passes():
                 output = first * lanes + lane * count
                 if bias:
                     packed.extend(bias[2 * output : 2 * (output + count)])
-                width = max(8, max(count, 2) * (1 << (kw - 1).bit_length()) * self.sparse_stride_height)
                 slots = [0] * (inputs * width)
                 for channel in range(inputs):
                     for phase, column in enumerate(phases):
@@ -388,5 +406,5 @@ def coefficient_section(coefficients: tuple[Coefficient, ...]) -> bytes:
 
 
 __all__ = [
-    "COEFF_LANE_ALIGN", "LANE_MEMORY", "Coefficient", "CoefficientLayout", "Encoding", "coefficient_section",
+    "COEFF_LANE_ALIGN", "LANE_MEMORY", "MAX_LARGE_SPARSE_LANE_POSITIONS", "Coefficient", "CoefficientLayout", "Encoding", "coefficient_section",
 ]

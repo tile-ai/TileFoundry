@@ -8,6 +8,8 @@ is not evaluated.
 from __future__ import annotations
 
 import os
+import shutil
+import subprocess
 from dataclasses import dataclass, replace
 from hashlib import sha256
 from pathlib import Path
@@ -24,7 +26,9 @@ from tilefoundry.ir import core, expr
 from tilefoundry.ir.hir import schedule as hir_schedule
 from tilefoundry.passes import transforms
 from tilefoundry.schedule import candidates, finalize
+from tilefoundry_apple.ane.codegen import hwx, plan
 from tilefoundry_apple.ane.codegen import module as ane_codegen
+from tilefoundry_apple.ane.codegen import tir as ane_tir
 from tilefoundry_apple.ane.ir import tir
 
 ROOT = Path(__file__).parents[1] / "fixtures"
@@ -1229,6 +1233,17 @@ class SparseCase(AneCase):
         return weights
 
 
+class SplitSparseCase(AneCase):
+    def constants(self):
+        output, channel, tap = np.indices((64, 32, 3))
+        values = (channel + tap) % 31 + 1
+        values = np.where(output < 32, values, -values)
+        values = np.where((output + channel) % 5 < output % 5, 0, values)
+        weights = (values / 256).astype("<f2").reshape(64, 32, 1, 3)
+        bias = (np.arange(-32, 32) / 256).astype("<f2")
+        return {"w": weights.tobytes(), "b": bias.tobytes()}
+
+
 class PaletteWindowCase(AneCase):
     def constants(self):
         bits = int(self.name[-1])
@@ -1313,3 +1328,53 @@ def test_schedule_case(case: AneCase) -> None:
     problems = Problems(case)
     STAGES[case.path.parent.name](case, problems)
     problems.dump()
+
+
+SDK_CASES = (SplitSparseCase(SPARSE, "SplitPaletteGelu"), *(
+    item for item in CASES
+    if item.path.stem in ("conv_streamed", "conv_tables", "ffn_tile_palette", "sparse_stride2",
+                          "ffn_palette_windows", "conv_variants")
+))
+
+
+@pytest.mark.parametrize("case", SDK_CASES, ids=lambda case: case.id)
+def test_sdk_image_fixture(case: AneCase, tmp_path: Path) -> None:
+    """The portable SDK and the pinned offline assembly agree on canonical images."""
+    compiler = shutil.which("c++")
+    assert compiler is not None, "the ANE coefficient fixture requires a C++17 compiler"
+    module = case.load()
+    checked = analysis.check_program(module, module.entry_function())
+    fn = _finalize(case, checked).entry_function()
+    ctx = ane_tir.build_context(fn, defer_sparse=True)
+    image = ane_codegen.assemble_image(fn, ctx)
+    skeleton = image.to_bytes(skeleton=True)
+    constants = case.constants()
+    if constants is None:
+        patterns = np.array([0x8000, 0, 0x3C00, 0xBC00, 0x7E01, 0x0001, 0x4400, 0xC800], dtype="<u2")
+        constants = {
+            param.name: np.resize(patterns, np.prod(param.type.shape)).tobytes()
+            for param in fn.params if param.is_const
+        }
+    inputs = dict.fromkeys(
+        item.constant.name for weight, bias, *_ in ctx.coefficients
+        for item in (weight, bias) if item is not None
+    )
+    weights = []
+    for name in inputs:
+        path = tmp_path / name
+        path.write_bytes(constants[name])
+        weights.append(path)
+    prefix = tmp_path / "prefix.hwx"
+    prefix.write_bytes(skeleton[:hwx.coefficient_offset(skeleton)])
+    expected = tmp_path / "expected.hwx"
+    expected.write_bytes(ane_codegen.function_image(fn, constants).to_bytes())
+    definitions, pointer = plan.emit("fixture", ctx, image, skeleton)
+    fixture = tmp_path / "fixture.cpp"
+    fixture.write_text((ROOT / "packing.cpp").read_text() + "\n" + definitions
+                       + f"int main(int argc, char **argv) {{ return run_fixture(*({pointer}), argc, argv); }}\n")
+    sdk = Path(ane_codegen.__file__).parent
+    binary = tmp_path / "fixture"
+    subprocess.run([compiler, "-std=c++17", "-O2", "-I", sdk / "include", fixture,
+                    sdk / "coefficients.cpp", "-o", binary], check=True, capture_output=True, text=True)
+    result = subprocess.run([binary, prefix, expected, *weights], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr

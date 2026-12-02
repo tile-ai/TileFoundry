@@ -6,25 +6,16 @@ from collections.abc import Mapping
 from importlib.resources import files
 
 from tilefoundry import codegen, target, utils
-from tilefoundry.interfaces import valuation
 from tilefoundry.ir import core, expr
-from tilefoundry_apple.ane import isa
+from tilefoundry_apple.ane import abi, isa
 from tilefoundry_apple.ane import target as ane_target
 
-from . import context, hwx, program, tir
+from . import context, hwx, plan, program, tir
 
 PREAMBLE = '#include "tilefoundry/runtime/ane/launcher.h"'
-LAUNCHER = "ane_launcher.cpp"
+SDK_SOURCES = ("launcher.cpp", "coefficients.cpp")
 tvm_ffi = utils.LazyModule("tvm_ffi")
-
-
-def entry_name(owner: core.Module, fn: core.PrimFunction) -> str:
-    """The dotted name for the exported entry and its lifecycle registrations."""
-    ref = next(
-        ref for ref, reading in valuation.collect_functions(owner).items()
-        if reading.function is fn
-    )
-    return f"{owner.name}.{ref.qualified_name}"
+entry_name = abi.entry_name
 
 
 @codegen.register(ane_target.Target, codegen.Role.CALLEE, core.PrimFunction)
@@ -121,34 +112,24 @@ def tensor_row(desc: isa.TensorDesc, host_shape: tuple[int, ...], binding_index:
 
 
 def emit_function(
-    fn: core.PrimFunction, sig: codegen.CallableSignature, entry_name: str,
-    *, image: hwx.Image | None = None,
+    fn: core.PrimFunction, sig: codegen.CallableSignature, exported: str,
 ) -> codegen.LinkableFunction:
-    """Export a validated image and the range available for packed coefficients."""
-    ctx = tir.build_context(fn) if image is None else None
-    if ctx is not None:
-        image = assemble_image(fn, ctx)
-    blocks = []
-    if ctx is not None:
-        for (weight, bias, _, _, _), layout in ctx.coefficients.items():
-            blocks.append((
-                (layout.shape, layout.base, layout.lut.hex(), layout.bias, layout.depthwise, layout.palette_bits),
-                (weight.constant.name, tuple(map(expr.static_dim_value, weight.constant.type.shape)), weight.offset),
-                None if bias is None else (bias.constant.name, tuple(map(expr.static_dim_value, bias.constant.type.shape)), bias.offset),
-            ))
-    payload = image.to_bytes()
+    """Export the immutable image prefix and the SDK's data tables."""
+    ctx = tir.build_context(fn, defer_sparse=True)
+    image = assemble_image(fn, ctx)
+    payload = image.to_bytes(skeleton=True)
     symbol = sig.name
-    offset, size = hwx.coefficient_range(payload) if blocks else (0, 0)
-    if offset and any(payload[offset + size:]):
-        raise ValueError("expected only zero padding after the final coefficient section")
-    plan = json.dumps(json.dumps(blocks))
+    offset = hwx.coefficient_offset(payload) if ctx.coefficients else 0
+    definitions, plan_pointer = plan.emit(symbol, ctx, image, payload)
+    if offset:
+        payload = payload[:offset]
     params = ", ".join(f"DLTensor *arg_{index}" for index in range(len(sig.params)))
     declaration = f"void {symbol}(int64_t token, {params})"
     inputs = ", ".join(f"arg_{index}" for index in range(sig.input_count)) or "nullptr"
     outputs = ", ".join(f"arg_{index}" for index in range(sig.input_count, len(sig.params)))
     validation = "\n".join(
         f"  if (!ane_check_tensor(arg_{index}, {symbol}_io[{index}].host_shape, {symbol}_io[{index}].ndim, 16, false))\n"
-        f'    TVM_FFI_THROW(ValueError) << "{entry_name}: {param.name} must be a CPU fp16 '
+        f'    TVM_FFI_THROW(ValueError) << "{exported}: {param.name} must be a CPU fp16 '
         f'tensor of shape {tuple(param.type.shape)} with nonnegative strides and bounded offsets";'
         for index, param in enumerate(sig.params)
     )
@@ -160,22 +141,21 @@ def emit_function(
         for binding, param in zip(image.io, sig.params)
     )
     definition = (
+        f"{definitions}"
         f"static const uint8_t {symbol}_image[] = {{\n{byte_rows(payload)}\n}};\n"
         f"static const TensorDesc {symbol}_io[] = {{\n{rows}\n}};\n"
         f"static const AneEntry {symbol}_entry = {{\n"
         f"  {symbol}_image, sizeof({symbol}_image), {offset},\n"
         f"  {symbol}_io, {len(image.io) - image.output_count}, {image.output_count},\n"
-        f"  {size}\n"
+        f"  {plan_pointer}\n"
         f"}};\n{declaration} {{\n"
         f"{validation}\n"
         f"  DLTensor *inputs[] = {{{inputs}}};\n"
         f"  DLTensor *outputs[] = {{{outputs}}};\n"
         f"  ane_token_launch(token, inputs, {sig.input_count}, outputs, {sig.output_count});\n}}\n"
         f"TVM_FFI_STATIC_INIT_BLOCK() {{\n"
-        f'  ane_register("{entry_name}", &{symbol}_entry,\n'
-        f'    tvm::ffi::Function::FromTyped({symbol}, "{entry_name}"));\n'
-        f'  tvm::ffi::Function::SetGlobal("{entry_name}.coefficient_plan",\n'
-        f'    tvm::ffi::Function::FromTyped([]() {{ return tvm::ffi::String({plan}); }}), true);\n}}\n'
+        f'  ane_register("{exported}", &{symbol}_entry,\n'
+        f'    tvm::ffi::Function::FromTyped({symbol}, "{exported}"));\n}}\n'
     )
     return codegen.LinkableFunction(fn.name, declaration + ";", definition)
 
@@ -211,8 +191,10 @@ class AneLinkableModule(codegen.LinkableModule):
             raise RuntimeError("ANE link: 'clang++' not on PATH")
         super().link(project)
         project.include(files(__package__).joinpath("include"))
-        if LAUNCHER not in project.sources:
-            project.add_source(LAUNCHER, files(__package__).joinpath("launcher.cpp").read_text())
+        for source in SDK_SOURCES:
+            name = f"ane_{source}"
+            if name not in project.sources:
+                project.add_source(name, files(__package__).joinpath(source).read_text())
         project.append(
             'if(NOT APPLE OR NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")\n'
             '  message(FATAL_ERROR "ANE linking requires clang++ on macOS")\n'
@@ -235,4 +217,4 @@ class AneLinkedModule(codegen.LinkedModule):
         return cls(linked.library_path, linked.source, linked.functions)
 
 
-__all__ = ["AneLinkableModule", "AneLinkedModule", "PREAMBLE", "emit_function", "entry_name", "function_image"]
+__all__ = ["AneLinkableModule", "AneLinkedModule", "PREAMBLE", "assemble_image", "emit_function", "entry_name", "function_image"]

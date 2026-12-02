@@ -44,7 +44,7 @@ class UnboundSparseWeightsError(ValueError):
 class Context:
     """The tasks of one entry, the GMEM tensors their DMA moves and its bound view addresses."""
 
-    def __init__(self, constants: Mapping[str, bytes] | None = None) -> None:
+    def __init__(self, constants: Mapping[str, bytes] | None = None, *, defer_sparse: bool = False) -> None:
         self.passes: list[list[Mapping[int, int]]] = []
         self.estimated_cycles: dict[int, int] = {}
         self.live_out: dict[int, tuple] = {}
@@ -60,6 +60,7 @@ class Context:
         self.stores: dict[expr.Expr, expr.Expr] = {}
         self.views: dict[expr.Expr, tuple[int, ...]] = {}
         self.constants = constants
+        self.defer_sparse = defer_sparse
 
     def window(self, operand: expr.Expr) -> Window:
         """The constant parameter that *operand* is or views, with the view's byte offset."""
@@ -104,19 +105,25 @@ class Context:
             if bias is not None and not tir.layout.strided(bias.type, (1,)):
                 raise ValueError("convolution biases require contiguous vectors")
             if sparse_height:
-                if self.constants is None:
-                    raise UnboundSparseWeightsError("sparse stride needs bound weights to size its DMA lanes")
-                weights = self.constant_bytes(window, layout.lanes * layout.lane_bytes)
-                biases = b"" if biased is None else self.constant_bytes(biased, layout.lanes * layout.bias_bytes)
-                codebook = b""
-                if palette_bits and window.shape != tuple(window.constant.type.shape):
-                    codebook = hwx.coefficients.palette_data(self.constants[window.constant.name], palette_bits)
-                layout = replace(layout, sparse_codebook=codebook)
-                lanes = hwx.Coefficient(layout, weights, biases).pack_sparse()
-                layout = replace(layout, sparse_lanes=tuple(map(len, lanes)))
+                layout = self.size_sparse_lanes(layout, window, biased)
             self.coefficients[key] = layout
         self.weight_uses.append((key, len(self.passes)))
         return layout
+
+    def size_sparse_lanes(self, layout, window, bias):
+        """Assign placeholder sizes for SDK emission or pack the bound reference lanes."""
+        if self.defer_sparse:
+            return replace(layout, sparse_lanes=(layout.empty_sparse_lane_size(),) * layout.lanes)
+        if self.constants is None:
+            raise UnboundSparseWeightsError("sparse stride needs bound weights to size its DMA lanes")
+        weights = self.constant_bytes(window, layout.lanes * layout.lane_bytes)
+        biases = b"" if bias is None else self.constant_bytes(bias, layout.lanes * layout.bias_bytes)
+        if layout.palette_bits and window.shape != tuple(window.constant.type.shape):
+            layout = replace(layout, sparse_codebook=hwx.coefficients.palette_data(
+                self.constants[window.constant.name], layout.palette_bits
+            ))
+        lanes = hwx.Coefficient(layout, weights, biases).pack_sparse()
+        return replace(layout, sparse_lanes=tuple(map(len, lanes)))
 
     def constant_bytes(self, window: Window, size: int) -> bytes:
         if self.constants is None:

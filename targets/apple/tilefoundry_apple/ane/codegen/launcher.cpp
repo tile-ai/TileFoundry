@@ -15,6 +15,7 @@
 #include <dlfcn.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
+#include <stdexcept>
 #include <string>
 #include <sys/sysctl.h>
 #include <tvm/ffi/container/array.h>
@@ -356,6 +357,8 @@ struct AneProgram {
     id client = nullptr;
     id model = nullptr;
     bool loaded = false;
+    bool packed;
+    std::vector<AneBytes> weights;
     Request copied, bound;
     CFDictionaryRef options = CFDictionaryCreate(
         nullptr, nullptr, nullptr, 0, &kCFTypeDictionaryKeyCallBacks,
@@ -364,6 +367,7 @@ struct AneProgram {
     explicit AneProgram(const AneEntry *entry)
         : entry(entry),
           image(entry->image, entry->image + entry->image_len),
+          packed(!entry->coefficients),
           bound(entry->n_inputs + entry->n_outputs) {}
 
     int unload() noexcept {
@@ -500,11 +504,7 @@ int ane_create(const AneEntry *entry, AneProgram **program) try {
     if (!program || *program || !entry || !entry->image || !entry->image_len ||
         !entry->io || entry->n_inputs < 0 || entry->n_outputs <= 0 ||
         entry->n_inputs > INT32_MAX - entry->n_outputs ||
-        ((entry->coefficient_offset || entry->coefficient_size) &&
-         (!entry->coefficient_offset || !entry->coefficient_size ||
-          entry->coefficient_offset >= entry->image_len ||
-          entry->coefficient_size >
-              entry->image_len - entry->coefficient_offset)))
+        (entry->coefficients && entry->coefficient_offset != entry->image_len))
         return ANE_BAD_ARGUMENT;
     *program = new AneProgram(entry);
     return ANE_OK;
@@ -514,7 +514,7 @@ int ane_create(const AneEntry *entry, AneProgram **program) try {
 
 int ane_image(const AneProgram *program, const uint8_t **bytes,
               size_t *length) try {
-    if (!program || !bytes || !length)
+    if (!program || !program->packed || !bytes || !length)
         return ANE_BAD_ARGUMENT;
     *bytes = program->image.data();
     *length = program->image.size();
@@ -524,7 +524,7 @@ int ane_image(const AneProgram *program, const uint8_t **bytes,
 }
 
 int ane_cache_path(const AneProgram *program, char *path, size_t capacity) try {
-    if (!program || !path)
+    if (!program || !program->packed || !path)
         return ANE_BAD_ARGUMENT;
     const std::string identifier = signing_identifier(), build = os_build();
     if (identifier.empty() || build.empty())
@@ -542,7 +542,7 @@ int ane_cache_path(const AneProgram *program, char *path, size_t capacity) try {
 }
 
 int ane_load(AneProgram *program) try {
-    if (!program || !program->options || program->loaded)
+    if (!program || !program->options || program->loaded || !program->packed)
         return ANE_BAD_ARGUMENT;
     if (!dlopen(FRAMEWORK, RTLD_NOW | RTLD_LOCAL))
         return ANE_UNAVAILABLE;
@@ -725,26 +725,94 @@ void ane_register(const char *name, const AneEntry *entry,
         Function::FromTyped([entry]() { return ane_token_create(entry); });
     Function::SetGlobal(prefix + ".create", create, true);
     Function::SetGlobal(
+        prefix + ".weight_names", Function::FromTyped([entry]() {
+            tvm::ffi::Array<tvm::ffi::String> names;
+            if (const auto *plan = entry->coefficients)
+                for (size_t index = 0; index < plan->weight_count; ++index)
+                    names.push_back(
+                        tvm::ffi::String(plan->weights[index].name));
+            return names;
+        }),
+        true);
+    Function::SetGlobal(
+        prefix + ".set_weight",
+        Function::FromTyped([entry](int64_t token, int64_t index,
+                                    DLTensor *tensor) {
+            std::lock_guard<std::mutex> lock(programs.mutex);
+            auto *program = programs.find(token);
+            const auto *plan = entry->coefficients;
+            if (program->entry != entry || program->loaded || program->packed ||
+                !plan || index < 0 ||
+                static_cast<size_t>(index) >= plan->weight_count)
+                TVM_FFI_THROW(ValueError) << "invalid ANE weight assignment";
+            const auto &weight = plan->weights[index];
+            if (!ane_check_tensor(tensor, weight.shape, weight.rank, 16,
+                                  true)) {
+                std::string shape = "[";
+                for (int axis = 0; axis < weight.rank; ++axis) {
+                    if (axis)
+                        shape += ", ";
+                    shape += std::to_string(weight.shape[axis]);
+                }
+                TVM_FFI_THROW(ValueError)
+                    << "ANE weight " << weight.name
+                    << " must be a contiguous CPU fp16 tensor of shape "
+                    << shape << "]";
+            }
+            const auto *data = static_cast<const uint8_t *>(tensor->data) +
+                               tensor->byte_offset;
+            program->weights.resize(plan->weight_count);
+            program->weights[index].assign(data, data + weight.size);
+        }),
+        true);
+    Function::SetGlobal(
+        prefix + ".pack_weights", Function::FromTyped([entry](int64_t token) {
+            std::lock_guard<std::mutex> lock(programs.mutex);
+            auto *program = programs.find(token);
+            if (program->entry != entry || program->loaded || program->packed ||
+                !entry->coefficients)
+                TVM_FFI_THROW(ValueError)
+                    << "invalid ANE weight packing request";
+            try {
+                program->image =
+                    ane_pack_image(*entry->coefficients, entry->image,
+                                   entry->image_len, program->weights);
+            } catch (const std::invalid_argument &error) {
+                TVM_FFI_THROW(ValueError) << error.what();
+            }
+            program->weights.clear();
+            program->packed = true;
+        }),
+        true);
+    Function::SetGlobal(
         prefix + ".set_image",
-        Function::FromTyped([create](Function owner, int64_t token,
-                                     tvm::ffi::Bytes bytes) {
+        Function::FromTyped([entry, create](Function owner, int64_t token,
+                                            tvm::ffi::Bytes bytes) {
             if (!create.same_as(owner))
                 TVM_FFI_THROW(ValueError)
                     << "ANE image belongs to a different entry";
             std::lock_guard<std::mutex> lock(programs.mutex);
             auto *program = programs.find(token);
-            const size_t offset = program->entry->coefficient_offset;
-            const size_t size = program->entry->coefficient_size;
             const auto *image = reinterpret_cast<const uint8_t *>(bytes.data());
-            if (program->loaded || bytes.size() != program->image.size() ||
-                !size || std::memcmp(image, program->entry->image, offset) ||
-                std::memcmp(image + offset + size,
-                            program->entry->image + offset + size,
-                            bytes.size() - offset - size))
+            if (program->entry != entry || program->loaded)
                 TVM_FFI_THROW(ValueError)
-                    << "ANE image differs from the compiled entry outside the "
-                       "coefficient section";
-            std::memcpy(program->image.data() + offset, image + offset, size);
+                    << "invalid ANE cached image assignment";
+            if (!entry->coefficients) {
+                if (bytes.size() != entry->image_len ||
+                    std::memcmp(image, entry->image, bytes.size()))
+                    TVM_FFI_THROW(ValueError)
+                        << "ANE image differs from the compiled entry";
+                return;
+            }
+            try {
+                program->image =
+                    ane_accept_image(*entry->coefficients, entry->image,
+                                     entry->image_len, image, bytes.size());
+            } catch (const std::invalid_argument &error) {
+                TVM_FFI_THROW(ValueError) << error.what();
+            }
+            program->weights.clear();
+            program->packed = true;
         }),
         true);
     Function::SetGlobal(prefix + ".load", Function::FromTyped(ane_token_load),

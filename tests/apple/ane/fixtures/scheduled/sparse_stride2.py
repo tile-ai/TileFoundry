@@ -43,3 +43,28 @@ Fp16Padded = short_sparse("f16", 1, False, False)
 PalettePadded = short_sparse("f16p6", 1, False, False)
 PaletteBias = short_sparse("f16p6", 1, True, False)
 PaletteGelu = short_sparse("f16p6", 1, True, True)
+
+
+@module(entry="main", target=ane.Target("apple.m2_pro.ane"), topologies=(Topology("engine", 1),))
+class SplitPaletteGelu:
+    @func
+    def main(
+        x: Tensor[(1, 32, 1, 66), "f16", ((1, 32, 1, 66), (3072, 96, 96, 1)), "gmem"],
+        w: ConstTensor[(64, 32, 1, 3), "f16p6"],
+        b: ConstTensor[(64,), "f16"],
+    ):
+        with Mesh(("engine",), layout=(1,), names=("engine",)):
+            out = tf.empty(Tensor[(1, 64, 1, 32), "f16", ((1, 64, 1, 32), (2048, 32, 32, 1)), "gmem"])
+            op = T.ane.conv(stride=(1, 2), nonlinear=T.ane.Nonlinear.GELU, source_dma=True)
+            right = tf.schedule(
+                (x, w[32:64, :, :, :],
+                 tf.empty(Tensor[(1, 32, 1, 32), "f16", ((1, 32, 1, 32), (1024, 32, 32, 1)), "gmem"]),
+                 b[32:64]), op=op,
+            )
+            out = tf.insert_slice(out, right, (0, 32, 0, 0))
+            left = tf.schedule(
+                (x, w[0:32, :, :, :],
+                 tf.empty(Tensor[(1, 32, 1, 32), "f16", ((1, 32, 1, 32), (1024, 32, 32, 1)), "gmem"]),
+                 b[0:32]), op=op,
+            )
+            return tf.insert_slice(out, left, (0, 0, 0, 0))
