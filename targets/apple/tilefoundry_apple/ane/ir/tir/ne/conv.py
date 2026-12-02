@@ -79,6 +79,7 @@ class Conv(expr.Op):
     ocg_size = expr.ParamDef(kind="attribute", annotation=int, optional=True, default=None)
     omit_ocg = expr.ParamDef(kind="attribute", annotation=bool, optional=True, default=False)
     source_dma = expr.ParamDef(kind="attribute", annotation=bool, default=False)
+    estimated_cycles = expr.ParamDef(kind="attribute", annotation=int, optional=True, default=None)
     src = expr.ParamDef(kind="input", effect=expr.MemoryEffect.READ, pattern=SRC)
     weight = expr.ParamDef(
         kind="input",
@@ -154,7 +155,7 @@ def check_feature(call, ctx, dst, src, weight, bias) -> None:
         ctx.error(call, "stride (2,2) is outside the decoded convolution forms")
     if op.stride == (1, 2) and (
         not op.source_dma or op.groups != 1 or tuple(kernel) != (1, 3)
-        or src.shape[1] != channels or src.shape[2] != 1
+        or src.shape[2] != 1
         or op.padding not in ((0, 0), (0, 1)) or weight.dtype not in (expr.DType.f16, expr.DType.f16p6)
         or op.nonlinear not in (Nonlinear.NONE, Nonlinear.GELU)
         or op.nonlinear is Nonlinear.GELU and bias is None
@@ -224,6 +225,9 @@ def _(call, ctx) -> None:
             f"dst, src and weight shapes must all be feature maps or all matrices, got ranks {ranks}",
         )
     source_dma = call.target.source_dma
+    cycles = call.target.estimated_cycles
+    if cycles is not None and (type(cycles) is not int or not 0 <= cycles < 2**16):
+        ctx.error(call, "convolution estimated_cycles must be an unsigned 16-bit integer")
     source_storage = expr.StorageKind.GMEM if source_dma else expr.StorageKind.SMEM
     if src.storage != source_storage or (not source_dma and dst.storage != expr.StorageKind.SMEM):
         ctx.error(call, f"convolution source and destination storage disagree with source_dma={source_dma}")

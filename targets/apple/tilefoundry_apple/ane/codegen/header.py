@@ -64,12 +64,13 @@ def header(index: int, count: int, td) -> dict[int, int]:
     return words
 
 
-def apply(program):
+def apply(program, estimated_cycles: Mapping[int, int] | None = None):
     """Replace every descriptor header with the header for its stream position."""
     count = len(program.tds)
+    cycles = {} if estimated_cycles is None else estimated_cycles
     return isa.Program(
         tuple(
-            replace(td, header=header(index, count, td))
+            replace(td, header=header(index, count, td) | {0x04: cycles.get(index, 0)})
             for index, td in enumerate(program.tds)
         )
     )

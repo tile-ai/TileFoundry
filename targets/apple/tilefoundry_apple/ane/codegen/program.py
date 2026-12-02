@@ -25,6 +25,8 @@ RESULT_ALIAS = MappingProxyType({
 def to_program(
     passes: Iterable[Iterable[Mapping[int, int]]],
     relocations: Sequence[Mapping[int, int]] | None = None,
+    *,
+    estimated_cycles: Mapping[int, int] | None = None,
 ) -> isa.Program:
     """Bundle one descriptor per pass, with the relocations of its DMA base pairs."""
     todo = [isa.splice(*parts) for parts in passes]
@@ -41,7 +43,7 @@ def to_program(
         if td.size_words() > isa.MAX_TASK_WORDS:
             raise ValueError(f"ANE task_size {td.size_words()} exceeds {isa.MAX_TASK_WORDS} words")
         tasks.append(td)
-    return header.apply(isa.Program(tuple(tasks)))
+    return header.apply(isa.Program(tuple(tasks)), estimated_cycles)
 
 
 def program_aliases(words, accesses, *, first: bool) -> None:

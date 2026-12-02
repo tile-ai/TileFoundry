@@ -46,6 +46,7 @@ class Context:
 
     def __init__(self, constants: Mapping[str, bytes] | None = None) -> None:
         self.passes: list[list[Mapping[int, int]]] = []
+        self.estimated_cycles: dict[int, int] = {}
         self.transfers: list[Mapping[int, expr.Expr]] = []
         self.addresses: dict[expr.Expr, int] = {}
         self.symbols: dict[expr.Expr, expr.Expr] = {}
@@ -89,7 +90,10 @@ class Context:
             dtype = weight.type.dtype
             palette_bits = dtype.bit_width if isinstance(dtype, expr.PaletteDType) else 0
             base = sum(item.size for item in self.coefficients.values())
-            layout = hwx.CoefficientLayout(window.shape, base, lut, bias is not None, depthwise, palette_bits)
+            layout = hwx.CoefficientLayout(
+                window.shape, base, lut, bias is not None, depthwise, palette_bits,
+                sparse_stride_height=sparse_height,
+            )
             _, inputs, kh, kw = layout.shape
             expected = (inputs * kh * kw, kh * kw, kw, 1)
             if not tir.layout.strided(weight.type, expected):
@@ -104,7 +108,7 @@ class Context:
                 codebook = b""
                 if palette_bits and window.shape != tuple(window.constant.type.shape):
                     codebook = hwx.coefficients.palette_data(self.constants[window.constant.name], palette_bits)
-                layout = replace(layout, sparse_stride_height=sparse_height, sparse_codebook=codebook)
+                layout = replace(layout, sparse_codebook=codebook)
                 lanes = hwx.Coefficient(layout, weights, biases).pack_sparse()
                 layout = replace(layout, sparse_lanes=tuple(map(len, lanes)))
             self.coefficients[key] = layout
@@ -148,8 +152,24 @@ class Context:
         """
         read = set()
         produced = []
+        direct_windows = {}
         for call in calls:
             sources, destination = operands(call)
+            if isinstance(call.target, tir.Conv) and call.target.source_dma:
+                root = self.symbols.get(destination, destination)
+                window, whole = (tensor_desc_of(item.type, item.name, strided=True)
+                                 for item in (destination, root))
+                start = self.address_of(destination)
+                channel_start, remainder = divmod(start, whole.channel)
+                end = channel_start + window.channels
+                intervals = direct_windows.setdefault(root, [])
+                if (remainder or end > whole.channels or window.height != 1 or whole.height != 1
+                        or window.width != whole.width or window.channel != whole.channel
+                        or any(channel_start < high and low < end for low, high in intervals)):
+                    raise ValueError("direct convolution results must be disjoint full-row channel windows")
+                intervals.append((channel_start, end))
+                produced.append((root, call))
+                continue
             roots = tuple(self.symbols.get(operand, operand) for operand in sources)
             for operand, root in zip(sources, roots):
                 if root not in self.producers:
@@ -189,16 +209,24 @@ class Context:
                 self.windows.setdefault(root, []).append((start, end))
             self.producers.setdefault(root, []).append(call)
             produced.append((root, call))
+        for root, windows in direct_windows.items():
+            if sum(end - start for start, end in windows) != tensor_desc_of(
+                root.type, root.name, strided=True
+            ).channels:
+                raise ValueError("direct convolution windows must cover the entire output surface")
+        if direct_windows.keys() & {self.symbols.get(dst, dst) for dst in self.stores.values()}:
+            raise ValueError("direct convolution results cannot also be written by a store")
         if read & self.stores.keys():
             raise ValueError("T.ane.store: its source is read again after being written out; "
                              "store a copy made by T.ane.unary()")
         for root, call in produced:
             loaded = isinstance(call.target, tir.Load)
             if isinstance(call.target, tir.Conv) and call.target.source_dma:
-                source, _, destination, *_ = call.args
-                if self.address_of(source) or self.address_of(destination):
-                    raise ValueError("direct convolution DMA requires complete source and result surfaces")
-                self.transfers.append({SOURCE: self.symbols.get(source, source), RESULT: root})
+                source = call.args[0]
+                binding = self.symbols.get(source, source)
+                if self.address_of(source) or source.type != binding.type:
+                    raise ValueError("direct convolution DMA requires a complete source surface")
+                self.transfers.append({SOURCE: binding, RESULT: root})
                 continue
             moved = call.args[0] if loaded else self.stores.get(root)
             register = SOURCE if loaded else RESULT
@@ -233,8 +261,10 @@ class Context:
         """Describe an entry buffer using the feature view issued by its transfer."""
         return tensor_desc_of(param.type, param.name, strided=True, view=self.views.get(param))
 
-    def emit(self, *parts: Mapping[int, int]) -> None:
+    def emit(self, *parts: Mapping[int, int], estimated_cycles: int | None = None) -> None:
         """Append one pass made of the register maps of its primitives."""
+        if estimated_cycles is not None:
+            self.estimated_cycles[len(self.passes)] = estimated_cycles
         self.passes.append(list(parts))
 
     def emit_call(self, call: expr.Call, label: str) -> None:

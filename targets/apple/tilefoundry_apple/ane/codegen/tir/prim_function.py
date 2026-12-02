@@ -142,7 +142,7 @@ def build_context(fn: core.PrimFunction, constants: Mapping[str, bytes] | None =
 def build_program(fn: core.PrimFunction, constants: Mapping[str, bytes] | None = None) -> isa.Program:
     """The task descriptor stream of one lowered H14 entry."""
     ctx = build_context(fn, constants)
-    return program.to_program(ctx.passes)
+    return program.to_program(ctx.passes, estimated_cycles=ctx.estimated_cycles)
 
 
 __all__ = ["Walker", "build_context", "build_program", "view_binding"]

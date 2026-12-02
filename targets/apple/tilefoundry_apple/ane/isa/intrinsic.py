@@ -362,7 +362,7 @@ def convolution(
     destination.validate_feature()
     if source_dma:
         if (not sparse_lanes or stride != (1, 2) or not to_dram
-                or source.height != 1 or destination.channels != source.channels
+                or source.height != 1
                 or (kernel_height, kernel_width) != (1, 3) or padding not in ((0, 0), (0, 1))
                 or destination.width != dma.window_counts(source.width, kernel_width, stride[1], padding[1])[0]):
             raise ValueError("direct sparse convolution requires one strided source and result DMA")

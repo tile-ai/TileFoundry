@@ -110,8 +110,8 @@ class CoefficientLayout:
 
     @property
     def streamed(self) -> bool:
-        """Whether the lane exceeds the legacy coefficient layout limit."""
-        return self.stride > LANE_MEMORY
+        """Whether a fixed-stride lane needs the streamed coefficient layout."""
+        return self.encoding is not Encoding.SPARSE and self.stride > LANE_MEMORY
 
     @property
     def lanes(self) -> int:

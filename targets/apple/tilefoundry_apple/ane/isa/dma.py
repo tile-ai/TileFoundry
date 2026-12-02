@@ -151,7 +151,7 @@ def geometry(image: Mapping[int, int]) -> tuple[Transfer, ...]:
             top, left = value(image, common.pad_top), value(image, common.pad_left)
             sparse = (task == fields.TaskType.NE and neural_op == fields.NEOp.CONV
                       and (kh, kw, sy, sx, top) == (1, 3, 1, 2, 0)
-                      and source[1] == result[1] == 1 and source[0] == result[0]
+                      and source[1] == result[1] == 1
                       and access == fields.L2Access.DMA_READ and enabled and left in (0, 1)
                       and value(image, fields.NE.kernel_sparse_fmt)
                       and value(image, fields.KernelDMA.kernel_sparse_fmt))

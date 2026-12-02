@@ -6,11 +6,13 @@ from tilefoundry import codegen
 from tilefoundry.ir import expr
 from tilefoundry_apple.ane import isa, target
 from tilefoundry_apple.ane.codegen import context
+from tilefoundry_apple.ane.codegen.hwx.coefficients import LANE_MEMORY
 from tilefoundry_apple.ane.ir import tir
 from tilefoundry_apple.ane.isa import intrinsic
 
 DEPTHWISE_CHANNELS = 32
 DEPTHWISE_KERNEL = (3, 3)
+MAX_LARGE_SPARSE_LANE_POSITIONS = 128
 NONLINEAR = MappingProxyType(
     {
         tir.Nonlinear.NONE: isa.NENonlinear.NONE,
@@ -62,12 +64,20 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
         layout.lanes, min(src.channels, len(isa.KernelDMA.kernel_dma_src_coeff_dma_en))
     )
     if sparse:
+        if dst.width > MAX_LARGE_SPARSE_LANE_POSITIONS and max(layout.sparse_lanes) > LANE_MEMORY:
+            raise ValueError(
+                f"direct sparse convolution with lanes above {LANE_MEMORY} bytes is only "
+                f"supported up to {MAX_LARGE_SPARSE_LANE_POSITIONS} output positions; "
+                "schedule smaller output-channel groups"
+            )
         ctx.emit(intrinsic.convolution(
             src, dst,
+            coeff_base=layout.base,
             ocg_size=ocg_size, stride=op.stride, padding=op.padding, kernel_width=layout.shape[3],
             sparse_lanes=layout.sparse_lanes, palette_bits=layout.palette_bits, bias=layout.bias,
             nonlinear=NONLINEAR[op.nonlinear], source_dma=True,
-        ))
+            address=ctx.address_of(destination),
+        ), estimated_cycles=op.estimated_cycles)
         return
     base, producer = ctx.source(source)
     result_base, stored = ctx.result(destination)
@@ -94,4 +104,5 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
             to_dram=stored is not None,
             address=ctx.address_of(stored),
         ),
+        estimated_cycles=op.estimated_cycles,
     )

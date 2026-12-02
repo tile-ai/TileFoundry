@@ -63,7 +63,7 @@ def assemble_image(fn: core.PrimFunction, ctx: context.Context) -> hwx.Image:
                                  isa.io_relocation(len(io)))
     flags = [kernel_flags | {register: isa.io_relocation(segments.index(tensor.name))
                             for register, tensor in moved.items()} for moved in ctx.transfers]
-    stream = program.to_program(ctx.passes, flags)
+    stream = program.to_program(ctx.passes, flags, estimated_cycles=ctx.estimated_cycles)
     relocs = tuple(
         hwx.Reloc(word, ctx.transfers[index][register].name)
         for word, (index, register, _) in hwx.base_slots(stream).items()
