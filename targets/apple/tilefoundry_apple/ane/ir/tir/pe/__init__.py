@@ -2,5 +2,6 @@
 
 from .binary import Binary
 from .pool import Pool
-from .reduce import Post, Reduce
+from .post import Post
+from .reduce import Reduce
 from .unary import Unary

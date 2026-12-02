@@ -43,22 +43,23 @@ class Device(target.Device):
         name: Device identity.
         core_count: Number of cores the vendor publishes.
         unified_memory_capacity_bytes: Capacity of the memory that the ANE shares with the CPU.
+        unified_memory_bandwidth_bytes_per_second: Bandwidth of that memory, in bytes per second.
         f16_throughput: Measured rate of an fp16 convolution, in FLOPs per second.
     """
 
     name: str
     core_count: int
     unified_memory_capacity_bytes: int
+    unified_memory_bandwidth_bytes_per_second: int
     f16_throughput: int
 ```
 
 - constraints:
   - Every value MUST come from the installed device document. No field has a default.
-  - The document records the unified memory bandwidth as a vendor value. No Facts projection reads it.
+  - The document records the unified memory bandwidth as a vendor value for the whole package.
   - The document declares `memory.l2.capacity` `unavailable`. A projection MUST NOT estimate it.
   - `f16_throughput` is the wall-clock rate of one 3x3 fp16 convolution on the host, with 2 FLOPs for each
     multiply-accumulate. For `apple.m2_pro.ane` it is 16.71 TFLOP/s. The document states the shape and the method.
-    No Facts projection reads it; `get_facts(ThroughputFacts)` stays unsupported.
   - The mapping of the cores to the tasks of one program is unknown. The target MUST NOT derive a topology from `core_count`.
 
 ## 3. `ane.Target`
@@ -131,7 +132,8 @@ The only topology is `engine`.
 |---|---|
 | `TopologyFacts`, `TopologyLimits`, `MemoryExecutionFacts` | [§4](#4-topology) |
 | `MemoryHierarchyFacts` | The two explicit memory levels below. No implicit levels and no relations. |
-| `ThroughputFacts`, `PerformanceServiceFacts` | `UnsupportedCapabilityError` |
+| `ThroughputFacts` | The fp16 peak `Device.f16_throughput` and the bandwidth `Device.unified_memory_bandwidth_bytes_per_second` at `gmem` |
+| `PerformanceServiceFacts` | For `engine`, the fp16 and `gmem` rates above and 303,030 `ane_td` per second |
 
 Instruction selection reads `Architecture.capabilities` directly.
 
@@ -144,5 +146,7 @@ Instruction selection reads `Architecture.capabilities` directly.
   - `gmem` MUST name the unified memory. The CPU shares it, so no topology owns it.
   - `smem` MUST name the on-chip L2 buffer of the engine.
   - The capacity of `smem` MUST be 2 MiB, the 21-bit L2 byte-address window.
-  - Throughput and service Facts MUST raise `UnsupportedCapabilityError`. No ANE throughput is measured.
+  - `ThroughputFacts` MUST state one peak, for fp16. Its `bandwidth_level` MUST be `gmem`: a task moves
+    unified memory by DMA, and no rate of the L2 buffer is sourced.
+  - The engine's `ane_td` rate comes from the approximately 3.3 µs fixed-cost calibration. Each load and NE or PE instruction asks for one TD. The store uses the preceding producer's TD and contributes memory traffic.
   - Apple publishes 15.8 trillion operations per second without a data type. A projection MUST NOT convert it to a rate.

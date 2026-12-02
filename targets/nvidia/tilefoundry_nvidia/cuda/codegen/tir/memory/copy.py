@@ -81,7 +81,12 @@ def run_time_layout(var, n, ctx: context.Context) -> str:
 
 @codegen.register(target.Target, codegen.Role.EMIT, memory.Copy)
 def emit(call, ctx: context.Context) -> None:
+    """Emit ``ops::copy`` with the bytes each operand's first element is proved to sit on.
+
+    0 says unproved, and the op then asks the address before a wide move.
+    """
     source, destination = call.args[0], call.args[1]
+    op = f"tilefoundry::ops::copy<{ctx.placement(source)}, {ctx.placement(destination)}>"
     src_shard = is_shard(source)
     dst_shard = is_shard(destination)
     dyn = has_dyn_shape(source) or has_dyn_shape(destination)
@@ -95,11 +100,11 @@ def emit(call, ctx: context.Context) -> None:
         ctx.indent()
         ctx.emit(f"auto tilefoundry_copy_src = cute::make_tensor({src}.data(), {src_layout});")
         ctx.emit(f"auto tilefoundry_copy_dst = cute::make_tensor({dst}.data(), {dst_layout});")
-        ctx.emit("tilefoundry::ops::copy(tilefoundry_copy_src, tilefoundry_copy_dst);")
+        ctx.emit(f"{op}(tilefoundry_copy_src, tilefoundry_copy_dst);")
         ctx.dedent()
         ctx.emit("}")
         return
-    emit_paired("tilefoundry::ops::copy", (source, destination), ctx)
+    emit_paired(op, (source, destination), ctx)
 
 
 __all__: list[str] = []

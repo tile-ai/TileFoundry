@@ -1,13 +1,14 @@
 """What an ANE target tells the analysis families.
 
-Only the memory hierarchy is projected: it fixes which topology owns each
-storage. The Device holds one measured fp16 rate; throughput and per-unit
-service facts stay unsupported rather than guessed.
+The memory hierarchy fixes which topology owns each storage. The throughput a
+roofline divides by is the Device's measured fp16 rate and the unified memory
+bandwidth at gmem. The engine's service facts also price the calibrated TD overhead.
 """
 
 from __future__ import annotations
 
 from tilefoundry import target
+from tilefoundry.ir import expr
 from tilefoundry_apple.ane import isa
 
 
@@ -34,4 +35,25 @@ def memory_hierarchy(tgt: target.Target, query: object = None) -> target.MemoryH
     )
 
 
-__all__ = ["memory_hierarchy"]
+def throughput(tgt: target.Target, query: object = None) -> target.ThroughputFacts:
+    """The whole-engine fp16 rate and the bandwidth of the unified memory every DMA crosses."""
+    device = tgt.device
+    return target.ThroughputFacts(
+        peak_flops_per_second=((expr.DType.f16, device.f16_throughput),),
+        memory_bandwidth_bytes_per_second=device.unified_memory_bandwidth_bytes_per_second,
+        bandwidth_level="gmem",
+    )
+
+
+def performance_service(tgt: target.Target) -> target.PerformanceServiceFacts:
+    """One engine issues a task descriptor about every 3.3 microseconds."""
+    rates = throughput(tgt)
+    return target.PerformanceServiceFacts(
+        unit_flops=rates.peak_flops_per_second,
+        unit_ops=(("ane_td", 303_030),),
+        unit_bandwidth=(("gmem", rates.memory_bandwidth_bytes_per_second),),
+        topology="engine",
+    )
+
+
+__all__ = ["memory_hierarchy", "performance_service", "throughput"]

@@ -6,6 +6,7 @@ or ``tilefoundry::make_shard_tensor`` (shard) depending on ``layout`` type.
 
 from __future__ import annotations
 
+import math
 from dataclasses import replace
 
 from tilefoundry import codegen
@@ -399,6 +400,64 @@ def pointer_reference(pointer, ctx: context.Context) -> str:
     return ctx.name_for(pointer)
 
 
+def multiple(value) -> int:
+    """The largest integer known to divide the coordinate *value*; 0 when it is zero."""
+    if isinstance(value, expr.Constant):
+        value = value.value
+    if isinstance(value, int) and not isinstance(value, bool):
+        return abs(value)
+    if isinstance(value, expr.Call) and isinstance(value.target, expr.DimMul):
+        return math.prod(multiple(arg) for arg in value.args)
+    if isinstance(value, expr.Call) and isinstance(value.target, (expr.DimAdd, expr.DimSub)):
+        return math.gcd(*(multiple(arg) for arg in value.args))
+    return 1
+
+
+def offset_multiple(layout: types.Layout, starts) -> int:
+    """What divides the element offset *layout* gives *starts*; 0 when it is zero.
+
+    A nested mode decodes its start into several strides, so it keeps only
+    what those strides share.
+    """
+    total = 0
+    for start, stride in zip(starts, layout.strides, strict=True):
+        if multiple(start) == 0:
+            continue
+        if isinstance(stride, tuple):
+            total = math.gcd(total, *(multiple(entry) for entry in types.flatten_to_tuple(stride)))
+        else:
+            total = math.gcd(total, multiple(start) * multiple(stride))
+    return total
+
+
+def pointer_placement(pointer, ctx: context.Context) -> int:
+    """The bytes a TensorView *pointer* is proved to sit on a multiple of; 0 when unproved.
+
+    Read the way ``pointer_reference`` writes it: a byte offset into dynamic
+    shared memory keeps what it shares with ``context.ALLOCATION_BYTES``, a slice keeps
+    what its base and its offset share, and a bound tensor keeps what its own
+    emitter recorded. An unproved base stays unproved whatever the offset.
+    """
+    if isinstance(pointer, expr.Call) and isinstance(pointer.target, memory.PtrOf):
+        source = pointer.args[0]
+        if isinstance(source, expr.Call) and isinstance(source.target, tensor.Slice):
+            base = source.args[0]
+            placed = pointer_placement(expr.Call(memory.PtrOf(), (base,), type=pointer.type), ctx)
+            origin = source.args[1]
+            starts = origin.elements if isinstance(origin, expr.Tuple) else (origin,)
+            layout = context.materialised_layout(base.type.layout)
+            size = -(-base.type.dtype.bit_width // 8)
+            return placed and math.gcd(placed, size * offset_multiple(layout, starts))
+        if isinstance(source, expr.Call) and isinstance(source.target, memory.TensorView):
+            return pointer_placement(source.args[0], ctx)
+        if isinstance(source, expr.Constant):
+            return pointer_placement(source, ctx)
+        return ctx.placement(source)
+    if isinstance(pointer, expr.Constant):
+        return math.gcd(context.ALLOCATION_BYTES, pointer.value)
+    return ctx.placement(pointer)
+
+
 def envelope_dim(value) -> str:
     """A shape entry at its static envelope bound, as a CuTe value."""
     return f"cute::Int<{int(utils.upper_bound(value))}>{{}}"
@@ -418,6 +477,7 @@ def emit(let: core.LetStmt, ctx: context.Context) -> None:
     call = let.value
     pointer = call.args[0]
     pointer_ref = pointer_reference(pointer, ctx)
+    ctx.place(let.var, pointer_placement(pointer, ctx))
     var_name = ctx.name_for(let.var)
     layout = context.materialised_layout(call.target.layout)
 

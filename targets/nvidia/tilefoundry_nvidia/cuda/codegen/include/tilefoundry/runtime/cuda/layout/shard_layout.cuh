@@ -245,16 +245,12 @@ CUTE_HOST_DEVICE constexpr auto local_layout(ShardLayout<L, A, M> const &sl) {
     }(std::make_index_sequence<t_rank>{});
 }
 
-/// What ``cute::slice_and_offset`` is to a Layout, this is to a ShardLayout:
-/// the unit at ``coord`` holds this layout, beginning this many elements
-/// into the whole tensor's engine.
-///
-/// The offset is a layout over the mesh applied to ``coord``: the attrs give
-/// one stride per mesh axis, flat, and ``unflatten`` regroups them to the
-/// mesh's own shape so ``mesh_coords`` indexes them as it stands.
-template <class L, class A, class M, class Coord>
-CUTE_HOST_DEVICE constexpr auto
-local_layout_and_offset(ShardLayout<L, A, M> const &sl, Coord const &coord) {
+/// Where each unit's slice begins in the whole tensor's engine, as a layout
+/// over the mesh: the attrs give one stride per mesh axis, flat, and
+/// ``unflatten`` regroups them to the mesh's own shape so ``mesh_coords``
+/// indexes them as it stands.
+template <class L, class A, class M>
+CUTE_HOST_DEVICE constexpr auto origin_layout(ShardLayout<L, A, M> const &sl) {
     using SL = ShardLayout<L, A, M>;
     static_assert(
         shard_attrs_match_mesh<SL>(),
@@ -262,11 +258,18 @@ local_layout_and_offset(ShardLayout<L, A, M> const &sl, Coord const &coord) {
     return [&]<size_t... Ax>(std::index_sequence<Ax...>) {
         auto mesh_shape = cute::shape(sl.mesh_value.layout);
         auto flat = cute::make_stride(tilefoundry::stride<Ax>(sl)...);
-        auto mesh_layout =
-            cute::make_layout(mesh_shape, cute::unflatten(flat, mesh_shape));
-        return cute::make_tuple(local_layout(sl), int(mesh_layout(coord)));
+        return cute::make_layout(mesh_shape, cute::unflatten(flat, mesh_shape));
     }(std::make_index_sequence<
                cute::tuple_size<shard_mesh_flat_t<SL>>::value>{});
+}
+
+/// What ``cute::slice_and_offset`` is to a Layout, this is to a ShardLayout:
+/// the unit at ``coord`` holds this layout, beginning this many elements
+/// into the whole tensor's engine.
+template <class L, class A, class M, class Coord>
+CUTE_HOST_DEVICE constexpr auto
+local_layout_and_offset(ShardLayout<L, A, M> const &sl, Coord const &coord) {
+    return cute::make_tuple(local_layout(sl), int(origin_layout(sl)(coord)));
 }
 }
 

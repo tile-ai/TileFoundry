@@ -10,10 +10,12 @@ CUTE_HOST_DEVICE auto tensor_view(TPointer pointer, TLayout layout) {
     return cute::make_tensor(pointer, layout);
 }
 
-/// Copy one projected slice to another.
-template <class TSrc, class TDst>
+/// Copy one projected slice to another. ``SrcBytes`` and ``DstBytes`` are
+/// the boundaries codegen proved each operand's first element sits on, 0
+/// when it could not.
+template <int SrcBytes = 0, int DstBytes = 0, class TSrc, class TDst>
 __device__ void copy(TSrc const &src, TDst &dst) {
-    copy_impl::Copy{}(src, dst);
+    copy_impl::Copy<SrcBytes, DstBytes>{}(src, dst);
 }
 
 template <class TSrc, class TDst>

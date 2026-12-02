@@ -19,6 +19,8 @@ access.register_relation(Cast)(access.identity_relations)
 @typeinfer.register(Cast)
 def _(call: "expr.Call", ctx: "TypeInferContext") -> types.TensorType:
     x_ty = ctx.type_of(call.args[0])
+    if any(isinstance(dtype, expr.PaletteDType) for dtype in (x_ty.dtype, call.target.dtype)):
+        ctx.error(call, "Cast does not encode or decode a palette")
     new_layout = x_ty.layout
     if types.shard_layout_of(x_ty.layout) is not None:
         relation = access.relations_of(call, ctx)

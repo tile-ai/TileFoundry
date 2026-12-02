@@ -279,7 +279,8 @@ class DType:
 
     Attributes:
         name: attribute; Canonical DSL spelling.
-        bit_width: attribute; Logical number of bits per element.
+        bit_width: attribute; Stored bits per element.
+        value_dtype: attribute; DType of the decoded value.
     """
 
     name: str
@@ -296,6 +297,12 @@ class FloatDType(DType):
 
     exponent_bits: int
     mantissa_bits: int
+
+
+class PaletteDType(FloatDType):
+    """Describe floating-point values stored as indices into a palette of ``value_type`` values."""
+
+    value_type: str
 
 
 class IntegerDType(DType):
@@ -319,6 +326,9 @@ The canonical descriptors are:
 | `DType.f64` | `FloatDType` | 64 | `exponent_bits=11`, `mantissa_bits=52` |
 | `DType.f32` | `FloatDType` | 32 | `exponent_bits=8`, `mantissa_bits=23` |
 | `DType.f16` | `FloatDType` | 16 | `exponent_bits=5`, `mantissa_bits=10` |
+| `DType.f16p4` | `PaletteDType` | 4 | `value_dtype=f16`, `exponent_bits=5`, `mantissa_bits=10` |
+| `DType.f16p6` | `PaletteDType` | 6 | `value_dtype=f16`, `exponent_bits=5`, `mantissa_bits=10` |
+| `DType.f16p8` | `PaletteDType` | 8 | `value_dtype=f16`, `exponent_bits=5`, `mantissa_bits=10` |
 | `DType.bf16` | `FloatDType` | 16 | `exponent_bits=8`, `mantissa_bits=7` |
 | `DType.fp8e4m3` | `FloatDType` | 8 | `exponent_bits=4`, `mantissa_bits=3` |
 | `DType.f8e8m0` | `FloatDType` | 8 | `exponent_bits=8`, `mantissa_bits=0` |
@@ -345,6 +355,12 @@ The canonical descriptors are:
     MUST resolve through it.
   - Descriptor equality and hashing MUST use the complete descriptor fields.
   - `DType` is independent of `layout` and `storage`.
+  - `value_dtype` MUST return the descriptor itself for direct representations.
+    For `PaletteDType`, `bit_width` counts index bits in memory, and
+    `value_dtype` MUST be the fp16 type used for decoded arithmetic and host tensors.
+    The palette can hold at most `2**bit_width` distinct values. The target defines
+    the placement of the palette and any padding. Generic `Cast` does not encode
+    or decode a palette. A palette tensor is not a differentiation input.
   - `fp8e4m3` is the canonical fp8 spelling; no alternate fp8 spelling (e.g.
     `f8e4m3`) exists.
   - `fp8e4m3`, `f8e8m0`, and `f4e2m1` are low-precision dtypes: logical element

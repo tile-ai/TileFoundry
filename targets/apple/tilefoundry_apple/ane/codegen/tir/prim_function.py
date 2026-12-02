@@ -1,5 +1,7 @@
 """Emit one lowered ANE entry: walk its statements into passes, then frame the descriptors."""
 
+from collections.abc import Mapping
+
 from tilefoundry import codegen
 from tilefoundry import target as tilefoundry_target
 from tilefoundry.ir import core, expr, types
@@ -53,7 +55,7 @@ def view_binding(value: expr.Expr) -> tuple[expr.Expr, int]:
     layout = source.type.layout
     if not isinstance(layout, types.Layout):
         raise ValueError("ANE slice layout is not decoded yet")
-    if source.type.dtype is not expr.DType.f16:
+    if source.type.dtype.value_dtype is not expr.DType.f16:
         raise ValueError("ANE slice address requires an fp16 tensor")
     rank = len(source.type.shape)
     if (not isinstance(starts, expr.Tuple) or len(starts.elements) != rank
@@ -113,30 +115,41 @@ def emit(fn: core.PrimFunction, ctx: context.Context) -> None:
         raise ValueError(f"{label}: expected an H14 ANE target")
     if fn.specializations or fn.variants:
         raise ValueError(f"{label}: descriptor emission does not support specialization")
+    if not 0 < fn.output_count < len(fn.params):
+        raise ValueError(f"{label}: expected at least one output and one input parameter")
+    inputs = {param for param in fn.params[:-fn.output_count] if not getattr(param, "is_const", False)}
+    outputs = set(fn.params[-fn.output_count:])
     walker = Walker(ctx)
     walker.visit(fn.body, label)
     ctx.plan(walker.calls)
     for call in walker.calls:
         ctx.emit_call(call, label)
-    if fn.output_count != 1 or len(fn.params) < 2:
-        raise ValueError(f"{label}: expected one output and at least one input parameter")
     moved = [(register, buffer) for transfer in ctx.transfers for register, buffer in transfer.items()]
-    if {buffer for register, buffer in moved if register == context.RESULT} != {fn.params[-1]}:
-        raise ValueError(f"{label}: the output must be written by T.ane.store")
-    if any(buffer not in fn.params[:-1] for register, buffer in moved if register == context.SOURCE):
-        raise ValueError(f"{label}: the schedule must read the function's inputs")
+    if {buffer for register, buffer in moved if register == context.RESULT} != outputs:
+        which = "the output" if len(outputs) == 1 else "each output"
+        raise ValueError(f"{label}: {which} must be written by T.ane.store or direct convolution")
+    passes = [isa.splice(*parts) for parts in ctx.passes]
+    raw = isa.TileDMASrc.tile_dma_src_raw_mode
+    if any((buffer := transfer.get(context.SOURCE)) is not None and buffer not in inputs
+           and (buffer not in outputs or raw.get(words.get(raw.addr, 0)) != 1)
+           for transfer, words in zip(ctx.transfers, passes, strict=True)):
+        raise ValueError(f"{label}: the schedule must read an input or a preceding output with a RAW dependency")
 
 
-def build_context(fn: core.PrimFunction) -> context.Context:
+def build_context(
+    fn: core.PrimFunction, constants: Mapping[str, bytes] | None = None, *, defer_sparse: bool = False
+) -> context.Context:
     """Emit the passes and retain their symbolic operands."""
-    ctx = context.Context()
+    ctx = context.Context(constants, defer_sparse=defer_sparse)
     emit(fn, ctx)
     return ctx
 
 
-def build_program(fn: core.PrimFunction) -> isa.Program:
+def build_program(fn: core.PrimFunction, constants: Mapping[str, bytes] | None = None) -> isa.Program:
     """The task descriptor stream of one lowered H14 entry."""
-    return program.to_program(build_context(fn).passes)
+    ctx = build_context(fn, constants)
+    return program.to_program(ctx.passes, estimated_cycles=ctx.estimated_cycles,
+                              live_out=ctx.live_out, kernel_reuse=ctx.kernel_reuse, l2_aliases=ctx.l2_aliases)
 
 
 __all__ = ["Walker", "build_context", "build_program", "view_binding"]

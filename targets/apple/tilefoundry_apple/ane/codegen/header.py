@@ -7,6 +7,8 @@ from types import MappingProxyType
 from tilefoundry_apple.ane import isa
 from tilefoundry_apple.ane.isa import fields
 
+L2_BANK_BYTES = 64 * 1024
+
 POSITION_MASKS: Mapping[str, tuple[int, int, int]] = MappingProxyType(
     {
         "single": (0x2A, 0x00FFF868, 0),
@@ -15,18 +17,7 @@ POSITION_MASKS: Mapping[str, tuple[int, int, int]] = MappingProxyType(
         "last": (0x22, 0x00FFF868, 0),
     }
 )
-ENGINE_ENABLES = MappingProxyType({0: 0, 1: 1, 2: 2, 3: 3, 4: 3, 5: 4, 6: 4, 7: 4, 8: 4})
-ENGINE_NODES = 16
 STATUS_BIT = 1 << 0
-
-
-def engine_enables(nodes: int) -> int:
-    """Return the engine-enable code for ``nodes`` active engine nodes."""
-    if nodes <= 0:
-        return 0
-    if nodes > 8:
-        return 5
-    return ENGINE_ENABLES[nodes]
 
 
 def position_of(index: int, count: int) -> str:
@@ -49,13 +40,16 @@ def task_type_of(td) -> int | None:
 DEPENDENCY_BIT = 1 << 1
 
 
-def header(index: int, count: int, td, *, nodes: int = ENGINE_NODES) -> dict[int, int]:
+def header(index: int, count: int, td) -> dict[int, int]:
     """Return the header words for one descriptor of a stream."""
     position = position_of(index, count)
     log_mask, debug_mask, dram_word = POSITION_MASKS[position]
     task = task_type_of(td)
-    active = nodes if task == fields.TaskType.NE else 0
-    control = STATUS_BIT | (engine_enables(active) << 16)
+    ena = 0
+    if task == fields.TaskType.NE:
+        field = fields.Common.active_nodes
+        ena = field.get(td.values().get(field.addr, 0)) + 1
+    control = STATUS_BIT | (ena << 16)
     words = {
         0x04: 0,
         0x08: log_mask,
@@ -72,24 +66,43 @@ def header(index: int, count: int, td, *, nodes: int = ENGINE_NODES) -> dict[int
     return words
 
 
-def apply(program, *, nodes: int = ENGINE_NODES):
+def live_bank_mask(ranges: tuple) -> int:
+    """Encode inclusive end banks of the scheduled physical live intervals."""
+    capacity = isa.dma.L2_CAPACITY
+    banks = capacity // L2_BANK_BYTES
+    mask = 0
+    for start, span, circular in ranges:
+        if (type(start) is not int or type(span) is not int or type(circular) is not bool
+                or not 0 <= start < capacity or not 0 < span <= capacity
+                or start % isa.L2_ROW_ALIGN or span % isa.L2_ROW_ALIGN
+                or (not circular and start + span > capacity)):
+            raise ValueError(f"invalid L2 live-out interval {(start, span, circular)!r}")
+        for bank in range(start // L2_BANK_BYTES, (start + span) // L2_BANK_BYTES + 1):
+            mask |= 1 << (bank % banks)
+    return mask
+
+
+def apply(program, estimated_cycles=None, live_out=None):
     """Replace every descriptor header with the header for its stream position."""
     count = len(program.tds)
+    cycles = {} if estimated_cycles is None else estimated_cycles
+    regions = {} if live_out is None else live_out
     return isa.Program(
         tuple(
-            replace(td, header=header(index, count, td, nodes=nodes))
+            replace(td, header=header(index, count, td) | {
+                0x04: cycles.get(index, 0),
+                0x18: live_bank_mask(regions.get(index, ())),
+            })
             for index, td in enumerate(program.tds)
         )
     )
 
 
 __all__ = [
-    "ENGINE_NODES",
-    "ENGINE_ENABLES",
     "POSITION_MASKS",
     "apply",
-    "engine_enables",
     "header",
+    "live_bank_mask",
     "position_of",
     "task_type_of",
 ]
