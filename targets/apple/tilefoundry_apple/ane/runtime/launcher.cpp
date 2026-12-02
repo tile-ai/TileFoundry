@@ -264,10 +264,10 @@ struct RequestSide {
     Owned<CFMutableArrayRef> indices{
         CFArrayCreateMutable(nullptr, 0, &kCFTypeArrayCallBacks)};
 
-    bool append(CFTypeRef object) {
+    bool append(CFTypeRef object, int binding_index) {
         if (!objects.ref || !indices.ref || !object)
             return false;
-        Owned<CFNumberRef> index(number(CFArrayGetCount(indices.ref)));
+        Owned<CFNumberRef> index(number(binding_index));
         if (!index.ref)
             return false;
         CFArrayAppendValue(objects.ref, object);
@@ -286,11 +286,10 @@ struct Request {
 
     explicit Request(size_t count = 0) : slots(count) {}
 
+    /** @brief Publish private slots after all surfaces and the request are ready. */
     bool prepare(const AneEntry &entry) {
         if (prepared)
             return true;
-        // External requests already have slots. Publish private slots only after
-        // all surfaces and the request have been created successfully.
         const bool allocate = slots.empty();
         std::vector<Surface> private_slots(
             allocate ? entry.n_inputs + entry.n_outputs : 0);
@@ -300,7 +299,7 @@ struct Request {
             const bool input = i < static_cast<size_t>(entry.n_inputs);
             auto &side = input ? candidate->inputs : candidate->outputs;
             if ((allocate && !active[i].allocate(entry.io[i], input)) ||
-                !side.append(active[i].object.ref))
+                !side.append(active[i].object.ref, entry.io[i].binding_index))
                 return false;
         }
         Owned<CFNumberRef> procedure(number(0));

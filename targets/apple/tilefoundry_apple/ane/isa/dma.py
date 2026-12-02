@@ -5,9 +5,12 @@ from dataclasses import dataclass
 
 from . import fields
 from .arith import align_up
+from .tensor_desc import L2_ROW_ALIGN, SURFACE_ROW_ALIGN
 
 L2_CAPACITY = 2 * 1024 * 1024
 PADDED_CONV = (3, 3, 1, 1, 1, 1)
+
+
 def value(image: Mapping[int, int], field: fields.BitField) -> int:
     """Read a field from an effective register image."""
     return field.get(image.get(field.addr, 0))
@@ -27,8 +30,20 @@ class Transfer:
 
     @property
     def end(self) -> int:
-        """Exclusive end of the effective elements relative to the DMA base."""
-        return (self.channels - 1) * self.channel + (self.height - 1) * self.row + self.width * 2
+        """Exclusive end of the aligned DMA footprint relative to its base."""
+        return ((self.channels - 1) * self.channel + (self.height - 1) * self.row
+                + align_up(self.width * 2, SURFACE_ROW_ALIGN))
+
+
+@dataclass(frozen=True)
+class L2Span:
+    """The staging interval and physical pitches of one task operand."""
+
+    name: str
+    start: int
+    end: int
+    row: int
+    channel: int
 
 
 def geometry(image: Mapping[int, int]) -> tuple[Transfer, ...]:
@@ -44,7 +59,7 @@ def geometry(image: Mapping[int, int]) -> tuple[Transfer, ...]:
     """
     common, l2 = fields.Common, fields.L2
     access = value(image, l2.l2_src_type)
-    second = value(image, l2.l2_src_second_stream)
+    second = value(image, l2.l2_src2_type)
     enabled = value(image, fields.TileDMADst.tile_dma_dst_enable)
     pitched = any(value(image, field) for field in (l2.l2_src_channel_stride, l2.l2_src_row_stride,
                                                    l2.l2_result_channel_stride, l2.l2_result_row_stride))
@@ -84,7 +99,7 @@ def geometry(image: Mapping[int, int]) -> tuple[Transfer, ...]:
                     fields.TaskType.PE_EW_UNARY, fields.TaskType.PE_EW_BINARY,
                     fields.TaskType.PE_EW_REDUCE_UNARY):
         raise ValueError(f"task_type {task} DMA geometry is not decoded yet")
-    if second != (binary and not resident_binary):
+    if second != (fields.L2Access.DMA_READ if binary and not resident_binary else fields.L2Access.L2_READ):
         raise ValueError("second-stream task mapping is not decoded yet")
     if value(image, common.source_routing) != (3 if second else 1):
         raise ValueError("source_routing DMA mapping is not decoded yet")
@@ -196,7 +211,7 @@ def window_counts(size: int, kernel: int, stride: int, pad: int) -> tuple[int, .
 def staged(name: str, shape: tuple[int, int, int]) -> Transfer:
     """Describe an L2-only feature map without declaring any DRAM access."""
     channels, height, width = shape
-    row = align_up(width * 2, 64)
+    row = align_up(width * 2, SURFACE_ROW_ALIGN)
     return Transfer(name, 0, channels, height, width, row, height * row)
 
 
@@ -224,21 +239,21 @@ def decode(image: Mapping[int, int], name: str, shape: tuple[int, int, int]) -> 
             if value(image, block.fields[prefix + suffix]):
                 raise ValueError(f"{prefix}{suffix} mapping is not decoded yet")
     channels, height, width = shape
-    row = value(image, block.fields[prefix + "row_stride"]) * 64
+    row = value(image, block.fields[prefix + "row_stride"]) * SURFACE_ROW_ALIGN
     if not row and min(shape) == 1:
-        row = align_up(width * 2, 64)
-    channel = value(image, block.fields[prefix + "channel_stride"]) * 64
+        row = align_up(width * 2, SURFACE_ROW_ALIGN)
+    channel = value(image, block.fields[prefix + "channel_stride"]) * SURFACE_ROW_ALIGN
     if name == "dst" and swapped_pitches(image):
         row, channel = channel, row
-    if row < width * 2:
+    if row < align_up(width * 2, SURFACE_ROW_ALIGN):
         raise ValueError(f"{prefix}row_stride {row} does not cover width {width} fp16 elements")
-    if channel < height * row:
+    if channels > 1 and channel < height * row:
         raise ValueError(f"{prefix}channel_stride {channel} does not cover a {height * row} byte plane")
     return Transfer(name, block.fields[prefix + "base_addr_lo"].addr,
                     channels, height, width, row, channel)
 
 
-def check_l2(image: Mapping[int, int], decoded: tuple[Transfer, ...]) -> tuple[tuple[str, int, int], ...]:
+def check_l2(image: Mapping[int, int], decoded: tuple[Transfer, ...]) -> tuple[L2Span, ...]:
     """Check staged pitches and disjoint live intervals within L2 capacity.
 
     A staged channel spans its 16-byte aligned row and a staged row spans every channel,
@@ -264,13 +279,21 @@ def check_l2(image: Mapping[int, int], decoded: tuple[Transfer, ...]) -> tuple[t
         name = "result" if transfer.name == "dst" else transfer.name
         prefix = f"l2_{name}_"
         base_field = l2.l2_result_address if name == "result" else l2.fields[prefix + "base_address"]
-        base = value(image, base_field) * 16
+        base = value(image, base_field) * L2_ROW_ALIGN
         rows = min(tile if name == "result" else source_rows, transfer.height)
-        channel = align_up(transfer.width * 2, 16)
-        depth = transfer.channels * channel
+        packed_channel = align_up(transfer.width * 2, L2_ROW_ALIGN)
         exchanged = name == "result" and swapped_pitches(image)
         pitch = {"row_stride": "channel_stride", "channel_stride": "row_stride"} if exchanged else {}
-        row = value(image, l2.fields[prefix + pitch.get("row_stride", "row_stride")]) * 16
+        channel_field = l2.fields[prefix + pitch.get("channel_stride", "channel_stride")]
+        channel = value(image, channel_field) * L2_ROW_ALIGN
+        implicit_channel = name == "result" and (transfer.register or along_row) or name == "src2" and broadcast
+        if implicit_channel and not channel:
+            channel = packed_channel
+        if channel < packed_channel:
+            raise ValueError(f"{prefix}channel stride {channel} does not cover {packed_channel} bytes")
+        depth = transfer.channels * channel
+        row_field = l2.fields[prefix + pitch.get("row_stride", "row_stride")]
+        row = value(image, row_field) * L2_ROW_ALIGN
         if exchanged:
             rows = transfer.height
         if name == "result" and not row and transfer.register:
@@ -281,20 +304,12 @@ def check_l2(image: Mapping[int, int], decoded: tuple[Transfer, ...]) -> tuple[t
             row = depth
         if row < depth:
             raise ValueError(f"{prefix}row_stride {row} does not cover the {depth} byte staged depth")
-        for suffix, expected in (("channel_stride", channel), ("depth_stride", depth), ("group_stride", depth)):
-            actual = value(image, l2.fields[prefix + pitch.get(suffix, suffix)]) * 16
-            if name == "result" and along_row or name == "src2" and broadcast and suffix == "channel_stride":
-                expected = 0
-            elif name == "result" and not actual:
-                if not transfer.register and suffix == "channel_stride":
-                    raise ValueError("l2_result_channel_stride must explicitly match the allocated L2 layout")
-                continue
-            if name != "result" and not transfer.register and suffix != "channel_stride":
-                expected = 0
-            if actual != expected:
-                raise ValueError(f"{prefix}{suffix} {actual} contradicts the staged layout; expected {expected}")
+        for suffix in ("depth_stride", "group_stride"):
+            actual = value(image, l2.fields[prefix + suffix]) * L2_ROW_ALIGN
+            if actual and actual < depth:
+                raise ValueError(f"{prefix}{suffix} {actual} does not cover {depth} bytes")
         for suffix, expected in (("interleave", 1), ("compression", 0),
-                                 ("dma_fmt" if name == "result" else "dma_format", 1)):
+                                 ("dma_format", 1)):
             if name == "src" and not transfer.register and suffix == "dma_format":
                 expected = 0
             if name != "src2" and value(image, l2.fields[prefix + suffix]) != expected:
@@ -304,16 +319,19 @@ def check_l2(image: Mapping[int, int], decoded: tuple[Transfer, ...]) -> tuple[t
         end = base + rows * row
         if end > L2_CAPACITY:
             raise ValueError(f"L2 {name} range [{base}, {end}) exceeds capacity {L2_CAPACITY}")
-        intervals.append((name, base, end))
+        intervals.append(L2Span(name, base, end, row, channel))
     in_place = task == fields.TaskType.PE_EW_UNARY and decoded[0].register and not decoded[-1].register
-    for index, (name, start, end) in enumerate(intervals):
-        for other, low, high in intervals[:index]:
-            if start < high and low < end and not (in_place and (low, high) == (start, end)):
-                raise ValueError(f"L2 {other} and {name} ranges overlap")
+    for index, span in enumerate(intervals):
+        for peer in intervals[:index]:
+            same_layout = (span.start, span.end, span.row, span.channel) == (
+                peer.start, peer.end, peer.row, peer.channel
+            )
+            if span.start < peer.end and peer.start < span.end and not (in_place and same_layout):
+                raise ValueError(f"L2 {peer.name} and {span.name} ranges overlap")
     return tuple(intervals)
 
 
-def tiled(live, low: int, high: int, source: Transfer) -> bool:
+def tiled(live, span: L2Span, source: Transfer) -> bool:
     """Whether unmodified results give the source [low, high) its geometry.
 
     One result of the source's interval and shape does; so do one-row results of its width
@@ -321,22 +339,27 @@ def tiled(live, low: int, high: int, source: Transfer) -> bool:
     own, as Apple's attention writes four results into the channel windows of one L2 map.
     """
     shape = (source.channels, source.height, source.width)
-    if (low, high, shape) in live:
+    low, high = span.start, span.end
+    if any((peer.start, peer.end, peer.row, peer.channel, other_shape)
+           == (low, high, span.row, span.channel, shape) for peer, other_shape in live):
         return True
-    channel = align_up(source.width * 2, 16)
-    pieces = sorted(item for item in live if low <= item[0] and item[1] <= high and item[2][1:] == shape[1:])
+    if source.height != 1 or span.row != source.channels * span.channel:
+        return False
+    pieces = sorted(((peer, other_shape[0]) for peer, other_shape in live
+                     if low <= peer.start and peer.end <= high and other_shape[1:] == shape[1:]),
+                    key=lambda item: item[0].start)
     end, channels = low, 0
-    for start, stop, (count, _, _) in pieces:
-        if start != end or stop - start != count * channel:
+    for peer, count in pieces:
+        if peer.start != end or peer.channel != span.channel or peer.row != count * span.channel:
             return False
-        end, channels = stop, channels + count
-    return source.height == 1 and end == high == low + source.channels * channel and channels == source.channels
+        end, channels = peer.end, channels + count
+    return end == high and channels == source.channels
 
 
 def check_continuations(images) -> None:
     """Require each L2 reader to match an unmodified earlier result buffer.
 
-    Equal intervals over equal complete-height shapes give the reader the writer's pitches;
+    A direct continuation requires equal intervals, shapes and pitches;
     one-row results may also tile the reader's channels.
     """
     live = []
@@ -347,15 +370,15 @@ def check_continuations(images) -> None:
             continue
         result = decoded[-1]
         if value(image, fields.L2.l2_src_type) == fields.L2Access.L2_READ:
-            for source, (_, low, high) in zip(decoded[:-1], intervals):
-                if not source.register and not tiled(live, low, high, source):
+            for source, span in zip(decoded[:-1], intervals):
+                if not source.register and not tiled(live, span, source):
                     raise ValueError("L2 source requires a matching unmodified preceding result")
         writes = [interval for transfer, interval in zip(decoded, intervals)
                   if transfer.register or transfer is result]
-        for _, low, high in writes:
-            live = [item for item in live if item[1] <= low or high <= item[0]]
+        for span in writes:
+            live = [(peer, shape) for peer, shape in live if peer.end <= span.start or span.end <= peer.start]
         if value(image, fields.L2.l2_result_type) == fields.L2Access.L2_READ:
-            live.append((*intervals[-1][1:], (result.channels, result.height, result.width)))
+            live.append((intervals[-1], (result.channels, result.height, result.width)))
 
 
 def check_coefficient_lanes(lanes: int, enabled_slots: int) -> None:
@@ -364,4 +387,7 @@ def check_coefficient_lanes(lanes: int, enabled_slots: int) -> None:
         raise ValueError(f"coefficient lane count {lanes} with {enabled_slots} DMA slots is not decoded yet")
 
 
-__all__ = ["L2_CAPACITY", "Transfer", "check_coefficient_lanes", "check_continuations", "check_l2", "geometry", "transfers"]
+__all__ = [
+    "L2_CAPACITY", "Transfer", "check_coefficient_lanes", "check_continuations", "check_l2", "geometry", "transfers",
+    "window_counts",
+]

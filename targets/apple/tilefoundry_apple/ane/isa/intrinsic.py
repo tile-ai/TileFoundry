@@ -3,14 +3,11 @@
 import struct
 from collections.abc import Mapping
 
-from . import dma, fields
+from . import dma, fields, rules
 from .arith import align_up
-from .tensor_desc import NE_CHANNEL_GROUP, SURFACE_ROW_ALIGN, Engine, TensorDesc
+from .tensor_desc import L2_ROW_ALIGN, NE_CHANNEL_GROUP, SURFACE_ROW_ALIGN, Engine, TensorDesc
 
 FP16_BYTES = 2
-L2_UNIT = 16
-STREAM_TAG = 1
-DEST_TAG = 1
 DATA_SET_ID = 14
 PLANAR_MIN_ROW_BYTES = 32
 NEURAL_MIN_ROW_BYTES = 16
@@ -27,7 +24,6 @@ DEST_HINT = 0x3
 F16_TRUNC = 3
 INTERLEAVE = 1
 FIFO_MODE = 1
-KERNEL_ARMED = 1
 NE_LUT_BYTES = 128
 COMMON_FORMAT_F16 = 2
 
@@ -89,9 +85,9 @@ def dram_units(byte_stride: int) -> int:
 
 def l2_units(byte_stride: int) -> int:
     """Express an L2 stride in the unit its field holds."""
-    if byte_stride % L2_UNIT:
-        raise ValueError(f"stride {byte_stride} is not a multiple of {L2_UNIT}")
-    return byte_stride // L2_UNIT
+    if not 0 <= byte_stride < 1 << 21 or byte_stride % L2_ROW_ALIGN:
+        raise ValueError(f"L2 address or pitch {byte_stride} must fit 21 bits and be {L2_ROW_ALIGN}-byte aligned")
+    return byte_stride // L2_ROW_ALIGN
 
 
 def split_address(address: int) -> tuple[int, int]:
@@ -101,51 +97,28 @@ def split_address(address: int) -> tuple[int, int]:
     return address & 0xFFFFFFFF, address >> 32
 
 
-def staged_flags(fresh: bool, *producers: Engine | None) -> dict[str, int]:
-    """Return the buffer-reuse bits a descriptor programs for its staged slots.
-
-    A descriptor that stages into fresh L2 buffers marks each slot as first use;
-    a descriptor that continues a stream reuses the buffers its predecessor left
-    behind, so it clears those bits and tags its DMA words with the stream index.
-    A source read from the results of ``producers`` keeps each of those engines' result bits set.
-    """
-    alias = 1 if fresh else 0
-    return {
-        "l2_src_alias_conv_src": alias,
-        "l2_src_alias_conv_rslt": 1 if Engine.NEURAL in producers else alias,
-        "l2_src_alias_planar_src": alias,
-        "l2_src_alias_planar_rslt": 1 if Engine.PLANAR in producers else alias,
-        "l2_result_alias_src": alias,
-        "l2_result_alias_rslt": alias,
-        "l2_result_alias_planar_src": alias,
-        "l2_result_alias_planar_rslt": alias,
-    }
-
-
 def dma_source(
     channel: int = 0, *, row: int = 0, address: int = 0, tag: int = 0, interleave: int = INTERLEAVE,
-    hint: int = SOURCE_HINT, cache: int = SOURCE_CACHE_HINT, phase: int | None = None,
+    hint: int = SOURCE_HINT, cache: int = SOURCE_CACHE_HINT,
 ) -> fields.Writes:
-    """Encode a tiled surface read, including optional row pitch and scratch phase."""
+    """Encode a tiled surface read, including its optional row pitch."""
     low, high = split_address(address)
     words = SRC_DMA.pack(
         tile_dma_src_hint=hint, tile_dma_src_data_set_id=DATA_SET_ID, tile_dma_src_user_tag=tag,
         tile_dma_src_cache_hint=cache, tile_dma_src_base_addr_lo=low, tile_dma_src_base_addr_hi=high,
         **row_stride("tile_dma_src_row_stride", row),
         **row_stride("tile_dma_src_channel_stride", channel),
-        tile_dma_src_format_mode=fields.TensorFormatMode.COMPRESSED, tile_dma_src_trunc=F16_TRUNC,
+        tile_dma_src_format_mode=fields.TensorFormatMode.ELEMENT_16, tile_dma_src_trunc=F16_TRUNC,
         tile_dma_src_memory_format=fields.TensorMemoryFormat.TILED, tile_dma_src_interleave=interleave,
     )
-    if phase is not None:
-        words[fields.TileDMASrc.tile_dma_src_hint.addr] |= (16 + phase) << 24
     return words
 
 
 def dma_result(
     channel: int = 0, *, row: int = 0, address: int = 0, tag: int = 0, interleave: int = INTERLEAVE,
-    hint: int = DEST_HINT, control: int = 0,
+    hint: int = DEST_HINT,
 ) -> fields.Writes:
-    """Encode a tiled surface write with optional pitch and scratch control bits."""
+    """Encode a tiled surface write with its optional pitches."""
     low, high = split_address(address)
     words = DST_DMA.pack(
         tile_dma_dst_enable=1, tile_dma_dst_hint=hint, tile_dma_dst_data_set_id=DATA_SET_ID,
@@ -153,20 +126,15 @@ def dma_result(
         tile_dma_dst_base_addr_lo=low, tile_dma_dst_base_addr_hi=high,
         **row_stride("tile_dma_dst_row_stride", row),
         **row_stride("tile_dma_dst_channel_stride", channel),
-        tile_dma_dst_format_mode=fields.TensorFormatMode.COMPRESSED, tile_dma_dst_trunc=F16_TRUNC,
+        tile_dma_dst_format_mode=fields.TensorFormatMode.ELEMENT_16, tile_dma_dst_trunc=F16_TRUNC,
         tile_dma_dst_memory_format=fields.TensorMemoryFormat.TILED, tile_dma_dst_interleave=interleave,
         tile_dma_dst_zero_pad_first=1, tile_dma_dst_zero_pad_last=1,
     )
-    words[fields.TileDMADst.tile_dma_dst_enable.addr] |= control
     return words
 
 
-def load(source: TensorDesc, *, address: int = 0, fresh: bool = True, l2_base: int) -> dict[int, int]:
-    """Program reading one feature map by DMA into the planar engine's L2 buffer at *l2_base*.
-
-    The read claims its block anew, so it marks every slot as first use even when an
-    earlier descriptor used the same block; *fresh* only selects the stream tag.
-    """
+def load(source: TensorDesc, *, address: int = 0, l2_base: int) -> dict[int, int]:
+    """Program reading one feature map by DMA into the planar engine's L2 buffer at *l2_base*."""
     require_row_width(source, PLANAR_MIN_ROW_BYTES)
     return splice(
         COMMON.pack(
@@ -176,21 +144,19 @@ def load(source: TensorDesc, *, address: int = 0, fresh: bool = True, l2_base: i
         L2.pack(
             l2_src_type=fields.L2Access.DMA_READ,
             l2_src_base_address=l2_units(l2_base),
-            **staged_flags(True),
-            l2_src_dma_format=fields.TensorFormatMode.COMPRESSED,
+            l2_src_dma_format=fields.TensorFormatMode.ELEMENT_16,
             l2_src_interleave=INTERLEAVE,
             l2_src_channel_stride=l2_units(source.l2_channel),
             l2_src_row_stride=l2_units(source.l2_row),
-            l2_src_depth_stride=l2_units(source.l2_row),
-            l2_src_group_stride=l2_units(source.l2_row),
+            l2_src_depth_stride=l2_units(source.l2_depth),
+            l2_src_group_stride=l2_units(source.l2_depth),
         ),
-        dma_source(source.channel, row=source.dram_row_stride, address=address,
-                   tag=0 if fresh else STREAM_TAG),
+        dma_source(source.channel, row=source.dram_row_stride, address=address),
     )
 
 
 def load_chained(
-    source: TensorDesc, engine: Engine = Engine.PLANAR, *, producer: Engine, second: Engine | None = None,
+    source: TensorDesc, engine: Engine = Engine.PLANAR, *,
     address: int = 0,
 ) -> dict[int, int]:
     """Read a source the previous descriptor left staged instead of reloading it.
@@ -199,8 +165,7 @@ def load_chained(
     source DMA at all and leaves the access type at L2 read.  The reference
     streams for an add-then-pool and an abs-then-add chain both show a chained
     descriptor carrying no source DMA block, which is what this encodes.
-    ``producer`` is the engine whose pass filled the buffer, ``second`` the one that
-    filled a second source. A planar pass reads rows
+    A planar pass reads rows
     of any width; the Apple streams show 16 byte and 2 byte rows read from L2.
     """
     if engine is not Engine.PLANAR:
@@ -213,7 +178,6 @@ def load_chained(
         L2.pack(
             l2_src_type=fields.L2Access.L2_READ,
             l2_src_base_address=l2_units(address),
-            **staged_flags(False, producer, second),
             l2_src_interleave=INTERLEAVE,
             l2_src_channel_stride=l2_units(source.l2_channel),
             l2_src_row_stride=l2_units(source.l2_row),
@@ -243,11 +207,8 @@ def store(
     *,
     result_base: int,
     address: int = 0,
-    fresh: bool = True,
     declare: bool = True,
     declared: TensorDesc | None = None,
-    producer: Engine | None = None,
-    second: Engine | None = None,
     to_dram: bool = True,
     swap_pitches: bool = False,
     pitched: bool = True,
@@ -283,8 +244,7 @@ def store(
         L2.pack(
             l2_result_type=fields.L2Access.DMA_READ if to_dram else fields.L2Access.L2_READ,
             **({"l2_result_buffer_mode": 1} if to_dram else {}),
-            **staged_flags(fresh, producer, second),
-            l2_result_dma_fmt=fields.TensorFormatMode.COMPRESSED,
+            l2_result_dma_format=fields.TensorFormatMode.ELEMENT_16,
             l2_result_interleave=INTERLEAVE,
             **(
                 {} if to_dram or not pitched else {
@@ -295,7 +255,7 @@ def store(
             l2_result_address=l2_units(result_base),
         ),
         {} if not to_dram else dma_result(
-            dram_channel, row=dram_row, address=address, tag=0 if fresh else STREAM_TAG,
+            dram_channel, row=dram_row, address=address,
         ),
     )
 
@@ -308,9 +268,6 @@ def coefficient_dma(
     outputs: int,
     inputs: int,
     *,
-    index: int = 0,
-    armed: bool = True,
-    address: int = 0,
     stride: int | None = None,
     sparse_lanes: tuple[int, ...] = (),
 ) -> dict[int, int]:
@@ -319,7 +276,7 @@ def coefficient_dma(
     Every input column owns a coefficient block of ``outputs`` fp16 values, so the
     column offsets step by that block and the per-column length is the same value.
     A lookup-table activation leads every lane with its table, so its ``stride``
-    covers the table and the weights. The lane tags hold the low eight bits of the task index.
+    covers the table and the weights.
     A sparse pass uses its packed lane lengths instead of a constant stride.
     """
     if not 1 <= inputs:
@@ -340,9 +297,7 @@ def coefficient_dma(
         raise ValueError("sparse coefficient DMA needs one positive aligned length per active lane")
     image = KERNEL_DMA.pack(
         kernel_dma_src_enable=1,
-        kernel_dma_armed=int(armed),
-        kernel_dma_coeff_present=1,
-        kernel_dma_coeff_tag=index + 1,
+        kernel_dma_src_no_reuse_hint=1,
         **({"kernel_sparse_fmt": 1} if sparse_lanes else {}),
     )
     offset = 0
@@ -351,13 +306,12 @@ def coefficient_dma(
         length = sparse_lanes[slot] if sparse_lanes else block
         for group, value in (
             (KERNEL_DMA.kernel_dma_src_coeff_dma_en, int(active)),
-            (KERNEL_DMA.kernel_dma_src_coeff_loaded, int(active)),
-            (KERNEL_DMA.kernel_dma_src_coeff_tag, index & 0xFF if active else 0),
+            (KERNEL_DMA.kernel_dma_src_coeff_cache, int(active)),
             (KERNEL_DMA.kernel_dma_src_coeff_base_offset, dram_units(offset)),
             (KERNEL_DMA.kernel_dma_src_coeff_mem_buffer_size, dram_units(length)),
         ):
             field = group[slot]
-            if value == 0 and field.lo != 16:
+            if value == 0:
                 continue
             if (
                 group is KERNEL_DMA.kernel_dma_src_coeff_mem_buffer_size
@@ -373,21 +327,19 @@ def convolution(
     source: TensorDesc,
     destination: TensorDesc,
     *,
-    index: int,
     ocg_size: int,
     coeff_stride: int | None = None,
     kernel_width: int = 1,
     kernel_height: int = 1,
     stride: tuple[int, int] = (1, 1),
     padding: tuple[int, int] = (0, 0),
-    active_nodes: int = 4,
+    engine_nodes: int = 16,
     multi_tile: bool = False,
     coeff_base: int = 0,
     nonlinear: fields.NENonlinear = fields.NENonlinear.NONE,
     bias: bool = False,
     depthwise: bool = False,
     palette_bits: int = 0,
-    armed: bool | None = None,
     streamed: bool = False,
     staged_source: bool = False,
     to_dram: bool = True,
@@ -409,7 +361,7 @@ def convolution(
     source.validate_feature()
     destination.validate_feature()
     if source_dma:
-        if (not sparse_lanes or stride != (1, 2) or not to_dram or index
+        if (not sparse_lanes or stride != (1, 2) or not to_dram
                 or source.height != 1 or destination.channels != source.channels
                 or (kernel_height, kernel_width) != (1, 3) or padding not in ((0, 0), (0, 1))
                 or destination.width != dma.window_counts(source.width, kernel_width, stride[1], padding[1])[0]):
@@ -452,7 +404,7 @@ def convolution(
             ne_ocg_size=ocg_size,
             source_routing=1,
             task_type=fields.TaskType.NE,
-            active_nodes=active_nodes,
+            active_nodes=rules.active_nodes(engine_nodes),
             node_id=1,
             **({"l2_barrier": 1} if l2_barrier else {}),
             **({"num_groups": 1, "unicast_en": 1, "unicast_cin": 1} if depthwise else {}),
@@ -487,7 +439,7 @@ def convolution(
             l2_src_channel_stride=l2_units(source.l2_channel),
             l2_result_type=(fields.L2Access.DMA_READ if to_dram else fields.L2Access.L2_READ),
             **({} if not to_dram else {"l2_result_buffer_mode": 1}),
-            l2_result_dma_fmt=fields.TensorFormatMode.COMPRESSED,
+            l2_result_dma_format=fields.TensorFormatMode.ELEMENT_16,
             l2_result_interleave=INTERLEAVE,
             **(
                 {} if to_dram else {
@@ -517,8 +469,6 @@ def convolution(
         coefficient_dma(
             destination.channels,
             source.channels,
-            index=index,
-            armed=armed if armed is not None else to_dram,
             stride=coeff_stride,
             sparse_lanes=sparse_lanes,
         ),
@@ -526,7 +476,7 @@ def convolution(
         if not to_dram
         else dma_result(
             0 if staged_source else destination.channel,
-            row=0 if staged_source else destination.dram_row_stride, address=address, tag=index & 0xFF,
+            row=0 if staged_source else destination.dram_row_stride, address=address,
         ),
     )
 
@@ -537,11 +487,10 @@ def convolution(
     words.merge(COMMON.pack(win=source.width, hin=1))
     del words[fields.Common.dout.addr]
     words.merge(L2.pack(
-        **staged_flags(True),
-        l2_src_type=fields.L2Access.DMA_READ, l2_src_dma_format=fields.TensorFormatMode.COMPRESSED,
+        l2_src_type=fields.L2Access.DMA_READ, l2_src_dma_format=fields.TensorFormatMode.ELEMENT_16,
         l2_src_interleave=INTERLEAVE,
-        l2_src_row_stride=l2_units(source.l2_row), l2_src_depth_stride=l2_units(source.l2_row),
-        l2_src_group_stride=l2_units(source.l2_row),
+        l2_src_row_stride=l2_units(source.l2_row), l2_src_depth_stride=l2_units(source.l2_depth),
+        l2_src_group_stride=l2_units(source.l2_depth),
     ))
     return words
 
@@ -584,7 +533,7 @@ def activation(
             l2_src_type=fields.L2Access.DMA_READ,
             l2_src_alias_conv_src=1,
             l2_src_alias_conv_rslt=1,
-            l2_src_dma_format=fields.TensorFormatMode.COMPRESSED,
+            l2_src_dma_format=fields.TensorFormatMode.ELEMENT_16,
             l2_src_interleave=INTERLEAVE,
             l2_src_alias_planar_src=1,
             l2_src_alias_planar_rslt=1,
@@ -594,9 +543,9 @@ def activation(
             l2_src_group_stride=column,
             l2_result_type=fields.L2Access.DMA_READ,
             l2_result_buffer_mode=1,
-            l2_result_alias_src=1,
-            l2_result_alias_rslt=1,
-            l2_result_dma_fmt=fields.TensorFormatMode.COMPRESSED,
+            l2_result_alias_conv_src=1,
+            l2_result_alias_conv_rslt=1,
+            l2_result_dma_format=fields.TensorFormatMode.ELEMENT_16,
             l2_result_interleave=INTERLEAVE,
             l2_result_alias_planar_src=1,
             l2_result_alias_planar_rslt=1,
@@ -617,11 +566,11 @@ def activation(
         dma_result(address=dest_address),
         KERNEL_DMA.pack(
             kernel_dma_src_enable=1,
-            kernel_dma_armed=1,
-            kernel_dma_coeff_present=1,
-            kernel_dma_coeff_tag=1,
+            kernel_dma_end_of_network=1,
+            kernel_dma_src_no_reuse_hint=1,
+            kernel_dma_id=1,
             nonlinear_lut_enable=1,
-            nonlinear_lut_loaded=1,
+            nonlinear_lut_cache=1,
             nonlinear_lut_size=dram_units(lut_bytes),
         ),
         KERNEL_DMA.pack(
@@ -645,7 +594,6 @@ def multiply(
     result_stride: int | None = None,
     read_config: int = 0,
     to_dram: bool = False,
-    lut_armed: bool = False,
     index: int = 0,
     width_stride: int | None = None,
     address: int = 0,
@@ -691,7 +639,7 @@ def multiply(
                         fields.L2Access.DMA_READ if to_dram else fields.L2Access.L2_READ
                     ),
                     **({} if not to_dram else {"l2_result_buffer_mode": 1}),
-                    "l2_result_dma_fmt": fields.TensorFormatMode.COMPRESSED,
+                    "l2_result_dma_format": fields.TensorFormatMode.ELEMENT_16,
                     "l2_result_interleave": INTERLEAVE,
                 }
             ),
@@ -703,22 +651,12 @@ def multiply(
             ),
         ),
         PE.pack(op=fields.PEOp.MUL, second_source=2),
-        {} if not lut_armed else KERNEL_DMA.pack(kernel_dma_armed=1),
         (
             {}
             if not to_dram
             else dma_result(address=second_address, tag=index)
         ),
     )
-
-
-def end_of_network() -> dict[int, int]:
-    """Mark the descriptor that finishes the stream.
-
-    Only the last descriptor of a stream carries this word; earlier descriptors
-    leave it at reset, so a multi-descriptor stream does not repeat it.
-    """
-    return KERNEL_DMA.pack(kernel_dma_armed=KERNEL_ARMED)
 
 
 def compute_pe(
@@ -832,7 +770,7 @@ def compute_ne(
     kernel_format: fields.KernelFormat | None = None,
     source_relu: bool = False,
     width_code: int | None = None,
-    active_nodes: int = 4,
+    engine_nodes: int = 16,
     declared: TensorDesc | None = None,
     transpose: bool = False,
     unicast_channels: int = 1,
@@ -883,7 +821,7 @@ def compute_ne(
             task_type=fields.TaskType.NE,
             shift_maximum=width_code,
             **({"shift_minimum": width_code, "shift_preferred": width_code} if transpose else {}),
-            active_nodes=active_nodes,
+            active_nodes=rules.active_nodes(engine_nodes),
             output_transpose=1 if transpose else 0,
             fill_lower_nodes_first=1 if transpose and unicast_channels > 1 else 0,
             node_id=1,
@@ -909,7 +847,6 @@ __all__ = [
     "compute_ne",
     "compute_pe",
     "convolution",
-    "end_of_network",
     "fp16",
     "fp32",
     "load",

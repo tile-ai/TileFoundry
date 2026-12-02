@@ -73,14 +73,14 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
         unicast_channels=unicast,
         ocg_size=None if op.omit_ocg else ocg_size,
     )
-    base, producer = ctx.source(source)
+    base, _ = ctx.source(source)
     result_base, stored = ctx.result(destination)
     ctx.emit(
-        intrinsic.load_chained(src, isa.Engine.NEURAL, producer=producer, address=base),
+        intrinsic.load_chained(src, isa.Engine.NEURAL, address=base),
         compute,
         intrinsic.store(
             context.written(dst, stored), result_base=result_base, address=ctx.address_of(stored),
-            fresh=ctx.fresh, declared=declared, producer=producer, to_dram=stored is not None,
+            declared=declared, to_dram=stored is not None,
             swap_pitches=perm == HEIGHT_OUTER,
         ),
     )

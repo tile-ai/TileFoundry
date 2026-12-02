@@ -151,21 +151,22 @@ class AneCompiledModule(runtime.CompiledModule):
             self._load()
             return
 
-        def fill(candidate):
-            image = bytes(self.functions["image"](candidate))
-            start, size = coefficient_range(image)
-            packed = bytearray(size)
-            constants = {}
-            for (shape, base, lut, biased, depthwise, bits), weight, bias in self.coefficient_plan:
-                layout = CoefficientLayout(tuple(shape), base, bytes.fromhex(lut), biased, depthwise, bits)
-                values = constant_window(resource, constants, weight, layout.lanes * layout.lane_bytes)
-                biases = b"" if bias is None else constant_window(
-                    resource, constants, bias, layout.lanes * layout.bias_bytes
-                )
-                packed[base : base + layout.size] = Coefficient(layout, values, biases).pack()
-            self._set_image(self.functions["create"], candidate, image[:start] + packed + image[start + size:])
+        self._load(partial(self.pack_coefficients, resource=resource))
 
-        self._load(fill)
+    def pack_coefficients(self, candidate: int, resource: runtime.Resource) -> None:
+        """Fill the coefficient section of an unloaded instance from the resource."""
+        image = bytes(self.functions["image"](candidate))
+        start, size = coefficient_range(image)
+        packed = bytearray(size)
+        constants = {}
+        for (shape, base, lut, biased, depthwise, bits), weight, bias in self.coefficient_plan:
+            layout = CoefficientLayout(tuple(shape), base, bytes.fromhex(lut), biased, depthwise, bits)
+            values = constant_window(resource, constants, weight, layout.lanes * layout.lane_bytes)
+            biases = b"" if bias is None else constant_window(
+                resource, constants, bias, layout.lanes * layout.bias_bytes
+            )
+            packed[base : base + layout.size] = Coefficient(layout, values, biases).pack()
+        self._set_image(self.functions["create"], candidate, image[:start] + packed + image[start + size:])
 
     def load_image(self, image: bytes, *, provision: Callable[[bytes, Path], None] | None = None) -> None:
         """Load a validated image of this compiled entry with its coefficients already packed."""

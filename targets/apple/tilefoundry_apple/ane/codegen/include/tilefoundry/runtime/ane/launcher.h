@@ -18,6 +18,7 @@ struct TensorDesc {
     size_t storage_bytes;
     int ndim;
     int64_t host_shape[4];
+    int binding_index;
 };
 
 /** @brief Immutable compiled entry data shared by independent instances. */

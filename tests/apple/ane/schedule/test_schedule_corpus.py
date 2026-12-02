@@ -250,7 +250,11 @@ def _scheduled(case, problems):
         if device.available():
             compiled = problems.run("compile", tilefoundry.compile, lowered)
             ran = problems.run("run", device.run, compiled, lowered, case.inputs())
-            problems.expect("device results", lambda results: all(utils.torch.equal(r, result) for r in results), ran)
+            problems.expect(
+                "device results", lambda results: all(
+                    utils.torch.equal(r.view(utils.torch.int16), result.view(utils.torch.int16)) for r in results
+                ), ran
+            )
     if case.emit_refusal is not None:
         problems.run("emit refusal", _unemitted, case, lowered)
     problems.run("guard", case.guard, ScheduledState(module, result, lowered), problems)
@@ -1222,41 +1226,41 @@ NAMED = (
       for name in ("EightBytes", "NineBytes")),
 )
 IMAGES = {
-    "scheduled/binary": "d03e997307fbae19b3f03f782811550c944648d1e265f77d8ab20bbb5124db0f",
-    "scheduled/binary_subnormal": "fa47f6ca8ec0ca217b592b4438c797ddc79299cae77f0d75b223f64c3e54de08",
-    "scheduled/chain": "2f86c8a8ee87c09fb3c286ae633293402402ca33e9cb3e592925ba6509c31802",
-    "scheduled/conv_split": "7da8b180bbdef4b618620436ca829ba3e2f66d3e65472c7ef02ab772e275b272",
-    "scheduled/conv_streamed": "1534b4c898e6bde382794363f2356293e96232dd0048ca26fb3c6308f22b5cd8",
-    "scheduled/conv_tables": "9f4e81b9a8d9def35fc69d742afd5c99185913399a77c4fab979f5a02ab2c2fe",
-    "scheduled/conv_variants": "09871d74970bbebb0f20cf14af265854607032b63ffacd51c05f7539213d2d90",
-    "scheduled/conv_wide": "02af0c21cf2f700ba66dd5ef3fd22d2c0d677173b8452de458e4a3a352dce230",
-    "scheduled/ffn": "64f4cf88c0259aa5c4967fa23ca2962393235409c58b25acdd892f013fbf28f1",
-    "scheduled/ffn_palette_windows.Palette6": "0c5e2af571209b94efaf51e98a74762bc6b795b66fcaf48c945588bf6c9ff6be",
-    "scheduled/ffn_palette_windows.Palette8": "3b2846762fbbfc972bd001d5ff29b00294a1f9605f2b8a3a9bb6e0807f9ea826",
-    "scheduled/ffn_tile": "93ea50a857481022cc34b0480ebc1087740107de995f0610ae61c38a860d66ea",
-    "scheduled/ffn_tile_palette": "6e1a37a18fe3fc2ac16055ab825c3434a4c889323af4007b11e7846cc70512bc",
-    "scheduled/layer_norm": "f8028ad8908ddf452194c29a22d6da73be186434ab36973fed63683a09c12328",
-    "scheduled/layer_norm_wide": "d3cc66196997c135217705228835e6f6068eb57e8f7089f92d4f0bc804c97e56",
-    "scheduled/matmul": "cf615cd152b441884e69c359ca3b9b1651add4545b5f44704ca54b9c94808953",
-    "scheduled/matmul_tiled": "d0f4eece2324af0e0a16be27d97b2e9c7f55bec11a38dcdddb08fd143221509d",
-    "scheduled/mixed_chain": "3b858229280f653da021f8d38e60ed3792d639416374109f563081a57a97315e",
-    "scheduled/multislot.FourInOneOut": "d9d0d26846aa32796475737f1e7cca52f818d45d1194ffb524ebf354e7438735",
-    "scheduled/multislot.OneInOneOut": "60c483ed76af53e2f6d2cf426857b529da91ea6c91e855ba3be794d227267a99",
-    "scheduled/multislot.SevenBytes": "e8858790ffecd432eea5fd377b133e65bef9f3de0e63d3909c05d98fd734b12f",
-    "scheduled/multislot.ThreeInThreeOut": "f4b86b872101e71ce2c15873378209ffc5f84bbd22bb9f4ae25708f410a988d9",
-    "scheduled/multislot.TwoInOneOut": "1aaccf051badf14d2262309660f653f008bb06966fe34bef44270f9bd6b77a97",
-    "scheduled/pool": "cdc7c07fdee644e026df71242cca49499f9ec503ac8bc6a54a3657929620b808",
-    "scheduled/pool_variants": "3b53c6ecc6fd216c0a97626218b05fd1c3533abfc0a4877c164f8ecbe155d5e7",
-    "scheduled/reduce_rows": "d155096ac74c531e2643ca9605586348ce84e7950a5354fcbf4d86340b446fa5",
-    "scheduled/reduce_variants": "a6ed1df4636a0ffada080c6ec770a548878cb906da161bf270ccf6241c38f3b8",
+    "scheduled/binary": "4b486a0ea19b8ff0e813d4e2b8cd23c57752fdf88e9f52261c816337f0e0da65",
+    "scheduled/binary_subnormal": "abf8416b20468ea35d2a6360b3e3601765d6f1f7cf4f3ab7fa97955c04032594",
+    "scheduled/chain": "c94a5db3ba9eee6755e1e6f93e07833585ccb9a94a7fdabc6bd04b0e07c20d56",
+    "scheduled/conv_split": "4b892931f17ff12b4415155de68ec9112d2b33b96ff57d3d1096ae0d4e15fe05",
+    "scheduled/conv_streamed": "bf9fa4104fd9a850b85937c2adfdcb7ab6d40e2c17d59465ec9ca04101b31521",
+    "scheduled/conv_tables": "2bb323bf3ab789b1670f4a1987c5f10403e78a0cadacd8beb00de3717377818b",
+    "scheduled/conv_variants": "996e9a2e1ebff5bc5eb06706540e2374ab940c246c6945706caf76ce61b26bfc",
+    "scheduled/conv_wide": "5fbda42ece840355b6e394bf11a500a30ca6fe49f14cd6b06fedc571f154cb65",
+    "scheduled/ffn": "1895c9caffd4cc18def062d68bbdd9df2e72aca76010760f4d1c86e1de3f2de6",
+    "scheduled/ffn_palette_windows.Palette6": "560e15afbd0bc539f15eb77fc7c1beb82accdcee0adb8ca80f65ecb8b875dc60",
+    "scheduled/ffn_palette_windows.Palette8": "135e3f0d4131aa1dcc9299606056ed0a38500a375bb7dcb8793c4ff98eefb786",
+    "scheduled/ffn_tile": "1403bdf658acb2e8e31ac0169a46f8e3a6b84ff7ae36104cb17e1892d09eb7a4",
+    "scheduled/ffn_tile_palette": "c6f98c0946c4ad8dc3031092a3aba4142ad5eadd9f7daef48620de44c8735007",
+    "scheduled/layer_norm": "38dcf6f1d5b5f51f0c81b2933830d72c4ae055d7f64e133207c3311175586aef",
+    "scheduled/layer_norm_wide": "2af7668d31309ca48b1b799b0d480752c2d4e03cdfff6ad0951741a500e3fef5",
+    "scheduled/matmul": "77cf662a86dae9923940f4f044bea84e93925a127d8355b12301a512685f6247",
+    "scheduled/matmul_tiled": "19af0869e923f90989b58e3c05014f2fc5a151d7e68be4a13203ca0274175457",
+    "scheduled/mixed_chain": "77727ba9052492f4634b89821dccca4bef81af50ea81f40590b2a6d1381d132f",
+    "scheduled/multislot.FourInOneOut": "407e7c3a88d80a6713d1edc92e76688d820f5ea701849a086645372e8ba0e74a",
+    "scheduled/multislot.OneInOneOut": "04b7113c72775c244ce56d8d655fae466e643390ee191576bfe09579ea40ff1b",
+    "scheduled/multislot.SevenBytes": "c50878683d2ef6f666529fb29b1052dd07bd181326516c0899b7e3fcd90d6985",
+    "scheduled/multislot.ThreeInThreeOut": "c1306d90d394adac7c24630b7de7a8097e1e6aeb53dbc35164dbfe7a9ee4d1bb",
+    "scheduled/multislot.TwoInOneOut": "a8f89bb397fb8fafd172b35c15fd628f01a7d1a7613e6f0b8b82cca66138dfc3",
+    "scheduled/pool": "4e852695698d625262579ecccd488576f0ffb81cef98f86455d831ec23196ab4",
+    "scheduled/pool_variants": "2b11c8b368adb58ed43f6979a06bad36fd5627afd2463a4eab957e37ff656958",
+    "scheduled/reduce_rows": "f593b13da77afbb18386c64846dbeb9fc7047f888be6d50b957b9b9084ad0d91",
+    "scheduled/reduce_variants": "aa0d082c725d3fd6bf521543864209f3aabf3175fd4d71b9a93e337e230af35d",
     "scheduled/sparse_stride2.Fp16Padded": "793fd191abadec31c526df095c4bb6e6d82243fc5fb7808ff2b4b4e15332d86a",
     "scheduled/sparse_stride2.Fp16Stride": "8a7eac599a757472ad9dc7676ece7ef18c080974107e29ce7c2ea9d58006d16a",
     "scheduled/sparse_stride2.PaletteBias": "2a32b9c40bf1622201a3c55675be362aa34632631857a4ab256dbb1e63ba389a",
     "scheduled/sparse_stride2.PaletteGelu": "f75dd42b7417f4bcf7961a79141dccefbc72e9f7544d02dfedb85938bf3f3459",
     "scheduled/sparse_stride2.PalettePadded": "d5da17109a006c2ec38adcc517ca03d0320abb4d0e4806e1a80ceee58012d610",
-    "scheduled/transpose_hwc": "d3b174cfda1f8c53f2dbd3fb3723bee16f58f925055d78aa10bf64cf058202cb",
-    "scheduled/unary": "f7a73a3b2109e1f6adc00a753905b03451a8880ba957852a1e69a46c7c59e18f",
-    "scheduled/unary_tiled": "061391d60405ab72fb9e5291ca6afef6ac071e1548ea99836e0b8bf3f52a6e67",
+    "scheduled/transpose_hwc": "d8b3d4f035302248fb8283d4f795e0b52032f0fb06e4fc1c8ab2fd4e52be55a6",
+    "scheduled/unary": "15d9dfd2f7545740d24dda4639c7e160a98df224c6de7cd4dc765335241b7369",
+    "scheduled/unary_tiled": "d9b733a63f17f3ff0304f7dfa348b25c2110cd174ec4295e254b36985575ee97",
 }
 NAMED_PATHS = {item.path for item in NAMED}
 _CASES = (

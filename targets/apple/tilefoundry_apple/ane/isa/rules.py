@@ -34,7 +34,8 @@ def unicast_channels(channels: int) -> int:
 
 
 def active_nodes(engine_nodes: int) -> int:
-    return engine_nodes - 1
+    """Encode the number of selected NE nodes in the common block."""
+    return ceil_log2(engine_nodes)
 
 
 def shift(work_unit_dim: int) -> int:
@@ -63,7 +64,7 @@ def check(image: Mapping[int, int]) -> None:
             raise CheckError(f"shift slices out of order: min={mn} pref={pf} max={mx}")
         if mx > SHIFT_MAX:
             raise CheckError(f"shift_maximum {mx} exceeds {SHIFT_MAX}")
-        if read(image, common.small_source_mode) and not mn == pf == mx:
+        if read(image, common.small_source_mode) == 1 and not mn == pf == mx:
             raise CheckError(f"small source mode needs equal shift slices: min={mn} pref={pf} max={mx}")
 
     row = read(image, l2.l2_src_row_stride)

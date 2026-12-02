@@ -46,11 +46,11 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
     if op.kind not in OPS:
         raise ValueError(f"T.ane.binary: {op.kind} has no planar engine encoding")
     engine_op, second_source = OPS[op.kind]
-    base, producer = ctx.source(lhs)
-    second, other = ctx.source(rhs)
+    base, _ = ctx.source(lhs)
+    second, _ = ctx.source(rhs)
     result_base, stored = ctx.result(destination)
     ctx.emit(
-        intrinsic.load_chained(left, producer=producer, second=other, address=base),
+        intrinsic.load_chained(left, address=base),
         intrinsic.load_second_chained(right, address=second, broadcast=broadcast),
         intrinsic.compute_pe(
             isa.TaskType.PE_EW_BINARY,
@@ -62,6 +62,6 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
         ),
         intrinsic.store(
             context.written(dst, stored), result_base=result_base, address=ctx.address_of(stored),
-            fresh=ctx.fresh, producer=producer, second=other, to_dram=stored is not None,
+            to_dram=stored is not None,
         ),
     )

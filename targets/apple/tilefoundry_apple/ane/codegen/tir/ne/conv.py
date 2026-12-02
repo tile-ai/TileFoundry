@@ -61,11 +61,10 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
     isa.dma.check_coefficient_lanes(
         layout.lanes, min(src.channels, len(isa.KernelDMA.kernel_dma_src_coeff_dma_en))
     )
-    index = len(ctx.passes)
     if sparse:
         ctx.emit(intrinsic.convolution(
             src, dst,
-            index=index, ocg_size=ocg_size, stride=op.stride, padding=op.padding, kernel_width=layout.shape[3],
+            ocg_size=ocg_size, stride=op.stride, padding=op.padding, kernel_width=layout.shape[3],
             sparse_lanes=layout.sparse_lanes, palette_bits=layout.palette_bits, bias=layout.bias,
             nonlinear=NONLINEAR[op.nonlinear], source_dma=True,
         ))
@@ -73,11 +72,10 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
     base, producer = ctx.source(source)
     result_base, stored = ctx.result(destination)
     ctx.emit(
-        intrinsic.load_chained(src, isa.Engine.NEURAL, producer=producer, address=base),
+        intrinsic.load_chained(src, isa.Engine.NEURAL, address=base),
         intrinsic.convolution(
             src,
             context.written(dst, stored),
-            index=index,
             coeff_base=layout.base,
             ocg_size=ocg_size,
             read_config=False,
@@ -91,8 +89,6 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
             bias=layout.bias,
             depthwise=depthwise,
             palette_bits=layout.palette_bits,
-            armed=(stored is not None and len(ctx.passes) + 1 == len(ctx.transfers)
-                   if layout.streamed else None),
             l2_barrier=layout.streamed and src.channels > dst.channels and producer == isa.Engine.NEURAL,
             streamed=layout.streamed,
             to_dram=stored is not None,

@@ -101,8 +101,8 @@ launch appends three durations in nanoseconds for the input copies, evaluation a
 ### External IOSurfaces
 
 `bind` requires a loaded instance and the name of an activation or output. Slot order
-follows the callable signature, with inputs before outputs in the same per-role order as
-the HWX binding records. The IOSurface ID must resolve
+follows the callable signature, with inputs before outputs. The launcher submits
+each surface with its name-sorted HWX binding index within its role. The IOSurface ID must resolve
 to a page-aligned flat byte surface (one row, no planes, one byte per element and pixel
 format zero). Both the row and allocation must cover the compiled storage reservation.
 The caller supplies the element layout and padding described by `TensorDesc` and

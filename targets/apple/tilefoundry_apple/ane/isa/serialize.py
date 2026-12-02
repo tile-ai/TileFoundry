@@ -101,7 +101,7 @@ def io_relocation(segment: int) -> int:
     """The relocation flags that bind a base to the I/O segment at index *segment*.
 
     The flags hold the segment's memory id: the first I/O segment, which is the
-    first output, has id 4 and each later segment the next id.
+    first by external symbol name, has id 4 and each later segment the next id.
     """
     return IO_RELOCATION + IO_RELOCATION_STEP * segment
 

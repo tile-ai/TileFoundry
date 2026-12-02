@@ -1,63 +1,105 @@
-"""Bundle intrinsic register maps into immutable descriptors using the reset image."""
+"""Resolve schedule-dependent fields and bundle intrinsic writes into descriptors."""
 
 from collections.abc import Iterable, Mapping, Sequence
+from types import MappingProxyType
 
 from tilefoundry_apple.ane import isa
-from tilefoundry_apple.ane.isa.serialize import serialize
+from tilefoundry_apple.ane.isa import fields
 
 from . import header
 
-DEFAULT_IMAGE = isa.RESET_IMAGE
-
-
-class State:
-    """The configuration image the next descriptor starts from."""
-
-    def __init__(self, defaults_image: Mapping[int, int] | None = None) -> None:
-        self.defaults = dict(DEFAULT_IMAGE if defaults_image is None else defaults_image)
-        self.tds: list[isa.TD] = []
-
-    def emit(
-        self, image: Mapping[int, int], relocations: Mapping[int, int] = isa.RELOCATION_SLOTS
-    ) -> isa.TD:
-        """Append one descriptor, eliding words that hold their reset value.
-
-        Each descriptor is encoded from the reset image alone: a later descriptor
-        repeats whatever its own handlers set, even when the previous descriptor
-        already carried the same value.  Carrying values forward would emit fewer
-        words than the compiler does, so no state is inherited across descriptors.
-        """
-        base = dict(self.defaults)
-        td = isa.TD.from_values(dict(image), base=base, tid=len(self.tds), relocations=relocations)
-        if td.size_words() > isa.MAX_TASK_WORDS:
-            raise ValueError(f"ANE task_size {td.size_words()} exceeds {isa.MAX_TASK_WORDS} words")
-        self.tds.append(td)
-        return td
+SRC_ALIAS = MappingProxyType({
+    (isa.Engine.NEURAL, False): isa.L2.l2_src_alias_conv_src,
+    (isa.Engine.NEURAL, True): isa.L2.l2_src_alias_conv_rslt,
+    (isa.Engine.PLANAR, False): isa.L2.l2_src_alias_planar_src,
+    (isa.Engine.PLANAR, True): isa.L2.l2_src_alias_planar_rslt,
+})
+RESULT_ALIAS = MappingProxyType({
+    (isa.Engine.NEURAL, False): isa.L2.l2_result_alias_conv_src,
+    (isa.Engine.NEURAL, True): isa.L2.l2_result_alias_conv_rslt,
+    (isa.Engine.PLANAR, False): isa.L2.l2_result_alias_planar_src,
+    (isa.Engine.PLANAR, True): isa.L2.l2_result_alias_planar_rslt,
+})
 
 
 def to_program(
     passes: Iterable[Iterable[Mapping[int, int]]],
     relocations: Sequence[Mapping[int, int]] | None = None,
 ) -> isa.Program:
-    """Bundle one descriptor per pass, in schedule order.
-
-    ``relocations`` gives each pass the flags of its base pairs over the defaults.
-    """
-    state = State()
+    """Bundle one descriptor per pass, with the relocations of its DMA base pairs."""
     todo = [isa.splice(*parts) for parts in passes]
     if not todo:
         raise ValueError("the schedule emits no passes")
-    todo[-1] = isa.splice(todo[-1], isa.end_of_network())
-    for index, image in enumerate(todo):
-        flags = isa.RELOCATION_SLOTS | (relocations[index] if relocations else {})
-        if isa.KernelDMA.kernel_sparse_fmt.get(image.get(isa.KernelDMA.kernel_sparse_fmt.addr, 0)):
-            # The direct sparse handler requests literal writes.
-            td = isa.TD(tuple(serialize(image, flags)), tid=index)
-            td.validate()
-            state.tds.append(td)
-        else:
-            state.emit(image, flags)
-    return header.apply(isa.Program(tuple(state.tds)))
+    tasks = []
+    accesses = []
+    for index, words in enumerate(todo):
+        program_aliases(words, accesses, first=index == 0)
+        program_dma(words, index, last=index == len(todo) - 1)
+        flags = isa.RELOCATION_SLOTS | (relocations[index] if relocations is not None else {})
+        image = {addr: word for addr, word in words.items() if fields.COMPILER_ELIDABLE_WORDS.get(addr) != word}
+        td = isa.TD.from_values(image, tid=index, relocations=flags)
+        if td.size_words() > isa.MAX_TASK_WORDS:
+            raise ValueError(f"ANE task_size {td.size_words()} exceeds {isa.MAX_TASK_WORDS} words")
+        tasks.append(td)
+    return header.apply(isa.Program(tuple(tasks)))
 
 
-__all__ = ["DEFAULT_IMAGE", "State", "to_program"]
+def program_aliases(words, accesses, *, first: bool) -> None:
+    """Write one queue's alias bits from overlapping earlier L2 accesses.
+
+    A result or a DMA staging write replaces prior contents over its covered range.
+    """
+    image = isa.RESET_IMAGE | words
+    transfers = isa.dma.geometry(image)
+    intervals = isa.dma.check_l2(image, transfers)
+    engine = isa.Engine.NEURAL if isa.dma.value(image, isa.Common.task_type) == isa.TaskType.NE else isa.Engine.PLANAR
+    asserted = set()
+    if first:
+        asserted.update((*SRC_ALIAS.values(), *RESULT_ALIAS.values()))
+    for span in intervals:
+        aliases = RESULT_ALIAS if span.name == "result" else SRC_ALIAS
+        for start, stop, peer_engine, peer_write in accesses:
+            if span.start < stop and start < span.end:
+                asserted.add(aliases[peer_engine, peer_write])
+    for field in asserted:
+        words.put(field, 1)
+
+    for transfer, span in zip(transfers, intervals, strict=True):
+        if span.name == "result" or transfer.register:
+            remaining = []
+            for start, stop, peer_engine, peer_write in accesses:
+                if start < span.start:
+                    remaining.append((start, min(stop, span.start), peer_engine, peer_write))
+                if span.end < stop:
+                    remaining.append((max(start, span.end), stop, peer_engine, peer_write))
+            accesses[:] = remaining
+    for span in intervals:
+        access = (span.start, span.end, engine, span.name == "result")
+        if access not in accesses:
+            accesses.append(access)
+
+
+def program_dma(words, index: int, *, last: bool) -> None:
+    """Tag enabled transfers using this task's ordinal and terminate the queue.
+
+    Coefficient tasks each receive a distinct nonzero kernel ID.
+    """
+    tag = index & 0xFF
+    src, dst, kernel = isa.TileDMASrc, isa.TileDMADst, isa.KernelDMA
+    for base, user_tag in (
+        (src.tile_dma_src_base_addr_lo, src.tile_dma_src_user_tag),
+        (src.tile_dma_src2_base_addr_lo, src.tile_dma_src2_user_tag),
+        (dst.tile_dma_dst_base_addr_lo, dst.tile_dma_dst_user_tag),
+    ):
+        if base.addr in words:
+            words.put(user_tag, tag)
+    if kernel.kernel_dma_src_enable.get(words.get(kernel.kernel_dma_src_enable.addr, 0)):
+        words.put(kernel.kernel_dma_id, index + 1)
+        for enabled, user_tag in zip(kernel.kernel_dma_src_coeff_dma_en, kernel.kernel_dma_src_coeff_user_tag, strict=True):
+            if enabled.get(words.get(enabled.addr, 0)):
+                words.put(user_tag, tag)
+    if last:
+        words.put(kernel.kernel_dma_end_of_network, 1)
+
+
+__all__ = ["to_program"]

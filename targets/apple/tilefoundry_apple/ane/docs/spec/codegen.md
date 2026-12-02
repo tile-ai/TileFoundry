@@ -36,7 +36,7 @@ flowchart TD
     Emit --> Context["context.Context · plan + ordered tasks + bound view addresses"]
     Context --> Intrinsic["isa.intrinsic · register maps"]
     Intrinsic --> Field["BitField.put · range validation"]
-    Field --> Bundle["program.to_program · reset-value elision + task IDs"]
+    Field --> Bundle["program.to_program · compiler-initializer elision + task IDs"]
     Bundle --> Packets["isa.serialize · pipeline-ordered packets"]
     Packets --> TD["TD.from_values · rules.check"]
     TD --> Header["header.apply · replace positional headers"]
@@ -128,15 +128,11 @@ their leading axis. Bypass MUST emit only
 identity, `perm=(2, 1, 0)` or `perm=(1, 2, 0)` and MUST check the resulting shape. The two
 permutations program the same task words; `(1, 2, 0)` exchanges the row and channel pitches
 of its result. Other valid permutations are not decoded yet. Bypass with a lookup-table nonlinear is not
-decoded yet and MUST be rejected. Conv fuses the decoded short-row stride (1,2) 1×3 sparse form
-with source and result DMA, or consumes a padded p6 producer with bias and GELU in L2.
-The stride (2,2) continuation uses its spatial profile's geometry and local source pitch.
-A sparse weight window retains the full constant tensor's palette. Stored windows
-must cover the entire output without gaps, highest channels first. The first sparse
-task programs the L2 source route. Later windows reuse it. KernelDMA
-`0x1900[5]` and NE `0x0D00[8]` select the packed stream. Its per-lane sizes and
-offsets require bound weights. The captured dense H14 control timed out during
-evaluation. Other non-unit stride routes and dilation remain undecoded.
+decoded yet and MUST be rejected. The direct sparse Conv fuses source and result DMA
+for a one-row, equal-channel 1×3 convolution with stride (1,2) and horizontal padding
+zero or one. KernelDMA `0x1900[5]` and NE `0x0D00[8]` select the sparse stream.
+Per-lane lengths and offsets are computed from the bound weights. Other strided
+convolutions and dilation remain undecoded.
 Conv emits `groups > 1` only as the depthwise form: `groups` equal to 32 source and
 result channels and a 3x3 kernel. It programs OCG zero and `0x0028 = 0x14001` (one
 group, unicast enabled, unicast count one); other grouped forms program different
@@ -185,39 +181,18 @@ routes merge the load into the first Conv. Before emission
     The ANE lowering inserts such a window through `tf.insert_slice` only when memory analysis placed
     the update in the result's window and the result on its destination; any copy is refused.
 
-Codegen does not check SMEM lifetimes: the transfer validation of
-[isa §9](./isa.md#9-verified-transfer-validation) keeps every interval within
-`isa.dma.L2_CAPACITY` (2 MiB) and disjoint within a task, except the in-place load,
-and requires each L2 source to match an unmodified earlier result, or one-row results that tile its
-channels. Capacity overflow MUST fail before emission.
+The transfer validation in [isa §9](./isa.md#9-verified-transfer-validation) checks
+the 2 MiB L2 capacity, the source and result intervals of each task, and the lifetime
+of the contents a resident source reads. Producer and consumer must agree on the
+framework base, geometry and pitches. A resident Binary programs the second source
+base and pitches, selects `L2_READ` for both sources and uses source routing 1.
 
-Producer result and consumer source MUST use the same framework base, shape and
-pitches. SMEM logical layouts MAY use 16-byte aligned rows; the physical L2 pitches
-MUST come from `TensorDesc.l2_channel` and `l2_row`. An SMEM read MUST have a
-preceding producer. A convolution reads its L2 source through `load_chained`, with
-neither small-source mode nor output transpose; so does a Bypass, whose output MAY be
-transposed. Bypass and Conv are neural producers. A resident Binary reads both sources
-from L2. Its second source programs `0x051C` and its pitches with the second stream off
-and source routing 1. A task that reads an L2 buffer
-MUST set the source alias bit of the engine that produced it:
-`l2_src_alias_conv_rslt` after a neural producer and `l2_src_alias_planar_rslt`
-after a planar one; a Binary whose sources come from both engines sets both, confirmed
-on the device.
-A `T.ane.load` pass MUST set all eight alias bits, whatever its position in the stream:
-its DMA read reuses a block that earlier passes may still hold.
-A Pool or Reduce reads L2 with the task words of its DMA-source form and may keep its
-result in L2, confirmed on the device: it programs the result pitches of its map and a
-planar pass reads it, rows of any width included. A convolution whose kernel is taller
-than one row reads the source rows its windows cover and may shrink the map.
-
-The isolated position chain alternates sparse NE output windows with planar ADD and
-direct stores. It reads operand one from the NE result in L2 and operand two from
-`__TEXT.__const` with route 2, the second DMA stream on and eight-channel
-interleave. The `0x104` address packet names that section with the byte addend
-for the window in execution order. The verified profiles supply the channel and spatial
-extents, window counts, source pitches and asymmetric edge padding. The last PE pass
-arms kernel DMA. Validation checks TD geometry, dependencies, coefficient layout
-and relocated DMA bounds.
+`program.to_program` sets the eight L2 alias flags on the first task of the queue.
+Later tasks select the source or result alias word according to their own access.
+The peer's read or write and its engine select the bit. An enabled DMA source stages
+into L2, and staging or writing a result supersedes prior accesses over the covered
+range. A Pool or Reduce may consume an L2 result and keep its own result in L2.
+A convolution whose kernel is taller than one row reads the rows its windows cover.
 
 ## 3. Module responsibilities
 
@@ -230,7 +205,7 @@ All paths below are relative to `ane/codegen/`.
 | `tir/memory/{load,store}.py` | Registered transfer emitters; `store` emits no task |
 | `tir/ne/{conv,bypass}.py` | Registered neural-engine emitters |
 | `tir/pe/{binary,pool,reduce,unary}.py` | Registered planar-engine emitters |
-| `program.py` | Reset-image word elision and task IDs assigned at construction |
+| `program.py` | Initializer-based word elision, L2 aliases, DMA user tags and queue termination |
 | `header.py` | Stream-position header policy; returns replacement descriptors |
 | `hwx/macho.py` | `Field`/`Record` fixed layouts, Mach-O records, segments, symbol table, first page |
 | `hwx/bindings.py` | Named I/O bindings and their loader-bound segments |
@@ -255,14 +230,15 @@ type 2. Its ordered segment commands are:
 
 Virtual allocation begins at `0x30000000`. Nonzero `scratch_bytes` MUST be
 rejected because its mapping is not decoded yet.
-Output surfaces precede inputs; each reserves its storage size rounded to 16 KiB.
+Surface segments are ordered by external symbol name. Each reserves its storage
+size rounded to 16 KiB.
 The text const section starts after the stream on a 64-byte boundary and occupies
 16 KiB; the text reservation ends on the next 16 KiB page, as Apple's compiler sizes it
 (140 descriptors, a 56,068-byte stream: an 80 KiB `__TEXT`). The kernel section follows
 the complete text reservation.
 
 The load commands continue with buffer references (`0x40`), a segment record
-(`0x04`), input then output binding records (`0x04`), compiler metadata (`0x08`),
+(`0x04`), input then output binding records (`0x04`), sorted by name within each role, compiler metadata (`0x08`),
 source-model information and runtime version (both `0x31`), then `LC_SYMTAB`.
 The segment record stores text/const addresses, resource addresses, stream word
 and task counts, the trait mask at `+0x844` and bookkeeping at `+0x860`.
@@ -313,8 +289,8 @@ Pass weights are packed in fp16 weight order, each index starting at bit
 `index_position * palette_bits` from the start of the pass weights, low bits first.
 Four 6-bit indices occupy three bytes and can cross byte boundaries; each 8-bit index
 occupies one byte. The lane as a whole is padded to a multiple of 64 bytes. The
-generated writer builds the table when the program loads and refuses a window of
-more than `2**palette_bits` values; offline packing refuses it too. The layout follows
+Python packer builds the table and rejects a window with more than `2**palette_bits`
+distinct values. The layout follows
 Apple's `constexpr_lut_to_dense` samples. The 6- and 8-bit layouts support only ordinary
 1x1 convolution with one table per weight window; the 4-bit layout also supports 3x3.
 Palettized depthwise convolution, other widths and passes ending inside a byte are
@@ -324,20 +300,10 @@ followed by the kernel.
 
 `CoefficientLayout` derives its lane count, byte ranges and encoding from the
 weight shape, codebook index width and sparse stride. Its packing axes give each
-pass's source byte and destination bit strides to the offline packer and the C++
-writer. A whole-row projection selects a complete-pass window within the lane
-memory limit and supplies indices with the source tensor's unmodified codebook.
-A sparse pass instead carries a byte count and interleaves 16-slot presence
-masks with nonzero values in stride phase order. Each lane is padded once.
-
-The audited streamed forms use up to 308,096 bytes per lane, 16 lanes of p6
-pointwise weights, and one row of 128 positions with unit stride and no padding.
-The controls cover equal channel counts and a 4:1 channel ratio in either direction.
-The source MUST already be in L2. A channel contraction consumes an NE result and
-keeps its result in L2. Other streamed forms consume a planar result. An expanding
-form needs bias and uses GELU when its result stays in L2. Only a biased equal-channel
-form accepts an integral multiple of the row pitch as its DRAM channel pitch.
-The image validates geometry, activation, routing, and exact aligned DMA lane ranges.
+pass's source byte and destination bit strides to the Python packer. A sparse pass
+carries a byte count and interleaves 16-slot presence masks with nonzero values in
+stride phase order. Each lane is padded once. Streamed coefficient validation checks
+the enabled lane count, section-relative offsets and aligned byte ranges.
 
 A convolution with a lookup-table nonlinear leads every lane with the complete
 128-byte table of [tir Nonlinear](./tir.md#nonlinear), followed by the lane's passes,
@@ -362,7 +328,7 @@ I/O roles MUST come from entry parameter order and `output_count`, with trailing
 outputs; they MUST NOT be inferred from destination relocations. Direct `Image`
 construction defaults to one trailing output. A DMA base's relocation flags name
 the I/O segment of its buffer: `isa.io_relocation(k)` = `0x110 + 4k` for the k-th
-segment in output-then-input order. `function_image` flags each DMA base with the
+segment in external symbol order. `function_image` flags each DMA base with the
 segment of the GMEM tensor that `Context.plan` records for its task.
 Validation MUST require those flags to name the bound symbol, dst to bind an output
 and src/src2 to bind inputs; other symbol mappings are rejected as not decoded yet.
@@ -438,18 +404,15 @@ entry embeds its complete HWX skeleton and invokes the internal `ane_launch` ABI
 ## 6. Compiled entry and load-time weights
 
 `emit_function` MUST serialize a complete skeleton through `Image.to_bytes()` with
-zero-valued weight tensors. It retains an internal `AneEntry` containing the skeleton bytes,
-coefficient segment file offset, I/O descriptors and `{name, writer}` table.
-The coefficient offset is read from the validated container's segment command.
-Lookup tables remain in the skeleton. Each consuming Op owns generation of its
-weight writer; convolution generates one writer per weight or bias constant, which
-reads the contiguous CPU fp16 tensor and fills the block of each of its windows using
-`CoefficientLayout.packing` from `hwx/coefficients.py`.
+zero-valued weight tensors. The internal `AneEntry` records the skeleton, the coefficient
+section bounds and the I/O descriptors. A linked entry with runtime weights exports
+its coefficient layout and input windows as a packing plan. Lookup tables remain
+in the skeleton. Sparse images require bound weights before the descriptor can select
+their per-lane sizes, and link with those packed images.
 
-`function_image(fn, constants)` remains the offline reference assembler. Omitting
-`constants` constructs the skeleton; supplying a mapping requires every weight.
-Native writers MUST reproduce that assembler's complete image byte for byte for
-the same logical weights. The compiled artifact contains no user weight values.
+`function_image(fn, constants)` assembles an offline image. For runtime weights the
+Python packer applies the same `CoefficientLayout` to the resource tensors and passes
+the complete image to `set_image`. The generated skeleton contains no user weight values.
 Runtime image ownership, loading and provisioning are specified in
 [runtime §1](./runtime.md#1-load-forward-close).
 

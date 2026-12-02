@@ -3,7 +3,6 @@
 from collections.abc import Mapping
 
 from tilefoundry_apple.ane import isa
-from tilefoundry_apple.ane.isa import intrinsic
 
 from .bindings import BINDING_ROLE_OUTPUT
 from .records import NAME_BYTES, PROCEDURE_BYTES
@@ -42,14 +41,13 @@ def validate(image: "Image") -> None:
         raise ValueError("image text must contain a descriptor")
     for item in image.io:
         item.validate(image.layout)
-    outputs = {item.name for item in image.bindings() if item.role == BINDING_ROLE_OUTPUT}
     slots = base_slots(image.program)
-    for reloc in image.relocs:
-        slot = slots.get(reloc.word_offset)
-        if slot is not None and slot[1] == DST and reloc.symbol not in outputs:
-            raise ValueError(f"GMEM intermediate {reloc.symbol!r} mapping is not decoded yet")
+    tids = set()
     for td in image.program.tds:
+        if td.tid in tids or td.dependency is not None and td.dependency not in tids:
+            raise ValueError("task IDs must be distinct and dependencies must name an earlier task")
         td.validate()
+        tids.add(td.tid)
     isa.dma.check_continuations(td.values() for td in image.program.tds)
     require_relocated(image, slots)
 
@@ -107,20 +105,19 @@ def require_dma_bindings(
         if transfer is None:
             raise ValueError(f"DMA base {register:#x} has no enabled transfer")
         if (register == DST) != (reloc.symbol in outputs):
-            raise ValueError(f"{transfer.name} DMA symbol-to-signature mapping is not decoded yet")
+            raise ValueError(f"{transfer.name} DMA direction disagrees with the role of {reloc.symbol!r}")
         if flags[reloc.word_offset] != isa.io_relocation(segments.index(reloc.symbol)):
             raise ValueError(f"{transfer.name} DMA relocation flags do not name {reloc.symbol!r}")
         desc = buffers[reloc.symbol].desc
         desc.validate_feature()
-        if not desc.is_canonical:
-            raise ValueError("declared DMA tensor layout is not decoded yet")
         if any(extent > whole for extent, whole in
                zip((transfer.channels, transfer.height, transfer.width), desc.shape[1:])):
             raise ValueError(f"{transfer.name} DMA geometry leaves TensorDesc {reloc.symbol!r}")
-        if (transfer.row, transfer.channel) != (desc.row, desc.channel):
+        if (transfer.height > 1 and transfer.row != desc.row
+                or transfer.channels > 1 and transfer.channel != desc.channel):
             raise ValueError(f"{transfer.name} DMA strides contradict TensorDesc {reloc.symbol!r}")
         end = addend + transfer.end
-        if addend < 0 or end > desc.storage_bytes:
+        if addend % isa.SURFACE_ROW_ALIGN or end > desc.storage_bytes:
             raise ValueError(f"{transfer.name} DMA range [{addend}, {end}) exceeds "
                              f"TensorDesc {reloc.symbol!r} storage_bytes {desc.storage_bytes}")
 
@@ -181,8 +178,6 @@ def require_coefficient_bindings(image: "Image", slots: Mapping[int, tuple[int, 
                 geometry = (common.cout, common.cin, common.kh, common.kw)
                 if tuple(field_value(values, field) for field in geometry) != layout.shape:
                     raise ValueError("sparse coefficient shape disagrees with the convolution")
-            elif layout.streamed:
-                require_streamed(layout, values, td_index, len(image.program.tds))
             lanes = tuple(
                 (field_value(values, offset) * 64, field_value(values, size) * 64 or 64)
                 for enabled, offset, size in zip(
@@ -200,44 +195,6 @@ def require_coefficient_bindings(image: "Image", slots: Mapping[int, tuple[int, 
                 raise ValueError("lookup table range leaves its planned block")
         else:
             raise ValueError(f"coefficient register {register:#x} read range is not decoded yet")
-
-
-def require_streamed(layout, values: Mapping[int, int], index: int, task_count: int) -> None:
-    """Require the proved six-bit forms and full, consecutive coefficient DMA lanes."""
-    common, l2, ne = isa.Common, isa.L2, isa.NE
-    task = isa.dma.geometry(values)
-    out, inputs, _, _ = layout.shape
-    direct = bool(task and task[-1].register)
-    contracting = inputs > out
-    expanding = inputs < out
-    expected_mode = isa.NENonlinear.LUT if layout.lut else isa.NENonlinear.NONE
-    fields = (
-        (common.task_type, isa.TaskType.NE), (ne.op, isa.NEOp.CONV),
-        (common.cin, inputs), (common.cout, out),
-        (common.win, 128), (common.wout, 128), (common.hin, 1), (common.hout, 1),
-        (common.kw, 1), (common.kh, 1), (common.sx, 1), (common.sy, 1),
-        (common.pad_top, 0), (common.pad_left, 0), (common.num_groups, 0),
-        (common.unicast_en, 0), (common.ne_ocg_size, 4),
-        (common.shift_maximum, 0), (common.l2_barrier, contracting),
-        (ne.nonlinear_mode, expected_mode), (ne.post_scale, intrinsic.fp16(1.0, "post_scale")),
-        (l2.l2_src_type, isa.L2Access.L2_READ),
-        (l2.l2_src_alias_conv_rslt, contracting),
-        (l2.l2_src_alias_planar_rslt, not contracting),
-    )
-    if (not task or any(field_value(values, field) != expected for field, expected in fields)
-            or (layout.lut and not expanding)
-            or (direct and (contracting or task[-1].channel % task[-1].row
-                            or (task[-1].channel != task[-1].row and (expanding or not layout.bias))
-                            or (expanding and not layout.bias)))
-            or (not direct and (not layout.bias or (expanding and not layout.lut)))):
-        raise ValueError("streamed coefficient convolution geometry or routing is not decoded yet")
-    kernel = isa.KernelDMA
-    expected = intrinsic.coefficient_dma(out, inputs, index=index, stride=layout.stride,
-                                         armed=direct and index + 1 == task_count)
-    for addr in range(kernel.kernel_dma_src_enable.addr, kernel.nonlinear_lut_size.addr + 8, 4):
-        if addr not in (kernel.kernel_dma_src_base_lo.addr, kernel.kernel_dma_src_base_hi.addr):
-            if values.get(addr, 0) != expected.get(addr, 0):
-                raise ValueError(f"streamed coefficient DMA word {addr:#x} disagrees with the lane layout")
 
 
 __all__ = ["require_relocated", "validate"]

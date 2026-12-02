@@ -56,10 +56,6 @@ class Context:
         self.stores: dict[expr.Expr, expr.Expr] = {}
         self.views: dict[expr.Expr, tuple[int, ...]] = {}
         self.constants = constants
-    @property
-    def fresh(self) -> bool:
-        """Whether no pass ran yet, so the next one programs every register it reads."""
-        return not self.passes
 
     def window(self, operand: expr.Expr) -> Window:
         """The constant parameter that *operand* is or views, with the view's byte offset."""
@@ -83,6 +79,7 @@ class Context:
         """Plan a constant window's first use, its lanes led by *lut* and *bias*; retain its passes.
 
         Reuse a block when the window, bias, LUT and group form all agree.
+        Split sparse convolutions share their original tensor's palette.
         """
         window = self.window(weight)
         biased = None if bias is None else self.window(bias)
@@ -106,8 +103,6 @@ class Context:
                 biases = b"" if biased is None else self.constant_bytes(biased, layout.lanes * layout.bias_bytes)
                 codebook = b""
                 if palette_bits and window.shape != tuple(window.constant.type.shape):
-                    # Split convolutions share the original tensor's palette, including
-                    # values unused by this output-channel window.
                     codebook = hwx.coefficients.palette_data(self.constants[window.constant.name], palette_bits)
                 layout = replace(layout, sparse_stride_height=sparse_height, sparse_codebook=codebook)
                 lanes = hwx.Coefficient(layout, weights, biases).pack_sparse()
@@ -131,9 +126,9 @@ class Context:
         """
         if var.type.storage is expr.StorageKind.SMEM and isinstance(source, expr.Call):
             desc = tensor_desc_of(var.type, var.name)
-            if address < 0 or address % isa.intrinsic.L2_UNIT:
+            if address < 0 or address % isa.L2_ROW_ALIGN:
                 raise ValueError(f"{var.name}: SMEM offset {address} must be a nonnegative "
-                                 f"multiple of {isa.intrinsic.L2_UNIT}")
+                                 f"multiple of {isa.L2_ROW_ALIGN}")
             if desc.storage_bytes != desc.l2_extent:
                 raise ValueError(f"{var.name}: SMEM storage {desc.storage_bytes} bytes must equal "
                                  f"its L2 extent {desc.l2_extent}")

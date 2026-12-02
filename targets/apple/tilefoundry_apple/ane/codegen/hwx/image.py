@@ -66,7 +66,7 @@ class Image:
             for item in group:
                 binding_list.append(replace(item, role=role))
         placed = []
-        for item in binding_list:
+        for item in sorted(binding_list, key=lambda binding: binding.name):
             placed.append(replace(item, address=address))
             address += item.size
         return tuple(placed)

@@ -41,7 +41,7 @@ def function_image(
     """Assemble an entry with supplied weights and biases, or zeros for its compiled skeleton.
 
     Each DMA base pair is flagged with the I/O segment of the buffer its task moves;
-    the segments hold the outputs, then the inputs.
+    the segments are ordered by external symbol name.
     """
     return assemble_image(fn, tir.build_context(fn, constants))
 
@@ -58,7 +58,7 @@ def assemble_image(fn: core.PrimFunction, ctx: context.Context) -> hwx.Image:
     split = len(io) - outputs
     if split > 4 or outputs > 3 or len(io) > 6:
         raise ValueError(f"{fn.name}: more than four inputs, three outputs or six I/O slots is not decoded yet")
-    segments = [binding.name for binding in (*io[split:], *io[:split])]
+    segments = hwx.segment_names(io)
     kernel_flags = dict.fromkeys(isa.COEFFICIENT_RELOCATIONS.keys() & isa.RELOCATION_SLOTS.keys(),
                                  isa.io_relocation(len(io)))
     flags = [kernel_flags | {register: isa.io_relocation(segments.index(tensor.name))
@@ -98,14 +98,14 @@ def byte_rows(image: bytes) -> str:
     )
 
 
-def tensor_row(desc: isa.TensorDesc, host_shape: tuple[int, ...]) -> str:
+def tensor_row(desc: isa.TensorDesc, host_shape: tuple[int, ...], binding_index: int) -> str:
     """Render one initializer compatible with the launcher header."""
     shape = ", ".join(map(str, desc.shape))
     strides = ", ".join(map(str, desc.strides))
     host = ", ".join(map(str, host_shape))
     return (
         f"  {{{json.dumps(desc.dtype)}, {{{shape}}}, {{{strides}}}, {desc.storage_bytes}, "
-        f"{len(host_shape)}, {{{host}}}}},"
+        f"{len(host_shape)}, {{{host}}}, {binding_index}}},"
     )
 
 
@@ -141,8 +141,11 @@ def emit_function(
         f'tensor of shape {tuple(param.type.shape)} with nonnegative strides and bounded offsets";'
         for index, param in enumerate(sig.params)
     )
+    inputs_by_name = sorted(item.name for item in image.io[:sig.input_count])
+    outputs_by_name = sorted(item.name for item in image.io[sig.input_count:])
+    indices = {name: index for group in (inputs_by_name, outputs_by_name) for index, name in enumerate(group)}
     rows = "\n".join(
-        tensor_row(binding.desc, tuple(expr.static_dim_value(n) for n in param.type.shape))
+        tensor_row(binding.desc, tuple(expr.static_dim_value(n) for n in param.type.shape), indices[binding.name])
         for binding, param in zip(image.io, sig.params)
     )
     definition = (

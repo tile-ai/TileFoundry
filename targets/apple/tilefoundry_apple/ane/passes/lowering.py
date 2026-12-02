@@ -27,6 +27,7 @@ class Lowering(transforms.Lowering):
     """The core lowering, issuing each ANE instruction once in the engine's region."""
 
     def __post_init__(self) -> None:
+        """Apply pinned L2 offsets before codegen validates the encoded accesses."""
         super().__post_init__()
         answers = self.context.storage.answers
         placed = {}
@@ -37,10 +38,9 @@ class Lowering(transforms.Lowering):
             root = answer.chain[-1]
             if leaf != root or leaf.expr.type.storage is not expr.StorageKind.SMEM or len(answer.offsets) != 1:
                 raise transforms.LoweringError("ANE L2 offsets require a single SMEM allocation root")
-            if type(pin.offset) is not int or not 0 <= pin.offset < isa.dma.L2_CAPACITY or pin.offset % isa.intrinsic.L2_UNIT:
+            if type(pin.offset) is not int or not 0 <= pin.offset < isa.dma.L2_CAPACITY or pin.offset % isa.L2_ROW_ALIGN:
                 raise transforms.LoweringError("ANE L2 offset must be aligned and inside L2")
             placed[leaf] = replace(answer, offsets=(pin.offset,))
-        # Codegen still validates each real L2 access and its producer against the encoded TDs.
         answers.update(placed)
 
     def run(self):

@@ -15,18 +15,7 @@ POSITION_MASKS: Mapping[str, tuple[int, int, int]] = MappingProxyType(
         "last": (0x22, 0x00FFF868, 0),
     }
 )
-ENGINE_ENABLES = MappingProxyType({0: 0, 1: 1, 2: 2, 3: 3, 4: 3, 5: 4, 6: 4, 7: 4, 8: 4})
-ENGINE_NODES = 16
 STATUS_BIT = 1 << 0
-
-
-def engine_enables(nodes: int) -> int:
-    """Return the engine-enable code for ``nodes`` active engine nodes."""
-    if nodes <= 0:
-        return 0
-    if nodes > 8:
-        return 5
-    return ENGINE_ENABLES[nodes]
 
 
 def position_of(index: int, count: int) -> str:
@@ -49,13 +38,16 @@ def task_type_of(td) -> int | None:
 DEPENDENCY_BIT = 1 << 1
 
 
-def header(index: int, count: int, td, *, nodes: int = ENGINE_NODES) -> dict[int, int]:
+def header(index: int, count: int, td) -> dict[int, int]:
     """Return the header words for one descriptor of a stream."""
     position = position_of(index, count)
     log_mask, debug_mask, dram_word = POSITION_MASKS[position]
     task = task_type_of(td)
-    active = nodes if task == fields.TaskType.NE else 0
-    control = STATUS_BIT | (engine_enables(active) << 16)
+    ena = 0
+    if task == fields.TaskType.NE:
+        field = fields.Common.active_nodes
+        ena = field.get(td.values().get(field.addr, 0)) + 1
+    control = STATUS_BIT | (ena << 16)
     words = {
         0x04: 0,
         0x08: log_mask,
@@ -72,23 +64,20 @@ def header(index: int, count: int, td, *, nodes: int = ENGINE_NODES) -> dict[int
     return words
 
 
-def apply(program, *, nodes: int = ENGINE_NODES):
+def apply(program):
     """Replace every descriptor header with the header for its stream position."""
     count = len(program.tds)
     return isa.Program(
         tuple(
-            replace(td, header=header(index, count, td, nodes=nodes))
+            replace(td, header=header(index, count, td))
             for index, td in enumerate(program.tds)
         )
     )
 
 
 __all__ = [
-    "ENGINE_NODES",
-    "ENGINE_ENABLES",
     "POSITION_MASKS",
     "apply",
-    "engine_enables",
     "header",
     "position_of",
     "task_type_of",

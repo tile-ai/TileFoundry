@@ -67,12 +67,12 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
     if op.scale != 1.0 and op.kind is not expr.ReduceKind.SUM:
         raise ValueError(f"T.ane.reduce: scale with {op.kind} is not decoded yet")
     compare, mode = MODES[op.kind]
-    base, producer = ctx.source(source)
+    base, _ = ctx.source(source)
     result_base, stored = ctx.result(destination)
     if op.to_width and stored is not None:
         raise ValueError("T.ane.reduce: a to_width result written out is not decoded yet")
     ctx.emit(
-        intrinsic.load_chained(src, producer=producer, address=base),
+        intrinsic.load_chained(src, address=base),
         intrinsic.compute_pe(
             isa.TaskType.PE_EW_REDUCE_UNARY,
             dst,
@@ -90,7 +90,7 @@ def emit(call: expr.Call, ctx: context.Context) -> None:
         ),
         intrinsic.store(
             context.written(dst, stored), result_base=result_base, address=ctx.address_of(stored),
-            fresh=ctx.fresh, producer=producer, to_dram=stored is not None, declare=False,
+            to_dram=stored is not None, declare=False,
             pitched=not op.to_width,
         ),
     )
