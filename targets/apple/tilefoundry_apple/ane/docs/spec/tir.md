@@ -9,6 +9,12 @@ The ANE TIR Ops are the tasks that one Apple Neural Engine runs. Each Op is one 
   The operands list the sources first and `dst` after them; an optional operand follows `dst`.
 - The execution mesh is the one `engine` unit (`ENGINE`). One call is one issue.
 - The mesh scope of a call MUST match `ENGINE`.
+- H14 lowering preserves a scheduled HIR loop as a TIR `For`. Loop-carried tensors use the storage
+  selected by memory analysis, with in-place updates at entry and on the backedge. Image generation
+  binds the induction variable to each tile coordinate and emits the engine instructions with
+  concrete addresses. Loop bounds must resolve to integers at emission and the step must be positive.
+  A retained `FunctionRef` denotes a function call. H14 task descriptors encode engine instructions
+  only, so image generation rejects a retained call inside one descriptor stream.
 - Every operand MUST be f16 (`FLOATS`).
 - An Op is admitted when `Architecture.capabilities` lists its capability name ([target §1](./target.md#1-anearchitecture)).
   The names are `memory.load`, `memory.store`, `ne.conv`, `ne.bypass`, `pe.pool`, `pe.unary`, `pe.binary` and `pe.reduce`.
