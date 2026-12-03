@@ -291,6 +291,22 @@ CUTE_HOST_DEVICE constexpr int async_bytes() {
     }
 }
 
+/// The boundary, in bytes, ``CopyAsync`` reads the first element of ``TSrc``
+/// on: once that element sits on it, so does every unit's slice. 0 when the
+/// slices begin off it or nothing static says where they begin.
+template <class TSrc, class TDst>
+CUTE_HOST_DEVICE constexpr int async_start_bytes() {
+    using S = tilefoundry::local_view_t<TSrc>;
+    using D = tilefoundry::local_view_t<TDst>;
+    constexpr int bytes = async_bytes<S, D>();
+    constexpr int step = slice_step<TSrc>();
+    constexpr int size = int(sizeof(typename S::value_type));
+    if constexpr (step < 0 || step * size % bytes != 0)
+        return 0;
+    else
+        return bytes;
+}
+
 /// The same move, issued asynchronously.
 struct CopyAsync {
     template <class TSrc, class TDst>

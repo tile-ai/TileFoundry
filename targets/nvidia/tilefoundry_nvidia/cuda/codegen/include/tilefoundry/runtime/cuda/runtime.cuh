@@ -15,6 +15,7 @@
 #include <cute/arch/mma_sm80.hpp>
 #include <cute/arch/mma_sm89.hpp>
 #include <cstdint>
+#include <cstdio>
 #include <cassert>
 #include <cuda_fp8.h>
 #include <cooperative_groups.h>

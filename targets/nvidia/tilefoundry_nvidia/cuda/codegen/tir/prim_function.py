@@ -64,6 +64,7 @@ def emit_range_dispatch(fn, ctx: context.Context, emit_branch) -> None:
         ctx.dedent()
     ctx.emit("} else {")
     ctx.indent()
+    ctx.leaves()
     ctx.emit("__trap();")
     ctx.dedent()
     ctx.emit("}")
