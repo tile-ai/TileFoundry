@@ -8,6 +8,8 @@ from tilefoundry.passes import transforms
 from tilefoundry_apple.ane import isa
 from tilefoundry_apple.ane import target as ane_target
 
+from .static_loops import expand_static_loops
+
 
 @dataclass(frozen=True)
 class L2Offset(expr.IRMetadata):
@@ -112,6 +114,13 @@ class ConvertHIRToTIR(transforms.ConvertHIRToTIR):
     """Lower scheduled HIR with the visitor that issues ANE instructions."""
 
     visitor = Lowering
+
+    def run(self, module):
+        if self.options.lower and module.entry is not None:
+            root = module.entry_function()
+            if isinstance(root, core.Function) and expr.get_metadata(root, analysis.AllocationSummaryMetadata):
+                module = expand_static_loops(module, root)
+        return super().run(module)
 
 
 __all__ = ["ConvertHIRToTIR", "L2Offset", "Lowering", "OutputNames"]

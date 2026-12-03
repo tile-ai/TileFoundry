@@ -104,6 +104,10 @@ class Walker(core.StmtVisitor[None]):
         super().generic_visit(stmt, label)
 
     def visit_Evaluate(self, stmt: core.Evaluate, label: str) -> None:
+        if isinstance(stmt.callable, core.FunctionRef):
+            raise ValueError(
+                f"{label}: an H14 task descriptor cannot call {stmt.callable.qualified_name!r}"
+            )
         call = expr.Call(stmt.callable, stmt.args, type=types.TupleType.Void)
         self.calls.append(call)
 
