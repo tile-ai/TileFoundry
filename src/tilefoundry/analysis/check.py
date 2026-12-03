@@ -323,6 +323,7 @@ def check_analyses(
 
 
 __all__ = [
+    "NODE_BUDGET",
     "CheckContext",
     "PerformanceChecker",
     "check_analyses",

@@ -7,7 +7,7 @@ from tilefoundry.dsl import Layout, Mesh, ModuleList, T, Tensor, Topology, func,
 from tilefoundry.ir import core
 from tilefoundry.schedule import finalize
 from tilefoundry_apple import ane
-from tilefoundry_apple.ane.codegen.module import function_image
+from tilefoundry_apple.ane.codegen import module as ane_codegen
 
 from ..fixtures.scheduled.unary_tiled import Program as Expanded
 
@@ -35,7 +35,7 @@ class Looped:
 def image(program):
     checked = analysis.check_program(program, program.entry_function())
     fn = finalize(analysis.analyze(*checked, analysis="memory")).entry_function()
-    return function_image(fn).to_bytes()
+    return ane_codegen.function_image(fn).to_bytes()
 
 
 def test_strided_loop_matches_unrolled_image():
@@ -57,4 +57,4 @@ def test_static_expansion_retains_submodule_call():
     lowered = finalize(analysis.analyze(*checked, analysis="memory"))
     assert "tiles" in lowered.children
     with pytest.raises(ValueError, match="H14 task descriptor cannot call 'tiles'"):
-        function_image(lowered.entry_function())
+        ane_codegen.function_image(lowered.entry_function())

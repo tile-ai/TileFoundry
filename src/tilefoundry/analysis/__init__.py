@@ -18,7 +18,7 @@ from .allocation import (
     storage_bytes,
 )
 from .api import Result, analyze, build_context
-from .check import check_program, program_dim_vars
+from .check import NODE_BUDGET, check_program, program_dim_vars
 from .compute_cost import inflight_bytes, local_duration_ns
 from .errors import Error
 from .iteration_scope import IterationScope, build_scopes
