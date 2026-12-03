@@ -119,6 +119,27 @@ def test_view_into_a_padded_tile_round_trips(target: cuda.Target) -> None:
     assert torch.equal(b, a)
 
 
+@pytest.mark.parametrize("target", CUDA_TARGETS)
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
+def test_rows_no_stride_divides_round_trip(target: cuda.Target) -> None:
+    """Rows of three and of six floats laid end to end reach shared tiles and leave them.
+
+    Each pair runs on as one stretch, so CuTe offered moves of 2 and 4 floats.
+    It then split each row by that width and stopped at compile time on the
+    row stride of 3 and of 6.
+    """
+    OddRows = cli.load_authored_ir(f"{OPS / 'odd_rows_copy.py'}:OddRows")
+    rm = tilefoundry.compile(retarget(OddRows, target), target=target)
+    a3 = torch.randn(2, 3, device="cuda")
+    b3 = torch.zeros_like(a3)
+    a6 = torch.randn(2, 6, device="cuda")
+    b6 = torch.zeros_like(a6)
+    rm(a3, b3, a6, b6)
+    torch.cuda.synchronize()
+    assert torch.equal(b3, a3)
+    assert torch.equal(b6, a6)
+
+
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
 def test_plain_window_round_trips_fragments() -> None:
     """A copy with one plain and one sharded operand moves the unit's slice.

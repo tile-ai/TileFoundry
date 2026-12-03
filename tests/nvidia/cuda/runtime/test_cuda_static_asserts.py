@@ -46,6 +46,7 @@ CASES: dict[int, str | None] = {
     27: "operands must be one atom's lane fragments",
     28: "operands must be one atom's lane fragments",
     29: "operands must be one atom's lane fragments",
+    30: "these two views share no run wide enough for cp.async",
 }
 
 _DIAGNOSTIC = re.compile(r"\n(?=\S+\(\d+\): (?!note))")
