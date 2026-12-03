@@ -1,10 +1,11 @@
 """Emit one lowered ANE entry: walk its statements into passes, then frame the descriptors."""
 
 from collections.abc import Mapping
+from dataclasses import replace
 
-from tilefoundry import codegen
+from tilefoundry import codegen, services
 from tilefoundry import target as tilefoundry_target
-from tilefoundry.ir import core, expr, types
+from tilefoundry.ir import core, dim, expr, types
 from tilefoundry.ir.hir import tensor
 from tilefoundry.ir.tir import memory
 from tilefoundry_apple.ane import isa, target
@@ -12,6 +13,16 @@ from tilefoundry_apple.ane.codegen import context, program
 
 ENGINE_MESH = (("engine", 1),)
 FP16_BYTES = 2
+
+
+def index_value(value):
+    """Read an integer operand after binding the enclosing loop coordinates."""
+    fixed = expr.static_dim_value(value)
+    if fixed is None:
+        fixed = expr.static_dim_value(services.normalize_dim(value))
+    if fixed is None:
+        raise ValueError("ANE descriptor coordinates require a statically known integer")
+    return fixed
 
 
 def view_binding(value: expr.Expr) -> tuple[expr.Expr, int]:
@@ -64,9 +75,8 @@ def view_binding(value: expr.Expr) -> tuple[expr.Expr, int]:
         raise ValueError("Slice starts, sizes, strides and layout axes must match the tensor rank")
     total = 0
     for axis, begin in enumerate(starts.elements):
-        if not isinstance(begin, expr.Constant):
-            raise ValueError("ANE nonconstant slice start is not decoded yet")
-        if type(begin.value) is not int or begin.value < 0:
+        start = index_value(begin)
+        if start < 0:
             raise ValueError("Slice starts must be non-negative integer constants")
         step = expr.static_dim_value(layout.strides[axis])
         extent = expr.static_dim_value(source.type.shape[axis])
@@ -76,10 +86,15 @@ def view_binding(value: expr.Expr) -> tuple[expr.Expr, int]:
             raise ValueError("ANE dynamic slice geometry is not decoded yet")
         if size < 0 or stride <= 0:
             raise ValueError("Slice sizes must be non-negative and strides must be positive")
-        if begin.value >= extent or (size and begin.value + (size - 1) * stride >= extent):
+        if start >= extent or (size and start + (size - 1) * stride >= extent):
             raise ValueError(f"Slice window leaves source axis {axis}")
-        total += begin.value * step
+        total += start * step
     return source, total * FP16_BYTES
+
+
+class Operands(core.ExprCloner):
+    def visit_Var(self, node, bindings):
+        return bindings.get(id(node), node)
 
 
 class Walker(core.StmtVisitor[None]):
@@ -88,6 +103,7 @@ class Walker(core.StmtVisitor[None]):
     def __init__(self, ctx: context.Context) -> None:
         self.ctx = ctx
         self.calls: list[expr.Call] = []
+        self.bindings = {}
 
     def generic_visit(self, stmt, label) -> None:
         raise ValueError(f"{label}: cannot emit {type(stmt).__name__} as an ANE task descriptor")
@@ -96,7 +112,25 @@ class Walker(core.StmtVisitor[None]):
         super().generic_visit(stmt, label)
 
     def visit_LetStmt(self, stmt: core.LetStmt, label: str) -> None:
-        self.ctx.bind(stmt.var, *view_binding(stmt.value))
+        value = Operands().visit(stmt.value, self.bindings) if self.bindings else stmt.value
+        var = stmt.var
+        if self.bindings:
+            var = replace(var, name=f"{var.name}@{len(self.ctx.addresses)}")
+            self.bindings[id(stmt.var)] = var
+        self.ctx.bind(var, *view_binding(value))
+
+    def visit_For(self, stmt: core.For, label: str) -> None:
+        """Issue one descriptor per scheduled instruction at its concrete tile address."""
+        outer = self.bindings
+        operands = Operands()
+        start, stop, step = (index_value(operands.visit(bound, outer))
+                             for bound in (stmt.start, stmt.stop, stmt.step))
+        if step <= 0:
+            raise ValueError(f"{label}: ANE loop step must be positive")
+        for index in range(start, stop, step):
+            self.bindings = {**outer, id(stmt.induction_var): dim.i64_const(index)}
+            self.visit(stmt.body, label)
+        self.bindings = outer
 
     def visit_MeshScope(self, stmt: core.MeshScope, label: str) -> None:
         if tuple((item.name, item.size) for item in stmt.mesh.topologies) != ENGINE_MESH:
@@ -108,7 +142,8 @@ class Walker(core.StmtVisitor[None]):
             raise ValueError(
                 f"{label}: an H14 task descriptor cannot call {stmt.callable.qualified_name!r}"
             )
-        call = expr.Call(stmt.callable, stmt.args, type=types.TupleType.Void)
+        args = tuple(self.bindings.get(id(arg), arg) for arg in stmt.args)
+        call = expr.Call(stmt.callable, args, type=types.TupleType.Void)
         self.calls.append(call)
 
 

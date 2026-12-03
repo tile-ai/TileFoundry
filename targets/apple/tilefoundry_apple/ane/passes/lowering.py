@@ -8,8 +8,6 @@ from tilefoundry.passes import transforms
 from tilefoundry_apple.ane import isa
 from tilefoundry_apple.ane import target as ane_target
 
-from .static_loops import expand_static_loops
-
 
 @dataclass(frozen=True)
 class L2Offset(expr.IRMetadata):
@@ -88,6 +86,40 @@ class Lowering(transforms.Lowering):
             ctx.builder.add(core.Evaluate(op, issued))
         return values[destination.name]
 
+    def visit_LoopRegion(self, loop: core.LoopRegion, ctx):
+        """Lower the loop body once, using the storage assigned to its carried tensors."""
+        carried = []
+        for param, initial, yielded in loop.carries():
+            self.visit(initial, ctx)
+            edges = (
+                (param, analysis.AliasKind.CARRY_INIT, initial),
+                (yielded, analysis.AliasKind.CARRY_YIELD, param),
+            )
+            if not all(
+                any(alias.kind is kind and alias.target == core.SSAValue(owner)
+                    for alias in ctx.storage.aliases_of(core.SSAValue(source)))
+                for source, kind, owner in edges
+            ):
+                raise transforms.LoweringError("ANE loop carries require in-place updates")
+            value = ctx.result(param)
+            self.memo[id(param)] = (param, value)
+            carried.append(value)
+        induction = expr.Var(loop.induction_var.name, type=transforms.INDEX)
+        self.memo[id(loop.induction_var)] = (loop.induction_var, induction)
+        bounds = tuple(self.visit(bound, ctx=ctx, dimension=True) for bound in (loop.start, loop.extent, loop.step))
+        with ctx.builder.region(loop=(induction, *bounds), owner=loop) as scope:
+            inner = self.on_region_start(loop, ctx)
+            body = self.visit(loop.body, inner)
+            for value in loop.yield_values:
+                self.visit(value, inner)
+            if not carried:
+                scope.yield_value(body)
+            elif len(carried) == 1:
+                scope.yield_value(carried[0])
+            else:
+                scope.yield_value(hir.tensor.pack(tuple(carried)))
+        return scope.result
+
     def visit_InsertSlice(self, call: expr.Call, operands, ctx) -> expr.Expr:
         """Return the destination a ``T.ane.store`` already wrote the update's window of.
 
@@ -114,13 +146,6 @@ class ConvertHIRToTIR(transforms.ConvertHIRToTIR):
     """Lower scheduled HIR with the visitor that issues ANE instructions."""
 
     visitor = Lowering
-
-    def run(self, module):
-        if self.options.lower and module.entry is not None:
-            root = module.entry_function()
-            if isinstance(root, core.Function) and expr.get_metadata(root, analysis.AllocationSummaryMetadata):
-                module = expand_static_loops(module, root)
-        return super().run(module)
 
 
 __all__ = ["ConvertHIRToTIR", "L2Offset", "Lowering", "OutputNames"]
