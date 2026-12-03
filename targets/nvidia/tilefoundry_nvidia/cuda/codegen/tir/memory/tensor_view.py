@@ -310,9 +310,11 @@ class CoordinateVisitor(core.ExprVisitor[str]):
     def leaf(self, node, ctx: context.Context) -> str:
         shape = getattr(getattr(node, "type", None), "shape", ()) or ()
         dims = tuple(getattr(d, "value", d) for d in shape)
-        if dims == ():
+        storage = getattr(getattr(node, "type", None), "storage", None)
+        stored = storage in (expr.StorageKind.GMEM, expr.StorageKind.SMEM, expr.StorageKind.RMEM)
+        if dims == () and not stored:
             return ctx.name_for(node)
-        if dims == (1,):
+        if dims in ((), (1,)):
             return context.scalar_read(node, ctx)
         raise NotImplementedError(
             f"pointer slice coordinate from a rank-{len(dims)} offset {dims} is not supported"
@@ -326,11 +328,12 @@ def coord_ref(index_var, ctx: context.Context) -> str:
     """Render a compile-time, scalar, or one-element absolute coordinate.
 
     Integer literals become static coordinates; rank-zero scalars use their
-    native names; one-element offset tensors read element zero. Dim arithmetic
-    renders as the arithmetic itself: a multiplication preserves grid output
-    address after an ordinal is converted to an element start, and an addition
-    moves a window's base by a compile-time offset. A mesh coordinate reads this
-    unit's coord along its mesh axis. Other forms fail closed.
+    native names; one-element offset tensors and rank-zero tensors held in
+    memory read element zero. Dim arithmetic renders as the arithmetic
+    itself: a multiplication preserves grid output address after an ordinal
+    is converted to an element start, and an addition moves a window's base
+    by a compile-time offset. A mesh coordinate reads this unit's coord along
+    its mesh axis. Other forms fail closed.
     """
     return CoordinateVisitor().visit(index_var, ctx)
 
@@ -791,6 +794,7 @@ def emit(let: core.LetStmt, ctx: context.Context) -> None:
 
 
 __all__ = [
+    "coord_ref",
     "emit_paired",
     "register_start",
     "render_attr",
