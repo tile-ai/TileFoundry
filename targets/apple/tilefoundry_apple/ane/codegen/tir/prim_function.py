@@ -12,7 +12,6 @@ from tilefoundry_apple.ane import isa, target
 from tilefoundry_apple.ane.codegen import context, program
 
 ENGINE_MESH = (("engine", 1),)
-FP16_BYTES = 2
 
 
 def index_value(value):
@@ -66,7 +65,8 @@ def view_binding(value: expr.Expr) -> tuple[expr.Expr, int]:
     layout = source.type.layout
     if not isinstance(layout, types.Layout):
         raise ValueError("ANE slice layout is not decoded yet")
-    if source.type.dtype.value_dtype is not expr.DType.f16:
+    value_dtype = source.type.dtype.value_dtype
+    if value_dtype is not expr.DType.f16:
         raise ValueError("ANE slice address requires an fp16 tensor")
     rank = len(source.type.shape)
     if (not isinstance(starts, expr.Tuple) or len(starts.elements) != rank
@@ -89,7 +89,7 @@ def view_binding(value: expr.Expr) -> tuple[expr.Expr, int]:
         if start >= extent or (size and start + (size - 1) * stride >= extent):
             raise ValueError(f"Slice window leaves source axis {axis}")
         total += start * step
-    return source, total * FP16_BYTES
+    return source, total * (value_dtype.bit_width // 8)
 
 
 class Operands(core.ExprCloner):
