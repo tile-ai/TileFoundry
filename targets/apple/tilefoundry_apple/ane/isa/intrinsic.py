@@ -7,7 +7,6 @@ from . import dma, fields, rules
 from .arith import align_up
 from .tensor_desc import L2_ROW_ALIGN, NE_CHANNEL_GROUP, SURFACE_ROW_ALIGN, Engine, TensorDesc
 
-FP16_BYTES = 2
 DATA_SET_ID = 14
 PLANAR_MIN_ROW_BYTES = 32
 NEURAL_MIN_ROW_BYTES = 16
@@ -63,7 +62,7 @@ def splice(*parts: Mapping[int, int]) -> fields.Writes:
 def require_row_width(desc: TensorDesc, minimum: int) -> None:
     """Reject a feature map whose dense row selects an undecoded format entry."""
     desc.validate_feature()
-    dense = desc.width * FP16_BYTES
+    dense = desc.width * desc.element_bytes
     if dense < minimum:
         raise ValueError(
             f"feature map {desc.channels}x{desc.height}x{desc.width} has a {dense} "
@@ -282,7 +281,7 @@ def coefficient_dma(
     if not 1 <= inputs:
         raise ValueError(f"coefficient columns {inputs} must be positive")
     columns = max(1, -(-inputs // KERNEL_DMA_COEFF_SLOTS))
-    payload = columns * outputs * FP16_BYTES
+    payload = columns * outputs * struct.calcsize("<e")
     block = max(
         KERNEL_DMA_MIN_BLOCK,
         -(-payload // KERNEL_DMA_MIN_BLOCK) * KERNEL_DMA_MIN_BLOCK,
@@ -591,7 +590,7 @@ def activation(
     row, and the result lands one row along.
     """
     source.validate_feature()
-    row = source.width * FP16_BYTES
+    row = source.width * source.element_bytes
     column = l2_units(row)
     return splice(
         COMMON.pack(
@@ -872,7 +871,7 @@ def compute_ne(
         raise ValueError(
             f"neural engine pass over {shown.channels} channels is not decoded yet"
         )
-    dense_row = shown.width * FP16_BYTES
+    dense_row = shown.width * shown.element_bytes
     ratio = NE_WIDTH_UNIT // dense_row
     if NE_WIDTH_UNIT % dense_row or ratio < 1 or ratio & (ratio - 1):
         raise ValueError(f"neural width code for dense row {dense_row} bytes is not decoded yet")
