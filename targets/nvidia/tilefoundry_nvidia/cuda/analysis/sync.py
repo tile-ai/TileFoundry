@@ -41,6 +41,7 @@ from .threads import refuse_thread_overlaps
 DONE = -1
 UNCOMMITTED = -2
 LOOP_LIMIT = 64
+AGE_LIMIT = 7
 
 
 class StepKind(Enum):
@@ -59,13 +60,14 @@ class SyncStep:
 
     A commit, a wait or a fence is for one completion ``group``; a barrier runs
     over ``mesh``; a proxy fence publishes accesses to ``storage``, None for
-    shared memory.
+    shared memory. A wait leaves the ``n`` groups committed last in flight.
     """
 
     kind: StepKind
     mesh: types.Mesh | None = None
     group: Group | None = None
     storage: expr.StorageKind | None = None
+    n: int = 0
 
 
 @dataclass(frozen=True)
@@ -113,6 +115,8 @@ class Use:
 
     ``threads`` is the layout that gives each of those bytes to one executing
     thread, when there is one. A root of None in ``global_roots`` is unknown.
+    ``slot`` is ``(ring, r, S)`` when the bytes are slot ``r`` places after the current
+    iteration's in a ring of ``S`` slots that a ``Pipeline`` issues ahead into.
     """
 
     effect: Effect
@@ -120,6 +124,7 @@ class Use:
     register: core.SSAValue | None = None
     threads: types.ShardLayout | None = None
     global_roots: tuple = ()
+    slot: tuple[int, int, int] | None = None
 
 
 @dataclass(frozen=True)
@@ -142,12 +147,12 @@ class Action:
 class Access:
     """One access a later one may have to follow.
 
-    ``ordered`` holds ``(mesh chain, published)`` for each barrier that ordered it;
-    it orders the access only for threads inside that scope, and ``published``
-    says a proxy fence ran before the barrier. ``fenced`` says the executing threads
-    ran the proxy fence after it, and ``group_fenced`` that its group's fence ran
-    since this register access. ``execution_mesh`` and ``unit`` are the threads that execute
-    the issue and the collective unit whose steps they run together, if any.
+    ``state`` is ``UNCOMMITTED``, ``DONE``, or once committed its group's commits since, up to
+    ``AGE_LIMIT``; ``slot`` is its use's. ``ordered`` holds ``(mesh chain, published)`` per
+    barrier that ordered it, for threads inside that scope; ``published`` says a proxy fence ran
+    before the barrier. ``fenced`` says the executing threads ran the proxy fence after it, and
+    ``group_fenced`` that its group's fence ran since this register access. ``execution_mesh``
+    and ``unit`` are the threads that issue it and the collective unit they run its steps with.
     """
 
     position: tuple[int, int]
@@ -166,6 +171,38 @@ class Access:
     fenced: bool = False
     group_fenced: bool = False
     global_roots: tuple = ()
+    slot: tuple[int, int, int] | None = None
+
+
+@dataclass(frozen=True)
+class PipelineMetadata(expr.IRMetadata):
+    """On a ``LoopRegion``: staged copies lowering issues ``lead`` iterations early.
+
+    ``regions`` are the body's ``MeshRegion`` children that hold the ``copies``. Lowering
+    issues them ``lead`` times before the loop, and in each iteration once more right
+    after ``anchor``'s statements for the iteration ``lead`` later, when it exists. It
+    commits one ``cp.async`` group after each of those batches, issued or not. A copy's
+    steps sit under the tags ``("prologue", batch)`` and ``"ahead"``.
+    """
+
+    family: ClassVar[str] = "sync"
+
+    regions: tuple[core.SSAValue, ...] = ()
+    copies: tuple[core.SSAValue, ...] = ()
+    anchor: core.SSAValue | None = None
+    lead: int = 0
+
+
+@dataclass(frozen=True)
+class Pipeline:
+    """What the planner keeps for one loop it issues ahead in.
+
+    ``rings`` maps each ring's owned span to ``(key, S)``.
+    """
+
+    loop: core.LoopRegion
+    metadata: PipelineMetadata
+    rings: dict
 
 
 class UnplacedError(Exception):
@@ -195,8 +232,23 @@ def carry_positions(liveness: analysis.LivenessMetadata, loop: core.LoopRegion, 
     return (start, slot - len(loop.yield_values) - 1), (backedge, slot)
 
 
+def slotted(uses, rings, r) -> tuple[Use, ...]:
+    """*uses* with slot ``r`` on each use of exactly one ring's span."""
+    return tuple(
+        replace(use, slot=(rings[use.spans[0]][0], r % rings[use.spans[0]][1], rings[use.spans[0]][1]))
+        if len(set(use.spans)) == 1 and use.spans[0] in rings and use.slot is None
+        else use
+        for use in uses
+    )
+
+
 def overlap(a, b) -> bool:
     return a is None or b is None or (a[0] < b[1] and b[0] < a[1])
+
+
+def touches(use: Use, spans) -> bool:
+    """Whether *use* may share a byte with one of *spans*, by the overlap ``conflicts`` uses."""
+    return any(overlap(a, b) for a in use.spans for b in spans)
 
 
 def threads_of(op, type_, owners, mesh=None) -> types.ShardLayout | None:
@@ -284,12 +336,7 @@ class Planner:
         self.returned = set(self.roots(core.ssa_leaves(function.body)))
         self.root = context.scope
         self.locations = self.root.snapshot.definition.locations
-        self.nodes = {}
-        pending = [self.root]
-        while pending:
-            node = pending.pop()
-            self.nodes[id(node.owner)] = node
-            pending.extend(node.children)
+        self.nodes = {id(node.owner): node for node in self.scopes_under(self.root)}
         self.by_id = {id(node): node for node in self.nodes.values()}
         self.kids: dict[int, list] = {id(node): [] for node in self.nodes.values()}
         self.actions: dict[tuple[int, int], Action] = {}
@@ -301,7 +348,12 @@ class Planner:
         self.entered: dict[tuple[int, int], int] = {}
         self.seq = 0
         self.loads = False
+        self.pipelines: dict[int, Pipeline] = {}
+        self.commits: frozenset = frozenset()
         self.build()
+        for node in tuple(self.nodes.values()):
+            if isinstance(node.owner, core.LoopRegion):
+                self.pipeline(node)
 
     def aliases_of(self, leaf):
         value = self.values.get(leaf)
@@ -330,6 +382,176 @@ class Planner:
         self.actions[action.position] = action
         self.names[action.position] = (action.owner, action.tag)
         self.kids[id(scope)].append((action.position, action))
+
+    def scopes_under(self, scope):
+        """*scope* and every scope inside it."""
+        pending, found = [scope], []
+        while pending:
+            node = pending.pop()
+            found.append(node)
+            pending.extend(node.children)
+        return found
+
+    def staged_rings(self, loop: core.LoopRegion) -> dict:
+        """Each ``buffers=S`` allocation that *loop* alone turns, as span to ``(key, S)``."""
+        rings = {}
+        for value in self.values:
+            root = self.summary.root(value).value.expr
+            placed = expr.get_metadata(root, analysis.MemoryMetadata)
+            scope = self.locations.get(id(root))
+            if (
+                getattr(root, "target", None) is None
+                or getattr(root.target, "buffers", 1) < 2
+                or placed is None
+                or len(placed.offsets) < 2
+                or scope is None
+            ):
+                continue
+            loops = {id(node.owner) for node in (scope, *scope.ancestors()) if isinstance(node.owner, core.LoopRegion)}
+            if loops == {id(loop)}:
+                rings[analysis.owned_bytes(self.summary, value)] = (id(root), len(placed.offsets))
+        return rings
+
+    def pipeline(self, inner) -> None:
+        """Issue *inner*'s staged copies ahead when every condition for that holds.
+
+        The conditions are in
+        [analysis §1](targets/nvidia/tilefoundry_nvidia/cuda/docs/spec/analysis.md#1-sync).
+        ``issues_ahead`` judges each copy. This judges the loop, that each copy is alone in its
+        region, and that every other access in the loop to the rings is a later action of the
+        body itself.
+        """
+        loop = inner.owner
+        bounds = tuple(expr.static_dim_value(value) for value in (loop.start, loop.extent, loop.step))
+        threads = prod(topology.size for topology in self.context.topologies or () if topology.name == "thread")
+        warp = self.context.target.architecture.max_threads_per_warp
+        if None in bounds or bounds[2] <= 0 or bounds[1] <= bounds[0] or threads > warp:
+            return
+        rings = self.staged_rings(loop)
+        under = self.scopes_under(inner)
+        actions = [(scope, position, child) for scope in under for position, child in self.kids[id(scope)]
+                   if isinstance(child, Action)]
+        grouped = [item for item in actions if any(use.effect.group is Group.CP_ASYNC for use in item[2].uses)]
+        if not grouped or not rings:
+            return
+        regions, copies, last = [], [], None
+        for position, child in self.kids[id(inner)]:
+            if isinstance(child, Action) or not isinstance(child.owner, core.MeshRegion):
+                continue
+            held = [item for item in actions if any(item[0] is scope for scope in self.scopes_under(child))]
+            if not any(item in grouped for item in held):
+                continue
+            if len(held) != 1 or not self.issues_ahead(held[0][2], child, inner, rings):
+                return
+            regions.append(child.owner)
+            copies.append(held[0])
+            last = position
+        if len(copies) != len(grouped):
+            return
+        spans = {span for _, _, action in copies for use in action.uses if use.effect.write for span in use.spans}
+        if any(
+            item[0] is not inner and item not in copies and any(touches(use, spans) for use in item[2].uses)
+            for item in actions
+        ):
+            return
+        for _, position, action in copies:
+            written = {span for use in action.uses if use.effect.write for span in use.spans}
+            if any(item[1] < position and any(touches(use, written) for use in item[2].uses) for item in actions):
+                return
+        anchor = next(
+            (item for item in sorted(actions, key=lambda item: item[1])
+             if item[1] > last and any(not use.effect.write and touches(use, spans) for use in item[2].uses)),
+            None,
+        )
+        if anchor is None:
+            return
+        lead = min(rings[span][1] for span in spans) - 1
+        metadata = PipelineMetadata(
+            tuple(core.SSAValue(region) for region in regions),
+            tuple(core.SSAValue(action.owner) for _, _, action in copies),
+            core.SSAValue(anchor[2].owner),
+            lead,
+        )
+        self.ahead(inner, copies, anchor, lead, rings, metadata)
+
+    def issues_ahead(self, action: Action, region, inner, rings) -> bool:
+        """Whether *action*, held by *region* in loop *inner*, can run ahead.
+
+        It writes one ring, reads only global roots nothing writes, and *region* uses no value
+        *inner* computes but the ring and the induction variable.
+        """
+        writes = [use for use in action.uses if use.effect.write]
+        reads = [use for use in action.uses if not use.effect.write]
+        if len(writes) != 1 or len(set(writes[0].spans)) != 1 or writes[0].spans[0] not in rings:
+            return False
+        roots = {root for use in reads for root in use.global_roots}
+        if not roots or None in roots or any(use.spans or use.register is not None for use in reads):
+            return False
+        if any(
+            use.effect.write and set(use.global_roots) & (roots | {None})
+            for other in self.actions.values() for use in other.uses
+        ):
+            return False
+        inside = set(map(id, self.scopes_under(region)))
+        loop_scopes = set(map(id, self.scopes_under(inner)))
+        carried = set(map(id, inner.owner.params[: len(inner.owner.yield_values)]))
+        staged = {key for key, _ in rings.values()}
+        for node in core.collect_exprs(region.owner):
+            scope = self.locations.get(id(node))
+            if isinstance(node, expr.Var) and id(node) in carried:
+                return False
+            if (
+                isinstance(node, expr.Call)
+                and id(node) not in staged
+                and scope is not None
+                and id(scope) in loop_scopes
+                and id(scope) not in inside
+            ):
+                return False
+        return True
+
+    def ahead(self, inner, copies, anchor, lead, rings, metadata) -> None:
+        """Replace *copies* by the ``lead`` batches before the loop and one batch after *anchor*.
+
+        The batches before the loop sort after its entry copies, the last of which sits at
+        ``(event, -2)``, and before the loop at ``(event, -1)``: lowering issues them there.
+        """
+        loop = inner.owner
+        for scope, position, action in copies:
+            self.kids[id(scope)].remove((position, action))
+            del self.actions[position]
+            del self.names[position]
+        event = region_position(self.liveness, loop)[0]
+        ends = []
+        for batch in range(lead):
+            for index, (_, _, action) in enumerate(copies):
+                position = (event, -2, batch * len(copies) + index)
+                self.add(inner.parent, replace(
+                    action, position=position, tag=("prologue", batch),
+                    uses=slotted(action.uses, rings, batch),
+                ))
+            ends.append(position)
+        anchor_scope, anchor_position, _ = anchor
+        for index, (_, _, action) in enumerate(copies):
+            position = (anchor_position[0], 1_000_000 + index)
+            self.add(anchor_scope, replace(
+                action, position=position, tag="ahead", uses=slotted(action.uses, rings, lead),
+            ))
+        ends.append(position)
+        for scope in self.scopes_under(inner):
+            self.kids[id(scope)] = [
+                (position, replace(child, uses=slotted(child.uses, rings, 0)))
+                if isinstance(child, Action)
+                else (position, child)
+                for position, child in self.kids[id(scope)]
+            ]
+            for position, child in self.kids[id(scope)]:
+                if isinstance(child, Action):
+                    self.actions[position] = child
+        for children in self.kids.values():
+            children.sort(key=lambda item: item[0])
+        self.pipelines[id(loop)] = Pipeline(loop, metadata, rings)
+        self.commits = self.commits | frozenset(ends)
 
     def loop_actions(self, loop: core.LoopRegion, inner) -> None:
         outer = inner.parent
@@ -650,6 +872,9 @@ class Planner:
                 raise UnplacedError(access.position, f"{name} may still be in flight at the return")
         for node in core.collect_exprs(self.function.body):
             node.detach_metadata(SyncMetadata)
+            node.detach_metadata(PipelineMetadata)
+        for pipeline in self.pipelines.values():
+            pipeline.loop.attach_metadata(pipeline.metadata)
         steps: dict[int, tuple[expr.Expr, list]] = {}
         for position, planned in sorted(self.planned.items()):
             owner, tag = self.names[position]
@@ -724,8 +949,15 @@ class Planner:
         start = self.seq
         self.seq += 1
         head = state
+        pipeline = self.pipelines.get(id(scope.owner))
+        keys = set() if pipeline is None else {key for key, _ in pipeline.rings.values()}
         for _ in range(LOOP_LIMIT):
-            end = self.walk(scope, head)
+            end = frozenset(
+                (replace(access, slot=(slot[0], (slot[1] - 1) % slot[2], slot[2])), seq)
+                if (slot := access.slot) is not None and slot[0] in keys
+                else (access, seq)
+                for access, seq in self.walk(scope, head)
+            )
             joined = frozenset((access, min(seq, start)) for access, seq in head | end)
             if joined == head:
                 return head
@@ -742,6 +974,8 @@ class Planner:
         self.seq += 1
         made = frozenset((self.access(action, use, scope), self.seq) for use in action.uses)
         state = state | made
+        if action.position in self.commits:
+            state = self.effect(SyncStep(StepKind.COMMIT, group=Group.CP_ASYNC), scope, state, self.seq + 1)
         if action.position in self.in_place:
             state = self.complete_in_place(action, state)
         return state
@@ -781,6 +1015,7 @@ class Planner:
             effect.unit,
             use.threads,
             global_roots=use.global_roots,
+            slot=use.slot,
         )
 
     def order(self, action: Action, use: Use, scope, state):
@@ -796,6 +1031,8 @@ class Planner:
                 return state
             access, seq = pending[0]
             meeting, position = self.meeting(access.position, action.position)
+            if access.slot is not None and use.slot is not None:
+                meeting, position = scope, action.position
             if access.state != DONE:
                 if access.unit is not None:
                     try:
@@ -806,7 +1043,16 @@ class Planner:
                 if access.state == UNCOMMITTED:
                     commit = SyncStep(StepKind.COMMIT, group=group)
                     state = self.plan(commit, meeting, position, state)
-                state = self.plan(SyncStep(StepKind.WAIT, group=group), meeting, position, state)
+                n = 0
+                if group is Group.CP_ASYNC and access.slot is not None:
+                    issue = (access.position, access.write, access.meshes, access.slot, seq)
+                    n = min((
+                        other.state
+                        for other, later in state
+                        if (other.position, other.write, other.meshes, other.slot, later) == issue
+                        and other.state >= 0
+                    ), default=0)
+                state = self.plan(SyncStep(StepKind.WAIT, group=group, n=n), meeting, position, state)
             if access.register is None:
                 if use.effect.proxy is Proxy.ASYNC and access.proxy is Proxy.GENERIC:
                     storage = expr.StorageKind.GMEM if access.global_roots else None
@@ -849,6 +1095,9 @@ class Planner:
             return (use.effect.write or access.write) and not chained
         if not (use.effect.write or access.write):
             return False
+        if use.slot is not None and access.slot is not None and use.slot[0] == access.slot[0]:
+            if use.slot[1] != access.slot[1]:
+                return False
         if use.global_roots or access.global_roots:
             if Proxy.ASYNC not in (use.effect.proxy, access.proxy) or not any(
                 a is None or b is None or a == b
@@ -907,7 +1156,14 @@ class Planner:
 
     def plan(self, step: SyncStep, scope, position, state):
         planned = self.planned.setdefault(position, [])
-        if step not in planned:
+        wait = next((
+            index for index, other in enumerate(planned)
+            if step.kind is StepKind.WAIT and other.kind is StepKind.WAIT and other.group is step.group
+        ), None)
+        if wait is not None:
+            step = replace(step, n=min(step.n, planned[wait].n))
+            planned[wait] = step
+        elif step not in planned:
             planned.append(step)
             planned.sort(
                 key=lambda item: (
@@ -1019,9 +1275,9 @@ class Planner:
         for access, seq in state:
             issued = seq < limit and access.meshes[: len(meshes)] == meshes
             grouped = access.group == step.group
-            if issued and step.kind is StepKind.COMMIT and grouped and access.state == UNCOMMITTED:
-                access = replace(access, state=0)
-            elif issued and step.kind is StepKind.WAIT and grouped and access.state >= 0:
+            if issued and step.kind is StepKind.COMMIT and grouped and access.state != DONE:
+                access = replace(access, state=min(access.state + 1, AGE_LIMIT) if access.state >= 0 else 0)
+            elif issued and step.kind is StepKind.WAIT and grouped and access.state >= step.n:
                 access = replace(access, state=DONE)
             elif (
                 issued
@@ -1064,6 +1320,7 @@ def analyze_sync(function: core.Function, context: analysis.AnalyzeContext) -> N
 
 
 __all__ = [
+    "PipelineMetadata",
     "StepKind",
     "SyncMetadata",
     "SyncPlanMetadata",

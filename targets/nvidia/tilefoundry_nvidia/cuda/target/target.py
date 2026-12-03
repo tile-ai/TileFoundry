@@ -145,7 +145,7 @@ class Target(target.Target):
                 "sync",
                 analysis.analyze_sync,
                 requires=("memory",),
-                produces=(analysis.SyncPlanMetadata, analysis.SyncMetadata),
+                produces=(analysis.SyncPlanMetadata, analysis.SyncMetadata, analysis.PipelineMetadata),
             )
         return super().get_analyzer(selector)
 

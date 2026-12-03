@@ -5,11 +5,11 @@ See [passes §7.1](targets/nvidia/tilefoundry_nvidia/cuda/docs/spec/passes.md#71
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from math import prod
 from types import MappingProxyType
 
-from tilefoundry import target
+from tilefoundry import services, target
 from tilefoundry.interfaces import schedule
 from tilefoundry.ir import core, dim, expr, hir, tir, types, utils
 from tilefoundry.ir.tir import memory
@@ -20,11 +20,11 @@ from tilefoundry_nvidia.cuda.ir.tir import memory as cuda_memory
 from tilefoundry_nvidia.cuda.ir.tir import sync
 
 STEPS = MappingProxyType({
-    (analysis.StepKind.COMMIT, analysis.Group.CP_ASYNC): tir.async_copy.CpAsyncCommit,
-    (analysis.StepKind.COMMIT, analysis.Group.WGMMA): sync.WgmmaCommitGroup,
-    (analysis.StepKind.WAIT, analysis.Group.CP_ASYNC): lambda: tir.async_copy.CpAsyncWait(n=0),
-    (analysis.StepKind.WAIT, analysis.Group.WGMMA): lambda: sync.WgmmaWaitGroup(n=0),
-    (analysis.StepKind.FENCE, analysis.Group.WGMMA): sync.WgmmaFence,
+    (analysis.StepKind.COMMIT, analysis.Group.CP_ASYNC): lambda step: tir.async_copy.CpAsyncCommit(),
+    (analysis.StepKind.COMMIT, analysis.Group.WGMMA): lambda step: sync.WgmmaCommitGroup(),
+    (analysis.StepKind.WAIT, analysis.Group.CP_ASYNC): lambda step: tir.async_copy.CpAsyncWait(n=step.n),
+    (analysis.StepKind.WAIT, analysis.Group.WGMMA): lambda step: sync.WgmmaWaitGroup(n=step.n),
+    (analysis.StepKind.FENCE, analysis.Group.WGMMA): lambda step: sync.WgmmaFence(),
 })
 
 
@@ -52,6 +52,50 @@ class Issue:
     execution_mesh: types.Mesh | None
 
 
+@dataclass
+class Issuing:
+    """A loop whose ``PipelineMetadata`` copies lowering issues ahead, while its body lowers.
+
+    ``templates`` holds, per copy region, the statements lowering wrote for it in this
+    iteration; they are issued again with the induction variable moved.
+    """
+
+    metadata: analysis.PipelineMetadata
+    induction: expr.Var
+    start: int
+    stop: int
+    step: int
+    templates: list = field(default_factory=list)
+
+
+class Moved(core.StmtExprMutator):
+    """Statements with *induction* replaced by *value* and each Var they bind renamed."""
+
+    def __init__(self, induction: expr.Var, value: expr.Expr, names) -> None:
+        self.values = {id(induction): value}
+        self.names = names
+
+    def rebound(self, var: expr.Var) -> expr.Var:
+        fresh = expr.Var(self.names.fresh(var.name), type=var.type, is_const=var.is_const)
+        self.values[id(var)] = fresh
+        return fresh
+
+    def visit_Var(self, node: expr.Var, ctx=None) -> expr.Expr:
+        return self.values.get(id(node), node)
+
+    def visit_LetStmt(self, stmt: core.LetStmt) -> core.LetStmt:
+        value = self.visit_expr(stmt.value)
+        return core.LetStmt(self.rebound(stmt.var), value)
+
+    def visit_MeshScope(self, stmt: core.MeshScope) -> core.MeshScope:
+        binding = self.rebound(stmt.binding)
+        return core.MeshScope(stmt.mesh, binding, self.visit(stmt.body))
+
+    def visit_For(self, stmt: core.For) -> core.For:
+        bounds = tuple(self.visit_expr(bound) for bound in (stmt.start, stmt.stop, stmt.step))
+        return core.For(self.rebound(stmt.induction_var), *bounds, self.visit(stmt.body))
+
+
 class CudaLowering(transforms.Lowering):
     """The core lowering, emitting the steps the ``sync`` analysis attached to each node."""
 
@@ -61,7 +105,51 @@ class CudaLowering(transforms.Lowering):
             raise transforms.LoweringError(
                 f"{function.name!r}: needs the result of analyze(..., analysis=('sync',))"
             )
+        self.issuing: dict[int, Issuing] = {}
         return super().run()
+
+    def moved(self, template, induction, value, ctx) -> tuple:
+        """*template*'s statements, issued for the iteration where the induction is *value*."""
+        mover = Moved(induction, value, ctx.names)
+        return tuple(
+            mover.visit(core.LetStmt(*entry) if isinstance(entry, tuple) else entry)
+            for entry in template
+        )
+
+    def issue_ahead(self, issuing: Issuing, ctx) -> None:
+        """Issue the copies ``lead`` iterations ahead when that iteration exists, then commit."""
+        metadata = issuing.metadata
+        later = services.simplify_dim(
+            "add", (issuing.induction, dim.i64_const(metadata.lead * issuing.step))
+        )
+        flag = types.TensorType.from_shape((), expr.DType.from_name("bool"), storage="umat")
+        exists = expr.Call(
+            hir.math.Binary(kind=expr.BinaryKind.LT), (later, dim.i64_const(issuing.stop)), type=flag
+        )
+        issued = []
+        for copy, template in zip(metadata.copies, issuing.templates, strict=True):
+            self.emit_steps(copy.expr, "ahead", ctx)
+            issued.extend(self.moved(template, issuing.induction, later, ctx))
+        ctx.builder.add(core.If(exists, core.Sequential(tuple(issued)), core.Sequential(())))
+        ctx.builder.add(core.Evaluate(tir.async_copy.CpAsyncCommit(), ()))
+
+    def issue_prologue(self, issuing: Issuing, ctx) -> None:
+        """Issue the first ``lead`` iterations' copies before the loop, committing each batch."""
+        for batch in range(issuing.metadata.lead):
+            first = issuing.start + batch * issuing.step
+            for copy, template in zip(issuing.metadata.copies, issuing.templates, strict=True):
+                self.emit_steps(copy.expr, ("prologue", batch), ctx)
+                if first < issuing.stop:
+                    for stmt in self.moved(template, issuing.induction, dim.i64_const(first), ctx):
+                        ctx.builder.add(stmt)
+            ctx.builder.add(core.Evaluate(tir.async_copy.CpAsyncCommit(), ()))
+
+    def visit_Call(self, call: expr.Call, ctx) -> expr.Expr:
+        result = super().visit_Call(call, ctx)
+        for issuing in self.issuing.values():
+            if issuing.metadata.anchor.expr is call:
+                self.issue_ahead(issuing, ctx)
+        return result
 
     def emit_steps(self, owner: expr.Expr, tag, ctx) -> None:
         """Emit the steps *owner*'s ``SyncMetadata`` holds for *tag*, in order."""
@@ -72,11 +160,20 @@ class CudaLowering(transforms.Lowering):
             elif step.kind is analysis.StepKind.PROXY_FENCE:
                 ctx.builder.add(core.Evaluate(sync.FenceProxyAsync(storage=step.storage), ()))
             else:
-                ctx.builder.add(core.Evaluate(STEPS[step.kind, step.group](), ()))
+                ctx.builder.add(core.Evaluate(STEPS[step.kind, step.group](step), ()))
 
     def visit_MeshRegion(self, region: core.MeshRegion, ctx):
         self.emit_steps(region, None, ctx)
-        return super().visit_MeshRegion(region, ctx)
+        issuing = next(
+            (item for item in self.issuing.values() if any(held.expr is region for held in item.metadata.regions)),
+            None,
+        )
+        if issuing is None:
+            return super().visit_MeshRegion(region, ctx)
+        count = len(ctx.builder.blocks[-1].entries)
+        result = super().visit_MeshRegion(region, ctx)
+        issuing.templates.append(ctx.builder.blocks[-1].take(count))
+        return result
 
     def visit_callee(self, call: expr.Call, operands, ctx) -> expr.Expr | transforms.View:
         self.emit_steps(call, None, ctx)
@@ -99,7 +196,14 @@ class CudaLowering(transforms.Lowering):
         init = tuple(carried_values)
         induction = expr.Var(loop.induction_var.name, type=transforms.INDEX)
         self.memo[id(loop.induction_var)] = (loop.induction_var, induction)
-        self.emit_steps(loop, None, ctx)
+        metadata = expr.get_metadata(loop, analysis.PipelineMetadata)
+        if metadata is None:
+            self.emit_steps(loop, None, ctx)
+        else:
+            self.issuing[id(loop)] = Issuing(
+                metadata, induction,
+                *(expr.static_dim_value(bound) for bound in (loop.start, loop.extent, loop.step)),
+            )
         with ctx.builder.region(
             loop=(
                 induction,
@@ -127,6 +231,13 @@ class CudaLowering(transforms.Lowering):
                 if len(init) == 1
                 else expr.Tuple(init, type=types.TupleType(tuple(value.type for value in init)))
             )
+        issuing = self.issuing.pop(id(loop), None)
+        if issuing is not None:
+            block = ctx.builder.blocks[-1]
+            (lowered,) = block.take(len(block.entries) - 1)
+            self.issue_prologue(issuing, ctx)
+            self.emit_steps(loop, None, ctx)
+            ctx.builder.add(lowered)
         return scope.result
 
     def visit_InsertSlice(self, call: expr.Call, operands, ctx) -> expr.Expr:

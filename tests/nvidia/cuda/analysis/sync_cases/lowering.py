@@ -304,6 +304,240 @@ class TwoGroups(SyncCase):
         ]
 
 
+class _Placed(_Issuers):
+    """``_Issuers`` that also records whether each operation sits inside an ``If``."""
+
+    def __init__(self):
+        super().__init__()
+        self.depth = 0
+        self.guarded = []
+
+    def visit_If(self, stmt, ctx=None):
+        self.depth += 1
+        self.visit(stmt.then_body)
+        self.visit(stmt.else_body)
+        self.depth -= 1
+
+    def visit_Evaluate(self, stmt, ctx=None):
+        super().visit_Evaluate(stmt, ctx)
+        self.guarded.append(self.depth > 0)
+
+
+def _staged(module):
+    """Each copy, commit, wait, barrier, read and MMA of the entry, with its mesh and guard."""
+    result = _analyzed(module)
+    placed = _Placed()
+    placed.visit(finalize(result).lookup(result.function.name).body)
+    kinds = (
+        tir.async_copy.CopyAsync,
+        tir.async_copy.CpAsyncCommit,
+        tir.async_copy.CpAsyncWait,
+        tir.sync.Sync,
+        memory.Copy,
+        nn.TiledMma,
+    )
+    return [
+        (op, mesh, guarded)
+        for (op, mesh), guarded in zip(placed.issued, placed.guarded, strict=True)
+        if isinstance(op, kinds)
+    ]
+
+
+_STEADY = [
+    tir.async_copy.CpAsyncWait,
+    tir.sync.Sync,
+    memory.Copy,
+    memory.Copy,
+    tir.async_copy.CopyAsync,
+    tir.async_copy.CopyAsync,
+    tir.async_copy.CpAsyncCommit,
+    nn.TiledMma,
+]
+
+
+@case
+class StagedCopiesAhead(SyncCase):
+    """Four K slices through three-slot rings: the copies run two slices ahead.
+
+    Before the loop, slices 0 and 1 issue and each commits one group. In the loop, slice k's
+    reads follow a wait for all but the newest group and a barrier over the warp; then slice
+    k + 2's copies issue when it exists, and one group commits whether or not they did. The
+    copies stay in their row and column regions; the rest runs over the whole warp.
+    """
+
+    path: Path = FIXTURES / "passes/sync_staged_ahead.py"
+    name: str | None = "FourSlices"
+
+    def guard(self, state, problems):
+        staged = _staged(state)
+        kinds = [type(op) for op, _, _ in staged]
+        copy, commit = tir.async_copy.CopyAsync, tir.async_copy.CpAsyncCommit
+        assert kinds[:14] == [copy, copy, commit] * 2 + _STEADY
+        (wait, _, _) = staged[6]
+        assert wait.n == 1
+        warp = staged[6][1]
+        assert warp.names == ("warp", "lane")
+        assert all(mesh == warp for op, mesh, _ in staged[6:14] if not isinstance(op, copy))
+        assert all(mesh != warp for op, mesh, _ in staged[:14] if isinstance(op, copy))
+        assert [guarded for _, _, guarded in staged[:14]] == [False] * 10 + [True, True, False, False]
+
+
+@case
+class StagedCopiesAheadOneSlice(SyncCase):
+    """One K slice: the second batch before the loop and the batch in it commit empty groups."""
+
+    path: Path = FIXTURES / "passes/sync_staged_ahead.py"
+    name: str | None = "OneSlice"
+
+    def guard(self, state, problems):
+        kinds = [type(op) for op, _, _ in _staged(state)]
+        copy, commit = tir.async_copy.CopyAsync, tir.async_copy.CpAsyncCommit
+        assert kinds[:12] == [copy, copy, commit, commit] + _STEADY
+
+
+def _kept(module, copies=1):
+    """The rows' *copies* copies stay in the outer loop, each followed by a wait for every group.
+
+    Returns that loop's body.
+    """
+    lowered = _lowered(module)
+    body = _RetainedStatements()
+    body.visit(lowered.loops[0].body)
+    copy, wait = tir.async_copy.CopyAsync, tir.async_copy.CpAsyncWait
+    kinds = [type(op) for op in body.operations]
+    assert [type(op) for op in lowered.operations].count(copy) == kinds.count(copy) == copies
+    at = [index for index, kind in enumerate(kinds) if kind is copy]
+    assert all(wait in kinds[start:end] for start, end in zip(at, [*at[1:], len(kinds)], strict=True))
+    assert all(op.n == 0 for op in lowered.operations if isinstance(op, wait))
+    return body
+
+
+@case
+class StagedRowsAhead(SyncCase):
+    """The control for the cases below: the same rows run two iterations ahead."""
+
+    path: Path = FIXTURES / "passes/sync_staged_kept.py"
+    name: str | None = "RowsAhead"
+
+    def guard(self, state, problems):
+        waits = [op for op, _, _ in _staged(state) if isinstance(op, tir.async_copy.CpAsyncWait)]
+        assert [wait.n for wait in waits] == [1]
+
+
+@case
+class StagedWrittenAfterCopy(SyncCase):
+    """An ordinary write over the copied row still runs ahead, after a wait for the row's group."""
+
+    path: Path = FIXTURES / "passes/sync_staged_kept.py"
+    name: str | None = "WrittenAfterCopy"
+
+    def guard(self, state, problems):
+        staged = _staged(state)
+        kinds = [type(op) for op, _, _ in staged]
+        copy, commit = tir.async_copy.CopyAsync, tir.async_copy.CpAsyncCommit
+        wait = tir.async_copy.CpAsyncWait
+        assert kinds[:9] == [copy, commit, copy, commit, wait, memory.Copy, memory.Copy, copy, commit]
+        assert staged[4][0].n == 1
+
+
+@case
+class StagedSharedSeed(SyncCase):
+    """The warp syncs between reading a row placed on the ring and the first copy into the ring."""
+
+    path: Path = FIXTURES / "passes/sync_staged_kept.py"
+    name: str | None = "SharedSeed"
+
+    def guard(self, state, problems):
+        staged = _staged(state)
+        kinds = [type(op) for op, _, _ in staged]
+        first = kinds.index(tir.async_copy.CopyAsync)
+        assert kinds[first - 2 : first] == [memory.Copy, tir.sync.Sync]
+        waits = [op for op, _, _ in staged if isinstance(op, tir.async_copy.CpAsyncWait)]
+        assert [wait.n for wait in waits] == [1]
+
+
+@case
+class StagedReadInSlice(SyncCase):
+    """A read of the ring in one thread's region keeps every copy in place."""
+
+    path: Path = FIXTURES / "passes/sync_staged_kept.py"
+    name: str | None = "ReadInSlice"
+
+    def guard(self, state, problems):
+        _kept(state)
+
+
+@case
+class StagedSourceInLoop(SyncCase):
+    """A row the loop takes outside the copy's region keeps every copy in place."""
+
+    path: Path = FIXTURES / "passes/sync_staged_kept.py"
+    name: str | None = "SourceInLoop"
+
+    def guard(self, state, problems):
+        _kept(state)
+
+
+@case
+class StagedCopyInInnerLoop(SyncCase):
+    """A copy in a loop inside its region stays in that loop."""
+
+    path: Path = FIXTURES / "passes/sync_staged_kept.py"
+    name: str | None = "CopyInInnerLoop"
+
+    def guard(self, state, problems):
+        inner = []
+        for loop in _kept(state).loops:
+            body = _RetainedStatements()
+            body.visit(loop.body)
+            inner += [op for op in body.operations if isinstance(op, tir.async_copy.CopyAsync)]
+        assert len(inner) == 1
+
+
+@case
+class StagedTwoCopiesOneRing(SyncCase):
+    """Two copies into one ring keep every copy in place."""
+
+    path: Path = FIXTURES / "passes/sync_staged_kept.py"
+    name: str | None = "TwoCopiesOneRing"
+
+    def guard(self, state, problems):
+        _kept(state, copies=2)
+
+
+@case
+class StagedWrittenBeforeCopy(SyncCase):
+    """An ordinary copy into the ring before the staged one keeps that copy in place."""
+
+    path: Path = FIXTURES / "passes/sync_staged_kept.py"
+    name: str | None = "WrittenBeforeCopy"
+
+    def guard(self, state, problems):
+        _kept(state)
+
+
+@case
+class StagedTwoWarps(SyncCase):
+    """A CTA of two warps keeps every copy in place."""
+
+    path: Path = FIXTURES / "passes/sync_staged_kept.py"
+    name: str | None = "TwoWarps"
+
+    def guard(self, state, problems):
+        _kept(state)
+
+
+@case
+class StagedWrittenSource(SyncCase):
+    """A copy from a tensor the program writes keeps every copy in place."""
+
+    path: Path = FIXTURES / "passes/sync_staged_kept.py"
+    name: str | None = "WrittenSource"
+
+    def guard(self, state, problems):
+        _kept(state)
+
+
 @case
 class LoweringNeedsSync(SyncCase):
     """Lowering refuses a program that only the memory analysis has seen.

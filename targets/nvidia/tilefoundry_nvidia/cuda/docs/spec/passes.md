@@ -14,6 +14,7 @@ class CudaLowering(Lowering):
     """The core lowering, emitting the steps the ``sync`` analysis attached to each node."""
 
     def run(self) -> PrimFunction: ...
+    def visit_Call(self, call: Call, ctx) -> Expr: ...
     def visit_MeshRegion(self, region: MeshRegion, ctx): ...
     def visit_callee(self, call: Call, operands, ctx) -> Expr | View: ...
     def visit_T(self, call: Call, operands, ctx) -> Expr | View: ...
@@ -45,7 +46,9 @@ class CudaLowering(Lowering):
     | `visit_MeshRegion`, `visit_callee`, `visit_T` | None | first, then the core visit; the operands are already lowered |
     | `visit_Zeros`, `visit_FullLike` | None | after the result storage is declared, before the `Fill` |
     | `visit_LoopRegion` | `("entry", slot)` | before the slot's entry copy |
-    | `visit_LoopRegion` | None | after the entry copies, before the loop |
+    | `visit_LoopRegion` | None | after the entry copies and any prologue, before the loop |
+    | `visit_LoopRegion` | `("prologue", batch)` | before a copy's issue in prologue `batch` |
+    | `visit_Call` | `"ahead"` | after the anchor's statements, before the check around the copies' issue ahead |
     | `visit_LoopRegion` | `("backedge", slot)` | inside the loop, before the slot's backedge copy |
     | `visit_InsertSlice` | `"base"`, `"update"` | before the base copy, before the update copy |
     | `default_visit_T`, `visit_T_CopyAsyncTensor` | `"issue"` | before each issue |
@@ -54,9 +57,18 @@ class CudaLowering(Lowering):
     `visit_T` also covers a `Reshard` that is not a view. The loop,
     `InsertSlice`, fill and instruction visits exist only here: the core
     visitor refuses those nodes ([passes §7.1](../../../../../../docs/spec/passes.md#71-converthirtotir)).
+  - A loop with `PipelineMetadata` ([analysis §1](./analysis.md#1-sync)) has
+    its copies issued ahead. `visit_MeshRegion` lowers each of its `regions` as
+    usual and keeps the statements as that copy's template, in place of
+    emitting them. Before the loop, batch `b` of `lead` issues each template
+    with the induction variable at `start + b * step`, when that is below the
+    stop, and then `cp_async_commit`. After the anchor's statements, an `If` on
+    `k + lead * step` below the stop issues each template with the induction
+    variable at that value, and `cp_async_commit` follows the `If`. Each issue
+    renames the variables its template binds.
   - For `Group.CP_ASYNC` a commit is `cp_async_commit` and a wait
-    `cp_async_wait(n=0)`; for `Group.WGMMA` a commit is `wgmma_commit_group`,
-    a wait `wgmma_wait_group(n=0)` and a fence `wgmma_fence`. A
+    `cp_async_wait(n)`; for `Group.WGMMA` a commit is `wgmma_commit_group`,
+    a wait `wgmma_wait_group(n)` and a fence `wgmma_fence`. `n` is the step's. A
     `StepKind.PROXY_FENCE` is `fence_proxy_async` over the step's `storage` and
     a `StepKind.BARRIER` `T.sync` over the step's mesh.
   - `CopyAsyncTensor` and `CopyReduceAsyncTensor` register no asynchronous
