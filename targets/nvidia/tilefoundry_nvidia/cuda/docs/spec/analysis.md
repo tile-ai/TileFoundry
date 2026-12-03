@@ -180,7 +180,8 @@ class PipelineMetadata(IRMetadata):
     different slots do not conflict, and the steps between two ring accesses go
     before the later one in its own scope.
   - **Loops.** The family analyses loops to a fixed point. The head state joins
-    every body end until it repeats.
+    every body end until it repeats. So one access can reach a later one in
+    several states, and the later one gets the steps its least complete state needs.
   - **Callees.** The family plans callees before their callers. Each Function
     orders its own accesses. The register effects of a retained call complete
     on return. A retained call also reads and writes unknown shared memory
