@@ -1019,12 +1019,24 @@ class Planner:
         )
 
     def order(self, action: Action, use: Use, scope, state):
-        """Plan what must run before this use, and apply it to *state*."""
+        """Plan what must run before this use, and apply it to *state*.
+
+        A loop head joins its paths, so one access can reach the use in several states. Its least
+        complete state is planned first, since the steps it needs also complete the others.
+        """
         meshes = mesh_chain(scope)
         while True:
             pending = [
                 (access, seq)
-                for access, seq in sorted(state, key=lambda item: (item[1], item[0].position))
+                for access, seq in sorted(
+                    state,
+                    key=lambda item: (
+                        item[1],
+                        item[0].position,
+                        item[0].state == DONE,
+                        item[0].state != UNCOMMITTED,
+                    ),
+                )
                 if self.conflicts(access, use, meshes)
             ]
             if not pending:

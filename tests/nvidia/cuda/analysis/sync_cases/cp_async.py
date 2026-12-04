@@ -105,3 +105,33 @@ class CapturedInsertUpdate(SyncCase):
         function, _attached = _planned(state)
         (loop,) = _of_kind(function, core.LoopRegion)
         assert _kinds(expr.get_metadata(loop, analysis.SyncMetadata).at()) == (analysis.StepKind.BARRIER,)
+
+
+@case
+class LoopCpAsync(SyncCase):
+    """A row landed through ``cp.async`` on each trip of a loop gets one plan on every run.
+
+    Before each copy the trip waits for the last one. The read after the loop meets the copy
+    both uncommitted and complete. A set holds the two, and the order it yields them in varies
+    from run to run, so the case plans the program twenty times.
+    """
+
+    path: Path = FIXTURES / "analysis/sync_loop_cp_async.py"
+
+    def guard(self, state, problems):
+        plans = set()
+        for _ in range(20):
+            _function, attached = _planned(self.load())
+            plans.add(
+                tuple(
+                    (type(owner.target.op).__name__, tag, _kinds(steps))
+                    for owner, tagged in attached
+                    for tag, steps in tagged
+                )
+            )
+        assert plans == {
+            (
+                ("CopyAsync", None, (analysis.StepKind.COMMIT, analysis.StepKind.WAIT)),
+                ("Copy", None, (analysis.StepKind.COMMIT, analysis.StepKind.WAIT, analysis.StepKind.BARRIER)),
+            )
+        }
