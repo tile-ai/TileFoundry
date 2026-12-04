@@ -13,7 +13,7 @@ Function, specialization, and converter declarations. Finalization attaches all 
 and puts them in parser scope. Finalization then parses the Functions in source order.
 `@func` produces an HIR Function. `@prim_func` produces TIR ([tir §1.3](./tir.md#13-primfunction)).
 Explicit PrimFunction targets survive deferred parsing.
-`specialize` and `converter` register variants and weight converters on an existing HIR Function.
+`specialize`, `converter`, and `reference` register variants, weight converters, and HIR reference decompositions on an existing HIR Function.
 
 ```python
 def parse_function(
@@ -30,12 +30,14 @@ When either declares an annotation, the parser MUST require
 It is not a parser-only equality relation. An annotation with `layout=None` leaves
 layout unconstrained according to the shared type rule.
 
-A `pass` HIR function is a dispatch prototype or a `@module(..., blackbox=True)`
-boundary signature and MUST declare `-> return-type`.
+A `pass` HIR function is either a dispatch prototype or a kernel boundary signature (`Function.is_boundary`)
+and MUST declare `-> return-type`.
 That annotation is its `Function.return_type` and callable return type.
-Every variant body of a dispatch prototype MUST be compatible with that base return type.
-The IR return type of a variant remains the exact base type.
+Every variant body of a dispatch prototype, and the body of an `@fn.reference` decomposition on a pass boundary, MUST be compatible with that base return type.
+The IR return type of a variant or reference decomposition remains the exact base type.
 All variants share one dispatch signature.
+A pass boundary MAY declare `@func(flops={dtype: expr, ...})` OR register `@fn.reference`, never both.
+A `@module` class body MAY assign `vjp = None` to mark its entry explicitly non-differentiable.
 
 `Tensor[...]` without a storage slot constructs `storage=GMEM`, including in a
 return annotation. It is not an unspecified-storage spelling.
@@ -71,7 +73,7 @@ optional base/key for one parse. Call types inferred while parsing use that targ
 ([visitor-registry §4](./visitor-registry.md#4-instance-1--typeinfer)). In a Module that
 declares its Target, a type the parser records is the type the built Module later infers. A
 pending Module supplies its declared Target to the parser's current call frame.
-`FunctionRole` is `ROOT`, `VARIANT`, or `CONVERTER`.
+`FunctionRole` is `ROOT`, `VARIANT`, `CONVERTER`, or `REFERENCE`.
 `ParseError` is the single authored-source diagnostic type. It includes source location and
 recursive parse situation.
 

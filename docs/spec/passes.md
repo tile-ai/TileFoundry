@@ -591,14 +591,24 @@ through `saved`.
   `gradient_layout` of its result's layout.
 - Each Op that can be differentiated registers one rule
   ([visitor-registry §12](./visitor-registry.md#12-instance-5--autodiff)).
-- A `@module(..., blackbox=True)` Module presents an opaque boundary to
-  `differentiate`. `differentiate` never differentiates inside its entry body.
-  When the black-box Module declares `vjp` (and optional `save`), its `entry`,
-  `save`, and `vjp` MAY each carry either a `pass` signature or an HIR body, and
-  `save` or `vjp` MAY name `output` to read the entry's return value. When a
-  `blackbox=True` child Module declares no `vjp`, `differentiate` leaves calls to
-  it unchanged on non-differentiated paths and refuses only when an active `wrt`
-  gradient reaches the call.
+- Autodiff behavior on a Module entry is determined solely by its `vjp` / `save`
+  declarations and whether the entry is a `pass` boundary (`Function.is_boundary`),
+  with no boolean flag on `Module`:
+  - When a Module declares `@func def vjp` (and optional `@func def save`), its
+    `entry`, `save`, and `vjp` MAY each carry either a `pass` boundary signature
+    (with optional `flops=` or `@reference`) or an HIR body, and `save` or `vjp`
+    MAY name `output` when `entry` is a `pass` boundary to read the entry's return
+    value.
+  - When a Module sets `vjp = None` (`metadata["vjp"] == "none"`), or its entry is
+    a Tier-1 `pass` boundary (`entry.is_boundary and entry.reference_fn is None`)
+    without `vjp`, it is non-differentiable: `differentiate` leaves calls to it
+    unchanged on paths independent of `wrt` and raises when an active `wrt`
+    gradient reaches the call.
+  - When a Module's entry is a Tier-2 `pass` boundary paired with `@entry.reference`
+    and omits `vjp`, `differentiate` auto-differentiates `entry.reference_fn` into
+    Tier-2 forward and backward `pass` + `@reference` boundary kernels (supporting
+    `recompute` selectors on `entry.reference_fn` and keeping root gradient
+    collectives outside the kernel boundary).
 - A Module entry MAY declare a sibling HIR function named `vjp`. That function is
   the entry's authored backward; `differentiate` retains the forward and backward
   programs instead of differentiating their bodies. Their local black-box Ops need

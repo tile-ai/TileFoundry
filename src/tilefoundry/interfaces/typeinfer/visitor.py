@@ -12,7 +12,7 @@ from tilefoundry.ir import core, dim, expr, types, utils
 from tilefoundry.ir.types import int_tuple
 
 from .context import TypeInferContext, TypeInferResults
-from .reachability import check_blackbox_ownership, check_input_reachability
+from .reachability import check_boundary_ownership, check_input_reachability
 from .registry import registry
 from .shard_propagate import induction_type, unite, unite_varying, varying_operands
 
@@ -89,15 +89,18 @@ def call_function(
             if inherits
             else callee.return_type
         )
-        if callee_ctx.module is not None and callee_ctx.module.blackbox:
+        if callee.is_boundary:
+            owner_name = getattr(callee_ctx.module, "name", None) or getattr(
+                callee_ctx.module, "owner_name", None
+            )
             try:
-                check_blackbox_ownership(
+                check_boundary_ownership(
                     callee,
                     tuple(memo[id(param)][1] for param in callee.params),
                     result,
                     ctx.mesh_scope,
                     ctx,
-                    module_name=callee_ctx.module.name,
+                    module_name=owner_name,
                 )
             except ValueError as error:
                 ctx.error(call, str(error))
@@ -116,18 +119,6 @@ def call_function(
     result = TypeInferVisitor(memo=memo, owns_body=False, ranges=False).visit(
         callee.body, inner
     )
-    if callee_ctx.module is not None and callee_ctx.module.blackbox:
-        try:
-            check_blackbox_ownership(
-                callee,
-                tuple(memo[id(param)][1] for param in callee.params),
-                result,
-                ctx.mesh_scope,
-                inner,
-                module_name=callee_ctx.module.name,
-            )
-        except ValueError as error:
-            ctx.error(call, str(error))
     ctx.remember_instance(key, result)
     return result
 
@@ -381,17 +372,47 @@ class TypeInferVisitor(valuation.Visitor[types.Type]):
             ).visit(fn.body, body_ctx)
         else:
             body_ctx = replace(ctx, memo=memo)
-        if ctx.module is not None and ctx.module.blackbox:
-            inferred_return = fn.body.type if fn.body is not None else types.bind_annotation(fn.return_type)
+        if fn.reference_fn is not None:
+            ref_memo = {
+                id(ref_param): (ref_param, memo[id(fn_param)][1])
+                for ref_param, fn_param in zip(fn.reference_fn.params, fn.params)
+            }
+            ref_ctx = replace(ctx, function=fn.reference_fn, owner=fn.reference_fn, memo=ref_memo)
+            TypeInferVisitor(
+                owns_body=self.owns_body,
+                ranges=self.ranges,
+            ).visit(fn.reference_fn, ref_ctx)
+            if fn.reference_fn.body is not None and not utils.types_compatible(
+                types.bind_annotation(fn.return_type), fn.reference_fn.body.type
+            ):
+                ctx.error(
+                    fn.reference_fn,
+                    f"hir Function {fn.name!r} reference return type {fn.reference_fn.body.type!r} "
+                    f"is incompatible with declared return type {fn.return_type!r}",
+                )
+        if fn.is_boundary:
+            owner_name = getattr(ctx.module, "name", None) or getattr(
+                ctx.module, "owner_name", None
+            )
+            inferred_return = types.bind_annotation(fn.return_type)
             try:
-                check_blackbox_ownership(
+                check_boundary_ownership(
                     fn,
                     tuple(memo[id(param)][1] for param in fn.params),
                     inferred_return,
                     ctx.mesh_scope,
                     body_ctx,
-                    module_name=ctx.module.name,
+                    module_name=owner_name,
                 )
+                if fn.reference_fn is not None and fn.reference_fn.body is not None:
+                    check_boundary_ownership(
+                        fn.reference_fn,
+                        tuple(param.type for param in fn.reference_fn.params),
+                        fn.reference_fn.body.type,
+                        ctx.mesh_scope,
+                        body_ctx,
+                        module_name=owner_name,
+                    )
             except ValueError as error:
                 ctx.error(fn, str(error))
         for nested in fn.variants:

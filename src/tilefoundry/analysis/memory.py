@@ -496,12 +496,7 @@ class MemoryVisitor(valuation.Visitor[None]):
             if summary is None:
                 raise Error(f"memory: missing summary for {callee.name!r}")
             moved = MemoryMetadata(topologies=summary.topologies, traffic=summary.traffic)
-            callee_ctx = ctx.callee_context()
-            if (
-                callee_ctx is not None
-                and callee_ctx.module is not None
-                and callee_ctx.module.blackbox
-            ):
+            if isinstance(callee, core.Function) and callee.is_boundary:
                 dependencies = ctx.scope.provenance.dependencies(node)
                 moved = replace(
                     moved,
@@ -551,8 +546,8 @@ def analyze_memory(function: core.Function, context: AnalyzeContext) -> None:
         (topology,) if topology else ()
     )
     topology_names = tuple(dict.fromkeys(topology_names))
-    if module is not None and module.blackbox:
-        analyze_blackbox_memory(function, context, facts, topology_names)
+    if function.is_boundary:
+        analyze_boundary_memory(function, context, facts, topology_names)
         return
     memory_context = MemoryContext(
         **vars(context),
@@ -575,7 +570,25 @@ def analyze_memory(function: core.Function, context: AnalyzeContext) -> None:
     footprint = None
     if memory_level is not None and wave is not None:
         groups = defaultdict(list)
-        available = True
+        has_opaque_callee = any(
+            isinstance(node, expr.Call)
+            and (callee_ctx := context.callee_context(node)) is not None
+            and isinstance(callee_ctx.function, core.Function)
+            and (
+                callee_ctx.function.is_boundary
+                or (
+                    (
+                        callee_mem := expr.get_metadata(
+                            callee_ctx.function, RegionMemoryMetadata, ctx=context
+                        )
+                    )
+                    is not None
+                    and callee_mem.footprint is None
+                )
+            )
+            for node in core.collect_exprs(function.body)
+        )
+        available = not has_opaque_callee
         for path, (call, _) in context.scope.root.access.accesses.get("narrow", {}).items():
             scope = context.scope.root.at(path[:1])
             moved = expr.get_metadata(call, MemoryMetadata)
@@ -644,13 +657,13 @@ def analyze_memory(function: core.Function, context: AnalyzeContext) -> None:
         ))
 
 
-def analyze_blackbox_memory(
+def analyze_boundary_memory(
     function: core.Function,
     context: AnalyzeContext,
     facts: target.MemoryHierarchyFacts,
     topology_names: tuple[str, ...],
 ) -> None:
-    """Attach boundary-only storage traffic and peaks for a black-box Module function."""
+    """Attach boundary-only storage traffic and peaks for a pass boundary Function."""
     storage_whole: dict[str, cost.TrafficBytes] = {}
     storage_per_unit: dict[str, dict[str, cost.TrafficBytes]] = {}
     topologies = context.topologies

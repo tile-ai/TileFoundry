@@ -235,6 +235,9 @@ def check_program(
         }
         prepare_function(definition)
         definition.attach_metadata(ExecutionMeshMetadata(mesh))
+        if definition.reference_fn is not None:
+            prepare_function(definition.reference_fn)
+            definition.reference_fn.attach_metadata(ExecutionMeshMetadata(mesh))
         context = typeinfer.TypeInferContext(
             module=ctx.module,
             function=ctx.function,
@@ -247,6 +250,17 @@ def check_program(
         typeinfer.infer_function(definition, context)
         for value in (*definition.params, definition):
             verify.require_layouts(value)
+        if definition.reference_fn is not None and definition.reference_fn.body is not None:
+            for value in (*definition.reference_fn.params, definition.reference_fn.body):
+                verify.require_layouts(value)
+            CheckCalls(derive, f"{label}@reference", definition.reference_fn).visit(
+                definition.reference_fn.body,
+                replace(
+                    context,
+                    function=definition.reference_fn,
+                    owner=definition.reference_fn,
+                ),
+            )
         if definition.body is not None:
             verify.require_layouts(definition.body)
             CheckCalls(derive, label, definition).visit(definition.body, context)

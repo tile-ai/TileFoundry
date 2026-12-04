@@ -246,14 +246,14 @@ class TransposeComposite:
                 return cp_attention(x)
 
 
-@module(entry="run", target=model.TARGET, topologies=model.TOPOLOGIES, blackbox=True)
+@module(entry="run", target=model.TARGET, topologies=model.TOPOLOGIES)
 class CompressH0:
     @func
     def run(hm_all: GATHERED) -> COMPACT:
         pass
 
 
-@module(entry="run", target=model.TARGET, topologies=model.TOPOLOGIES, blackbox=True)
+@module(entry="run", target=model.TARGET, topologies=model.TOPOLOGIES)
 class ExpandH0:
     @func
     def run(h0: COMPACT) -> GATHERED:

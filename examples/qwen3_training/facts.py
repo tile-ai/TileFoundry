@@ -356,7 +356,7 @@ class Reader:
                 f"{location(node)}call of {function.name!r} gives {len(given)} of {len(supplied)} args"
             )
         env = {id(param): arg for param, arg in zip(supplied, given, strict=True)}
-        kernel = kernel_of(module.name) or (module.name if module.blackbox else None)
+        kernel = kernel_of(module.name) or (module.name if function.is_boundary else None)
         if frame.inside:
             if function.body is None:
                 return inside(node.type)

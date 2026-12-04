@@ -24,6 +24,7 @@ __all__ = [
     "simplify_dim",
     "specialize",
     "converter",
+    "reference",
     "verify_call",
 ]
 
@@ -101,3 +102,8 @@ def specialize(base: object, declared: object) -> object:
 def converter(base: object, weight_name: str) -> object:
     """The decorator that registers a per-weight offline converter of the Function *base*."""
     return registry.require(converter)(base, weight_name)
+
+
+def reference(base: object) -> object:
+    """The decorator that registers an HIR reference decomposition on the pass Function *base*."""
+    return registry.require(reference)(base)

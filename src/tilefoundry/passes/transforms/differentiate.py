@@ -13,6 +13,7 @@ from dataclasses import dataclass, field, replace
 from enum import Enum
 
 from tilefoundry import dispatch, verifier
+from tilefoundry import target as tilefoundry_target
 from tilefoundry.interfaces import access, autodiff, typeinfer
 from tilefoundry.ir import core, dim, expr, types
 from tilefoundry.ir import utils as ir_utils
@@ -197,7 +198,15 @@ def value_of(selector: str, module: core.Module, function_name: str | None, vari
     function = module.lookup(function_name) if function_name else module.entry_function()
     if any(param.name == variable for param in function.params):
         refuse(selector, f"{variable!r} is a parameter; the backward reads a parameter, it never computes one")
-    values = core.collect_exprs(function.body) if function.body is not None else ()
+    body_fn = (
+        function.reference_fn
+        if function.body is None
+        and function is module.entry_function()
+        and function.reference_fn is not None
+        and not has_custom_vjp(module, function)
+        else function
+    )
+    values = core.collect_exprs(body_fn.body) if body_fn.body is not None else ()
     matches = {id(value): value for value in values if expr.binding_name(value) == variable}
     if not matches:
         refuse(selector, f"{function.name!r} binds no value named {variable!r}")
@@ -227,14 +236,24 @@ def chosen(module: core.Module, choice: object, skipped) -> list[expr.Expr]:
     """The values *choice* names in *module*; :data:`WHOLE` reaches its subtree but *skipped*."""
     if choice is not WHOLE:
         return [value_of(module.name, module, name, variable) for name, variable in sorted(choice, key=str)]
-    return [
-        value
-        for owner in core.module_definition_order(module)
-        if id(owner) not in skipped and not owner.blackbox
-        for function in owner.functions
-        if isinstance(function, core.Function) and function.body is not None
-        for value in selectable(function)
-    ]
+    result: list[expr.Expr] = []
+    for owner in core.module_definition_order(module):
+        if id(owner) in skipped or owner.metadata.get("vjp") == "none":
+            continue
+        entry = owner.entry_function()
+        owner_has_custom_vjp = has_custom_vjp(owner, entry)
+        for function in owner.functions:
+            if not isinstance(function, core.Function):
+                continue
+            if function.body is not None:
+                result.extend(selectable(function))
+            elif (
+                function is entry
+                and function.reference_fn is not None
+                and not owner_has_custom_vjp
+            ):
+                result.extend(selectable(function.reference_fn))
+    return result
 
 
 def merged(old: object | None, new: object) -> object:
@@ -648,7 +667,17 @@ class RetainedCloner(core.BindingSubstitutionCloner):
         held = self.functions.get(id(function))
         if held is not None:
             return held
-        if not isinstance(function, core.Function) or function.body is None:
+        if not isinstance(function, core.Function):
+            return function
+        if function.body is None:
+            if function.reference_fn is not None and function.reference_fn.body is not None:
+                outer = self.current
+                self.current = module
+                self.visit(
+                    function.reference_fn.body,
+                    {id(param): param for param in function.reference_fn.params},
+                )
+                self.current = outer
             return function
         outer = self.current
         self.current = module
@@ -707,151 +736,319 @@ class Differentiator:
         self.slots: dict[int, dict[str, tuple]] = {}
         self.passthrough_slots: dict[int, set[str]] = {}
 
-    def wrap_blackbox_function(
+    def derive_reference_body(
         self,
-        source: core.Module,
-        fn: core.Function,
-        slot_name: str,
-        *,
-        is_entry: bool = False,
-        meshes: tuple[types.Mesh, ...] = (),
-        bind_output: bool = False,
-    ) -> tuple[core.Module, core.Function]:
-        """Wrap *fn* in a ``blackbox=True`` child Module and return ``(child, wrapper_fn)``."""
-        methods: dict[str, object] = {}
-        specific = f"{fn.name}_impl"
-        if specific in source.methods:
-            methods["impl"] = source.methods[specific]
-        elif is_entry and "impl" in source.methods:
-            methods["impl"] = source.methods["impl"]
-        child_suffix = fn.name.capitalize()
-        child = core.Module(
-            name=f"{source.name}{child_suffix}Kernel",
-            functions=(fn,),
-            entry=fn.name,
-            children=source.children if is_entry else {},
-            target=source.target,
-            topologies=source.topologies,
-            blackbox=True,
-            methods=methods,
-        )
-        outer_params = tuple(replace(param) for param in fn.params)
-        has_const = any(param.is_const for param in outer_params)
-        ref = core.FunctionRef((slot_name,), fn.name if has_const else None)
-        metadata = (expr.BindingMetadata("output"),) if bind_output else ()
-        if not meshes:
-            body: expr.Expr = expr.Call(ref, outer_params, type=fn.return_type, metadata=metadata)
-        else:
-            params_per_level = [
-                [
-                    expr.Var(name=f"{param.name}_m{idx}", type=param.type, annotation=param.annotation)
-                    for param in outer_params
-                ]
-                for idx in range(len(meshes))
-            ]
-            body = expr.Call(
-                ref, tuple(params_per_level[-1]), type=fn.return_type, metadata=metadata
-            )
-            for level_idx in range(len(meshes) - 1, -1, -1):
-                outer_args = outer_params if level_idx == 0 else params_per_level[level_idx - 1]
-                pairs = list(zip(params_per_level[level_idx], outer_args, strict=True))
-                ordered = sorted(pairs, key=capture_name)
-                body = core.MeshRegion(
-                    mesh=meshes[level_idx],
-                    params=tuple(inner for inner, _ in ordered),
-                    args=tuple(arg for _, arg in ordered),
-                    body=body,
-                    type=body.type,
-                )
-        wrapper = core.Function.from_parts(
-            name=fn.name,
-            params=outer_params,
-            body=body,
-            return_type=fn.return_type,
-            return_annotation=fn.return_annotation,
-        )
-        return child, wrapper
+        ref_mod: core.Module,
+        ref_entry: core.Function,
+        trainable: tuple[int, ...],
+    ) -> tuple[Derived, tuple[core.Function, ...], tuple[core.Function, ...]]:
+        """Differentiate *ref_entry* in *ref_mod* as a rank-local non-root function."""
+        self.owned[id(ref_mod)] = []
+        self.raw_helpers[id(ref_mod)] = ()
+        self.slots[id(ref_mod)] = {}
+        self.passthrough_slots[id(ref_mod)] = set()
+        derived = FunctionDifferentiator(self, ref_mod, ref_entry, trainable, False).run()
+        fwd_helpers = tuple(d.forward for _, d in self.owned[id(ref_mod)])
+        bwd_helpers = tuple(d.backward for _, d in self.owned[id(ref_mod)])
+        return derived, fwd_helpers, bwd_helpers
 
-    def normalize_blackbox(
+    def normalize_boundary_hooks(
         self,
         module: core.Module,
         entry: core.Function,
         custom: core.Function,
         save: core.Function | None,
     ) -> tuple[core.Module, core.Function, core.Function, core.Function | None]:
-        """Lower a ``blackbox=True`` custom-VJP Module into concrete wrapper functions."""
-        if not module.blackbox:
+        """Lift a pass-boundary entry into a same-module helper so ``output`` is addressable."""
+        if not entry.is_boundary:
             return module, entry, custom, save
         used = {*module.children, *(fn.name for fn in module.functions), *module.methods}
-        extra_children: dict[str, core.Module] = {}
-        replaced: dict[int, core.Function] = {}
-
-        cotangent_count = sum(is_float(item) for item in fields_of(entry.return_type))
-        saved_source = custom.params[cotangent_count:] if save is None else save.params
-        saved_names = {param.name for param in saved_source}
-        boundary_names = {param.name for param in entry.params} | {"output"}
-        recomputed_inside = entry.body is not None and any(
-            id(node) in self.recompute for node in core.collect_exprs(entry.body)
+        kernel_name = fresh_name(f"{entry.name}_kernel", used)
+        ref_copy = (
+            None
+            if entry.reference_fn is None
+            else replace(entry.reference_fn, name=kernel_name, display_name=kernel_name)
         )
-        wrap_entry = entry.body is None or (saved_names <= boundary_names and not recomputed_inside)
-
-        if wrap_entry:
-            slot = "forward_kernel"
-            idx = 1
-            while slot in used:
-                slot = f"forward_kernel_{idx}"
-                idx += 1
-            used.add(slot)
-            meshes: list[types.Mesh] = []
-            cur = entry.body if entry.body is not None else (save.body if save is not None else None)
-            while isinstance(cur, core.MeshRegion):
-                meshes.append(cur.mesh)
-                cur = cur.body
-            child, wrapped_entry = self.wrap_blackbox_function(
-                module, entry, slot, is_entry=True, meshes=tuple(meshes), bind_output=True
-            )
-            extra_children[slot] = child
-            replaced[id(entry)] = wrapped_entry
-            entry = wrapped_entry
-
-        if save is not None and save.body is None:
-            slot = "save_kernel"
-            idx = 1
-            while slot in used:
-                slot = f"save_kernel_{idx}"
-                idx += 1
-            used.add(slot)
-            child, wrapped_save = self.wrap_blackbox_function(module, save, slot)
-            extra_children[slot] = child
-            replaced[id(save)] = wrapped_save
-            save = wrapped_save
-
-        if custom.body is None:
-            slot = "vjp_kernel"
-            idx = 1
-            while slot in used:
-                slot = f"vjp_kernel_{idx}"
-                idx += 1
-            used.add(slot)
-            child, wrapped_custom = self.wrap_blackbox_function(module, custom, slot)
-            extra_children[slot] = child
-            replaced[id(custom)] = wrapped_custom
-            custom = wrapped_custom
-
-        if not replaced:
-            return module, entry, custom, save
-        functions = tuple(replaced.get(id(fn), fn) for fn in module.functions)
+        kernel_fn = replace(entry, name=kernel_name, reference_fn=ref_copy)
+        meshes = outer_mesh_chain(
+            entry.reference_fn.body
+            if entry.reference_fn is not None and entry.reference_fn.body is not None
+            else (save.body if save is not None else None)
+        )
+        outer_params = tuple(replace(param) for param in entry.params)
+        inner_params = tuple(
+            expr.Var(name=f"{param.name}_in", type=param.type, annotation=param.annotation)
+            if meshes
+            else param
+            for param in outer_params
+        )
+        call = expr.Call(
+            core.FunctionRef((), kernel_name),
+            inner_params,
+            type=entry.return_type,
+            metadata=(expr.BindingMetadata("output"),),
+        )
+        wrapped_body = (
+            wrap_mesh_chain(call, meshes, outer_params, inner_vars=inner_params)
+            if meshes
+            else call
+        )
+        wrapped_entry = core.Function.from_parts(
+            name=entry.name,
+            params=outer_params,
+            body=wrapped_body,
+            return_type=entry.return_type,
+            return_annotation=entry.return_annotation,
+        )
+        methods = dict(module.methods)
+        entry_impl = methods.get(f"{entry.name}_impl") or methods.pop("impl", None)
+        if entry_impl is not None:
+            methods[f"{kernel_name}_impl"] = entry_impl
+        functions = tuple(
+            wrapped_entry if fn is entry else fn for fn in (*module.functions, kernel_fn)
+        )
         normalized = core.Module(
             name=module.name,
             functions=functions,
             entry=module.entry,
-            children={**module.children, **extra_children},
+            children=module.children,
             target=module.target,
             topologies=module.topologies,
-            blackbox=False,
-            metadata=dict(module.metadata),
+            metadata={k: v for k, v in module.metadata.items() if k != "vjp"},
+            methods=methods,
         )
-        return normalized, entry, custom, save
+        return normalized, wrapped_entry, custom, save
+
+    def synthesize_reference_hooks(
+        self,
+        module: core.Module,
+        entry: core.Function,
+    ) -> tuple[core.Module, core.Function, core.Function, core.Function | None]:
+        """Auto-differentiate a Tier-2 ``@reference`` pass boundary into flat same-module hooks."""
+        assert entry.reference_fn is not None and entry.reference_fn.body is not None
+        ref_entry = core.Function.from_parts(
+            name=entry.name,
+            params=entry.reference_fn.params,
+            body=entry.reference_fn.body,
+            return_type=entry.return_type,
+            return_annotation=entry.return_annotation,
+        )
+        other_fns = tuple(fn for fn in module.functions if fn is not entry)
+        ref_mod = replace(
+            module,
+            functions=tuple(ref_entry if fn is entry else fn for fn in module.functions),
+        )
+        trainable = tuple(
+            idx
+            for idx, param in enumerate(ref_entry.params)
+            if not param.is_const and is_float(param.type)
+        )
+        sub = Differentiator(self.recompute, module.target or self.target)
+        ref_derived, fwd_helper_fns, bwd_helper_fns = sub.derive_reference_body(
+            ref_mod, ref_entry, trainable
+        )
+
+        resolved_target = module.target or self.target
+        owners = (
+            resolved_target.storage_owners
+            if resolved_target is not None
+            else tilefoundry_target.StorageOwners()
+        )
+        saved_fields = ref_derived.saved.fields
+        saved_params = ref_derived.saved_params
+        computed_indices = tuple(i for i, p_idx in enumerate(saved_params) if p_idx is None)
+        mat_saved_types = tuple(materialize_boundary_type(f_type, owners) for f_type in saved_fields)
+
+        ref_bwd = ref_derived.backward
+        cot_vars = tuple(
+            expr.Var(name=p.name, type=p.type, annotation=p.annotation)
+            for p in ref_bwd.params[:-1]
+        )
+        taken_names = {v.name for v in cot_vars}
+        vjp_saved_vars: list[expr.Var] = []
+        for idx, item_type in enumerate(mat_saved_types):
+            p_idx = saved_params[idx]
+            if p_idx is not None and not computed_indices:
+                name = entry.params[p_idx].name
+            else:
+                base = entry.params[p_idx].name if p_idx is not None else f"aux_{idx}"
+                name = fresh_name(base, taken_names)
+            taken_names.add(name)
+            vjp_saved_vars.append(expr.Var(name=name, type=item_type, annotation=item_type))
+
+        ref_cot_vars = tuple(replace(v) for v in cot_vars)
+        ref_saved_vars = tuple(replace(v) for v in vjp_saved_vars)
+        bwd_env = {
+            **{id(old): new for old, new in zip(ref_bwd.params[:-1], ref_cot_vars, strict=True)},
+            id(ref_bwd.params[-1]): tensor.pack(ref_saved_vars),
+        }
+        vjp_ref = core.Function.from_parts(
+            name="vjp",
+            params=(*ref_cot_vars, *ref_saved_vars),
+            body=core.BindingSubstitutionCloner().visit(ref_bwd.body, bwd_env),
+            return_type=ref_bwd.return_type,
+            return_annotation=ref_bwd.return_type,
+        )
+        vjp_boundary = core.Function.from_parts(
+            name="vjp",
+            params=(*cot_vars, *vjp_saved_vars),
+            body=None,
+            return_type=ref_bwd.return_type,
+            return_annotation=ref_bwd.return_type,
+            reference_fn=vjp_ref,
+        )
+
+        if not computed_indices:
+            mod_with_vjp = replace(
+                module,
+                functions=(*module.functions, vjp_boundary, *bwd_helper_fns),
+            )
+            return self.normalize_boundary_hooks(mod_with_vjp, entry, vjp_boundary, None)
+
+        meshes = outer_mesh_chain(entry.reference_fn.body)
+        ref_fwd = ref_derived.forward
+        fwd_ref_params = tuple(replace(p) for p in entry.params)
+        fwd_env = {id(old): new for old, new in zip(ref_fwd.params, fwd_ref_params, strict=True)}
+        inlined_fwd = core.BindingSubstitutionCloner().visit(ref_fwd.body, fwd_env)
+        for m in meshes:
+            inlined_fwd = Inliner(m).visit(inlined_fwd, {id(p): p for p in fwd_ref_params})
+
+        out_fields = fields_of(entry.return_type)
+        assert isinstance(inlined_fwd, expr.Tuple)
+        kept_exprs = inlined_fwd.elements[:-1]
+        saved_pack = inlined_fwd.elements[-1]
+        saved_elems = (
+            saved_pack.elements
+            if isinstance(saved_pack, expr.Tuple)
+            else tensor.unpack(saved_pack, saved_fields)
+        )
+        aux_exprs = tuple(
+            materialize_boundary_expr(saved_elems[i], mat_saved_types[i], owners)
+            for i in computed_indices
+        )
+        wrapped_fwd_body = wrap_mesh_chain(tensor.pack((*kept_exprs, *aux_exprs)), meshes, fwd_ref_params)
+        raw_return_type = types.TupleType(
+            (*out_fields, *(mat_saved_types[i] for i in computed_indices))
+        )
+        used = {*module.children, *(fn.name for fn in module.functions), *module.methods, "save", "vjp"}
+        fwd_kernel_name = fresh_name(f"{entry.name}_kernel", used)
+        fwd_aux_ref = core.Function.from_parts(
+            name=fwd_kernel_name,
+            params=fwd_ref_params,
+            body=wrapped_fwd_body,
+            return_type=raw_return_type,
+            return_annotation=raw_return_type,
+        )
+        fwd_aux_fn = core.Function.from_parts(
+            name=fwd_kernel_name,
+            params=tuple(replace(p) for p in entry.params),
+            body=None,
+            return_type=raw_return_type,
+            return_annotation=raw_return_type,
+            reference_fn=fwd_aux_ref,
+        )
+
+        raw_name = fresh_name("raw", {p.name for p in entry.params})
+        outer_entry_params = tuple(replace(p) for p in entry.params)
+        inner_entry_params = tuple(
+            expr.Var(name=f"{p.name}_in", type=p.type, annotation=p.annotation)
+            if meshes
+            else p
+            for p in outer_entry_params
+        )
+        fwd_call = expr.Call(
+            core.FunctionRef((), fwd_kernel_name),
+            inner_entry_params,
+            type=raw_return_type,
+            metadata=(expr.BindingMetadata(raw_name),),
+        )
+        extracted_out = (
+            tensor.pack(tuple(tensor.get_item(fwd_call, k, out_fields[k]) for k in range(len(out_fields))))
+            if isinstance(entry.return_type, types.TupleType)
+            else tensor.get_item(fwd_call, 0, out_fields[0])
+        )
+        composite_entry = core.Function.from_parts(
+            name=entry.name,
+            params=outer_entry_params,
+            body=wrap_mesh_chain(extracted_out, meshes, outer_entry_params, inner_vars=inner_entry_params)
+            if meshes
+            else extracted_out,
+            return_type=entry.return_type,
+            return_annotation=entry.return_annotation,
+        )
+
+        used_param_indices = tuple(dict.fromkeys(p_idx for p_idx in saved_params if p_idx is not None))
+        save_outer_params = tuple(
+            expr.Var(
+                name=entry.params[p_idx].name,
+                type=entry.params[p_idx].type,
+                annotation=entry.params[p_idx].annotation,
+            )
+            for p_idx in used_param_indices
+        )
+        raw_outer_var = expr.Var(name=raw_name, type=raw_return_type, annotation=raw_return_type)
+        all_save_outer = (*save_outer_params, raw_outer_var)
+        all_save_inner = tuple(
+            expr.Var(name=f"{p.name}_s", type=p.type, annotation=p.annotation)
+            if meshes
+            else p
+            for p in all_save_outer
+        )
+        param_to_save_var = {
+            p_idx: all_save_inner[pos] for pos, p_idx in enumerate(used_param_indices)
+        }
+        raw_inner_var = all_save_inner[-1]
+        save_items = [
+            param_to_save_var[saved_params[s_idx]]
+            if saved_params[s_idx] is not None
+            else tensor.get_item(
+                raw_inner_var, len(out_fields) + computed_indices.index(s_idx), mat_saved_types[s_idx]
+            )
+            for s_idx in range(len(saved_fields))
+        ]
+        save_inner_body = save_items[0] if len(save_items) == 1 else tensor.pack(tuple(save_items))
+        save_return_type = (
+            mat_saved_types[0] if len(mat_saved_types) == 1 else types.TupleType(mat_saved_types)
+        )
+        composite_save = core.Function.from_parts(
+            name="save",
+            params=all_save_outer,
+            body=wrap_mesh_chain(save_inner_body, meshes, all_save_outer, inner_vars=all_save_inner)
+            if meshes
+            else save_inner_body,
+            return_type=save_return_type,
+            return_annotation=save_return_type,
+        )
+
+        composite_mod = core.Module(
+            name=module.name,
+            functions=(
+                *other_fns,
+                *fwd_helper_fns,
+                *bwd_helper_fns,
+                fwd_aux_fn,
+                composite_save,
+                vjp_boundary,
+                composite_entry,
+            ),
+            entry=module.entry,
+            children=module.children,
+            target=module.target,
+            topologies=module.topologies,
+            metadata={k: v for k, v in module.metadata.items() if k != "vjp"},
+        )
+        return composite_mod, composite_entry, vjp_boundary, composite_save
+
+    def declares_no_vjp(self, module: core.Module, entry: core.Function) -> bool:
+        """Whether *module* opts out of autodiff or has an unrated pass boundary without vjp."""
+        custom = self.custom_vjp(module, entry)
+        if module.metadata.get("vjp") == "none":
+            if custom is not None:
+                raise ValueError(
+                    f"differentiate: module {module.name!r} declares both 'vjp = None' and a 'vjp' function"
+                )
+            return True
+        return entry.is_boundary and entry.reference_fn is None and custom is None
 
     def module(self, module: core.Module, wrt: tuple[str, ...] | None = None) -> tuple[core.Module, core.Module]:
         """The forward and backward of *module*; *wrt* ``None`` takes each trainable parameter."""
@@ -860,16 +1057,18 @@ class Differentiator:
         original_module = module
         original_entry = module.entry_function()
         entry = original_entry
-        if not isinstance(entry, core.Function) or (entry.body is None and not module.blackbox):
+        if not isinstance(entry, core.Function) or (entry.body is None and not entry.is_boundary):
             raise ValueError(f"differentiate: the entry of {module.name!r} is not a HIR function with a body")
         custom = self.custom_vjp(module, entry)
-        if module.blackbox and custom is None:
-            raise ValueError(f"differentiate: blackbox module {module.name!r} defines no 'vjp'")
+        if self.declares_no_vjp(module, entry):
+            raise ValueError(f"differentiate: module {module.name!r} defines no 'vjp'")
         save = self.custom_save(module, entry) if custom is not None else None
         if custom is not None and any(function.name == "backward" for function in module.functions):
             raise ValueError(f"differentiate: {module.name!r} declares a function named 'backward'")
-        if custom is not None and module.blackbox:
-            module, entry, custom, save = self.normalize_blackbox(module, entry, custom, save)
+        if custom is not None:
+            module, entry, custom, save = self.normalize_boundary_hooks(module, entry, custom, save)
+        elif entry.is_boundary and entry.reference_fn is not None:
+            module, entry, custom, save = self.synthesize_reference_hooks(module, entry)
         self.owned[id(module)] = []
         self.raw_helpers[id(module)] = ()
         self.slots[id(module)] = {}
@@ -908,6 +1107,8 @@ class Differentiator:
             retained_module = replace(retained_module, entry="backward")
             children_forward = retained_module.children
             children_backward = retained_module.children
+        fwd_names = {fn.name for fn in forward_functions} | set(children_forward)
+        bwd_names = {fn.name for fn in backward_functions} | set(children_backward)
         forward = core.Module(
             name=f"{module.name}Forward",
             functions=forward_functions,
@@ -916,6 +1117,7 @@ class Differentiator:
             target=module.target,
             topologies=module.topologies,
             metadata={GENERATED: "forward", "saved": functions[0][1].saved_values},
+            methods={k: v for k, v in module.methods.items() if k not in fwd_names},
         )
         backward = core.Module(
             name=f"{module.name}Backward",
@@ -925,6 +1127,7 @@ class Differentiator:
             target=module.target,
             topologies=module.topologies,
             metadata={GENERATED: "backward"},
+            methods={k: v for k, v in module.methods.items() if k not in bwd_names},
         )
         for generated in (forward, backward):
             for function in generated.functions:
@@ -943,7 +1146,7 @@ class Differentiator:
         self.passthrough_slots[id(module)].add(key)
 
     def should_differentiate_call(self, module: core.Module, call: expr.Call) -> bool:
-        """Whether *call* enters a differentiable callee rather than a skipped blackbox."""
+        """Whether *call* enters a differentiable callee rather than a non-differentiable child."""
         ref = call.target
         if not ref.path:
             return True
@@ -952,7 +1155,7 @@ class Differentiator:
         key = ref.path[0]
         slot = core.instances(module.children[key])
         if all(
-            child.blackbox and self.custom_vjp(child, child.entry_function()) is None
+            self.declares_no_vjp(child, child.entry_function())
             for child in slot
         ):
             self.retain_passthrough_slot(module, key)
@@ -1001,7 +1204,7 @@ class Differentiator:
         if not found:
             return None
         hook = found[0]
-        if not isinstance(hook, core.Function) or (hook.body is None and not module.blackbox):
+        if not isinstance(hook, core.Function) or (hook.body is None and not hook.is_boundary):
             raise ValueError(f"differentiate: {module.name!r}.{name} is not a HIR function with a body")
         if any(
             isinstance(value, expr.Call) and value.target == core.FunctionRef()
@@ -2141,7 +2344,7 @@ class FunctionDifferentiator(expr.Functor[None]):
                 return
             owner, _ = core.resolve(self.module, ref)
             raise ValueError(
-                f"differentiate: blackbox module {owner.name!r} defines no 'vjp'{expr.diagnostic_suffix(call)}"
+                f"differentiate: module {owner.name!r} defines no 'vjp'{expr.diagnostic_suffix(call)}"
             )
         ctx = scope.ctx
         parts = gradient if isinstance(call.type, types.TupleType) else (gradient,)
@@ -2698,6 +2901,120 @@ def enclose(body: expr.Expr, mesh: types.Mesh, params: tuple[expr.Var, ...], lif
     env.update({id(old): env[id(new)] for old, new in (lifted or {}).items() if id(new) in env})
     region_body = Inliner(mesh).visit(body, env)
     return core.MeshRegion(mesh=mesh, params=inner, args=params, body=region_body, type=region_body.type)
+
+
+def fresh_name(base: str, taken: set[str]) -> str:
+    """Return *base* or the first ``<base>_<k>`` absent from *taken*."""
+    name = base
+    suffix = 1
+    while name in taken:
+        name = f"{base}_{suffix}"
+        suffix += 1
+    return name
+
+
+def outer_mesh_chain(body: expr.Expr | None) -> tuple[types.Mesh, ...]:
+    """Collect the outer ``MeshRegion`` stack enclosing *body*."""
+    meshes: list[types.Mesh] = []
+    cursor = body
+    while isinstance(cursor, core.MeshRegion):
+        meshes.append(cursor.mesh)
+        cursor = cursor.body
+    return tuple(meshes)
+
+
+def materialize_boundary_type(
+    type_: types.Type, owners: tilefoundry_target.StorageOwners
+) -> types.Type:
+    """Ensure tensor leaves crossing a pass boundary on a hardware target have material storage."""
+    if not owners.order:
+        return type_
+    if isinstance(type_, types.TupleType):
+        return types.TupleType(tuple(materialize_boundary_type(f, owners) for f in type_.fields))
+    if isinstance(type_, types.TensorType) and type_.storage is expr.StorageKind.UMAT:
+        gmem = expr.StorageKind.GMEM
+        shard = types.shard_layout_of(type_.layout)
+        layout = (
+            types.ShardLayout.from_logical(
+                type_.shape, shard.mesh, shard.attrs, storage=gmem, owners=owners
+            )
+            if shard is not None
+            else type_.layout
+        )
+        return replace(type_, layout=layout, storage=gmem)
+    return type_
+
+
+def materialize_boundary_expr(
+    value: expr.Expr, target_type: types.Type, owners: tilefoundry_target.StorageOwners
+) -> expr.Expr:
+    """Insert materializing ``tf.reshard`` calls for ``UMAT`` leaves crossing a boundary."""
+    if not owners.order:
+        return value
+    if isinstance(target_type, types.TupleType):
+        elems = (
+            value.elements
+            if isinstance(value, expr.Tuple)
+            else tensor.unpack(value, target_type.fields)
+        )
+        return tensor.pack(
+            tuple(
+                materialize_boundary_expr(elem, field_t, owners)
+                for elem, field_t in zip(elems, target_type.fields, strict=True)
+            )
+        )
+    if (
+        isinstance(target_type, types.TensorType)
+        and isinstance(value.type, types.TensorType)
+        and value.type.storage is expr.StorageKind.UMAT
+        and target_type.storage is not expr.StorageKind.UMAT
+    ):
+        norm_layout = types.normalize_layout(target_type)
+        return expr.Call(
+            sharding.Reshard(layout=norm_layout, storage=target_type.storage),
+            (value,),
+            type=target_type,
+        )
+    return value
+
+
+def wrap_mesh_chain(
+    body: expr.Expr,
+    meshes: tuple[types.Mesh, ...],
+    outer_params: tuple[expr.Var, ...],
+    *,
+    inner_vars: tuple[expr.Var, ...] | None = None,
+) -> expr.Expr:
+    """Wrap *body* inside nested ``MeshRegion`` scopes matching *meshes*."""
+    if not meshes:
+        return body
+    if inner_vars is None:
+        cur = body
+        for idx in range(len(meshes) - 1, -1, -1):
+            cur = enclose(cur, meshes[idx], outer_params)
+        return cur
+    params_per_level = [
+        [
+            expr.Var(name=f"{param.name}_m{idx}", type=param.type, annotation=param.annotation)
+            for param in outer_params
+        ]
+        if idx < len(meshes) - 1
+        else list(inner_vars)
+        for idx in range(len(meshes))
+    ]
+    cur = body
+    for level_idx in range(len(meshes) - 1, -1, -1):
+        outer_args = outer_params if level_idx == 0 else tuple(params_per_level[level_idx - 1])
+        pairs = list(zip(params_per_level[level_idx], outer_args, strict=True))
+        ordered = sorted(pairs, key=capture_name)
+        cur = core.MeshRegion(
+            mesh=meshes[level_idx],
+            params=tuple(inner for inner, _ in ordered),
+            args=tuple(arg for _, arg in ordered),
+            body=cur,
+            type=cur.type,
+        )
+    return cur
 
 
 class ForwardCloner(core.BindingSubstitutionCloner):

@@ -38,12 +38,14 @@ class Function(Expr):
     Attributes:
         name: attribute; the function name; call sites resolve it by `core.resolve`.
         params: attribute; each Var carries a type annotation.
-        body: attribute; a single Expr — typically a Call DAG; None for a dispatch prototype.
+        body: attribute; a single Expr — typically a Call DAG; None for a dispatch prototype or pass boundary.
         return_type: attribute; concrete TensorType for single output, TupleType for multi.
         return_annotation: attribute; authored return declaration, or None.
         specializations: attribute; Dispatch patterns carried by a variant.
         variants: attribute; Shape-specialized implementations carried by a prototype.
         converters: attribute; Weight names paired with offline converter functions.
+        flops: attribute; Optional canonical per-dtype static/symbolic FLOP counts on a pass boundary.
+        reference_fn: attribute; Optional HIR decomposition Function attached via `@fn.reference` on a pass boundary.
     """
 
     name: str
@@ -54,6 +56,8 @@ class Function(Expr):
     specializations: tuple[pattern.Pattern, ...] = field(default_factory=tuple)
     variants: tuple["Function", ...] = field(default_factory=tuple)
     converters: tuple[tuple[str, "Function"], ...] = field(default_factory=tuple)
+    flops: tuple[tuple[str, int | Expr], ...] = field(default_factory=tuple)
+    reference_fn: "Function | None" = None
 ```
 - constraints:
   - an `Expr` subclass whose value type is the function signature; always returns
@@ -92,9 +96,13 @@ traced, or dummy-run as HIR.
 
 `Function.body` is a **single Expr** (usually a Call DAG, possibly nested inside
 a `LoopRegion`); name reuse lives in the parser's lexical environment, not the
-IR. The one exception is a **dispatch prototype**, whose body is `None` (written
-`pass` in the DSL; see **Shape dispatch and specializations** below). Crossing
-into TIR materialises the HIR return value into a TIR explicit output buffer
+IR. `Function.body` is `None` (written `pass` in the DSL) in two cases:
+1. A **dispatch prototype** (`Function.variants` non-empty; see **Shape dispatch and specializations** below).
+2. A **pass boundary** (`Function.is_boundary == True`: `body is None`, `variants == ()`, and an explicit `return_annotation`), modeling one atomic kernel boundary in two tiers:
+   - **Tier 1 (`custom_call`)**: `@func(flops={...})` (or unrated `@func`) with a `pass` body. Memory analysis charges only boundary parameter reads and return writes; `compute-cost` records `Precision.EXACT` when `flops=` is supplied and widens to `Precision.LOWER_BOUND` when neither `flops=` nor `@fn.reference` is provided.
+   - **Tier 2 (`composite` / `@fn.reference`)**: a `pass` boundary paired with `@fn.reference` (`Function.reference_fn`). Memory, liveness, allocation, roofline, and performance treat the function as a single atomic boundary, while `compute-cost` derives exact typed FLOPs and `other_ops` from `reference_fn`, `evaluator` executes `reference_fn` when no Python `*_impl` method is bound, and `differentiate` auto-differentiates `reference_fn` when no sibling `vjp` is declared.
+   In both tiers, type checking enforces rank-local distributed ownership (`check_boundary_ownership`), refusing hidden cross-rank collectives (`all_gather`, `all_reduce`, `reduce_scatter`, or cross-mesh transfers) across a `pass` boundary or inside `@fn.reference`.
+Crossing into TIR materialises the HIR return value into a TIR explicit output buffer
 parameter ([tir](./tir.md)).
 
 The return type MAY carry a `Partial(reduction)` in a `TensorType`, or in any

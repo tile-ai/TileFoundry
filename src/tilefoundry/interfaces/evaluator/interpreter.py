@@ -197,19 +197,24 @@ class Visitor(ir_core.ExprVisitor):
         return carried[0] if len(carried) == 1 else TupleValue(tuple(carried))
 
 
-def evaluate_blackbox_method(
+def evaluate_boundary_function(
     target: ir_core.Function, args: list[Value], ctx: EvaluateContext
 ) -> Value:
-    """Invoke a Python method on ``ctx.module.methods`` for a bodyless blackbox function."""
-    impl = (
-        None
-        if ctx.module is None
-        else (ctx.module.methods.get(f"{target.name}_impl") or ctx.module.methods.get("impl"))
-    )
+    """Invoke a Python method or ``@reference`` body for a pass boundary Function."""
+    impl = None
+    if ctx.module is not None:
+        impl = ctx.module.methods.get(f"{target.name}_impl")
+        if impl is None and (ctx.module.entry == target.name or len(ctx.module.functions) == 1):
+            impl = ctx.module.methods.get("impl")
     if impl is None:
+        if target.reference_fn is not None and target.reference_fn.body is not None:
+            ref = target.reference_fn
+            memo = {id(param): (param, arg) for param, arg in zip(ref.params, args)}
+            dim_env = bind_dim_vars(ref.params, args)
+            return Visitor(memo=memo).visit(ref.body, replace(ctx, dim_bindings=dim_env))
         owner = "<standalone>" if ctx.module is None else ctx.module.name
         raise EvalError(
-            f"evaluator: blackbox function {target.name!r} of {owner!r} has no HIR body or Python implementation"
+            f"evaluator: boundary function {target.name!r} of {owner!r} has no HIR reference or Python implementation"
         )
     unwrapped = [unwrap(item) for item in args]
     sharded = [item for item in unwrapped if isinstance(item, core.ShardTensor)]
@@ -217,7 +222,7 @@ def evaluate_blackbox_method(
         placements = common_placements(*sharded)
         if not placements:
             raise EvalError(
-                f"evaluator: blackbox function {target.name!r} inputs share no common placements"
+                f"evaluator: boundary function {target.name!r} inputs share no common placements"
             )
         per_unit = []
         for placement in placements:
@@ -295,7 +300,7 @@ def call_function(
         dim_bindings=bind_dim_vars(target.params, args),
     )
     if target.body is None:
-        return evaluate_blackbox_method(target, args, function_context)
+        return evaluate_boundary_function(target, args, function_context)
     memo = {id(param): (param, arg) for param, arg in zip(target.params, args)}
     return Visitor(memo=memo).visit(target.body, function_context)
 
@@ -451,7 +456,7 @@ def run_bound(fn: ir_core.Function, args, *, context: EvaluateContext):
     values = bound_values(fn, args)
     target = select_variant(fn, values) if fn.variants else fn
     if target.body is None:
-        return unwrap(evaluate_blackbox_method(target, values, context))
+        return unwrap(evaluate_boundary_function(target, values, context))
     memo = {id(param): (param, value) for param, value in zip(target.params, values)}
     dim_env = bind_dim_vars(target.params, values)
     return unwrap(Visitor(memo=memo).visit(target.body, replace(context, dim_bindings=dim_env)))

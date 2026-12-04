@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from tilefoundry.ir import core, expr, types, utils
 
-__all__ = ["check_blackbox_ownership", "check_input_reachability"]
+__all__ = ["check_boundary_ownership", "check_input_reachability"]
 
 
 def check_input_reachability(op, operand_types, mesh, ctx=None):
@@ -125,16 +125,17 @@ def is_distributed_collective(src_type: types.Type, dst_type: types.Type, topolo
     return False
 
 
-def check_blackbox_ownership(
+def check_boundary_ownership(
     function: core.Function,
     operand_types: tuple[types.Type, ...],
     result_type: types.Type,
     mesh: types.Mesh | None,
     ctx=None,
     *,
-    module_name: str = "<blackbox>",
+    module_name: str | None = None,
 ) -> None:
-    """Enforce distributed rank ownership and forbid hidden collectives on blackbox Modules."""
+    """Enforce distributed rank ownership and forbid hidden collectives on pass boundaries."""
+    label = f"{module_name}.{function.name}" if module_name else function.name
     owners = None if ctx is None or ctx.target is None else ctx.target.storage_owners
     dist_topo = (
         owners.owner.get(expr.StorageKind.GMEM, "gpu")
@@ -178,8 +179,8 @@ def check_blackbox_ownership(
             )
             if not replicated and not utils.equals_mesh_scope(projected.mesh, mesh):
                 raise ValueError(
-                    f"blackbox {module_name!r} output {index} is laid out outside the scope it runs in; "
-                    "author an explicit Reshard outside the blackbox module"
+                    f"boundary function {label!r} output {index} is laid out outside the scope it runs in; "
+                    "author an explicit Reshard outside the pass boundary"
                 )
 
     exec_sets: list[tuple[int, ...]] = []
@@ -212,7 +213,7 @@ def check_blackbox_ownership(
 
     if len(set(exec_sets)) > 1:
         raise ValueError(
-            f"blackbox {module_name!r} crosses disjoint or mismatched {dist_topo!r} unit sets "
+            f"boundary function {label!r} crosses disjoint or mismatched {dist_topo!r} unit sets "
             "without an explicit Reshard"
         )
     if exec_sets:
@@ -220,12 +221,12 @@ def check_blackbox_ownership(
         for in_units in bcast_in_sets:
             if not target_units <= set(in_units):
                 raise ValueError(
-                    f"blackbox {module_name!r} Broadcast input does not cover executing {dist_topo!r} units"
+                    f"boundary function {label!r} Broadcast input does not cover executing {dist_topo!r} units"
                 )
         for out_units in out_sets:
             if set(out_units) != target_units:
                 raise ValueError(
-                    f"blackbox {module_name!r} output {dist_topo!r} units do not match executing units"
+                    f"boundary function {label!r} output {dist_topo!r} units do not match executing units"
                 )
 
     ref_mesh = None
@@ -250,17 +251,17 @@ def check_blackbox_ownership(
                     for attr in in_attrs
                 ):
                     raise ValueError(
-                        f"blackbox {module_name!r} output {out_idx} is Broadcast on distributed "
+                        f"boundary function {label!r} output {out_idx} is Broadcast on distributed "
                         f"{dist_topo!r} axis {ordinal} while inputs are sharded/partial/varying; "
-                        "keep all-gather and all-reduce Reshards outside blackbox modules"
+                        "keep all-gather and all-reduce Reshards outside pass boundaries"
                     )
                 if isinstance(out_attr, types.Split) and any(
                     isinstance(attr, types.Partial) for attr in in_attrs
                 ):
                     raise ValueError(
-                        f"blackbox {module_name!r} output {out_idx} reduce-scatters Partial input "
+                        f"boundary function {label!r} output {out_idx} reduce-scatters Partial input "
                         f"to Split on distributed {dist_topo!r} axis {ordinal}; "
-                        "keep reduce-scatter Reshards outside blackbox modules"
+                        "keep reduce-scatter Reshards outside pass boundaries"
                     )
 
     if function.body is not None:
@@ -273,6 +274,6 @@ def check_blackbox_ownership(
             src_type = node.args[0].type
             if is_distributed_collective(src_type, node.type, dist_topo):
                 raise ValueError(
-                    f"blackbox {module_name!r} contains a distributed {dist_topo!r} Reshard; "
-                    "keep cross-rank collectives in a composite Module outside blackbox=True kernels"
+                    f"boundary function {label!r} contains a distributed {dist_topo!r} Reshard; "
+                    "keep cross-rank collectives in a composite Module outside pass boundaries"
                 )

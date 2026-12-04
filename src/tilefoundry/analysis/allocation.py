@@ -896,9 +896,8 @@ class AllocationConstraintVisitor(valuation.Visitor[None]):
 
     def visit_Call(self, node, ctx):
         self.visit_operands(node, ctx)
-        callee_ctx = ctx.callee_context()
         if ctx.callee is not None and not (
-            callee_ctx is not None and callee_ctx.module is not None and callee_ctx.module.blackbox
+            isinstance(ctx.callee, core.Function) and ctx.callee.is_boundary
         ):
             self.call_storage(node, ctx)
         else:

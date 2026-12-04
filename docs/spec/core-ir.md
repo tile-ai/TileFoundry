@@ -40,7 +40,6 @@ class Module:
         children: attribute; Slot keys mapped to a shared Module or a tuple of them.
         target: attribute; Declared hardware target, or None to inherit.
         topologies: attribute; Declared hierarchy, None to inherit, or an empty tuple.
-        blackbox: attribute; Whether the Module presents an opaque boundary to autodiff and memory analysis.
         metadata: attribute; Target and compiler-option metadata.
         methods: attribute; Plain Python orchestration methods.
     """
@@ -51,7 +50,6 @@ class Module:
     children: dict[str, Module | tuple[Module, ...]] = field(default_factory=dict)
     target: Target | None = None
     topologies: tuple[Topology, ...] | None = None
-    blackbox: bool = False
     metadata: dict[str, object] = field(default_factory=dict)
     methods: Mapping[str, object] = field(default_factory=dict)
 
@@ -95,9 +93,8 @@ class Module:
 - constraints:
   - `topologies = None` declares nothing and inherits the nearest instance declaration. `topologies = ()` declares an explicitly topology-free domain. An explicit tuple replaces the inherited hierarchy whole. It does not extend the hierarchy. A declared tuple MUST NOT repeat a topology name.
   - `resolve_topology(name)` returns the single declared topology with that exact name. It MUST fail when there is none. The failure MUST name the available topologies.
-  - `metadata` carries target / compiler-option configuration, never
-    semantic topology / mesh information.
-  - `blackbox = True` marks the Module as an opaque local boundary: its HIR functions MAY declare `pass` bodies with explicit return annotations, memory analysis charges only its boundary parameter reads and return writes without allocating internal temporaries, `differentiate` skips differentiating inside its entry ([passes §7.4](./passes.md#74-differentiate)), and type checking enforces distributed rank ownership by refusing hidden cross-rank collectives (`all_gather`, `all_reduce`, `reduce_scatter`, or cross-mesh transfers without an explicit outer `Reshard`).
+  - `metadata` carries target / compiler-option configuration (including `metadata["vjp"] = "none"` when a class body declares `vjp = None` to opt out of differentiation; see [passes §7.4](./passes.md#74-differentiate)), never semantic topology / mesh information.
+  - Kernel boundaries are declared per `Function` via `pass` bodies (`Function.is_boundary`), optionally paired with `@func(flops=...)` or `@fn.reference` ([hir §1.1](./hir.md#11-function)), rather than a boolean flag on `Module`.
   - A `children` key is the class-body attribute name. `Module.name` remains
     the definition name. Instance resource paths append that key, followed by
     the element index for an indexed slot, e.g. `layers.3.input_norm.w`.

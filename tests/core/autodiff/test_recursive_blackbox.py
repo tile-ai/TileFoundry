@@ -1,4 +1,4 @@
-"""Recursive ``@module(..., blackbox=True)`` contracts: custom_op skip, vjp/save, and fusion."""
+"""Recursive kernel boundary contracts: pass boundaries, flops, @reference, and vjp/save."""
 
 from __future__ import annotations
 
@@ -76,7 +76,7 @@ def attention_backward_full_ref(
     return dq, dk, dv
 
 
-@module(entry="run", target=CUDA_TARGET, topologies=CTA_TOPO, blackbox=True)
+@module(entry="run", target=CUDA_TARGET, topologies=CTA_TOPO)
 class FlashAttnFwdKernel:
     @func
     def run(
@@ -90,7 +90,7 @@ class FlashAttnFwdKernel:
         return attention_forward_ref(q, k, v)
 
 
-@module(entry="run", target=CUDA_TARGET, topologies=CTA_TOPO, blackbox=True)
+@module(entry="run", target=CUDA_TARGET, topologies=CTA_TOPO)
 class FlashAttnBwdFullKernel:
     @func
     def run(
@@ -111,7 +111,7 @@ class FlashAttnBwdFullKernel:
         return attention_backward_full_ref(dout, q, k, v, out, lse)
 
 
-@module(entry="run", target=CUDA_TARGET, topologies=CTA_TOPO, blackbox=True)
+@module(entry="run", target=CUDA_TARGET, topologies=CTA_TOPO)
 class FlashAttnBwdLseKernel:
     @func
     def run(
@@ -131,8 +131,8 @@ class FlashAttnBwdLseKernel:
         return attention_backward_lse_ref(dout, q, k, v, lse)
 
 
-def test_blackbox_module_save_and_tuple_projection_shrink_fwd_bwd_state() -> None:
-    @module(entry="forward", target=CUDA_TARGET, topologies=CTA_TOPO, blackbox=True)
+def test_boundary_module_save_and_tuple_projection_shrink_fwd_bwd_state() -> None:
+    @module(entry="forward", target=CUDA_TARGET, topologies=CTA_TOPO)
     class SingleModuleCompactAttn:
         @func
         def forward(
@@ -269,8 +269,10 @@ def test_blackbox_module_save_and_tuple_projection_shrink_fwd_bwd_state() -> Non
         32,
     ]
 
+    assert single_fwd.children == {}
+    assert single_bwd.children == {}
     script = inspection.as_script((single_fwd, single_bwd))
-    assert "blackbox=True" in script
+    assert "pass" in script
     restored_fwd = reload(script, single_fwd.name)
     restored_bwd = reload(script, single_bwd.name)
     assert inspection.as_script(restored_fwd) == inspection.as_script(single_fwd)
@@ -309,8 +311,8 @@ def test_blackbox_module_save_and_tuple_projection_shrink_fwd_bwd_state() -> Non
         assert mem_meta.traffic.storage.of("gmem").total.read == expected_bwd_read
 
 
-def test_blackbox_module_without_vjp_skips_inactive_paths_and_refuses_active_wrt() -> None:
-    @module(entry="prep", target=cpu.Target(), blackbox=True)
+def test_non_differentiable_modules_skip_inactive_paths_and_refuse_active_wrt() -> None:
+    @module(entry="prep", target=cpu.Target())
     class FeaturePrep:
         @func
         def prep(x: Tensor[(4, 4), "f32"]) -> Tensor[(4, 4), "f32"]:
@@ -319,33 +321,47 @@ def test_blackbox_module_without_vjp_skips_inactive_paths_and_refuses_active_wrt
         def impl(x):
             return torch.tanh(x * 2.0)
 
-    @module(entry="forward", target=cpu.Target())
-    class LinearHead:
-        prep = FeaturePrep
+    @module(entry="prep", target=cpu.Target())
+    class HirFeaturePrep:
+        vjp = None
 
         @func
-        def forward(x: Tensor[(4, 4), "f32"], w: Tensor[(4, 4), "f32"]):
-            feats = prep(x)
-            return feats * w
+        def prep(x: Tensor[(4, 4), "f32"]):
+            return x * 2.0
 
-    with pytest.raises(ValueError, match="blackbox module 'FeaturePrep' defines no 'vjp'"):
-        differentiate(FeaturePrep, wrt=("x",))
+    prep_script = inspection.as_script(HirFeaturePrep)
+    assert "vjp = None" in prep_script
+    assert inspection.as_script(reload(prep_script, HirFeaturePrep.name)) == prep_script
 
-    with pytest.raises(ValueError, match="blackbox module 'FeaturePrep' defines no 'vjp'"):
-        differentiate(LinearHead, wrt=("x", "w"))
+    for prep_cls in (FeaturePrep, HirFeaturePrep):
+        @module(entry="forward", target=cpu.Target())
+        class LinearHead:
+            prep = prep_cls
 
-    fwd, bwd = differentiate(LinearHead, wrt=("w",))
-    rows = diff_pass.saved_values(fwd)
-    assert [row.name for row in rows] == ["feats"]
+            @func
+            def forward(x: Tensor[(4, 4), "f32"], w: Tensor[(4, 4), "f32"]):
+                feats = prep(x)
+                return feats * w
 
-    gen = torch.Generator().manual_seed(23)
-    x = torch.randn((4, 4), generator=gen, dtype=torch.float32)
-    w = torch.randn((4, 4), generator=gen, dtype=torch.float32)
-    dy = torch.randn((4, 4), generator=gen, dtype=torch.float32)
-    out, saved = evaluator.evaluate(loaded(fwd), x, w)
-    dw = evaluator.evaluate(loaded(bwd), dy, saved)
-    torch.testing.assert_close(out, torch.tanh(x * 2.0) * w, rtol=1e-6, atol=1e-6)
-    torch.testing.assert_close(dw, dy * torch.tanh(x * 2.0), rtol=1e-6, atol=1e-6)
+        with pytest.raises(ValueError, match=f"module '{prep_cls.name}' defines no 'vjp'"):
+            differentiate(prep_cls, wrt=("x",))
+
+        with pytest.raises(ValueError, match=f"module '{prep_cls.name}' defines no 'vjp'"):
+            differentiate(LinearHead, wrt=("x", "w"))
+
+        fwd, bwd = differentiate(LinearHead, wrt=("w",))
+        rows = diff_pass.saved_values(fwd)
+        assert [row.name for row in rows] == ["feats"]
+
+        gen = torch.Generator().manual_seed(23)
+        x = torch.randn((4, 4), generator=gen, dtype=torch.float32)
+        w = torch.randn((4, 4), generator=gen, dtype=torch.float32)
+        dy = torch.randn((4, 4), generator=gen, dtype=torch.float32)
+        out, saved = evaluator.evaluate(loaded(fwd), x, w)
+        dw = evaluator.evaluate(loaded(bwd), dy, saved)
+        expected_feats = torch.tanh(x * 2.0) if prep_cls is FeaturePrep else (x * 2.0)
+        torch.testing.assert_close(out, expected_feats * w, rtol=1e-6, atol=1e-6)
+        torch.testing.assert_close(dw, dy * expected_feats, rtol=1e-6, atol=1e-6)
 
 
 def test_loop_per_field_tuple_saving_stacks_only_read_projection() -> None:
@@ -370,7 +386,7 @@ def test_loop_per_field_tuple_saving_stacks_only_read_projection() -> None:
     assert not any(row.type.shape == (3, 2, 2, 1, 4) for row in rows)
 
 
-@module(entry="run", target=cpu.Target(), topologies=GPU_TOPO, blackbox=True)
+@module(entry="run", target=cpu.Target(), topologies=GPU_TOPO)
 class CompressH0:
     mesh = Mesh(("gpu",), (2,), names=("cp",))
 
@@ -384,7 +400,7 @@ class CompressH0:
         return hm_all[:1].clone()
 
 
-@module(entry="run", target=cpu.Target(), topologies=GPU_TOPO, blackbox=True)
+@module(entry="run", target=cpu.Target(), topologies=GPU_TOPO)
 class ExpandH0:
     mesh = Mesh(("gpu",), (2,), names=("cp",))
 
@@ -551,18 +567,24 @@ class HirSummaryChild:
             return x * x
 
 
-@module(entry="forward", target=CUDA_TARGET, topologies=GPU_TOPO, blackbox=True)
-class HirBodiedBlackboxSummaryChild:
+@module(entry="forward", target=CUDA_TARGET, topologies=GPU_TOPO)
+class ReferenceBoundarySummaryChild:
     mesh = Mesh(("gpu",), (2,), names=("cp",))
 
     @func
+    def forward(
+        x: Tensor[(2 @ mesh.cp,), "f32", "gmem"],
+    ) -> Tensor[(2 @ mesh.cp,), "f32", "gmem"]:
+        pass
+
+    @forward.reference
     def forward(x: Tensor[(2 @ mesh.cp,), "f32", "gmem"]):
         with mesh:
-            return x * x
+            return tf.reshard(x * x, layout=(2 @ mesh.cp,), storage="gmem")
 
 
-@module(entry="forward", target=CUDA_TARGET, topologies=GPU_TOPO, blackbox=True)
-class StubBlackboxSummaryChild:
+@module(entry="forward", target=CUDA_TARGET, topologies=GPU_TOPO)
+class StubBoundarySummaryChild:
     mesh = Mesh(("gpu",), (2,), names=("cp",))
 
     @func
@@ -618,8 +640,8 @@ def make_recursive_kcp(summary_impl: ir_core.Module) -> ir_core.Module:
 
 @pytest.mark.parametrize(
     "impl",
-    [HirSummaryChild, HirBodiedBlackboxSummaryChild, StubBlackboxSummaryChild],
-    ids=["hir_child", "hir_bodied_blackbox_child", "pass_stub_blackbox_child"],
+    [HirSummaryChild, ReferenceBoundarySummaryChild, StubBoundarySummaryChild],
+    ids=["hir_child", "reference_boundary_child", "pass_stub_boundary_child"],
 )
 def test_recursive_module_contract_is_indifferent_to_child_realization(
     impl: ir_core.Module,
@@ -669,11 +691,11 @@ def test_recursive_module_contract_is_indifferent_to_child_realization(
     assert meta.flops.of("f32").total > 0
 
 
-def test_fusion_boundary_prices_gmem_vs_smem_identically_for_stub_hir_blackbox_and_hir() -> None:
+def test_fusion_boundary_prices_gmem_vs_smem_identically_for_stub_reference_and_hir() -> None:
     def make_pair(mode: str, storage: str) -> ir_core.Module:
-        if mode == "stub_blackbox":
+        if mode == "stub_boundary":
 
-            @module(entry="run", target=CUDA_TARGET, topologies=CTA_TOPO, blackbox=True)
+            @module(entry="run", target=CUDA_TARGET, topologies=CTA_TOPO)
             class StageOne:
                 @func
                 def run(
@@ -681,7 +703,7 @@ def test_fusion_boundary_prices_gmem_vs_smem_identically_for_stub_hir_blackbox_a
                 ) -> Tensor[(32, 32), "f32", storage]:
                     pass
 
-            @module(entry="run", target=CUDA_TARGET, topologies=CTA_TOPO, blackbox=True)
+            @module(entry="run", target=CUDA_TARGET, topologies=CTA_TOPO)
             class StageTwo:
                 @func
                 def run(
@@ -689,19 +711,31 @@ def test_fusion_boundary_prices_gmem_vs_smem_identically_for_stub_hir_blackbox_a
                 ) -> Tensor[(32, 32), "f32", "gmem"]:
                     pass
 
-        elif mode == "hir_blackbox":
+        elif mode == "reference_boundary":
 
-            @module(entry="run", target=CUDA_TARGET, topologies=CTA_TOPO, blackbox=True)
+            @module(entry="run", target=CUDA_TARGET, topologies=CTA_TOPO)
             class StageOne:
                 @func
+                def run(
+                    x: Tensor[(32, 32), "f32", "gmem"],
+                ) -> Tensor[(32, 32), "f32", storage]:
+                    pass
+
+                @run.reference
                 def run(x: Tensor[(32, 32), "f32", "gmem"]):
                     with Mesh(("cta",), (1,), ("b",)):
                         y = x * 2.0 + 1.0
                         return tf.reshard(y, (32, 32), storage)
 
-            @module(entry="run", target=CUDA_TARGET, topologies=CTA_TOPO, blackbox=True)
+            @module(entry="run", target=CUDA_TARGET, topologies=CTA_TOPO)
             class StageTwo:
                 @func
+                def run(
+                    h: Tensor[(32, 32), "f32", storage],
+                ) -> Tensor[(32, 32), "f32", "gmem"]:
+                    pass
+
+                @run.reference
                 def run(h: Tensor[(32, 32), "f32", storage]):
                     with Mesh(("cta",), (1,), ("b",)):
                         z = h * 3.0 + 5.0
@@ -738,8 +772,10 @@ def test_fusion_boundary_prices_gmem_vs_smem_identically_for_stub_hir_blackbox_a
 
         return Pipeline
 
-    metrics: dict[tuple[str, str], tuple[int, int, dict[str, int], int]] = {}
-    for mode in ("stub_blackbox", "hir_blackbox", "hir_rmem"):
+    metrics: dict[
+        tuple[str, str], tuple[int, int, dict[str, int], int, int, analysis.Precision]
+    ] = {}
+    for mode in ("stub_boundary", "reference_boundary", "hir_rmem"):
         for storage in ("gmem", "smem"):
             prog = make_pair(mode, storage)
             checked, fn = analysis.check_program(prog, prog.entry_function())
@@ -748,39 +784,51 @@ def test_fusion_boundary_prices_gmem_vs_smem_identically_for_stub_hir_blackbox_a
             )
             mem = expr.get_metadata(res.function, analysis.RegionMemoryMetadata)
             cost_meta = expr.get_metadata(res.function, analysis.ComputeCostMetadata)
+            roof_meta = expr.get_metadata(res.function, analysis.RooflineMetadata)
             flops_spread = cost_meta.flops.of("f32")
             flops = 0 if flops_spread is None else flops_spread.total
             gmem_traffic = mem.traffic.storage.of("gmem").total
             peaks = {peak.memory_level: peak.peak_bytes for peak in mem.peaks}
-            metrics[mode, storage] = (gmem_traffic.read, gmem_traffic.write, peaks, flops)
+            metrics[mode, storage] = (
+                gmem_traffic.read,
+                gmem_traffic.write,
+                peaks,
+                flops,
+                roof_meta.memory_ns,
+                cost_meta.precision,
+            )
 
     assert (
-        metrics["stub_blackbox", "gmem"][:2]
-        == metrics["hir_blackbox", "gmem"][:2]
+        metrics["stub_boundary", "gmem"][:2]
+        == metrics["reference_boundary", "gmem"][:2]
         == metrics["hir_rmem", "gmem"][:2]
         == (8192, 8192)
     )
     assert (
-        metrics["stub_blackbox", "smem"][:2]
-        == metrics["hir_blackbox", "smem"][:2]
+        metrics["stub_boundary", "smem"][:2]
+        == metrics["reference_boundary", "smem"][:2]
         == metrics["hir_rmem", "smem"][:2]
         == (4096, 4096)
     )
     assert (
-        metrics["stub_blackbox", "smem"][2]["gmem"]
-        == metrics["hir_blackbox", "smem"][2]["gmem"]
+        metrics["stub_boundary", "smem"][2]["gmem"]
+        == metrics["reference_boundary", "smem"][2]["gmem"]
         == metrics["hir_rmem", "smem"][2]["gmem"]
         == 8192
     )
     assert (
-        metrics["stub_blackbox", "smem"][2]["smem"]
-        == metrics["hir_blackbox", "smem"][2]["smem"]
+        metrics["stub_boundary", "smem"][2]["smem"]
+        == metrics["reference_boundary", "smem"][2]["smem"]
         == metrics["hir_rmem", "smem"][2]["smem"]
         == 4096
     )
-    assert metrics["stub_blackbox", "gmem"][2] == metrics["hir_blackbox", "gmem"][2]
-    assert metrics["stub_blackbox", "smem"][3] == 0
-    assert metrics["hir_blackbox", "smem"][3] == 4 * 32 * 32
+    assert metrics["stub_boundary", "gmem"][2] == metrics["reference_boundary", "gmem"][2]
+    assert metrics["stub_boundary", "smem"][3] == 0
+    assert metrics["reference_boundary", "smem"][3] == 4 * 32 * 32
+    assert metrics["stub_boundary", "smem"][5] is analysis.Precision.LOWER_BOUND
+    assert metrics["reference_boundary", "smem"][5] is analysis.Precision.EXACT
+    assert metrics["reference_boundary", "gmem"][4] > metrics["reference_boundary", "smem"][4] > 0
+    assert metrics["stub_boundary", "gmem"][4] > metrics["stub_boundary", "smem"][4] > 0
 
 
 def test_invalid_save_hook_declarations_are_refused() -> None:
@@ -819,7 +867,7 @@ def test_invalid_save_hook_declarations_are_refused() -> None:
         differentiate(BadType, wrt=("x",))
 
 
-def test_blackbox_module_enforces_distributed_ownership_and_refuses_hidden_collectives() -> None:
+def test_pass_boundary_enforces_distributed_ownership_and_refuses_hidden_collectives() -> None:
     mesh = Mesh((Topology("gpu", 2),), (2,), names=("cp",))
     partial_type = TensorType(
         (2,),
@@ -832,7 +880,7 @@ def test_blackbox_module_enforces_distributed_ownership_and_refuses_hidden_colle
 
     with pytest.raises(expr.VerifyError, match="Broadcast on distributed 'gpu' axis 0"):
 
-        @module(entry="run", target=CUDA_TARGET, topologies=GPU_TOPO, blackbox=True)
+        @module(entry="run", target=CUDA_TARGET, topologies=GPU_TOPO)
         class HiddenAllGather:
             m = Mesh(("gpu",), (2,), names=("cp",))
 
@@ -844,7 +892,7 @@ def test_blackbox_module_enforces_distributed_ownership_and_refuses_hidden_colle
 
     with pytest.raises(expr.VerifyError, match="Broadcast on distributed 'gpu' axis 0"):
 
-        @module(entry="run", target=CUDA_TARGET, topologies=GPU_TOPO, blackbox=True)
+        @module(entry="run", target=CUDA_TARGET, topologies=GPU_TOPO)
         class HiddenAllReduce:
             m = Mesh(("gpu",), (2,), names=("cp",))
 
@@ -854,7 +902,7 @@ def test_blackbox_module_enforces_distributed_ownership_and_refuses_hidden_colle
 
     with pytest.raises(expr.VerifyError, match="reduce-scatters Partial input to Split"):
 
-        @module(entry="run", target=CUDA_TARGET, topologies=GPU_TOPO, blackbox=True)
+        @module(entry="run", target=CUDA_TARGET, topologies=GPU_TOPO)
         class HiddenReduceScatter:
             m = Mesh(("gpu",), (2,), names=("cp",))
 
@@ -891,7 +939,7 @@ def test_blackbox_module_enforces_distributed_ownership_and_refuses_hidden_colle
     )
     with pytest.raises(expr.VerifyError, match="disjoint or mismatched 'gpu' unit sets"):
 
-        @module(entry="run", target=pp_target, topologies=pp_topos, blackbox=True)
+        @module(entry="run", target=pp_target, topologies=pp_topos)
         class HiddenSendRecv:
             @func
             def run(x: stage0_type) -> stage1_type:
@@ -899,18 +947,24 @@ def test_blackbox_module_enforces_distributed_ownership_and_refuses_hidden_colle
 
     with pytest.raises(expr.VerifyError, match="contains a distributed 'gpu' Reshard"):
 
-        @module(entry="run", target=CUDA_TARGET, topologies=GPU_TOPO, blackbox=True)
-        class HiddenHirCollective:
+        @module(entry="run", target=CUDA_TARGET, topologies=GPU_TOPO)
+        class HiddenReferenceCollective:
             m = Mesh(("gpu",), (2,), names=("cp",))
 
             @func
+            def run(
+                x: Tensor[(2 @ m.cp,), "f32", "gmem"],
+            ) -> Tensor[(2 @ m.cp,), "f32", "gmem"]:
+                pass
+
+            @run.reference
             def run(x: Tensor[(2 @ m.cp,), "f32", "gmem"]):
                 with m:
                     gathered = tf.reshard(x, layout=(2,), storage="gmem")
                     return tf.reshard(gathered, layout=(2 @ m.cp,), storage="gmem")
 
 
-def test_distributed_comm_comp_codesign_overlaps_collectives_with_blackbox_kernels() -> None:
+def test_distributed_comm_comp_codesign_overlaps_collectives_with_boundary_kernels() -> None:
     cp_target = cuda.Target("nvidia.h200_sxm", device_count=2)
     cp_mesh = Mesh(GPU_TOPO, (2,), names=("cp",))
     split_qkvo = TensorType(
@@ -946,7 +1000,7 @@ def test_distributed_comm_comp_codesign_overlaps_collectives_with_blackbox_kerne
         "gmem",
     )
 
-    @module(entry="forward", target=cp_target, topologies=GPU_TOPO, blackbox=True)
+    @module(entry="forward", target=cp_target, topologies=GPU_TOPO)
     class DistributedFlashAttn:
         @func
         def forward(
@@ -980,7 +1034,7 @@ def test_distributed_comm_comp_codesign_overlaps_collectives_with_blackbox_kerne
         def vjp_impl(dout, dlse, q, k_all, v_all, lse):
             return attention_backward_lse_ref(dout, q, k_all, v_all, lse)
 
-    @module(entry="forward", target=cp_target, topologies=GPU_TOPO, blackbox=True)
+    @module(entry="forward", target=cp_target, topologies=GPU_TOPO)
     class LocalBranchProject:
         @func
         def forward(x: split_qkvo) -> split_qkvo:
@@ -1054,7 +1108,7 @@ def test_distributed_comm_comp_codesign_overlaps_collectives_with_blackbox_kerne
     torch.testing.assert_close(global_tensor(dv), ref_dv, rtol=1e-5, atol=1e-5)
 
 
-def test_multilevel_composite_blackbox_provenance_and_roofline() -> None:
+def test_multilevel_composite_boundary_provenance_and_roofline() -> None:
     cp_target = cuda.Target("nvidia.b200_sxm", device_count=2)
     cp_mesh = Mesh(GPU_TOPO, (2,), names=("cp",))
     split_x = TensorType(
@@ -1074,21 +1128,29 @@ def test_multilevel_composite_blackbox_provenance_and_roofline() -> None:
         "gmem",
     )
 
-    @module(entry="run", target=cp_target, topologies=GPU_TOPO, blackbox=True)
+    @module(entry="run", target=cp_target, topologies=GPU_TOPO)
     class LeafKernelBwd:
         mesh = cp_mesh
 
         @func
+        def run(dy: split_x, x: split_x) -> split_x:
+            pass
+
+        @run.reference
         def run(dy: split_x, x: split_x):
             with mesh:
                 return tf.reshard(2.0 * dy * x, layout=split_x.layout, storage="gmem")
 
-    @module(entry="forward", target=cp_target, topologies=GPU_TOPO, blackbox=True)
+    @module(entry="forward", target=cp_target, topologies=GPU_TOPO)
     class LeafKernel:
         mesh = cp_mesh
         bwd = LeafKernelBwd
 
         @func
+        def forward(x: split_x) -> split_x:
+            pass
+
+        @forward.reference
         def forward(x: split_x):
             with mesh:
                 return tf.reshard(x * x, layout=split_x.layout, storage="gmem")
@@ -1140,4 +1202,96 @@ def test_multilevel_composite_blackbox_provenance_and_roofline() -> None:
     rb = analysis.analyze(cb, fb, analysis=("compute-cost", "memory", "roofline"))
     assert expr.get_metadata(rf.function, analysis.RooflineMetadata).ideal_ns > 0
     assert expr.get_metadata(rb.function, analysis.RooflineMetadata).ideal_ns > 0
+
+
+def test_tier1_flops_formula_and_tier2_reference_autodiff_with_recompute() -> None:
+    M = DimVar("M", 4, 64)
+
+    @module(entry="gemm", target=CUDA_TARGET, topologies=CTA_TOPO)
+    class RatedExternGemm:
+        @func(flops={"bf16": 2 * M * 16 * 32})
+        def gemm(
+            a: Tensor[(M, 32), "bf16", "gmem"],
+            b: Tensor[(32, 16), "bf16", "gmem"],
+        ) -> Tensor[(M, 16), "bf16", "gmem"]:
+            pass
+
+    gemm_script = inspection.as_script(RatedExternGemm)
+    assert "flops=" in gemm_script
+    assert inspection.as_script(reload(gemm_script, RatedExternGemm.name)) == gemm_script
+
+    checked_gemm, gemm_fn = analysis.check_program(
+        RatedExternGemm, RatedExternGemm.entry_function(), dims={"M": 8}
+    )
+    gemm_res = analysis.analyze(checked_gemm, gemm_fn, analysis=("compute-cost", "memory", "roofline"))
+    gemm_cost = expr.get_metadata(gemm_res.function, analysis.ComputeCostMetadata)
+    assert gemm_cost.precision is analysis.Precision.EXACT
+    assert gemm_cost.flops.of("bf16").total == 2 * 8 * 16 * 32
+
+    @module(entry="forward", target=CUDA_TARGET, topologies=CTA_TOPO)
+    class FusedSwiGLU:
+        @func
+        def forward(
+            gate: Tensor[(8, 4), "f32", "gmem"],
+            up: Tensor[(8, 4), "f32", "gmem"],
+        ) -> Tensor[(8, 4), "f32", "gmem"]:
+            pass
+
+        @forward.reference
+        def forward(
+            gate: Tensor[(8, 4), "f32", "gmem"],
+            up: Tensor[(8, 4), "f32", "gmem"],
+        ):
+            with Mesh(("cta",), (1,), ("b",)):
+                sig = 1.0 / (1.0 + tf.exp(-gate))
+                return tf.reshard(gate * sig * up, (8, 4), "gmem")
+
+    swiglu_script = inspection.as_script(FusedSwiGLU)
+    assert "@forward.reference" in swiglu_script
+    assert inspection.as_script(reload(swiglu_script, FusedSwiGLU.name)) == swiglu_script
+
+    keep_fwd, keep_bwd = differentiate(FusedSwiGLU, wrt=("gate", "up"))
+    recomp_fwd, recomp_bwd = differentiate(
+        FusedSwiGLU, wrt=("gate", "up"), recompute=("FusedSwiGLU",)
+    )
+
+    assert keep_fwd.children == {}
+    assert keep_bwd.children == {}
+    assert recomp_fwd.children == {}
+    assert recomp_bwd.children == {}
+    keep_saved_bytes = sum(utils.tensor_bytes(r.type) for r in diff_pass.saved_values(keep_fwd))
+    recomp_saved_bytes = sum(utils.tensor_bytes(r.type) for r in diff_pass.saved_values(recomp_fwd))
+    assert recomp_saved_bytes < keep_saved_bytes
+    assert all(r.parameter for r in diff_pass.saved_values(recomp_fwd))
+
+    pair_script = inspection.as_script((recomp_fwd, recomp_bwd))
+    assert inspection.as_script(reload(pair_script, recomp_fwd.name)) == inspection.as_script(recomp_fwd)
+    assert inspection.as_script(reload(pair_script, recomp_bwd.name)) == inspection.as_script(recomp_bwd)
+
+    gen = torch.Generator().manual_seed(99)
+    gate = torch.randn((8, 4), generator=gen, dtype=torch.float32)
+    up = torch.randn((8, 4), generator=gen, dtype=torch.float32)
+    dy = torch.randn((8, 4), generator=gen, dtype=torch.float32)
+    rg, ru = gate.clone().requires_grad_(True), up.clone().requires_grad_(True)
+    ref_out = rg * torch.sigmoid(rg) * ru
+    ref_dgate, ref_dup = torch.autograd.grad(ref_out, (rg, ru), dy)
+
+    for fwd_mod, bwd_mod in ((keep_fwd, keep_bwd), (recomp_fwd, recomp_bwd)):
+        out, saved = evaluator.evaluate(loaded(fwd_mod), gate, up)
+        dgate, dup = evaluator.evaluate(loaded(bwd_mod), dy, saved)
+        torch.testing.assert_close(out, ref_out.detach(), rtol=1e-5, atol=1e-5)
+        torch.testing.assert_close(dgate, ref_dgate, rtol=1e-5, atol=1e-5)
+        torch.testing.assert_close(dup, ref_dup, rtol=1e-5, atol=1e-5)
+
+    ck_bwd, ck_fn = analysis.check_program(keep_bwd, keep_bwd.entry_function())
+    cr_bwd, cr_fn = analysis.check_program(recomp_bwd, recomp_bwd.entry_function())
+    rk = analysis.analyze(ck_bwd, ck_fn, analysis=("compute-cost", "memory", "roofline"))
+    rr = analysis.analyze(cr_bwd, cr_fn, analysis=("compute-cost", "memory", "roofline"))
+    keep_mem = expr.get_metadata(rk.function, analysis.RegionMemoryMetadata)
+    recomp_mem = expr.get_metadata(rr.function, analysis.RegionMemoryMetadata)
+    assert recomp_mem.traffic.storage.of("gmem").total.read < keep_mem.traffic.storage.of("gmem").total.read
+    assert (
+        expr.get_metadata(rr.function, analysis.ComputeCostMetadata).precision
+        is analysis.Precision.EXACT
+    )
 

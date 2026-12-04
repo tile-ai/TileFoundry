@@ -921,7 +921,14 @@ def emit_decorated_defs(
     render identically.
     See [inspection §2.6](docs/spec/inspection.md#26-specialization-printing).
     """
-    lines: list[str] = ["@func"]
+    if fn.flops:
+        flop_items = [
+            f"{dtype_name!r}: {HirPrinter().visit(count, ctx) if isinstance(count, expr.Expr) else repr(count)}"
+            for dtype_name, count in fn.flops
+        ]
+        lines: list[str] = [f"@func(flops={{{', '.join(flop_items)}}})"]
+    else:
+        lines = ["@func"]
     lines.extend(
         emit_def(
             fn,
@@ -933,6 +940,23 @@ def emit_decorated_defs(
             statements=statements,
         )
     )
+
+    if fn.reference_fn is not None:
+        ref = fn.reference_fn
+        ref_name = ref.display_name if ref.display_name and ref.display_name != fn.name else f"{fn.name}_reference"
+        lines.append("")
+        lines.append(f"@{fn.name}.reference")
+        lines.extend(
+            emit_def(
+                ref,
+                ref_name,
+                ctx,
+                indent,
+                options,
+                line_offset=line_offset + physical_line_count(lines),
+                statements=statements,
+            )
+        )
 
     for variant in fn.variants:
         lines.append("")
@@ -1075,9 +1099,11 @@ def module_decorator_line(mod: core.Module, entry_name: str | None, ctx: HirPrin
         topo_strs = [f'Topology("{t.name}", {printer.visit(t.size, ctx)})' for t in mod.topologies]
         rendered_topologies = f"({', '.join(topo_strs)},)" if topo_strs else "()"
         kwargs.append(f"topologies={rendered_topologies}")
-    if mod.blackbox:
-        kwargs.append("blackbox=True")
-    metadata = {key: value for key, value in mod.metadata.items() if isinstance(value, str)}
+    metadata = {
+        key: value
+        for key, value in mod.metadata.items()
+        if isinstance(value, str) and not (key == "vjp" and value == "none")
+    }
     if metadata:
         kwargs.append(f"metadata={metadata!r}")
     return f"@module({', '.join(kwargs)})"
@@ -1100,6 +1126,8 @@ def emit_module_class(
     lines = [module_decorator_line(mod, mod.entry, ctx), f"class {module_name}:"]
     ordered = emission_order(mod)
     bindings = [slot_binding(key, slot, names_by_id) for key, slot in mod.children.items()]
+    if mod.metadata.get("vjp") == "none":
+        bindings.append("vjp = None")
     blocks: list[list[str]] = [bindings] if bindings else []
     meshes = class_meshes(ordered)
     if meshes:
@@ -1139,7 +1167,8 @@ def class_meshes(functions) -> list[types.Mesh]:
     """
     found: list[types.Mesh] = []
     for fn in functions:
-        for variant in (fn, *getattr(fn, "variants", ())):
+        extra = (fn.reference_fn,) if getattr(fn, "reference_fn", None) is not None else ()
+        for variant in (fn, *getattr(fn, "variants", ()), *extra):
             for param_type in (*(param.type for param in variant.params), getattr(variant, "return_type", None)):
                 for leaf in ir_utils.tensor_types(param_type):
                     shard = types.shard_layout_of(leaf.layout)

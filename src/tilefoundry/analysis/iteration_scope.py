@@ -821,7 +821,11 @@ class ScopeBuilder(valuation.Visitor[None]):
     def visit_Call(self, call, ctx):
         self.visit_operands(call, ctx)
         callee_ctx = ctx.callee_context()
-        if callee_ctx is not None and callee_ctx.module is not None and callee_ctx.module.blackbox:
+        if (
+            callee_ctx is not None
+            and isinstance(callee_ctx.function, core.Function)
+            and callee_ctx.function.is_boundary
+        ):
             self.record_node(call, ctx)
             return
         callee_scope = ctx.callee_scope

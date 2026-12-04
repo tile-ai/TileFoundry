@@ -5976,18 +5976,25 @@ class FunctionReturnCompatibilityRule:
                     "return annotation is not compatible with the inferred body type: "
                     f"annotation {declared!r}, body {body_type!r}",
                 )
-            if context.function.role is FunctionRole.VARIANT:
+            if context.function.role in (FunctionRole.VARIANT, FunctionRole.REFERENCE):
                 base = context.function.base
                 if not isinstance(base, runtime.Function):
                     raise ParseError.from_node(
-                        match.node, context, "variant lacks a HIR dispatch prototype"
+                        match.node,
+                        context,
+                        f"{context.function.role.value} lacks a HIR base prototype",
                     )
                 if not utils.types_compatible(base.return_annotation, body_type):
+                    contract_label = (
+                        "dispatch return contract"
+                        if context.function.role is FunctionRole.VARIANT
+                        else "pass boundary return contract"
+                    )
                     raise ParseError.from_node(
                         match.node,
                         context,
-                        f"variant body type {body_type!r} is not compatible with "
-                        f"dispatch return contract {base.return_annotation!r}",
+                        f"{context.function.role.value} body type {body_type!r} is not compatible with "
+                        f"{contract_label} {base.return_annotation!r}",
                     )
             return value
         finally:
@@ -6018,6 +6025,16 @@ def validate_standalone(
         function_context.key, str
     ):
         raise ParseError.from_node(node, match_context, "converter key must be a weight name")
+    if function_context.role is FunctionRole.REFERENCE:
+        if len(function.params) != len(base.params) or any(
+            not utils.types_compatible(bp.type, fp.type)
+            for bp, fp in zip(base.params, function.params)
+        ):
+            raise ParseError.from_node(
+                node,
+                match_context,
+                f"base {base.name!r}: @reference parameter types must match the pass boundary signature",
+            )
 
 
 @dataclass(frozen=True)
@@ -6043,6 +6060,9 @@ def commit_standalone(
     if function_context.role is FunctionRole.VARIANT:
         assert function_context.base is not None
         function_context.base.add_variant(function)
+    elif function_context.role is FunctionRole.REFERENCE:
+        assert function_context.base is not None
+        function_context.base.set_reference(function)
     elif function_context.role is FunctionRole.CONVERTER:
         assert function_context.base is not None
         function_context.base.add_converter(function_context.key, function)
@@ -6136,7 +6156,7 @@ class FunctionPattern(ElementPattern):
             )
             if body is None:
                 return_type = declared_return or runtime.TupleType.Void
-            elif context.function.role is FunctionRole.VARIANT:
+            elif context.function.role in (FunctionRole.VARIANT, FunctionRole.REFERENCE):
                 base = context.function.base
                 assert isinstance(base, runtime.Function)
                 return_type = base.return_type
@@ -6149,20 +6169,27 @@ class FunctionPattern(ElementPattern):
             )
             if context.function.role is FunctionRole.CONVERTER:
                 function_name = f"{function_name}.converter[{converter}]"
-            function = runtime.Function.from_parts(
-                name=function_name,
-                params=params,
-                body=body,
-                return_type=return_type,
-                return_annotation=declared_return,
-                specializations=specializations,
-            )
+            try:
+                function = runtime.Function.from_parts(
+                    name=function_name,
+                    params=params,
+                    body=body,
+                    return_type=return_type,
+                    return_annotation=declared_return,
+                    specializations=specializations,
+                    flops=context.function.flops if context.function.role is FunctionRole.ROOT else (),
+                )
+            except (TypeError, ValueError) as error:
+                raise ParseError.from_node(match.node, context, str(error)) from error
             context.function.state.record_body_type(None if body is None else body.type)
-            if context.function.role is FunctionRole.VARIANT:
+            if context.function.role in (FunctionRole.VARIANT, FunctionRole.REFERENCE):
                 function = dataclasses.replace(function, display_name=match.captures["name"])
             binding = context.function.binding_name or match.captures["name"]
             define = getattr(context.function.module_scope, "define", None)
-            if callable(define):
+            if callable(define) and context.function.role not in (
+                FunctionRole.REFERENCE,
+                FunctionRole.CONVERTER,
+            ):
                 define(binding, function)
             return function
         if declared_return is not None:

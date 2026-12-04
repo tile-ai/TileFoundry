@@ -772,6 +772,7 @@ class FunctionRole(StrEnum):
     ROOT = "root"
     VARIANT = "variant"
     CONVERTER = "converter"
+    REFERENCE = "reference"
 
 
 @dataclass
@@ -829,6 +830,7 @@ class FuncContext:
     target: object | None = None
     meshes: Mapping[str, object] = field(default_factory=dict)
     output_count: int = 1
+    flops: object = ()
     hardware_context: Mapping[str, object] = field(default_factory=dict)
     binding_name: str | None = None
     base_name: str | None = None
@@ -934,7 +936,6 @@ class ModuleBuildContext:
     entry: str | None = None
     target: object | None = None
     topologies: tuple[object, ...] | None = None
-    blackbox: bool = False
     metadata: dict[str, str] = field(default_factory=dict)
     roots: list[object] = field(default_factory=list)
     bindings: dict[str, FunctionRole] = field(default_factory=dict)
@@ -942,6 +943,7 @@ class ModuleBuildContext:
     owned: dict[int, FunctionRole] = field(default_factory=dict)
     variant_keys: dict[int, set[object]] = field(default_factory=dict)
     converter_keys: dict[int, set[str]] = field(default_factory=dict)
+    reference_bases: set[int] = field(default_factory=set)
     declarations: list[object] = field(default_factory=list)
     children: dict[str, object] = field(default_factory=dict)
     meshes: dict[str, object] = field(default_factory=dict)
@@ -970,6 +972,7 @@ class ModuleBuildContext:
         base: object | None = None,
         key: object | None = None,
         output_count: int = 1,
+        flops: object = (),
     ) -> FuncContext:
         topology_scope = {
             types.topology_name(topology): topology
@@ -988,6 +991,7 @@ class ModuleBuildContext:
             target=self.target,
             meshes=self.meshes,
             output_count=output_count,
+            flops=flops,
             hardware_context=target_hardware_context(self.target),
             binding_name=binding_name,
         )
@@ -1024,17 +1028,40 @@ class ModuleBuildContext:
             raise ValueError(f"{role.value} {binding!r}: base is not a matching Function")
         if getattr(base, "sealed", False):
             raise RuntimeError(f"base {base.name!r}: cannot register {role.value} after seal")
-        if binding == "_" and role is FunctionRole.VARIANT:
-            raise ValueError(f"base {base.name!r}: a variant binding may not be named '_'")
-        if binding in self.bindings and role is not FunctionRole.CONVERTER:
+        if binding == "_" and role in (FunctionRole.VARIANT, FunctionRole.REFERENCE):
+            raise ValueError(f"base {base.name!r}: a {role.value} binding may not be named '_'")
+        if (
+            binding in self.bindings
+            and role is not FunctionRole.CONVERTER
+            and not (role is FunctionRole.REFERENCE and binding == base.name)
+        ):
             raise ValueError(binding_error(role, binding, self.owner_name))
         if role is FunctionRole.VARIANT:
             if getattr(function, "body", None) is None:
                 raise ValueError(f"base {base.name!r}: a variant must have a real body")
+            if getattr(base, "reference_fn", None) is not None or id(base) in self.reference_bases:
+                raise ValueError(f"base {base.name!r}: cannot combine variants with @reference")
             keys = self.variant_keys.setdefault(id(base), set())
             key = context.key
             if key in keys:
                 raise ValueError(f"base {base.name!r}: duplicate specialization key {key!r}")
+            return
+        if role is FunctionRole.REFERENCE:
+            if getattr(function, "body", None) is None:
+                raise ValueError(f"base {base.name!r}: a reference decomposition must have a real body")
+            if getattr(base, "body", None) is not None or getattr(base, "variants", ()) or id(base) in self.variant_keys:
+                raise ValueError(f"base {base.name!r}: @reference requires a pass boundary without variants")
+            if getattr(base, "flops", ()):
+                raise ValueError(f"base {base.name!r}: cannot combine explicit flops= with @reference")
+            if getattr(base, "reference_fn", None) is not None or id(base) in self.reference_bases:
+                raise ValueError(f"base {base.name!r}: duplicate @reference decomposition")
+            if len(function.params) != len(base.params) or any(
+                not utils.types_compatible(bp.type, fp.type)
+                for bp, fp in zip(base.params, function.params)
+            ):
+                raise ValueError(
+                    f"base {base.name!r}: @reference parameter types must match the pass boundary signature"
+                )
             return
         if getattr(function, "body", None) is None:
             raise ValueError(f"base {base.name!r}: a converter must have a real body")
@@ -1061,11 +1088,15 @@ class ModuleBuildContext:
         if role is FunctionRole.VARIANT:
             base.add_variant(function)
             self.variant_keys.setdefault(id(base), set()).add(context.key)
+        elif role is FunctionRole.REFERENCE:
+            base.set_reference(function)
+            self.reference_bases.add(id(base))
         else:
             base.add_converter(context.key, function)
             self.converter_keys.setdefault(id(base), set()).add(context.key)
-        self.bindings[binding] = role
-        self.binding_values[binding] = function
+        if not (role is FunctionRole.REFERENCE and binding == base.name):
+            self.bindings[binding] = role
+            self.binding_values[binding] = function
         self.owned[id(function)] = role
 
     def finalize(self, cls: type) -> object:
@@ -1092,6 +1123,9 @@ class ModuleBuildContext:
                     "-- name the method `forward` instead"
                 )
             if name.startswith("__") and name.endswith("__"):
+                continue
+            if name == "vjp" and value is None:
+                self.metadata["vjp"] = "none"
                 continue
             if isinstance(value, (runtime.Module, runtime.ModuleList)):
                 children[name] = child_slot(name, value, wrappers)
@@ -1137,6 +1171,10 @@ class ModuleBuildContext:
                 functions.append(parsed)
 
         names = [getattr(fn, "name", None) for fn in functions]
+        if self.metadata.get("vjp") == "none" and "vjp" in names:
+            raise ValueError(
+                f"@module {cls.__name__!r}: cannot declare both `vjp = None` and `@func def vjp`"
+            )
         duplicates = sorted({name for name in names if names.count(name) > 1})
         if duplicates:
             raise ValueError(
@@ -1159,7 +1197,6 @@ class ModuleBuildContext:
             children=children,
             target=self.target,
             topologies=self.topologies,
-            blackbox=self.blackbox,
             metadata=self.metadata,
             methods=methods,
         )
@@ -1223,7 +1260,6 @@ def create_module_context(
     entry: str | None = None,
     target: object | None = None,
     topologies: tuple[object, ...] | None = None,
-    blackbox: bool = False,
     metadata: dict[str, str] | None = None,
     closure: Mapping[str, object] | None = None,
     owner_frame: FrameType | None = None,
@@ -1240,7 +1276,6 @@ def create_module_context(
         entry=entry,
         target=target,
         topologies=topologies,
-        blackbox=blackbox,
         metadata={} if metadata is None else metadata,
     )
     register_module_context(context)
