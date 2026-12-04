@@ -6,6 +6,7 @@ or ``tilefoundry::make_shard_tensor`` (shard) depending on ``layout`` type.
 
 from __future__ import annotations
 
+import itertools
 import math
 from dataclasses import replace
 
@@ -373,19 +374,140 @@ def emit_paired(op: str, operands, ctx: context.Context, rest: tuple[str, ...] =
     ctx.emit("}")
 
 
+def window_starts(window) -> tuple:
+    """Where a ``Slice`` *window* starts on each axis of its base."""
+    origin = window.args[1]
+    return origin.elements if isinstance(origin, expr.Tuple) else (origin,)
+
+
+def register_engine(shard: types.ShardLayout, shape) -> types.Layout:
+    """The register a unit holds each coordinate of a register tensor of *shape* in.
+
+    Steps come from ``register_strides``, so a Split mode steps 0. Modes are
+    grouped by the axis they index.
+    """
+    if not isinstance(shard.layout, types.Layout):
+        raise NotImplementedError("CUDA numbers registers only through a strided layout")
+    flat = types.flatten(shard.layout)
+    engine = types.Layout(flat.shape, utils.register_strides(shard))
+    return types.unflatten(engine, types.int_tuple.compatible_profile(flat.shape, tuple(shape)))
+
+
+def register_start(window) -> int | None:
+    """The register *window* starts in, when its base is a register ``ShardLayout``; else None.
+
+    A register is named at compile time, so the starts MUST be static.
+    """
+    base = window.args[0]
+    held = context.materialised_layout(base.type.layout)
+    if not isinstance(held, types.ShardLayout) or base.type.storage is not expr.StorageKind.RMEM:
+        return None
+    starts = tuple(expr.static_dim_value(start) for start in window_starts(window))
+    if None in starts:
+        raise NotImplementedError("CUDA reads a window of registers only at static starts")
+    return register_engine(held, base.type.shape)(starts)
+
+
+def register_windows(pointer, ctx: context.Context) -> tuple:
+    """The windows of registers a view over *pointer* starts at.
+
+    A view over another view, inline or bound, starts where that view does. A bound value gives
+    the windows recorded when it was written, so no chain is walked twice.
+    """
+    points_at = isinstance(pointer, expr.Call) and isinstance(pointer.target, memory.PtrOf)
+    source = pointer.args[0] if points_at else pointer
+    if isinstance(source, expr.Var):
+        return ctx.written_over(source)
+    if not points_at or not isinstance(source, expr.Call):
+        return ()
+    if isinstance(source.target, memory.TensorView):
+        return register_windows(source.args[0], ctx)
+    if isinstance(source.target, tensor.Slice) and register_start(source) is not None:
+        return (source,)
+    return ()
+
+
+def require_register_window(pointer, views, ctx: context.Context) -> None:
+    """Refuse each of *views*, a layout and a shape, that would read other registers from *pointer*.
+
+    Each view is checked at each window it starts at. Each window and view inline in *pointer* is
+    checked as if bound, a window's base as the view its own type states. A bound value was
+    checked when it was written, so only the windows it recorded are checked again.
+    """
+    points_at = isinstance(pointer, expr.Call) and isinstance(pointer.target, memory.PtrOf)
+    inline = pointer.args[0] if points_at else None
+    if isinstance(inline, expr.Call) and isinstance(inline.target, memory.TensorView):
+        layout = context.materialised_layout(inline.target.layout)
+        require_register_window(inline.args[0], ((layout, inline.type.shape), *views), ctx)
+        return
+    if isinstance(inline, expr.Call) and isinstance(inline.target, tensor.Slice):
+        base = inline.args[0]
+        below = expr.Call(memory.PtrOf(), (base,), type=pointer.type)
+        held = context.materialised_layout(base.type.layout)
+        require_register_window(below, ((held, base.type.shape),), ctx)
+    for window in register_windows(pointer, ctx):
+        require_views(window, views)
+
+
+def require_views(window, views) -> None:
+    """Refuse each of *views*, a layout and a shape, that would read other registers from *window*.
+
+    Only the window's starts name a register; a view reads its own shape from there, as over
+    memory. The window MUST step 1 on each axis, and the view MUST lie within the base from the
+    starts, at the base's rank, and find each element in the register the base holds it in.
+    Lanes are not compared.
+    """
+    base = window.args[0]
+    held = context.materialised_layout(base.type.layout)
+    first = register_start(window)
+    starts = tuple(expr.static_dim_value(start) for start in window_starts(window))
+    steps = tuple(expr.static_dim_value(step) for step in window.target.strides)
+    if any(step != 1 for step in steps):
+        raise NotImplementedError(
+            f"a window of the registers at {starts} steps {steps}. CUDA views registers "
+            "only through a window that steps 1 on each axis."
+        )
+    bounds = tuple(expr.static_dim_value(extent) for extent in base.type.shape)
+    outer = register_engine(held, base.type.shape)
+    for view, shape in views:
+        extents = tuple(expr.static_dim_value(extent) for extent in shape)
+        if (
+            None in extents + bounds
+            or len(extents) != len(bounds)
+            or any(start < 0 for start in starts)
+            or any(start + extent > bound for start, extent, bound in zip(starts, extents, bounds))
+        ):
+            raise NotImplementedError(
+                f"a view of shape {extents} over the registers at {starts} does not lie within "
+                f"its base of shape {bounds}."
+            )
+        inner = register_engine(view, shape) if isinstance(view, types.ShardLayout) else None
+        coords = itertools.product(*map(range, extents))
+        if inner is None or any(
+            outer(tuple(map(sum, zip(starts, coord)))) != first + inner(coord) for coord in coords
+        ):
+            raise NotImplementedError(
+                f"a view of the registers at {starts} numbers them apart from its base and would "
+                "read other registers. A view reads one run of registers from the window's "
+                "first, in its own order, so the base MUST hold the window as such a run."
+            )
+
+
 def pointer_reference(pointer, ctx: context.Context) -> str:
     """Render a TensorView pointer."""
     if isinstance(pointer, expr.Call) and isinstance(pointer.target, memory.PtrOf):
         source = pointer.args[0]
         if isinstance(source, expr.Call) and isinstance(source.target, tensor.Slice):
             base = source.args[0]
-            layout = context.materialised_layout(base.type.layout)
-            if not isinstance(layout, types.Layout):
-                raise NotImplementedError("CUDA pointer slices require a plain source layout")
-            origin = source.args[1]
-            starts = origin.elements if isinstance(origin, expr.Tuple) else (origin,)
-            coords = ", ".join(coord_ref(start, ctx) for start in starts)
-            offset = f"{plain_layout_value(layout)}(cute::make_coord({coords}))"
+            offset = register_start(source)
+            if offset is None:
+                layout = context.materialised_layout(base.type.layout)
+                if not isinstance(layout, types.Layout):
+                    raise NotImplementedError(
+                        "CUDA pointer slices require a plain source layout or a register shard"
+                    )
+                coords = ", ".join(coord_ref(start, ctx) for start in window_starts(source))
+                offset = f"{plain_layout_value(layout)}(cute::make_coord({coords}))"
             pointer = pointer_reference(expr.Call(memory.PtrOf(), (base,), type=pointer.type), ctx)
             return f"({pointer} + {offset})"
         if isinstance(source, expr.Call) and isinstance(source.target, memory.TensorView):
@@ -443,11 +565,12 @@ def pointer_placement(pointer, ctx: context.Context) -> int:
         if isinstance(source, expr.Call) and isinstance(source.target, tensor.Slice):
             base = source.args[0]
             placed = pointer_placement(expr.Call(memory.PtrOf(), (base,), type=pointer.type), ctx)
-            origin = source.args[1]
-            starts = origin.elements if isinstance(origin, expr.Tuple) else (origin,)
-            layout = context.materialised_layout(base.type.layout)
             size = -(-base.type.dtype.bit_width // 8)
-            return placed and math.gcd(placed, size * offset_multiple(layout, starts))
+            offset = register_start(source)
+            if offset is None:
+                layout = context.materialised_layout(base.type.layout)
+                offset = offset_multiple(layout, window_starts(source))
+            return placed and math.gcd(placed, size * offset)
         if isinstance(source, expr.Call) and isinstance(source.target, memory.TensorView):
             return pointer_placement(source.args[0], ctx)
         if isinstance(source, expr.Constant):
@@ -480,6 +603,8 @@ def emit(let: core.LetStmt, ctx: context.Context) -> None:
     ctx.place(let.var, pointer_placement(pointer, ctx))
     var_name = ctx.name_for(let.var)
     layout = context.materialised_layout(call.target.layout)
+    require_register_window(pointer, ((layout, let.var.type.shape),), ctx)
+    ctx.write_over(let.var, register_windows(pointer, ctx))
 
     if isinstance(layout, types.ShardLayout):
         target_total = utils.shape_numel_upper_bound(let.var.type.shape)
@@ -512,6 +637,7 @@ def emit(let: core.LetStmt, ctx: context.Context) -> None:
 
 __all__ = [
     "emit_paired",
+    "register_start",
     "render_attr",
     "render_layout_value",
     "render_mesh_type",

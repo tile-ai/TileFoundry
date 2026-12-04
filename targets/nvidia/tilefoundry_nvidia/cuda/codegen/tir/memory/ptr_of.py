@@ -21,6 +21,7 @@ def emit(let_stmt, ctx: context.Context) -> None:
     if ctx.is_kernel_param(src):
         src_name += "_tensor"
     var_name = ctx.name_for(let_stmt.var)
+    ctx.write_over(let_stmt.var, ctx.written_over(src))
     ctx.emit(f"auto {var_name} = {src_name}.data();")
 
 
