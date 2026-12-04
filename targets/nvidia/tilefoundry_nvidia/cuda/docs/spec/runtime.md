@@ -408,7 +408,7 @@ layouts without recovering the source tensor.
 The entry takes tensors. It reads the transfer shape, the strides, the element types and the share that this unit owns from the operand `ShardLayout`s. The move width comes from those layouts and from where the two slices start.
 
 - constraints:
-  - **The move width is a property of the operands, not of the call.** The widest candidate is the one CuTe takes: the run over which both *projected* layouts are contiguous, when both hold the same element type, capped by the alignment of both layouts and by 16 bytes. [§2.4.1](#241-tensor_viewshard_tensorcuh) derives those layouts statically from the shard layout and the mesh. The starts of the two slices then narrow it, as below.
+  - **The move width is a property of the operands, not of the call.** The widest candidate is the run over which both *projected* layouts are contiguous, when both hold the same element type, capped by the alignment of both layouts and by 16 bytes. CuTe recasts each mode by the width as the mode stands, so the candidate narrows until every stride of both layouts is a multiple or a divisor of it. [§2.4.1](#241-tensor_viewshard_tensorcuh) derives those layouts statically from the shard layout and the mesh. The starts of the two slices then narrow it, as below.
   - Operands of different element types share no run, so a dtype change takes the element path.
   - A layout cannot state where a slice starts. Codegen passes the bytes it proved each operand's first element sits on. An allocation starts on 16 bytes, and a view keeps what its offset shares with its base. The implementation adds where each unit's slice starts within its tensor: the strides of the shard, or `plain(origin)` over every unit for a plain operand. The width narrows to what both proofs allow, with no test. When a move wider than one element remains, a memory side codegen could not prove, such as a parameter, is tested at run time against the width, and the element path runs when the test fails. An unproved register operand takes the element path untested, since taking its address would spill the fragment to local memory.
   - The call site names no vector width and no thread index. A copy split across the threads of a block is a thread-scoped mesh in the shard layouts of the operands. The entry then copies exactly the slice that `local_tensor` gives each thread.
@@ -419,6 +419,7 @@ The entry takes tensors. It reads the transfer shape, the strides, the element t
   - The call is non-blocking; generated code orders later reads through
     `cp_async_commit` and `cp_async_wait`.
   - The name is the contract. If `cp.async` cannot move a pair of projected views in words of 4 bytes or more, the pair does not compile. Such a pair takes `ops::copy` instead. This entry has no hidden synchronous tier for the caller to wait on.
+  - Every word lies inside both slices.
   - The two projected slices hold the same number of elements. When a unit owns part of a wider destination, the shard layout of the destination states that part. The runtime does not borrow the offset of the source for it.
   - Runtime implementation details such as vector width and tail handling live
     in code comments, not this spec entry.

@@ -551,3 +551,18 @@ __global__ void k(float *p) {
 }
 }
 #endif
+
+#if CASE == 30 || CASE == ALL
+namespace case_30 {
+/// copy_async: a run of two one-byte elements. Its word is wider than one
+/// element, but cp.async moves no word narrower than 4 bytes.
+__global__ void k(unsigned char *g) {
+    __shared__ unsigned char s[16];
+    auto src = cute::make_tensor(cute::make_gmem_ptr(g),
+                                 cute::make_layout(cute::Int<2>{}));
+    auto dst = cute::make_tensor(cute::make_smem_ptr(s),
+                                 cute::make_layout(cute::Int<2>{}));
+    copy_async(src, dst);
+}
+}
+#endif

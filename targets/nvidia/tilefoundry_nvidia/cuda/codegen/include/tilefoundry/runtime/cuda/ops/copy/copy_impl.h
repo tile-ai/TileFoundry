@@ -28,8 +28,29 @@ CUTE_HOST_DEVICE auto local_as(T &&t,
                              cute::composition(plain, window));
 }
 
-/// Bits in the widest move CuTe makes for two static views: their common
-/// run and both alignments, up to 16 bytes. One element when there is none.
+/// The widest of ``V`` elements, or a power of two below it, that a recast
+/// splits every mode of static ``Layout`` into. CuTe recasts each mode as it
+/// stands, so each stride must be a multiple or a divisor of the width. The
+/// run and alignments that offer ``V`` read the layout coalesced: rows of 3
+/// floats laid end to end offer 2 floats, which no mode holds.
+template <int V, class Layout> CUTE_HOST_DEVICE constexpr int split_width() {
+    auto strides = cute::flatten(cute::make_tuple(
+        cute::stride(tilefoundry::detail::plain_layout(Layout{}))));
+    return [&]<size_t... I>(std::index_sequence<I...>) {
+        int w = V;
+        auto fit = [&](int s) {
+            s = s < 0 ? -s : s;
+            while (s != 0 && w > 1 && s % w != 0 && w % s != 0)
+                w /= 2;
+        };
+        (fit(int(cute::get<I>(strides))), ...);
+        return w;
+    }(std::make_index_sequence<cute::tuple_size<decltype(strides)>::value>{});
+}
+
+/// Bits in the widest move CuTe can make for two static views: their common
+/// run and both alignments, up to 16 bytes, narrowed to what every mode of
+/// both splits into. One element when there is none.
 template <class SView, class DView> CUTE_HOST_DEVICE constexpr int move_bits() {
     using S = cute::remove_cvref_t<SView>;
     using D = cute::remove_cvref_t<DView>;
@@ -39,11 +60,15 @@ template <class SView, class DView> CUTE_HOST_DEVICE constexpr int move_bits() {
     if constexpr (run <= 1) {
         return element;
     } else {
-        return int(
+        constexpr int bits = int(
             decltype(cute::gcd(cute::Int<run * element>{},
                                cute::max_alignment(std::declval<S const &>()),
                                cute::max_alignment(std::declval<D const &>()),
                                cute::Int<128>{}))::value);
+        return element *
+               split_width<
+                   split_width<bits / element, typename S::layout_type>(),
+                   typename D::layout_type>();
     }
 }
 
@@ -244,7 +269,9 @@ CUTE_HOST_DEVICE constexpr bool same_slice_size() {
                int(decltype(cute::size(DL{}))::value);
 }
 
-/// Bytes in the largest common asynchronous move.
+/// Bytes in the largest common asynchronous move: a power of two up to 16
+/// that divides the common run and that every mode of both views splits
+/// into, so the moves cover the two slices exactly.
 template <class SView, class DView>
 CUTE_HOST_DEVICE constexpr int async_bytes() {
     using SL = typename cute::remove_cvref_t<SView>::layout_type;
@@ -257,10 +284,10 @@ CUTE_HOST_DEVICE constexpr int async_bytes() {
             decltype(cute::gcd(cute::max_common_vector(SL{}, DL{}),
                                cute::gcd(cute::max_alignment(SL{}),
                                          cute::max_alignment(DL{}))))::value);
-        int b = int(sizeof(elem));
-        while (b * 2 <= run * int(sizeof(elem)) && b * 2 <= 16)
-            b *= 2;
-        return b;
+        constexpr int size = int(sizeof(elem));
+        constexpr int whole = int(decltype(cute::gcd(cute::Int<run * size>{},
+                                                     cute::Int<16>{}))::value);
+        return size * split_width<split_width<whole / size, SL>(), DL>();
     }
 }
 
@@ -273,7 +300,7 @@ struct CopyAsync {
         using value_type =
             typename cute::remove_cvref_t<decltype(d)>::value_type;
         constexpr int bytes = async_bytes<decltype(s), decltype(d)>();
-        static_assert(bytes > int(sizeof(value_type)),
+        static_assert(bytes > int(sizeof(value_type)) && bytes >= 4,
                       "ops::copy_async: these two views share no run wide "
                       "enough for cp.async");
         static_assert(
