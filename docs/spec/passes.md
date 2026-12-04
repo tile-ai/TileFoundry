@@ -531,8 +531,11 @@ through `saved`.
   of each `wrt` parameter, in `wrt` order: one value for one name, a tuple for
   more. The gradient of a tuple parameter is a tuple of the same structure.
 - `saved` holds only what the backward reads: values the forward computed, and
-  parameters by reference. A value named in `recompute` is computed again in the
-  backward from what it reads, which `saved` holds instead.
+  parameters by reference. When backward reads only constant-index
+  `TupleGetItem` projections of a forward non-tuple-literal value, `saved`
+  holds only those projected fields rather than the whole tuple. A value named
+  in `recompute` is computed again in the backward from what it reads, which
+  `saved` holds instead.
 - A function of the same Module that the entry calls is differentiated with
   respect to each of its floating point parameters that is not a `ConstTensor`.
   Each Module keeps one forward and one backward version of it under its own
@@ -588,6 +591,88 @@ through `saved`.
   `gradient_layout` of its result's layout.
 - Each Op that can be differentiated registers one rule
   ([visitor-registry §12](./visitor-registry.md#12-instance-5--autodiff)).
+- Autodiff behavior on a Module entry is determined solely by its `vjp` / `save`
+  declarations and whether the entry is a `pass` boundary (`Function.is_boundary`),
+  with no boolean flag on `Module`:
+  - When a Module declares `@func def vjp` (and optional `@func def save`), its
+    `entry`, `save`, and `vjp` MAY each carry either a `pass` boundary signature
+    (with optional `flops=` or `@reference`) or an HIR body, and `save` or `vjp`
+    MAY name `output` when `entry` is a `pass` boundary to read the entry's return
+    value.
+  - When a Module sets `vjp = None` (`metadata["vjp"] == "none"`), or its entry is
+    a Tier-1 `pass` boundary (`entry.is_boundary and entry.reference_fn is None`)
+    without `vjp`, it is non-differentiable: `differentiate` leaves calls to it
+    unchanged on paths independent of `wrt` and raises when an active `wrt`
+    gradient reaches the call.
+  - When a Module's entry is a Tier-2 `pass` boundary paired with `@entry.reference`
+    and omits `vjp`, `differentiate` auto-differentiates `entry.reference_fn` into
+    Tier-2 forward and backward `pass` + `@reference` boundary kernels (supporting
+    `recompute` selectors on `entry.reference_fn` and keeping root gradient
+    collectives outside the kernel boundary).
+- A Module entry MAY declare a sibling HIR function named `vjp`. That function is
+  the entry's authored backward; `differentiate` retains the forward and backward
+  programs instead of differentiating their bodies. Their local black-box Ops need
+  no autodiff rule. Communication that an analysis or external simulator must see
+  is an explicit `Reshard`, in either program; `Cost.sent` alone does not describe
+  a schedulable collective. The functions and child slots reachable from the
+  retained programs keep their original signatures, including a backward-only
+  helper or child. Only the entry wrappers adopt the generated forward/backward
+  boundary.
+- An entry that declares `vjp` MAY also declare a sibling HIR function named
+  `save`. Each `save` parameter uniquely names a forward entry parameter or bound
+  value outside the entry's own loop body, with the exact type and placement
+  rules below. `save` returns one value per post-cotangent `vjp` parameter, in
+  parameter order, unwrapped when singular. Forward-through identity projections
+  retain caller-parameter lifting; computed `save` outputs execute in the
+  generated forward (or in backward when a `save` input is selected in
+  `recompute`) so unprojected forward intermediates are not held across `saved`.
+- The leading `vjp` parameters are cotangents of the top-level forward results
+  containing floating point values, in result order and with the same types as
+  ordinary backward cotangents. Each later parameter uniquely names a forward
+  entry parameter or bound value, and gives the exact shape, dtype, storage,
+  address layout, mesh, and shard layout of that value. A tuple value retains its
+  nested structure. The requested values are the entry's saved set, in parameter
+  order; a request is not a new physical saved-slot allocator. Caller-passed
+  parameters, region captures, recomputation, and loop stacks use the ordinary
+  saved-value rules above. In particular, recomputing a requested value retains
+  its dependencies and recreates the value in its owning mesh. Naming a value
+  inside the custom entry's own loop body is refused; a completed loop result
+  bound outside that body is not such a value. Unknown, duplicate, or ambiguous
+  names and mismatched types are refused with the offending parameter named. A
+  selector for a value no requested value depends on creates no saved value or
+  backward work. Selecting a requested value retains the transitive dependency
+  closure of its unselected Op operands, not its downstream consumers. The
+  authored VJP is invoked once in the generated backward. A raw helper named
+  `backward` and an implicit self-entry call in the authored VJP are refused by
+  name. A plain saved value or one whose physical layout is all-Broadcast MAY
+  cross to a proven contained mesh when its storage reaches that scope; every
+  producer topology must name a containing consumer topology. A shared inner
+  topology alone proves no ownership on an omitted outer topology.
+  Other layouts use their existing compatible scope. Disjoint and sibling-mesh
+  transport requires an explicit `Reshard`. Checks follow each actual VJP
+  operand through region captures, transitive raw helper parameters, and
+  identity or tuple projections of raw results. Both these uses and `Partial`
+  gradient evidence compose a raw caller's lexical mesh with its callees';
+  evidence starts at the complete forward body to retain its enclosing regions.
+  Selected requests from one forward scope are recomputed together
+  in a generated raw helper, so shared dependencies and explicit collectives
+  execute once per helper invocation. Nested retained entry calls preserve
+  constant ownership: one whose subtree owns constants is refused rather than
+  moving its resource path.
+- A generated module's `autodiff` marker is string-valued Module metadata and
+  survives source printing. Applying `differentiate` to either generated module
+  is refused; the saved-value records are analysis metadata, not serialized DSL.
+- A `vjp` returns one gradient for each trainable forward parameter, in forward
+  parameter order; a single gradient is not wrapped, and a tuple gradient keeps
+  the input's nesting. Each tensor leaf has `gradient_type` of its input. A child
+  MAY instead return `Partial("sum")` on an axis where the input was Broadcast,
+  with every other type property unchanged: the caller's explicit `Reshard`
+  chooses where the reduction occurs. Any other reduction kind or distribution
+  change is refused. When `differentiate` is invoked directly on the custom
+  entry, its wrapper selects the requested `wrt` gradients in `wrt` order and
+  performs the ordinary final normalization. The authored function does not
+  change its signature with the caller's `wrt`. Type checking cannot prove that
+  an authored backward is the gradient of its forward.
 - `recompute` items are selectors. `Root` is the name of *module*; a function
   left out is the entry; the variable is the name the author bound:
 
@@ -604,7 +689,9 @@ through `saved`.
   is written for a ModuleList slot and only for it. When the segment after
   `Root` is a child slot of the root, the selector names an element; otherwise
   it names a definition. A value a selector may name is a call of an Op outside
-  every loop body that is not a projection of a call's result. An element's own
+  every loop body that is not a projection of a call's result; in an entry that
+  declares `vjp`, an explicit variable selector MAY also name a call to a
+  retained helper or child entry outside every loop body. An element's own
   selectors **replace** what the selectors of definitions choose in its subtree;
   they do not add to them. Each selector is checked against *module* even when
   another replaces it.

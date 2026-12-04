@@ -8,6 +8,7 @@ from .facade import (
     evaluate,
     normalize_dim,
     prepare,
+    reference,
     refusal_reason,
     registry,
     render,

@@ -6,12 +6,12 @@ from dataclasses import dataclass, field, replace
 
 from tilefoundry import target
 from tilefoundry.interfaces import cost, valuation
-from tilefoundry.ir import core, expr, utils
+from tilefoundry.ir import core, expr, types, utils
 
 from .errors import Error
-from .iteration_scope import Repeats
+from .iteration_scope import Repeats, ScopeBuilder, units_at
 from .liveness import result_copies
-from .metadata import ComputeCostMetadata, MemoryMetadata
+from .metadata import ComputeCostMetadata, ExecutionMeshMetadata, MemoryMetadata
 from .precision import Precision
 from .quantity import Breakdown, added, breakdown, scaled, shares
 from .visitor import AnalyzeContext
@@ -232,9 +232,12 @@ def domain_values(held: Breakdown[int], domain: str) -> tuple[tuple[str, int], .
 def accumulate_logical(into, name, spread, ctx):
     """Consume local loop dependencies, retaining only this definition's formals."""
     precision = Precision.EXACT
+    callee = ctx.callee if ctx.call_site is not None else None
     scope = (
         ctx.callee_scope
-        if ctx.call_site is not None and ctx.callee_context() is not None
+        if ctx.call_site is not None
+        and ctx.callee_context() is not None
+        and not (isinstance(callee, core.Function) and callee.is_boundary)
         else ctx.scope
     )
     for dependencies, value in spread.logical_groups:
@@ -356,10 +359,205 @@ class ComputeCostVisitor(valuation.Visitor[None]):
             )
         else:
             record = expr.get_metadata(callee, ComputeCostMetadata, ctx=ctx)
+            if isinstance(callee, core.Function) and callee.is_boundary:
+                dependencies = ctx.scope.provenance.dependencies(node)
+                record = replace(
+                    record,
+                    flops=with_dependencies(record.flops, dependencies),
+                    other_ops=with_dependencies(record.other_ops, dependencies),
+                )
         node.attach_metadata(record)
         ctx.widen(repeats.trips_precision)
         ctx.widen(record.precision)
         accumulate(ctx, record, repeats)
+
+
+def boundary_mesh(function: core.Function, context: AnalyzeContext) -> types.Mesh | None:
+    """Resolve the active execution mesh for a pass boundary Function."""
+    inferred = None if context.scope is None else context.scope.mesh
+    if inferred is not None:
+        return inferred
+    for item in (*(param.type for param in function.params), function.return_type):
+        for leaf in utils.leaves_of(item):
+            shard = types.shard_layout_of(getattr(leaf, "layout", None))
+            if shard is not None:
+                return shard.mesh
+    return None
+
+
+def boundary_topology_factors(
+    function: core.Function,
+    mesh: types.Mesh | None,
+    topology: str,
+    context: AnalyzeContext,
+) -> tuple[int, int]:
+    """Return ``(partition_units, replicated_units)`` for *function* on *topology*."""
+    total_units = (
+        units_at(mesh, topology, context.topologies)
+        if mesh is not None and topology in utils.topology_names(mesh)
+        else (context.scope.mesh_units(topology) if context.scope is not None else 1)
+    )
+    leaves = [
+        leaf
+        for item in (*(param.type for param in function.params), function.return_type)
+        for leaf in utils.leaves_of(item)
+        if isinstance(leaf, types.TensorType)
+    ]
+    ref_mesh = None
+    for leaf in leaves:
+        shard = types.shard_layout_of(leaf.layout)
+        if shard is not None and topology in utils.topology_names(shard.mesh):
+            candidate = utils.topology_mesh(shard.mesh, topology)
+            if ref_mesh is None or len(candidate.shape) > len(ref_mesh.shape):
+                ref_mesh = candidate
+    if ref_mesh is None:
+        return max(1, total_units), 1
+    partition_units = 1
+    for ordinal, extent in enumerate(ref_mesh.shape):
+        if extent <= 1:
+            continue
+        if any(
+            isinstance(
+                utils.attrs_by_axis(leaf, ref_mesh)[topology, ordinal],
+                (types.Split, types.Varying),
+            )
+            for leaf in leaves
+        ):
+            partition_units *= extent
+    replicated_units = max(1, total_units // max(1, partition_units))
+    return max(1, partition_units), replicated_units
+
+
+def analyze_declared_flops_cost(
+    function: core.Function,
+    cost_context: ComputeCostContext,
+) -> ComputeCostMetadata:
+    """Build exact ComputeCostMetadata from ``@func(flops=...)`` on a pass boundary."""
+    mesh = boundary_mesh(function, cost_context)
+    units = tuple(cost_context.topology_names)
+    asked = cost_context.topology or (units[0] if units else None)
+    logical_flops: dict[str, int] = {}
+    total_flops: dict[str, int] = {}
+    per_unit_flops: list[dict[str, int]] = [{} for _ in units]
+    formals = tuple(
+        param
+        for param in function.params
+        if isinstance(param.type, (types.TensorType, types.TupleType))
+    )
+    factors_by_topo = {
+        topo: boundary_topology_factors(function, mesh, topo, cost_context)
+        for topo in units
+    }
+    asked_replicated = factors_by_topo[asked][1] if asked in factors_by_topo else 1
+    groups: dict = {}
+    for dtype_name, raw_count in function.flops:
+        resolved = expr.static_dim_value(raw_count)
+        if resolved is None:
+            raise Error(
+                f"compute-cost: boundary function {function.name!r} has unresolved symbolic flops "
+                f"for {dtype_name!r}: {raw_count!r}"
+            )
+        if not resolved:
+            continue
+        logical_flops[dtype_name] = resolved
+        total_flops[dtype_name] = resolved * asked_replicated
+        for idx, topo in enumerate(units):
+            part_units, _ = factors_by_topo[topo]
+            per_unit_flops[idx][dtype_name] = -(-resolved // part_units)
+        groups[(dtype_name, tuple(id(p) for p in formals))] = (formals, resolved)
+
+    flops_breakdown = grouped_breakdown(
+        breakdown(total_flops, tuple(per_unit_flops), 0, logical=logical_flops),
+        groups,
+    )
+    other_breakdown = breakdown({}, tuple({} for _ in units), 0)
+    return ComputeCostMetadata(
+        topologies=units,
+        precision=Precision.EXACT,
+        flops=flops_breakdown,
+        other_ops=other_breakdown,
+    )
+
+
+def remap_formal_dependencies(held: Breakdown[int], param_map: dict[int, expr.Var]) -> Breakdown[int]:
+    """Rewrite logical-group parameter dependencies from a cloned reference to its boundary."""
+    return replace(
+        held,
+        kinds=tuple(
+            (
+                name,
+                replace(
+                    spread,
+                    logical_groups=tuple(
+                        (tuple(param_map.get(id(dep), dep) for dep in deps), val)
+                        for deps, val in spread.logical_groups
+                    ),
+                ),
+            )
+            for name, spread in held.kinds
+        ),
+    )
+
+
+def analyze_reference_compute_cost(
+    function: core.Function,
+    context: AnalyzeContext,
+) -> ComputeCostMetadata:
+    """Derive ComputeCostMetadata for a pass boundary from its ``@reference`` decomposition."""
+    ref_fn = function.reference_fn
+    assert ref_fn is not None
+    cloner = valuation.InstantiateDimensionCloner(None)
+    temp_mod = replace(context.module, functions=(*context.module.functions, ref_fn))
+    reached_ctxs = tuple(
+        valuation.definitions(valuation.Context(temp_mod, ref_fn), postorder=True)
+    )
+    mesh_by_orig_id = {}
+    for rc in reached_ctxs:
+        cloner.function(rc.function)
+        mesh_meta = expr.get_metadata(rc.function, ExecutionMeshMetadata)
+        if mesh_meta is not None:
+            mesh_by_orig_id[id(rc.function)] = mesh_meta
+    cloned_mod = cloner.module(temp_mod)
+    cloned_ref = cloner.function(ref_fn)
+    for orig_id, mesh_meta in mesh_by_orig_id.items():
+        cloner.functions[orig_id].attach_metadata(mesh_meta)
+    if expr.get_metadata(cloned_ref, ExecutionMeshMetadata) is None:
+        parent_mesh = expr.get_metadata(function, ExecutionMeshMetadata)
+        if parent_mesh is not None:
+            cloned_ref.attach_metadata(parent_mesh)
+
+    definitions = {}
+    for rc in tuple(
+        valuation.definitions(valuation.Context(cloned_mod, cloned_ref), postorder=True)
+    ):
+        local = AnalyzeContext(
+            module=rc.module,
+            function=rc.function,
+            target=rc.target,
+            topologies=rc.topologies,
+            owner=rc.function,
+            topology=context.topology,
+            options=context.options,
+            entry=cloned_ref,
+            definitions=definitions,
+        )
+        ScopeBuilder(
+            rc.module,
+            rc.function,
+            ctx=local,
+            is_root=rc.function is cloned_ref,
+        ).build()
+        definitions[id(rc.function)] = local.scope
+        analyze_compute_cost(rc.function, local)
+
+    record = expr.get_metadata(cloned_ref, ComputeCostMetadata)
+    assert record is not None
+    param_map = {id(rp): fp for rp, fp in zip(cloned_ref.params, function.params)}
+    return replace(
+        record,
+        flops=remap_formal_dependencies(record.flops, param_map),
+        other_ops=remap_formal_dependencies(record.other_ops, param_map),
+    )
 
 
 def analyze_compute_cost(function: core.Function, context: AnalyzeContext) -> None:
@@ -371,7 +569,20 @@ def analyze_compute_cost(function: core.Function, context: AnalyzeContext) -> No
         **vars(context),
         topology_names=tuple(dict.fromkeys(name for name in topology_names if name is not None)),
     )
-    ComputeCostVisitor().visit(function.body, cost_context)
+    for name in cost_context.topology_names:
+        cost_context.by_unit.setdefault(name, {"flops": {}, "other_ops": {}})
+    if function.is_boundary:
+        if function.reference_fn is not None:
+            function.attach_metadata(analyze_reference_compute_cost(function, context))
+            return
+        if function.flops:
+            function.attach_metadata(analyze_declared_flops_cost(function, cost_context))
+            return
+        cost_context.widen(Precision.LOWER_BOUND)
+        function.attach_metadata(summary(cost_context))
+        return
+    if function.body is not None:
+        ComputeCostVisitor().visit(function.body, cost_context)
     function.attach_metadata(summary(cost_context))
 
 

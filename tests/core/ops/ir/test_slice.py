@@ -17,6 +17,7 @@ from tests.core._corpus import Case, case, check_case, special
 from tilefoundry import cli, core, services
 from tilefoundry.dsl import *
 from tilefoundry.interfaces import cost, evaluator, typeinfer
+from tilefoundry.ir import core as ir_core
 from tilefoundry.ir import expr, types, utils
 from tilefoundry.ir.hir import math, tensor
 
@@ -321,6 +322,61 @@ CASES = special(LocalViewCase)
 @pytest.mark.parametrize("case", CASES, ids=lambda case: case.id)
 def test_local_view_case(case: LocalViewCase) -> None:
     check_case(case)
+
+
+def test_local_slice_uses_tensor_axis_of_split():
+    mesh = types.Mesh((types.Topology("gpu", 2),), types.Layout((2,), (1,)), ("g",))
+    source_type = utils.make_shard_tensor_type((3, 2), mesh=mesh, attrs=(types.Split(1),))
+    source = expr.Var(type=source_type, name="source")
+    sliced = _slice_call(source_type, (1, 0), (1, 2), (1, 1), source_expr=source)
+    output = typeinfer.TypeInferVisitor().visit(
+        expr.Call(
+            type=sliced.type,
+            target=tensor.Reshape(new_shape=(2,)),
+            args=(sliced,),
+        ),
+        typeinfer.TypeInferContext(),
+    )
+    body = expr.Call(type=output, target=tensor.Reshape(new_shape=(2,)), args=(sliced,))
+    function = ir_core.Function.from_parts(
+        name="saved_row", params=(source,), body=body, return_type=output
+    )
+    whole = torch.arange(6, dtype=torch.float32).reshape(3, 2)
+    global_source = core.ShardTensor(source_type, whole)
+    pieces = tuple(
+        (
+            placement,
+            global_source.to_local(placement).clone(),
+        )
+        for placement in (types.Placement({"gpu": unit}) for unit in range(2))
+    )
+
+    actual = evaluator.evaluate(function, core.ShardTensor(source_type, pieces))
+
+    torch.testing.assert_close(actual.to_global().tensor, whole[1], rtol=0, atol=0)
+
+
+def test_local_slice_skips_broadcast_mesh_axes():
+    mesh = types.Mesh((types.Topology("gpu", 2),), types.Layout((1, 2)), ("copy", "g"))
+    source_type = utils.make_shard_tensor_type(
+        (3, 2), mesh=mesh, attrs=(types.Broadcast(), types.Split(1))
+    )
+    source = expr.Var(type=source_type, name="source")
+    sliced = _slice_call(source_type, (1, 0), (1, 2), (1, 1), source_expr=source)
+    function = ir_core.Function.from_parts(
+        name="saved_row", params=(source,), body=sliced, return_type=sliced.type
+    )
+    whole = torch.arange(6, dtype=torch.float32).reshape(3, 2)
+    pieces = tuple(
+        (placement, whole[:, unit : unit + 1].clone())
+        for unit, placement in enumerate(types.Placement.from_mesh(mesh))
+    )
+
+    actual = evaluator.evaluate(function, core.ShardTensor(source_type, pieces))
+
+    assert isinstance(actual, core.ShardTensor)
+    for (_, piece), (_, expected) in zip(actual.tensor, pieces, strict=True):
+        torch.testing.assert_close(piece, expected[1:2], rtol=0, atol=0)
 
 
 def test_partial_split_axis_slice_is_refused():

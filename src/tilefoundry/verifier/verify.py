@@ -28,6 +28,16 @@ def verify_function(fn: core.Function, *, module=None) -> None:
         if not isinstance(p, expr.Var):
             raise expr.VerifyError(f"hir Function {fn.name!r}: params must be Vars")
     verify_signature_dim_vars(fn)
+    if fn.reference_fn is not None:
+        if not fn.is_boundary:
+            raise expr.VerifyError(
+                f"hir Function {fn.name!r}: reference decomposition requires a pass boundary"
+            )
+        if fn.reference_fn.body is None or fn.reference_fn.variants:
+            raise expr.VerifyError(
+                f"hir Function {fn.name!r}: reference decomposition must have a body and no variants"
+            )
+        verify_function(fn.reference_fn, module=module)
     if fn.variants:
         if fn.body is not None:
             raise expr.VerifyError(
@@ -198,6 +208,8 @@ def verify_signature_dim_var_consistency(fn: core.Function) -> None:
     for p in fn.params:
         ingest_dim_vars(p.type, bounds)
     ingest_dim_vars(getattr(fn, "return_type", None), bounds)
+    for _, count in getattr(fn, "flops", ()):
+        ingest_shape_entry(count, bounds)
 
 
 def verify_signature_dim_vars(fn: core.Function) -> None:
@@ -753,7 +765,7 @@ def verify_module(fns) -> None:
                     f"top level; variants live on the base function's "
                     f"`variants`, not as Module.functions entries"
                 )
-            if f.body is None and not f.variants:
+            if f.body is None and not f.variants and not f.is_boundary:
                 raise expr.VerifyError(
                     f"verify_module: {f.name!r} has no body and no variants; a "
                     f"module function must be callable"

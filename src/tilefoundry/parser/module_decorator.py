@@ -40,12 +40,21 @@ def validate_topologies(topologies) -> tuple:
     return topologies
 
 
-def collect_module(cls, *, entry, target, topologies) -> core.Module:
+def validate_metadata(metadata) -> dict[str, str]:
+    if not isinstance(metadata, dict) or not all(
+        isinstance(key, str) and isinstance(value, str) for key, value in metadata.items()
+    ):
+        raise TypeError("@module: metadata must be a dict of string keys and string values")
+    return dict(metadata)
+
+
+def collect_module(cls, *, entry, target, topologies, metadata) -> core.Module:
     """Collect the members of the class body *cls* into a ``Module``."""
     functions = []
     children = {}
     wrappers = {}
     methods = {}
+    metadata = dict(metadata)
     for name, value in vars(cls).items():
         if name == "__call__":
             raise TypeError(
@@ -55,6 +64,9 @@ def collect_module(cls, *, entry, target, topologies) -> core.Module:
                 f"<module>(...) delegates to."
             )
         if name.startswith("__") and name.endswith("__"):
+            continue
+        if name == "vjp" and value is None:
+            metadata["vjp"] = "none"
             continue
         if isinstance(value, (core.Module, core.ModuleList)):
             children[name] = child_slot(name, value, wrappers)
@@ -81,7 +93,12 @@ def collect_module(cls, *, entry, target, topologies) -> core.Module:
             f"@module class body may contain only these member kinds"
         )
 
-    functions = [fn for fn in functions if not getattr(fn, "specializations", ())]
+    functions = [
+        fn
+        for fn in functions
+        if not getattr(fn, "specializations", ())
+        and not any(getattr(other, "reference_fn", None) is fn for other in functions)
+    ]
     if not functions and not children and not methods:
         raise TypeError(
             f"@module {cls.__name__!r}: empty class body; a Module must "
@@ -89,6 +106,10 @@ def collect_module(cls, *, entry, target, topologies) -> core.Module:
             f"orchestration method"
         )
     names = [fn.name for fn in functions]
+    if metadata.get("vjp") == "none" and "vjp" in names:
+        raise ValueError(
+            f"@module {cls.__name__!r}: cannot declare both `vjp = None` and `@func def vjp`"
+        )
     dupes = sorted({n for n in names if names.count(n) > 1})
     if dupes:
         raise ValueError(
@@ -108,37 +129,45 @@ def collect_module(cls, *, entry, target, topologies) -> core.Module:
         children=children,
         target=target,
         topologies=topologies,
+        metadata=metadata,
         methods=methods,
     )
 
 
 def module(
-    cls=None, *, entry: str | None = None, target=None, topologies=UNDECLARED
+    cls=None,
+    *,
+    entry: str | None = None,
+    target=None,
+    topologies=UNDECLARED,
+    metadata=None,
 ):
     """Collect a class body into a ``Module``.
 
-    Members may be DSL functions, child modules, or orchestration methods. See
-    [parser §3](docs/spec/parser.md#3-implementation-overview).
-
-    ``entry`` optionally names which collected function is the default step.
-
-    ``target`` declares the hardware this execution domain runs on. A child
-    with no declaration inherits its caller's target. ``topologies``
-    declares the ordered parallel-resource hierarchy; omitting it inherits the
-    owning Module's hierarchy and ``()`` declares a topology-free Module.
+    Members may be DSL functions, child modules, ``vjp = None``, or orchestration
+    methods. See [parser §3](docs/spec/parser.md#3-implementation-overview).
+    ``entry`` names the default step; ``target`` and ``topologies`` declare the
+    execution domain (omission inherits; ``topologies=()`` declares none); and
+    ``metadata`` preserves string compiler markers.
     """
     if target is not None:
         tilefoundry_target.instance(target)
     declared_topologies = None if topologies is UNDECLARED else validate_topologies(topologies)
+    metadata = {} if metadata is None else validate_metadata(metadata)
     if cls is not None:
         return collect_module(
-            cls, entry=entry, target=target, topologies=declared_topologies
+            cls,
+            entry=entry,
+            target=target,
+            topologies=declared_topologies,
+            metadata=metadata,
         )
     owner_frame = sys._getframe(1)
     context = create_module_context(
         entry=entry,
         target=target,
         topologies=declared_topologies,
+        metadata=metadata,
         owner_frame=owner_frame,
         source_filename=owner_frame.f_code.co_filename,
     )
@@ -153,6 +182,14 @@ def module(
                         typeinfer.TypeInferContext(module=result, function=function),
                     )
                     verifier.verify_function(function, module=result)
+                    if function.reference_fn is not None:
+                        typeinfer.infer_function(
+                            function.reference_fn,
+                            typeinfer.TypeInferContext(
+                                module=result, function=function.reference_fn
+                            ),
+                        )
+                        verifier.verify_function(function.reference_fn, module=result)
                 elif isinstance(function, core.PrimFunction):
                     verifier.verify_prim_function(function, ctx=valuation.Context(result, function))
             return result

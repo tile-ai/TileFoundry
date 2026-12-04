@@ -820,15 +820,35 @@ class ScopeBuilder(valuation.Visitor[None]):
 
     def visit_Call(self, call, ctx):
         self.visit_operands(call, ctx)
+        callee_ctx = ctx.callee_context()
+        if (
+            callee_ctx is not None
+            and isinstance(callee_ctx.function, core.Function)
+            and callee_ctx.function.is_boundary
+        ):
+            self.record_node(call, ctx)
+            return
         callee_scope = ctx.callee_scope
         if callee_scope is None:
             handler = getattr(self, f"visit_{type(call.target).__name__}", self.record_accesses)
             handler(call, ctx)
             return
         for value in core.ssa_leaves(call):
-            self.snapshot[value] = replace(
-                callee_scope.provenance.result(value.index), forward=None
-            )
+            result = callee_scope.provenance.result(value.index)
+            if result.root not in self.snapshot:
+                self.snapshot[result.root] = replace(
+                    result,
+                    forward=None,
+                    **{
+                        kind: None
+                        if getattr(result, kind) is None
+                        else access.identity(
+                            getattr(result, kind).relation.dim(isl.dim_type.OUT)
+                        )
+                        for kind in ("narrow", "device", "unit")
+                    },
+                )
+            self.snapshot[value] = replace(result, forward=None)
         for name in ("accesses", "outputs"):
             for view, records in getattr(callee_scope.access, name).items():
                 into = getattr(ctx.scope.access, name).setdefault(view, {})
@@ -849,7 +869,8 @@ class ScopeBuilder(valuation.Visitor[None]):
         ctx = replace(self.context, owner=self.graph, parent=None, mesh_scope=root.mesh)
         for param in self.graph.params:
             self.visit(param, ctx)
-        self.visit_function_body(self.graph, ctx)
+        if self.graph.body is not None:
+            self.visit_function_body(self.graph, ctx)
         return root
 
 
@@ -862,4 +883,5 @@ __all__ = [
     "Repeats",
     "ScopeBuilder",
     "build_scopes",
+    "units_at",
 ]

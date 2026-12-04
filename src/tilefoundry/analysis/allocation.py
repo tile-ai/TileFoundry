@@ -896,7 +896,9 @@ class AllocationConstraintVisitor(valuation.Visitor[None]):
 
     def visit_Call(self, node, ctx):
         self.visit_operands(node, ctx)
-        if ctx.callee is not None:
+        if ctx.callee is not None and not (
+            isinstance(ctx.callee, core.Function) and ctx.callee.is_boundary
+        ):
             self.call_storage(node, ctx)
         else:
             handler = getattr(self, f"visit_{type(node.target).__name__}", None)
@@ -1408,6 +1410,7 @@ __all__ = [
     "AllocationValue",
     "held_on_one_unit",
     "owner_units",
+    "partial_copies",
     "aligned",
     "covers_result",
     "solve_allocation",

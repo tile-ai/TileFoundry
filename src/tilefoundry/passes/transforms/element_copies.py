@@ -211,8 +211,12 @@ def copied(definition: core.Module, taken: set[str]) -> core.Module:
 
 def cloned(function):
     """A copy of *function* with its own parameters and body; another kind is shared."""
-    if not isinstance(function, core.Function) or function.body is None:
+    if not isinstance(function, core.Function):
         return function
+    if function.body is None:
+        if function.reference_fn is None:
+            return function
+        return replace(function, reference_fn=cloned(function.reference_fn))
     params = tuple(replace(param) for param in function.params)
     bound = {id(old): new for old, new in zip(function.params, params)}
     return replace(function, params=params, body=core.BindingSubstitutionCloner().visit(function.body, bound))

@@ -102,6 +102,7 @@ def parse_authored(
     target: object | None = None,
     topologies: tuple | None = None,
     output_count: int = 1,
+    flops: object = (),
     module_context=None,
     closure: Mapping[str, Any] | None = None,
 ):
@@ -128,6 +129,7 @@ def parse_authored(
             base=base,
             key=key,
             output_count=output_count,
+            flops=flops,
         )
         if dialect == "tir" and target is not None:
             context = replace(context, target=target, hardware_context=target_hardware_context(target))
@@ -146,6 +148,7 @@ def parse_authored(
             key=key,
             target=target,
             output_count=output_count,
+            flops=flops,
             hardware_context=target_hardware_context(target),
             binding_name=binding_name,
         )
@@ -176,6 +179,7 @@ class DeferredFunction:
     base: object | None = None
     key: object | None = None
     output_count: int = 1
+    flops: object = ()
     parsed: object | None = None
     is_deferred: bool = True
 
@@ -191,11 +195,12 @@ class DeferredFunction:
             base=base,
             key=self.key,
             output_count=self.output_count,
+            flops=self.flops,
             target=self.target,
             module_context=self.module_context,
             closure=self.closure,
         )
-        if self.role is FunctionRole.VARIANT:
+        if self.role in (FunctionRole.VARIANT, FunctionRole.REFERENCE):
             self.parsed.relabel(base.name, display_name=self.binding_name)
         elif self.dialect == "hir":
             if self.role is FunctionRole.CONVERTER:
@@ -239,21 +244,40 @@ class DeferredFunction:
 
         return wrap_converter
 
+    def register_reference(self, inner):
+        declaration = DeferredFunction(
+            self.module_context,
+            inner,
+            "hir",
+            FunctionRole.REFERENCE,
+            inner.__name__,
+            capture_function_closure(inner),
+            base=self,
+            target=self.target,
+        )
+        self.module_context.declarations.append(declaration)
+        return self if inner.__name__ == self.binding_name else declaration
 
-def func(fn=None, *, topologies=UNDECLARED, target=None):
+    def reference(self, fn_inner=None):
+        return self.register_reference(fn_inner) if fn_inner is not None else self.register_reference
+
+
+def func(fn=None, *, topologies=UNDECLARED, target=None, flops=()):
     """Decorator: parse an ``@func``-decorated function into HIR.
 
     Plain ``@func`` inherits its owning module's topology. Supplying a target or
     topology makes an implicit single-function module with its own execution
     domain. Meshes are declared in the owning ``@module`` class body. A ``pass``
-    body declares a dispatch prototype whose implementations are registered
-    through :meth:`Function.specialize`.
+    body declares either a dispatch prototype (with :meth:`Function.specialize`)
+    or a material kernel boundary (optionally paired with ``flops=...`` or
+    :meth:`Function.reference`).
     """
     if target is not None:
         tilefoundry_target.instance(target)
     resolved_target = target
     declares_context = resolved_target is not None or topologies is not UNDECLARED
     declared_topologies = None if topologies is UNDECLARED else tuple(topologies)
+    canonical_flops = core.canonicalize_flops(flops)
 
     def wrap(fn_inner):
         module_context = enclosing_declaration()
@@ -265,6 +289,7 @@ def func(fn=None, *, topologies=UNDECLARED, target=None):
                 FunctionRole.ROOT,
                 fn_inner.__name__,
                 capture_function_closure(fn_inner),
+                flops=canonical_flops,
             )
             module_context.declarations.append(declaration)
             return declaration
@@ -275,6 +300,7 @@ def func(fn=None, *, topologies=UNDECLARED, target=None):
             binding_name=fn_inner.__name__,
             target=resolved_target,
             topologies=declared_topologies,
+            flops=canonical_flops,
         )
         verifier.verify_function(ir)
         if not declares_context:
@@ -365,6 +391,32 @@ def convert_function(self: core.Function, weight_name: str):
 
 
 services.registry.register(services.converter, convert_function)
+
+
+def reference_function(self: core.Function):
+    """``@base.reference`` — register an HIR reference decomposition on a pass boundary."""
+
+    def wrap_reference(fn_inner):
+        ir = parse_authored(
+            fn_inner,
+            dialect="hir",
+            role=FunctionRole.REFERENCE,
+            binding_name=fn_inner.__name__,
+            base=self,
+            topologies=enclosing_topologies(),
+        )
+        if ir.body is None:
+            raise TypeError(
+                "tilefoundry.reference: a reference decomposition must have a real body, not `pass`"
+            )
+        ir.relabel(self.name, display_name=fn_inner.__name__)
+        verifier.verify_function(ir)
+        return self if fn_inner.__name__ == self.name else ir
+
+    return wrap_reference
+
+
+services.registry.register(services.reference, reference_function)
 
 
 def prim_func(fn=None, *, target=None, output_count=1):

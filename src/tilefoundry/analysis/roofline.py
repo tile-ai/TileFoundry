@@ -163,7 +163,8 @@ def analyze_roofline(
     """Attach a bound to every Call and the normalized Function."""
     topology = context.topology
     visitor = RooflineVisitor(None if topology is None else (topology, context.scope.active_units(topology)))
-    visitor.visit(function.body, context)
+    if function.body is not None and not function.is_boundary:
+        visitor.visit(function.body, context)
     total = expr.get_metadata(function, ComputeCostMetadata)
     if total is None:
         raise Error(

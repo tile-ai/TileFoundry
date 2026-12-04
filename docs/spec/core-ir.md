@@ -93,8 +93,8 @@ class Module:
 - constraints:
   - `topologies = None` declares nothing and inherits the nearest instance declaration. `topologies = ()` declares an explicitly topology-free domain. An explicit tuple replaces the inherited hierarchy whole. It does not extend the hierarchy. A declared tuple MUST NOT repeat a topology name.
   - `resolve_topology(name)` returns the single declared topology with that exact name. It MUST fail when there is none. The failure MUST name the available topologies.
-  - `metadata` carries target / compiler-option configuration, never
-    semantic topology / mesh information.
+  - `metadata` carries target / compiler-option configuration (including `metadata["vjp"] = "none"` when a class body declares `vjp = None` to opt out of differentiation; see [passes §7.4](./passes.md#74-differentiate)), never semantic topology / mesh information.
+  - Kernel boundaries are declared per `Function` via `pass` bodies (`Function.is_boundary`), optionally paired with `@func(flops=...)` or `@fn.reference` ([hir §1.1](./hir.md#11-function)), rather than a boolean flag on `Module`.
   - A `children` key is the class-body attribute name. `Module.name` remains
     the definition name. Instance resource paths append that key, followed by
     the element index for an indexed slot, e.g. `layers.3.input_norm.w`.

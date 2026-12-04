@@ -207,7 +207,7 @@ class LivenessVisitor(valuation.Visitor[None]):
     def visit_Call(self, call: expr.Call, ctx=None) -> None:
         context = ctx
         callee = None if context is None else context.callee
-        if callee is None:
+        if callee is None or (isinstance(callee, core.Function) and callee.is_boundary):
             return self.default_visit_leaf(call, self.visit_operands(call, ctx), ctx)
         self.visit_operands(call, ctx)
         argument_use = self.next_event()

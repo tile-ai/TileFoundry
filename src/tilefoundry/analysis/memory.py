@@ -19,6 +19,7 @@ from .allocation import (
     AllocationSummaryMetadata,
     held_on_one_unit,
     owner_units,
+    partial_copies,
     solve_allocation,
 )
 from .compute_cost import accumulate_logical, grouped_breakdown, with_dependencies
@@ -29,8 +30,8 @@ from .footprint import (
     reuse_windows,
     wave_of,
 )
-from .iteration_scope import IterationScope, Repeats
-from .liveness import analyze_liveness, result_copies
+from .iteration_scope import IterationScope, Repeats, units_at
+from .liveness import LivenessMetadata, analyze_liveness, result_copies
 from .metadata import MemoryLevelPeak, MemoryMetadata, RegionMemoryMetadata, Traffic, ValueLifetime
 from .precision import Precision
 from .quantity import Breakdown, Spread
@@ -495,6 +496,15 @@ class MemoryVisitor(valuation.Visitor[None]):
             if summary is None:
                 raise Error(f"memory: missing summary for {callee.name!r}")
             moved = MemoryMetadata(topologies=summary.topologies, traffic=summary.traffic)
+            if isinstance(callee, core.Function) and callee.is_boundary:
+                dependencies = ctx.scope.provenance.dependencies(node)
+                moved = replace(
+                    moved,
+                    traffic=Traffic(
+                        with_dependencies(moved.traffic.storage, dependencies),
+                        with_dependencies(moved.traffic.communication, dependencies),
+                    ),
+                )
         node.attach_metadata(moved)
         repeats = ctx.scope.repeats_of(node, ctx.topology)
         add_traffic(
@@ -535,9 +545,13 @@ def analyze_memory(function: core.Function, context: AnalyzeContext) -> None:
     topology_names = tuple(each.name for each in topologies) or (
         (topology,) if topology else ()
     )
+    topology_names = tuple(dict.fromkeys(topology_names))
+    if function.is_boundary:
+        analyze_boundary_memory(function, context, facts, topology_names)
+        return
     memory_context = MemoryContext(
         **vars(context),
-        topology_names=tuple(dict.fromkeys(topology_names)),
+        topology_names=topology_names,
         memory_level=memory_level,
         wave=wave,
     )
@@ -556,7 +570,25 @@ def analyze_memory(function: core.Function, context: AnalyzeContext) -> None:
     footprint = None
     if memory_level is not None and wave is not None:
         groups = defaultdict(list)
-        available = True
+        has_opaque_callee = any(
+            isinstance(node, expr.Call)
+            and (callee_ctx := context.callee_context(node)) is not None
+            and isinstance(callee_ctx.function, core.Function)
+            and (
+                callee_ctx.function.is_boundary
+                or (
+                    (
+                        callee_mem := expr.get_metadata(
+                            callee_ctx.function, RegionMemoryMetadata, ctx=context
+                        )
+                    )
+                    is not None
+                    and callee_mem.footprint is None
+                )
+            )
+            for node in core.collect_exprs(function.body)
+        )
+        available = not has_opaque_callee
         for path, (call, _) in context.scope.root.access.accesses.get("narrow", {}).items():
             scope = context.scope.root.at(path[:1])
             moved = expr.get_metadata(call, MemoryMetadata)
@@ -623,6 +655,151 @@ def analyze_memory(function: core.Function, context: AnalyzeContext) -> None:
             errors=errors,
             advisories=advisories,
         ))
+
+
+def analyze_boundary_memory(
+    function: core.Function,
+    context: AnalyzeContext,
+    facts: target.MemoryHierarchyFacts,
+    topology_names: tuple[str, ...],
+) -> None:
+    """Attach boundary-only storage traffic and peaks for a pass boundary Function."""
+    storage_whole: dict[str, cost.TrafficBytes] = {}
+    storage_per_unit: dict[str, dict[str, cost.TrafficBytes]] = {}
+    topologies = context.topologies
+    for topology in (None, *topology_names):
+        reads: dict[str, int] = {}
+        writes: dict[str, int] = {}
+        for param in function.params:
+            projected = (
+                param.type
+                if topology is None
+                else ir_utils.local_type_of(param.type, topology=topology, topologies=topologies)
+            )
+            for level, size in ir_utils.bytes_by_storage(
+                projected, umat_level=UMAT_CONSUMPTION_LEVEL
+            ).items():
+                reads[level] = reads.get(level, 0) + size
+        projected_out = (
+            function.return_type
+            if topology is None
+            else ir_utils.local_type_of(
+                function.return_type, topology=topology, topologies=topologies
+            )
+        )
+        for level, size in ir_utils.bytes_by_storage(projected_out, umat_level=None).items():
+            writes[level] = writes.get(level, 0) + size
+        for level in sorted(set(reads) | set(writes)):
+            moved = cost.TrafficBytes(reads.get(level, 0), writes.get(level, 0))
+            if not (moved.read or moved.write):
+                continue
+            if topology is None:
+                storage_whole[level] = moved
+            else:
+                storage_per_unit.setdefault(level, {})[topology] = moved
+    counted = context.topology or (topology_names[0] if topology_names else None)
+    inferred_mesh = None if context.scope is None else context.scope.mesh
+    if inferred_mesh is None:
+        cur = function.body
+        chain: list[types.Mesh] = []
+        while isinstance(cur, core.MeshRegion):
+            chain.append(cur.mesh)
+            cur = cur.body
+        if chain:
+            inferred_mesh = ir_utils.from_meshes(*chain)
+        else:
+            for item in (*(param.type for param in function.params), function.return_type):
+                for leaf in ir_utils.leaves_of(item):
+                    shard = types.shard_layout_of(getattr(leaf, "layout", None))
+                    if shard is not None:
+                        inferred_mesh = shard.mesh
+                        break
+                if inferred_mesh is not None:
+                    break
+    units = (
+        (
+            lambda topo: units_at(inferred_mesh, topo, topologies)
+            if topo is not None and topo in ir_utils.topology_names(inferred_mesh)
+            else 1
+        )
+        if inferred_mesh is not None
+        else (context.scope.mesh_units if context.scope is not None else (lambda _: 1))
+    )
+    storage = (
+        occurrence_shares(storage_whole, storage_per_unit, topology_names, counted, units)
+        if topology_names
+        else Breakdown()
+    )
+    formals = tuple(
+        param
+        for param in function.params
+        if isinstance(param.type, (types.TensorType, types.TupleType))
+    )
+    storage = with_dependencies(storage, formals)
+    peaks: tuple[MemoryLevelPeak, ...] = ()
+    lifetimes: tuple[ValueLifetime, ...] = ()
+    status = "not_run"
+    if function is context.entry:
+        status = "optimal"
+        by_level_in: dict[str, int] = {}
+        by_level_out: dict[str, int] = {}
+        built_lifetimes: list[ValueLifetime] = []
+        owners = context.target.storage_owners
+        for param in function.params:
+            for ssa in core.ssa_leaves(param):
+                leaf = ir_utils.leaves_of(param.type)[ssa.index]
+                if not isinstance(leaf, types.TensorType):
+                    continue
+                local_leaf = (
+                    leaf
+                    if counted is None
+                    else ir_utils.local_type_of(leaf, topology=counted, topologies=topologies)
+                )
+                level = (
+                    UMAT_CONSUMPTION_LEVEL
+                    if leaf.storage is expr.StorageKind.UMAT
+                    else str(leaf.storage)
+                )
+                size = ir_utils.tensor_bytes(local_leaf) * partial_copies(local_leaf, owners)
+                by_level_in[level] = by_level_in.get(level, 0) + size
+                built_lifetimes.append(ValueLifetime(ssa, 0, 1, level, size, True))
+        for leaf in ir_utils.leaves_of(function.return_type):
+            if not isinstance(leaf, types.TensorType):
+                continue
+            local_leaf = (
+                leaf
+                if counted is None
+                else ir_utils.local_type_of(leaf, topology=counted, topologies=topologies)
+            )
+            level = (
+                UMAT_CONSUMPTION_LEVEL
+                if leaf.storage is expr.StorageKind.UMAT
+                else str(leaf.storage)
+            )
+            size = ir_utils.tensor_bytes(local_leaf) * partial_copies(local_leaf, owners)
+            by_level_out[level] = by_level_out.get(level, 0) + size
+        lifetimes = tuple(built_lifetimes)
+        peaks = tuple(
+            MemoryLevelPeak(
+                name,
+                by_level_in.get(name, 0) + by_level_out.get(name, 0),
+                by_level_in.get(name, 0),
+                facts.explicit(name).capacity_bytes if facts.explicit(name) is not None else None,
+            )
+            for name in sorted(set(by_level_in) | set(by_level_out))
+            if facts.explicit(name) is not None
+        )
+    function.attach_metadata(LivenessMetadata(intervals=(), uses=(), regions=(), timeline_end=1))
+    function.attach_metadata(AllocationSummaryMetadata(values=()))
+    function.attach_metadata(
+        RegionMemoryMetadata(
+            topologies=topology_names,
+            traffic=Traffic(storage=storage, communication=Breakdown()),
+            peaks=peaks,
+            lifetimes=lifetimes,
+            solver_status=status,
+        )
+    )
 
 
 def resident_peaks(model, windows, offsets, facts, sizes, *, interval=None):

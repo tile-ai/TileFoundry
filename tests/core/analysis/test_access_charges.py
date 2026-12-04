@@ -51,7 +51,9 @@ def test_callable_op_states_relation_once() -> None:
         op.__name__ for op in callable_ops if not access.relation_registry.has(op)
     )
     assert not missing, f"callable ops with no access relation: {missing}"
-    stated = set(access.relation_registry.entries)
+    stated = {
+        op for op in access.relation_registry.entries if op.__module__.startswith("tilefoundry.")
+    }
     effect_declared_tir = {
         schema.op_class
         for schema in expr.iter_schemas()

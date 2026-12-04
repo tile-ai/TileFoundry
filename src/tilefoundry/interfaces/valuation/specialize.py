@@ -14,7 +14,7 @@ import dataclasses
 import typing
 from collections.abc import Mapping
 
-from tilefoundry.ir import core, dim, expr, pattern, types
+from tilefoundry.ir import core, dim, expr, pattern, types, utils
 
 from .context import Context
 
@@ -145,6 +145,18 @@ class InstantiateDimensionCloner(core.ExprCloner):
         params = tuple(self.visit(param) for param in chosen.params)
         body = None if chosen.body is None else self.visit(chosen.body)
         result_type = dim.substitute_dims(chosen.return_type, self.dims)
+        flops = tuple(
+            (
+                dtype_name,
+                dim.substitute_shape_entry(count, self.dims)
+                if dim.is_dimension(count)
+                else count,
+            )
+            for dtype_name, count in chosen.flops
+        )
+        reference_fn = (
+            None if chosen.reference_fn is None else self.function(chosen.reference_fn)
+        )
         provenance = {PROVENANCE: chosen}
         if self.dims:
             provenance[BOUND_DIMS] = tuple(sorted(self.dims.items()))
@@ -155,6 +167,8 @@ class InstantiateDimensionCloner(core.ExprCloner):
             body=body,
             return_type=result_type,
             return_annotation=dim.substitute_dims(chosen.return_annotation, self.dims),
+            flops=flops,
+            reference_fn=reference_fn,
             type=types.callable_type_for(params, result_type),
             variants=(),
             converters=(),
@@ -402,16 +416,40 @@ class DimVarCollector(core.ExprVisitor[None]):
             for param in fn.params:
                 self.record(dim.vars_by_name(param.type))
             self.record(dim.vars_by_name(fn.return_type))
+            for _, count in fn.flops:
+                staging: dict[str, object] = {}
+                collect_entries(count, staging)
+                self.record(staging)
             if self.dims is None:
                 for variant in fn.variants:
                     self.visit_function(variant, ctx)
                 chosen = fn
             else:
                 chosen = variant_for(fn, self.dims)
+            if chosen.reference_fn is not None:
+                self.visit_function(chosen.reference_fn, ctx)
             if chosen.body is not None:
                 self.visit(chosen.body, ctx)
             elif not chosen.variants:
-                self.missing_bodies.append((fn.name, "/".join(self.path)))
+                requires_material_storage = (
+                    ctx is not None
+                    and ctx.target is not None
+                    and bool(ctx.target.storage_owners.order)
+                )
+                leaves = [
+                    leaf
+                    for item in (*(param.type for param in chosen.params), chosen.return_type)
+                    for leaf in utils.leaves_of(item)
+                    if isinstance(leaf, types.TensorType)
+                ]
+                if not chosen.is_boundary or (
+                    requires_material_storage
+                    and (
+                        not leaves
+                        or any(leaf.storage is expr.StorageKind.UMAT for leaf in leaves)
+                    )
+                ):
+                    self.missing_bodies.append((fn.name, "/".join(self.path)))
         finally:
             self.memo = previous_memo
             self.path.pop()
