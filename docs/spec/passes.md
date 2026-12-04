@@ -589,7 +589,14 @@ through `saved`.
   a loop's carry and each gradient parameter of a backward, which has
   `gradient_layout` of its result's layout.
 - Each Op that can be differentiated registers one rule
-  ([visitor-registry §12](./visitor-registry.md#12-instance-5--autodiff)).
+  ([visitor-registry §12](./visitor-registry.md#12-instance-5--autodiff)). A
+  `Module` may also register a rule of the same signature with
+  `autodiff.register`: `differentiate` does not enter a `Module` that has a rule
+  (its inner Ops need no autodiff rules), keeps a child slot whose `Module` has
+  a rule unchanged in `<Name>Forward` (and omits it from `<Name>Backward`), and
+  applies the rule at each call — or at the root when `differentiate` is given
+  that `Module` directly. Any value from inside the forward that the rule needs
+  is returned as an output of the forward and saved per field.
 - `recompute` items are selectors. `Root` is the name of *module*; a function
   left out is the entry; the variable is the name the author bound:
 
@@ -651,8 +658,9 @@ through `saved`.
     off the last axis); a loop that a gradient reaches whose trip count is not
     static, that has no carry, or that carries a tuple; a loop value the
     backward reads that is `Partial`; a call that reaches past one child slot;
-    a callee named `backward`; a `recompute` selector that is empty or ends in
-    `:`, naming no reachable Module, a Module name two reachable Modules share,
+    a callee named `backward`; a slot mixing `Module`s with and without autodiff
+    rules; a `recompute` selector that is empty or ends in `:`, naming a
+    `Module` that has an autodiff rule, naming no reachable Module, a Module name two reachable Modules share,
     no function, a function without a variable, no value, two values of one
     name, a parameter, a value computed by a call rather than an Op, or a value
     inside a loop body (the first version saves every value of a loop body); an

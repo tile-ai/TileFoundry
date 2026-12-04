@@ -161,6 +161,8 @@ def choice(root: core.Module, selector: str) -> tuple[str | tuple[str, int | Non
         refuse(selector, f"an element path starts at the root Module {root.name!r}")
     else:
         key = parsed.root
+    if autodiff.module_rule(module) is not None:
+        refuse(selector, f"{module.name!r} has an autodiff rule; differentiate does not enter it")
     return key, choice_of(selector, module, function, parsed.variable, is_element)
 
 
@@ -223,13 +225,31 @@ def value_of(selector: str, module: core.Module, function_name: str | None, vari
     return value
 
 
+def unruled_subtree(root: core.Module) -> tuple[core.Module, ...]:
+    """Modules reachable from *root* without entering any Module that has an autodiff rule."""
+    seen: set[int] = set()
+    ordered: list[core.Module] = []
+
+    def walk(module: core.Module) -> None:
+        if id(module) in seen or (module is not root and autodiff.module_rule(module) is not None):
+            return
+        seen.add(id(module))
+        for slot in module.children.values():
+            for child in core.instances(slot):
+                walk(child)
+        ordered.append(module)
+
+    walk(root)
+    return tuple(ordered)
+
+
 def chosen(module: core.Module, choice: object, skipped) -> list[expr.Expr]:
     """The values *choice* names in *module*; :data:`WHOLE` reaches its subtree but *skipped*."""
     if choice is not WHOLE:
         return [value_of(module.name, module, name, variable) for name, variable in sorted(choice, key=str)]
     return [
         value
-        for owner in core.module_definition_order(module)
+        for owner in unruled_subtree(module)
         if id(owner) not in skipped
         for function in owner.functions
         if isinstance(function, core.Function) and function.body is not None
@@ -302,13 +322,15 @@ def projected_key(root: expr.Expr, path: tuple[int, ...], scope: "Scope") -> tup
     return ("node", root) if not path else ("field", root, path)
 
 
-def forward_projection(node: expr.Expr, scope: "Scope") -> tuple | None:
+def forward_projection(node: expr.Expr, scope: "Scope", origins: dict[int, expr.Expr] | None = None) -> tuple | None:
     """A constant ``TupleGetItem`` chain rooted in *scope*, as its saved-value key."""
     indices: list[int] = []
     current = node
     while tensor.is_get_item(current) and isinstance(current.args[1], expr.Constant):
         indices.append(int(current.args[1].value))
         current = current.args[0]
+    if origins is not None:
+        current = origins.get(id(current), current)
     if not indices or id(current) not in scope.nodes:
         return None
     return projected_key(current, tuple(reversed(indices)), scope)
@@ -494,6 +516,14 @@ class RegionBackward:
     node: core.MeshRegion
 
 
+def root_leaf_key(key: tuple) -> tuple:
+    """Unwrap nested ``extra`` region keys to their underlying saved-value key."""
+    while key[0] == "extra":
+        _, scope, slot_idx = key
+        key = scope.extras[slot_idx]
+    return key
+
+
 class Differentiator:
     """Differentiate a Module tree, each Module and function once.
 
@@ -507,6 +537,7 @@ class Differentiator:
         self.functions: dict[int, Derived] = {}
         self.owned: dict[int, list[tuple[core.Function, Derived]]] = {}
         self.slots: dict[int, dict[str, tuple]] = {}
+        self.kept_slots: dict[int, set[str]] = {}
 
     def module(self, module: core.Module, wrt: tuple[str, ...] | None = None) -> tuple[core.Module, core.Module]:
         """The forward and backward of *module*; *wrt* ``None`` takes each trainable parameter."""
@@ -515,14 +546,19 @@ class Differentiator:
         entry = module.entry_function()
         if not isinstance(entry, core.Function) or entry.body is None:
             raise ValueError(f"differentiate: the entry of {module.name!r} is not a HIR function with a body")
+        if wrt is not None and autodiff.module_rule(module) is not None:
+            return self.ruled_root(module, entry, wrt_indices(module, entry, wrt))
         self.owned[id(module)] = []
         self.slots[id(module)] = {}
+        self.kept_slots[id(module)] = set()
         self.function(module, entry, None if wrt is None else wrt_indices(module, entry, wrt))
         functions = sorted(self.owned[id(module)], key=lambda pair: pair[0] is not entry)
         names = [function.name for function, _ in functions]
         if "backward" in names[1:]:
             raise ValueError(f"differentiate: {module.name!r} declares a function named 'backward'")
         children_forward, children_backward = {}, {}
+        for key in self.kept_slots[id(module)]:
+            children_forward[key] = module.children[key]
         for key, pairs in self.slots[id(module)].items():
             forwards, backwards = zip(*pairs)
             indexed = isinstance(module.children[key], tuple)
@@ -576,8 +612,121 @@ class Differentiator:
         self.owned[id(module)].append((function, derived))
         return derived
 
-    def callee(self, module: core.Module, ref: core.FunctionRef, call: expr.Call) -> Derived:
-        """Differentiate what *ref* calls from *module*, keeping the slot it lives in."""
+    def ruled_root(
+        self, module: core.Module, entry: core.Function, indices: tuple[int, ...]
+    ) -> tuple[core.Module, core.Module]:
+        """Differentiate a root *module* that has its own registered autodiff rule."""
+        shell_params = tuple(replace(param) for param in entry.params)
+        meshes: list[types.Mesh] = []
+        cursor = entry.body
+        while isinstance(cursor, core.MeshRegion):
+            meshes.append(cursor.mesh)
+            cursor = cursor.body
+        levels = [shell_params]
+        for _ in meshes:
+            levels.append(tuple(replace(var) for var in levels[-1]))
+        call_args = tuple(var for var, orig in zip(levels[-1], entry.params) if not orig.is_const)
+        inner_call = expr.Call(core.FunctionRef(("_self",), None), call_args, type=entry.return_type)
+        shell_body: expr.Expr = inner_call
+        for level in range(len(meshes) - 1, -1, -1):
+            shell_body = core.MeshRegion(
+                mesh=meshes[level],
+                params=levels[level + 1],
+                args=levels[level],
+                body=shell_body,
+                type=entry.return_type,
+            )
+        shell_fn = core.Function.from_parts(
+            name=entry.name, params=shell_params, body=shell_body, return_type=entry.return_type
+        )
+        shell = core.Module(
+            name=module.name,
+            functions=(shell_fn,),
+            entry=entry.name,
+            children={"_self": module},
+            target=module.target,
+            topologies=module.topologies,
+        )
+        self.kept_slots[id(shell)] = set()
+        differ = FunctionDifferentiator(self, shell, shell_fn, indices, True)
+        derived = differ.run()
+        fwd_params = tuple(replace(param) for param in entry.params)
+        env = {id(old): new for old, new in zip(entry.params, fwd_params)}
+        cloned_body = core.BindingSubstitutionCloner().visit(entry.body, env)
+        results = fields_of(entry.return_type)
+        kept = (
+            (cloned_body,)
+            if not isinstance(entry.return_type, types.TupleType)
+            else (
+                cloned_body.elements
+                if isinstance(cloned_body, expr.Tuple)
+                else tensor.unpack(cloned_body, results)
+            )
+        )
+
+        def saved_expr(key: tuple) -> expr.Expr:
+            leaf = root_leaf_key(key)
+            if leaf[1] is inner_call:
+                if leaf[0] == "node":
+                    return kept[0] if len(kept) == 1 and not isinstance(entry.return_type, types.TupleType) else tensor.pack(kept)
+                value = kept[leaf[2][0]]
+                current = results[leaf[2][0]]
+                for step in leaf[2][1:]:
+                    current = current.fields[step]
+                    value = tensor.get_item(value, step, current)
+                return value
+            param_idx = shell_params.index(leaf[1])
+            value = fwd_params[param_idx]
+            if leaf[0] == "node":
+                return value
+            current = value.type
+            for step in leaf[2]:
+                current = current.fields[step]
+                value = tensor.get_item(value, step, current)
+            return value
+
+        saved_pack = tensor.pack(tuple(saved_expr(key) for key in differ.saved_keys))
+        fwd_entry = core.Function.from_parts(
+            name=entry.name,
+            params=fwd_params,
+            body=tensor.pack((*kept, saved_pack)),
+            return_type=types.TupleType((*results, derived.saved)),
+        )
+        saved_meta = tuple(
+            replace(item, origin=f"entry {entry.name}" if item.origin.startswith("call _self") else item.origin)
+            for item in derived.saved_values
+        )
+        other_fns = tuple(fn for fn in module.functions if fn is not entry)
+        forward = core.Module(
+            name=f"{module.name}Forward",
+            functions=(fwd_entry, *other_fns),
+            entry=module.entry,
+            children=dict(module.children),
+            target=module.target,
+            topologies=module.topologies,
+            metadata={GENERATED: "forward", "saved": saved_meta},
+        )
+        backward = core.Module(
+            name=f"{module.name}Backward",
+            functions=(derived.backward,),
+            entry="backward",
+            children={},
+            target=module.target,
+            topologies=module.topologies,
+            metadata={GENERATED: "backward"},
+        )
+        for generated in (forward, backward):
+            for function in generated.functions:
+                if isinstance(function, core.Function) and function.body is not None:
+                    context = typeinfer.TypeInferContext(
+                        module=generated, function=function, target=generated.target or self.target
+                    )
+                    typeinfer.infer_function(function, context)
+                    verifier.verify_function(function, module=generated)
+        return forward, backward
+
+    def callee(self, module: core.Module, ref: core.FunctionRef, call: expr.Call) -> Derived | None:
+        """Differentiate what *ref* calls from *module*, or ``None`` when a Module rule owns it."""
         if not ref.path:
             _, function = core.resolve(module, ref)
             return self.function(module, function, None)
@@ -588,6 +737,15 @@ class Differentiator:
             )
         key = ref.path[0]
         slot = core.instances(module.children[key])
+        rules = tuple(autodiff.module_rule(child) for child in slot)
+        if any(rules):
+            if not all(rules):
+                raise ValueError(
+                    f"differentiate: slot {key!r} mixes Modules with and without autodiff rules"
+                    f"{expr.diagnostic_suffix(call)}"
+                )
+            self.kept_slots[id(module)].add(key)
+            return None
         pairs = self.slots[id(module)].get(key)
         if pairs is None:
             pairs = tuple(self.module(child) for child in slot)
@@ -638,11 +796,19 @@ class FunctionDifferentiator(expr.Functor[None]):
         self.placeholders: dict[int, tuple] = {}
         self.regions: dict[int, RegionBackward] = {}
         values = core.function_values(function)
-        self.callees: dict[int, Derived] = {
-            id(value): differ.callee(module, value.target, value)
-            for value in values
-            if isinstance(value, expr.Call) and isinstance(value.target, core.FunctionRef)
-        }
+        self.callees: dict[int, Derived] = {}
+        self.call_rules: dict[int, object] = {}
+        self.rule_origins: dict[int, expr.Call] = {}
+        for value in values:
+            if isinstance(value, expr.Call) and isinstance(value.target, core.FunctionRef):
+                derived = differ.callee(module, value.target, value)
+                if derived is None:
+                    child = core.instances(module.children[value.target.path[0]])[
+                        value.target.path[1] if len(value.target.path) > 1 and value.target.path[1] is not None else 0
+                    ]
+                    self.call_rules[id(value)] = autodiff.module_rule(child)
+                else:
+                    self.callees[id(value)] = derived
         self.saved_keys: list[tuple] = []
         self.unsaved: dict[int, str] = {}
         memo = {id(node): (node, node.type) for node in values}
@@ -823,10 +989,29 @@ class FunctionDifferentiator(expr.Functor[None]):
 
     def visit_Call(self, node: expr.Call, ctx) -> None:
         scope, gradient = ctx
-        if isinstance(node.target, core.FunctionRef):
+        if id(node) in self.call_rules:
+            self.reverse_module_call(scope, node, gradient)
+        elif isinstance(node.target, core.FunctionRef):
             self.reverse_call(scope, node, gradient)
         else:
             self.reverse_op(scope, node, gradient)
+
+    def apply_rule(
+        self, rule, rule_call: expr.Call, call: expr.Call, gradient, ctx: autodiff.Context, *, keep_partial: bool
+    ):
+        """Invoke *rule* on *gradient*, reducing ``Partial`` only if the rule's Ops refuse it."""
+        if not keep_partial:
+            gradient = self.laid_out(gradient, call.type, ctx, reduce=False)
+        try:
+            return rule(rule_call, gradient, ctx)
+        except (ValueError, expr.VerifyError) as error:
+            reduced = gradient if keep_partial else self.laid_out(gradient, call.type, ctx)
+            if reduced is gradient:
+                raise ValueError(f"differentiate: {error}{expr.diagnostic_suffix(call)}") from error
+            try:
+                return rule(rule_call, reduced, ctx)
+            except (ValueError, expr.VerifyError) as again:
+                raise ValueError(f"differentiate: {again}{expr.diagnostic_suffix(call)}") from again
 
     def reverse_op(self, scope: Scope, call: expr.Call, gradient) -> None:
         """Apply the rule of *call*'s Op to *gradient*, reduced only if the rule cannot take it.
@@ -841,19 +1026,24 @@ class FunctionDifferentiator(expr.Functor[None]):
             rule = autodiff.registry.require(op)
         except dispatch.MissingHandlerError as error:
             raise ValueError(f"differentiate: {op.__name__} has no autodiff rule{expr.diagnostic_suffix(call)}") from error
-        if op is not sharding.Reshard:
-            gradient = self.laid_out(gradient, call.type, scope.ctx, reduce=False)
-        try:
-            gradients = rule(call, gradient, scope.ctx)
-        except (ValueError, expr.VerifyError) as error:
-            reduced = gradient if op is sharding.Reshard else self.laid_out(gradient, call.type, scope.ctx)
-            if reduced is gradient:
-                raise ValueError(f"differentiate: {error}{expr.diagnostic_suffix(call)}") from error
-            try:
-                gradients = rule(call, reduced, scope.ctx)
-            except (ValueError, expr.VerifyError) as again:
-                raise ValueError(f"differentiate: {again}{expr.diagnostic_suffix(call)}") from again
+        gradients = self.apply_rule(
+            rule, call, call, gradient, scope.ctx, keep_partial=op is sharding.Reshard
+        )
         for arg, part in zip(call.args, gradients):
+            self.accumulate(scope, arg, part)
+
+    def reverse_module_call(self, scope: Scope, call: expr.Call, gradient) -> None:
+        """Apply a child Module's registered rule at *call*, leaving *call* whole in forward."""
+        ref = call.target
+        rule_call = call
+        if ref.indices(call.args):
+            rule_call = replace(call, args=ref.arguments(call.args))
+            scope.ctx.remember(rule_call, call.type)
+            self.rule_origins[id(rule_call)] = call
+        gradients = self.apply_rule(
+            self.call_rules[id(call)], rule_call, call, gradient, scope.ctx, keep_partial=False
+        )
+        for arg, part in zip(ref.arguments(call.args), gradients):
             self.accumulate(scope, arg, part)
 
     def reverse_call(self, scope: Scope, call: expr.Call, gradient) -> None:
@@ -1287,7 +1477,8 @@ class FunctionDifferentiator(expr.Functor[None]):
         else:
             kind = getattr(node.target, "kind", None)
             name = kind.value if isinstance(kind, Enum) else expr.op_registry.schema_of(type(node.target)).name
-        return expr.binding_name(node), f"{name}  {expr.span_text(node, column=False, short=True) or ''}".rstrip()
+        bound = expr.binding_name(node)
+        return (bound if bound and bound.isidentifier() else None), f"{name}  {expr.span_text(node, column=False, short=True) or ''}".rstrip()
 
     def forward(self) -> core.Function:
         function = self.function
@@ -1333,11 +1524,12 @@ class Rebuilder(core.ExprCloner):
 
     def default_visit(self, node: expr.Expr, ctx) -> expr.Expr:
         owner, scope = self.owner, self.scope
+        node = owner.rule_origins.get(id(node), node)
         if id(node) in scope.nodes:
             return owner.materialize(("node", node), scope)
         if id(node) in owner.placeholders:
             return owner.materialize(owner.placeholders[id(node)], scope)
-        projected = forward_projection(node, scope)
+        projected = forward_projection(node, scope, owner.rule_origins)
         if projected is not None:
             return owner.materialize(projected, scope)
         if id(node) in owner.regions:
@@ -1401,7 +1593,7 @@ class ForwardCloner(core.BindingSubstitutionCloner):
 
     def visit_Call(self, node: expr.Call, ctx) -> expr.Expr:
         copied = super().visit_Call(node, ctx)
-        if not isinstance(node.target, core.FunctionRef):
+        if not isinstance(node.target, core.FunctionRef) or id(node) not in self.owner.callees:
             return copied
         copied = expr.remove_metadata(copied, expr.BindingMetadata)
         self.calls[id(node)] = copied

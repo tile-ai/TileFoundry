@@ -139,6 +139,7 @@ class Differentiated(Case):
     reshards: tuple[tuple[tuple, tuple], ...] = ()
     every_reshard: bool = False
     """True: ``reshards`` are all the Reshards of the backward, in any order."""
+    reload_before_differentiate: bool = False
     rtol: float = 1e-5
     atol: float = 1e-6
     dims: Mapping[str, int] = MappingProxyType({})
@@ -148,6 +149,8 @@ class Differentiated(Case):
         return f"{super().id}[{','.join(self.recompute)}]" if self.recompute else super().id
 
     def guard(self, module, problems):
+        if self.reload_before_differentiate:
+            module = reload(inspection.as_script(module), module.name)
         before = inspection.as_script(module)
         forward, backward = differentiate.differentiate(module, wrt=self.wrt, recompute=self.recompute)
         assert inspection.as_script(module) == before, "differentiate changed its input Module"
@@ -743,6 +746,61 @@ class Moe(Differentiated):
     wrt: tuple[str, ...] = ("x", "wg", "experts")
 
 
+@case
+class KcpChild(Differentiated):
+    path: Path = FIXTURES / "module_rule.py"
+    name: str | None = "KcpBlock"
+    wrt: tuple[str, ...] = ("x", "w")
+    saved: frozenset[str] | None = frozenset({"x", "w", "h", "v1"})
+    saved_shapes: Mapping[str, tuple[int, ...]] | None = MappingProxyType(
+        {"x": (8, 4), "w": (8, 4), "h": (8, 4), "v1": (1, 4)}
+    )
+    slots: Mapping[str, tuple[str, ...]] | None = MappingProxyType({"kcp": ("Kcp",)})
+    reshards: tuple = (((P,), (B,)),)
+    every_reshard: bool = True
+
+
+@case
+class KcpChildReloaded(KcpChild):
+    reload_before_differentiate: bool = True
+    saved: frozenset[str] | None = frozenset({"x", "w", "h", "o___[1]"})
+    saved_shapes: Mapping[str, tuple[int, ...]] | None = MappingProxyType(
+        {"x": (8, 4), "w": (8, 4), "h": (8, 4), "o___[1]": (1, 4)}
+    )
+
+    @property
+    def id(self) -> str:
+        return f"{super().id}[reloaded]"
+
+
+@case
+class KcpChildParentRecomputed(KcpChild):
+    recompute: tuple[str, ...] = ("KcpBlock",)
+    saved: frozenset[str] | None = frozenset({"x", "w", "v2"})
+    saved_shapes: Mapping[str, tuple[int, ...]] | None = MappingProxyType(
+        {"x": (8, 4), "w": (8, 4), "v2": (1, 4)}
+    )
+
+
+@case
+class KcpRoot(KcpChild):
+    name: str | None = "Kcp"
+    wrt: tuple[str, ...] = ("x",)
+    saved: frozenset[str] | None = frozenset({"x", "v1"})
+    saved_shapes: Mapping[str, tuple[int, ...]] | None = MappingProxyType({"x": (8, 4), "v1": (1, 4)})
+    slots: Mapping[str, tuple[str, ...]] | None = MappingProxyType({})
+
+
+@case
+class KcpLoopCase(KcpChild):
+    name: str | None = "KcpLoop"
+    wrt: tuple[str, ...] = ("x",)
+    saved: frozenset[str] | None = frozenset({"h", "v1"})
+    saved_shapes: Mapping[str, tuple[int, ...]] | None = MappingProxyType({"h": (2, 8, 4), "v1": (2, 1, 4)})
+    slots: Mapping[str, tuple[str, ...]] | None = MappingProxyType({"kcp": ("Kcp",)})
+    loops: int | None = 1
+
+
 CASES = special(Differentiated)
 
 
@@ -821,6 +879,8 @@ REFUSED = (
     ("module_list_range.py:Stack", ("x",), ("Stack.layers.1:h",), "loop over 'layers' must be range(a, b) with step 1"),
     ("module_list_const.py:Stack", ("x",), ("Stack.layers.1:h",), "'Layer' holds a ConstTensor"),
     ("module_list_name_taken.py:Stack", ("x",), ("Stack.layers.1:h",), "'layers_0' is already a name in 'Stack'"),
+    ("module_rule.py:KcpBlock", ("x",), ("Kcp:hm",), "'Kcp' has an autodiff rule; differentiate does not enter it"),
+    ("module_rule.py:KcpBlock", ("x",), ("KcpBlock.kcp",), "'Kcp' has an autodiff rule; differentiate does not enter it"),
 )
 
 
