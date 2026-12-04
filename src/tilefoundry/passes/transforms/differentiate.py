@@ -272,6 +272,48 @@ def fields_of(type_: types.Type) -> tuple[types.Type, ...]:
     return type_.fields if isinstance(type_, types.TupleType) else (type_,)
 
 
+def field_type(type_: types.Type, path: tuple[int, ...]) -> types.Type:
+    """The field type of *type_* at *path*."""
+    for index in path:
+        type_ = type_.fields[index]
+    return type_
+
+
+def projected_key(root: expr.Expr, path: tuple[int, ...], scope: "Scope") -> tuple:
+    """The saved-value key for *path* of *root* in *scope*, reusing any forward projection."""
+    while path:
+        if isinstance(root, expr.Tuple):
+            root, path = root.elements[path[0]], path[1:]
+            continue
+        found = next(
+            (
+                candidate
+                for candidate in scope.order
+                if tensor.is_get_item(candidate)
+                and candidate.args[0] is root
+                and isinstance(candidate.args[1], expr.Constant)
+                and candidate.args[1].value == path[0]
+            ),
+            None,
+        )
+        if found is None:
+            break
+        root, path = found, path[1:]
+    return ("node", root) if not path else ("field", root, path)
+
+
+def forward_projection(node: expr.Expr, scope: "Scope") -> tuple | None:
+    """A constant ``TupleGetItem`` chain rooted in *scope*, as its saved-value key."""
+    indices: list[int] = []
+    current = node
+    while tensor.is_get_item(current) and isinstance(current.args[1], expr.Constant):
+        indices.append(int(current.args[1].value))
+        current = current.args[0]
+    if not indices or id(current) not in scope.nodes:
+        return None
+    return projected_key(current, tuple(reversed(indices)), scope)
+
+
 def leaves(value, path=()):
     """``(path, Expr)`` for each Expr in a nested gradient tuple."""
     if isinstance(value, tuple):
@@ -720,7 +762,7 @@ class FunctionDifferentiator(expr.Functor[None]):
         if gradient is None:
             return None
         if isinstance(type_, types.TupleType):
-            return tuple(self.laid_out(part, item, ctx) for part, item in zip(gradient, type_.fields))
+            return tuple(self.laid_out(part, item, ctx, reduce) for part, item in zip(gradient, type_.fields))
         wanted = gradient_type(type_)
         held = types.shard_layout_of(ctx.type_of(gradient).layout)
         if held is not None:
@@ -1006,7 +1048,13 @@ class FunctionDifferentiator(expr.Functor[None]):
             result = replace(value)
         elif key[0] == "node" and isinstance(value, expr.Tuple):
             result = replace(value, elements=tuple(self.materialize(("node", item), scope) for item in value.elements))
-        elif key[0] == "node" and (id(value) in self.differ.recompute or self.recomputed(value, scope)):
+        elif key[0] == "field" and self.is_recomputed(value, scope):
+            result = self.materialize(("node", value), scope)
+            current = value.type
+            for index in key[2]:
+                current = current.fields[index]
+                result = tensor.get_item(result, index, current)
+        elif key[0] == "node" and self.is_recomputed(value, scope):
             result = replace(value, args=tuple(self.materialize(("node", arg), scope) for arg in value.args))
         elif key[0] == "callee" and len(key) == 2 and (
             isinstance(scope.region, core.LoopRegion) or any(index is not None for index in self.callees[id(value)].saved_params)
@@ -1018,9 +1066,11 @@ class FunctionDifferentiator(expr.Functor[None]):
         elif isinstance(scope.region, core.LoopRegion):
             result = self.materialize_in_loop(key, scope)
         else:
-            if key[0] == "node" and any(value is param for param in scope.region.params):
+            if key[0] in ("node", "field") and any(value is param for param in scope.region.params):
                 index = next(i for i, param in enumerate(scope.region.params) if param is value)
-                outer = self.capture(("node", scope.region.args[index]), scope.parent)
+                arg = scope.region.args[index]
+                outer_key = ("node", arg) if key[0] == "node" else projected_key(arg, key[2], scope.parent)
+                outer = self.capture(outer_key, scope.parent)
             else:
                 scope.extras.append(key)
                 outer = self.capture(("extra", scope, len(scope.extras) - 1), scope.parent)
@@ -1081,10 +1131,12 @@ class FunctionDifferentiator(expr.Functor[None]):
                 coordinate = ctx.call("add", coordinate, ctx.constant(loop.start, scope.index.type.dtype))
             return coordinate
         carried = len(loop.yield_values)
-        if key[0] == "node" and any(value is param for param in loop.params[carried:]):
+        if key[0] in ("node", "field") and any(value is param for param in loop.params[carried:]):
             position = next(i for i, param in enumerate(loop.params) if param is value)
-            outer = self.capture(("node", loop.args[position]), scope.parent)
-            result = expr.Var(name=self.fresh(value.name), type=self.key_type(key))
+            arg = loop.args[position]
+            outer_key = ("node", arg) if key[0] == "node" else projected_key(arg, key[2], scope.parent)
+            outer = self.capture(outer_key, scope.parent)
+            result = expr.Var(name=self.fresh(self.key_name(key)[0] or value.name), type=self.key_type(key))
             ctx.remember(result, result.type)
             scope.region_params.append((result, outer))
             return result
@@ -1099,6 +1151,16 @@ class FunctionDifferentiator(expr.Functor[None]):
         ctx.remember(stacks, stacks.type)
         scope.region_params.append((stacks, outer))
         return self.row(stacks, held, ordinal, ctx)
+
+    def is_recomputed(self, value: expr.Expr, scope: Scope) -> bool:
+        """Whether *value* is computed again in *scope*, including a field of a recomputed tuple."""
+        if id(value) in self.differ.recompute or self.recomputed(value, scope):
+            return True
+        return (
+            tensor.is_get_item(value)
+            and isinstance(value.args[1], expr.Constant)
+            and self.is_recomputed(value.args[0], scope)
+        )
 
     def recomputed(self, value: expr.Expr, scope: Scope) -> bool:
         """Whether *value*, of a loop body, is an Op's result that only invariant values reach.
@@ -1159,6 +1221,8 @@ class FunctionDifferentiator(expr.Functor[None]):
     def key_type(self, key: tuple) -> types.Type:
         if key[0] == "node":
             return key[1].type
+        if key[0] == "field":
+            return field_type(key[1].type, key[2])
         if key[0] == "callee":
             saved = self.callees[id(key[1])].saved
             return saved if len(key) == 2 else saved.fields[key[2]]
@@ -1195,7 +1259,7 @@ class FunctionDifferentiator(expr.Functor[None]):
         return Saved(name, root.type, origin, parameter=self.is_parameter(("node", root)))
 
     def is_parameter(self, key: tuple) -> bool:
-        return key[0] == "node" and any(key[1] is param for param in self.function.params)
+        return key[0] in ("node", "field") and any(key[1] is param for param in self.function.params)
 
     def key_name(self, key: tuple) -> tuple[str | None, str]:
         """The name and the origin a saved value is reported with."""
@@ -1209,6 +1273,10 @@ class FunctionDifferentiator(expr.Functor[None]):
             ref = key[1].target
             item = "" if len(key) == 2 else f"[{key[2]}]"
             return f"{ref.qualified_name}.saved{item}", f"call {ref.qualified_name}  {expr.span_text(key[1], column=False, short=True) or ''}".rstrip()
+        if key[0] == "field":
+            name, origin = self.key_name(("node", key[1]))
+            suffix = "".join(f"[{index}]" for index in key[2])
+            return (None if name is None else f"{name}{suffix}"), origin
         node = key[1]
         if isinstance(node, expr.Var):
             return node.name, "parameter" if any(node is param for param in self.function.params) else "carry"
@@ -1269,6 +1337,9 @@ class Rebuilder(core.ExprCloner):
             return owner.materialize(("node", node), scope)
         if id(node) in owner.placeholders:
             return owner.materialize(owner.placeholders[id(node)], scope)
+        projected = forward_projection(node, scope)
+        if projected is not None:
+            return owner.materialize(projected, scope)
         if id(node) in owner.regions:
             backward = owner.regions[id(node)]
             rebuild = owner.rebuild_loop if isinstance(node, core.LoopRegion) else owner.rebuild_region
@@ -1414,6 +1485,13 @@ class ForwardCloner(core.BindingSubstitutionCloner):
         """The forward value *key* names, in the scope *env* binds."""
         if key[0] == "node":
             return self.visit(key[1], env)
+        if key[0] == "field":
+            value = self.visit(key[1], env)
+            current = key[1].type
+            for index in key[2]:
+                current = current.fields[index]
+                value = value.elements[index] if isinstance(value, expr.Tuple) else tensor.get_item(value, index, current)
+            return value
         if key[0] == "callee":
             derived = self.owner.callees[id(key[1])]
             saved = tensor.get_item(self.calls[id(key[1])], derived.results, derived.saved)
