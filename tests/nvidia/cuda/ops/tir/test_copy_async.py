@@ -23,6 +23,7 @@ from tilefoundry.ir import core, expr, tir, types
 from tilefoundry_nvidia import cuda
 
 TIR = Path(__file__).parents[2] / "fixtures" / "tir"
+OPS = Path(__file__).parents[2] / "fixtures" / "ops"
 
 
 def _copy_async_pf(src_ty: types.TensorType, dst_ty: types.TensorType) -> core.PrimFunction:
@@ -143,3 +144,41 @@ def test_async_copy_stages_two_runs(target: cuda.Target) -> None:
     runtime(source, out)
     torch.cuda.synchronize()
     torch.testing.assert_close(out, source, rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("target", CUDA_TARGETS)
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
+def test_rows_of_six_stage_in_words_a_row_holds(target: cuda.Target) -> None:
+    """Two rows of six floats stage through cp.async and come back.
+
+    The rows run on as 48 bytes, but no word of 16 bytes splits a row stride of
+    24, so the copy used to stop at compile time.
+    """
+    module = retarget(cli.load_authored_ir(f"{OPS / 'odd_rows_stage.py'}:SixRows"), target)
+    runtime = tilefoundry.compile(module, target=target)
+    a = torch.randn(2, 6, dtype=torch.float32, device="cuda")
+    out = torch.zeros_like(a)
+    runtime(a, out)
+    torch.cuda.synchronize()
+    assert torch.equal(out, a)
+
+
+@pytest.mark.parametrize("target", CUDA_TARGETS)
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
+def test_staged_part_row_leaves_the_rest_of_its_tile(target: cuda.Target) -> None:
+    """Six floats staged into a row of eight leave the other two as they were.
+
+    Words of 16 bytes covered 32 bytes of the 24 the six hold. They read the two
+    floats after the source and wrote them over the guard.
+    """
+    module = retarget(cli.load_authored_ir(f"{OPS / 'odd_rows_stage.py'}:PartRow"), target)
+    runtime = tilefoundry.compile(module, target=target)
+    source = torch.arange(8, dtype=torch.float32, device="cuda")
+    a = source[:6].view(1, 6)
+    guard = torch.full((2, 8), -1.0, dtype=torch.float32, device="cuda")
+    out = torch.zeros_like(guard)
+    runtime(a, guard, out)
+    torch.cuda.synchronize()
+    expected = guard.clone()
+    expected[0, :6] = a[0]
+    assert torch.equal(out, expected)
