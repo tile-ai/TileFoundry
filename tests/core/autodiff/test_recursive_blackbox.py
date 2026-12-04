@@ -1052,3 +1052,92 @@ def test_distributed_comm_comp_codesign_overlaps_collectives_with_blackbox_kerne
     torch.testing.assert_close(global_tensor(dq), ref_dq, rtol=1e-5, atol=1e-5)
     torch.testing.assert_close(global_tensor(dk), ref_dk, rtol=1e-5, atol=1e-5)
     torch.testing.assert_close(global_tensor(dv), ref_dv, rtol=1e-5, atol=1e-5)
+
+
+def test_multilevel_composite_blackbox_provenance_and_roofline() -> None:
+    cp_target = cuda.Target("nvidia.b200_sxm", device_count=2)
+    cp_mesh = Mesh(GPU_TOPO, (2,), names=("cp",))
+    split_x = TensorType(
+        (8, 4),
+        DType.f32,
+        ShardLayout.from_logical(
+            (8, 4), cp_mesh, (Split(0),), storage="gmem", owners=cp_target.storage_owners
+        ),
+        "gmem",
+    )
+    bcast_x = TensorType(
+        (8, 4),
+        DType.f32,
+        ShardLayout.from_logical(
+            (8, 4), cp_mesh, (Broadcast(),), storage="gmem", owners=cp_target.storage_owners
+        ),
+        "gmem",
+    )
+
+    @module(entry="run", target=cp_target, topologies=GPU_TOPO, blackbox=True)
+    class LeafKernelBwd:
+        mesh = cp_mesh
+
+        @func
+        def run(dy: split_x, x: split_x):
+            with mesh:
+                return tf.reshard(2.0 * dy * x, layout=split_x.layout, storage="gmem")
+
+    @module(entry="forward", target=cp_target, topologies=GPU_TOPO, blackbox=True)
+    class LeafKernel:
+        mesh = cp_mesh
+        bwd = LeafKernelBwd
+
+        @func
+        def forward(x: split_x):
+            with mesh:
+                return tf.reshard(x * x, layout=split_x.layout, storage="gmem")
+
+        @func
+        def save(x: split_x):
+            return x
+
+        @func
+        def vjp(dy: split_x, x: split_x):
+            return bwd(dy, x)
+
+    @module(entry="forward", target=cp_target, topologies=GPU_TOPO)
+    class SubtreeStage:
+        mesh = cp_mesh
+        leaf = LeafKernel
+
+        @func
+        def forward(x: split_x):
+            with mesh:
+                y = leaf(x)
+                return tf.reshard(y, layout=bcast_x.layout, storage="gmem")
+
+    @module(entry="forward", target=cp_target, topologies=GPU_TOPO)
+    class BranchStage:
+        mesh = cp_mesh
+        sub = SubtreeStage
+
+        @func
+        def forward(x: split_x):
+            with mesh:
+                gathered = sub(x)
+                return tf.reshard(gathered, layout=split_x.layout, storage="gmem")
+
+    @module(entry="forward", target=cp_target, topologies=GPU_TOPO)
+    class RootLayer:
+        mesh = cp_mesh
+        branch = BranchStage
+
+        @func
+        def forward(x: split_x):
+            with mesh:
+                return branch(x)
+
+    fwd, bwd = differentiate(RootLayer, wrt=("x",))
+    cf, ff = analysis.check_program(fwd, fwd.entry_function())
+    rf = analysis.analyze(cf, ff, analysis=("compute-cost", "memory", "roofline"))
+    cb, fb = analysis.check_program(bwd, bwd.entry_function())
+    rb = analysis.analyze(cb, fb, analysis=("compute-cost", "memory", "roofline"))
+    assert expr.get_metadata(rf.function, analysis.RooflineMetadata).ideal_ns > 0
+    assert expr.get_metadata(rb.function, analysis.RooflineMetadata).ideal_ns > 0
+

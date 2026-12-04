@@ -830,9 +830,21 @@ class ScopeBuilder(valuation.Visitor[None]):
             handler(call, ctx)
             return
         for value in core.ssa_leaves(call):
-            self.snapshot[value] = replace(
-                callee_scope.provenance.result(value.index), forward=None
-            )
+            result = callee_scope.provenance.result(value.index)
+            if result.root not in self.snapshot:
+                self.snapshot[result.root] = replace(
+                    result,
+                    forward=None,
+                    **{
+                        kind: None
+                        if getattr(result, kind) is None
+                        else access.identity(
+                            getattr(result, kind).relation.dim(isl.dim_type.OUT)
+                        )
+                        for kind in ("narrow", "device", "unit")
+                    },
+                )
+            self.snapshot[value] = replace(result, forward=None)
         for name in ("accesses", "outputs"):
             for view, records in getattr(callee_scope.access, name).items():
                 into = getattr(ctx.scope.access, name).setdefault(view, {})
