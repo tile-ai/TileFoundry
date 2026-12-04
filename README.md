@@ -31,6 +31,7 @@
 
 ## Latest News
 
+- 12/2026 🍎: [Whisper large-v3-turbo on Apple M2 Pro](https://github.com/zhen8838/foundry-whisper-apple) — ANE + Metal gives the 6-bit encoder **25% lower latency than WhisperKit** on 30-second inputs.
 - 11/2026 🧪: [FSDP and HSDP training in HIR](https://github.com/tile-ai/TileFoundry/tree/main/examples/fsdp_training) by [sablin39](https://github.com/sablin39) — a sharded training step that matches PyTorch autograd, with its collectives and peak storage reported by the analysis.
 - 10/2026 📝: [Scheduling, Designed for Agents](https://tile-ai.github.io/TileFoundry.github.io/blog/schedule-built-for-agents-to-solve/) — kernel scheduling as a constrained optimization problem for agents to solve.
 - 10/2026 🚀: **TileFoundry 0.0.3 is on PyPI** — a new instruction-level schedule, a restructured analysis, and prefill examples on H200 and Apple AMX.
