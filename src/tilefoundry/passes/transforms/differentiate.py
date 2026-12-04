@@ -14,7 +14,7 @@ from enum import Enum
 
 from tilefoundry import dispatch, verifier
 from tilefoundry.interfaces import access, autodiff, typeinfer
-from tilefoundry.ir import core, expr, types
+from tilefoundry.ir import core, dim, expr, types
 from tilefoundry.ir import utils as ir_utils
 from tilefoundry.ir.hir import sharding, tensor
 
@@ -53,9 +53,9 @@ def differentiate(
     for each element of a definition, ``Root.slot[.index][.function][:variable]``
     for one element of a child slot of the root, ``:None`` for none of it.
     """
-    if module.metadata.get(GENERATED) == "backward":
+    if module.metadata.get(GENERATED) in ("forward", "backward"):
         raise ValueError(
-            f"differentiate: {module.name!r} is a backward that differentiate generated; "
+            f"differentiate: {module.name!r} is a module that differentiate generated; "
             "a second derivative is not supported"
         )
     wrt = tuple(wrt)
@@ -128,7 +128,7 @@ def resolve(tree: core.Module, selection: Selection, copies: dict) -> tuple[expr
 
 def selectable(function: core.Function) -> tuple[expr.Expr, ...]:
     """Each value of *function* a selector may name: an Op Call outside every loop body."""
-    values = core.collect_exprs(function.body)
+    values = core.collect_exprs(function.body) if function.body is not None else ()
     looped = core.innermost_loops(values)
     return tuple(
         value
@@ -197,7 +197,7 @@ def value_of(selector: str, module: core.Module, function_name: str | None, vari
     function = module.lookup(function_name) if function_name else module.entry_function()
     if any(param.name == variable for param in function.params):
         refuse(selector, f"{variable!r} is a parameter; the backward reads a parameter, it never computes one")
-    values = core.collect_exprs(function.body)
+    values = core.collect_exprs(function.body) if function.body is not None else ()
     matches = {id(value): value for value in values if expr.binding_name(value) == variable}
     if not matches:
         refuse(selector, f"{function.name!r} binds no value named {variable!r}")
@@ -212,7 +212,7 @@ def value_of(selector: str, module: core.Module, function_name: str | None, vari
             "the first version saves every value of a loop body and recomputes none",
         )
     call = called(value)
-    if call is not None:
+    if call is not None and not has_custom_vjp(module, function):
         refuse(
             selector,
             f"{variable!r} is the result of calling {call.target.qualified_name!r}; "
@@ -230,7 +230,7 @@ def chosen(module: core.Module, choice: object, skipped) -> list[expr.Expr]:
     return [
         value
         for owner in core.module_definition_order(module)
-        if id(owner) not in skipped
+        if id(owner) not in skipped and not owner.blackbox
         for function in owner.functions
         if isinstance(function, core.Function) and function.body is not None
         for value in selectable(function)
@@ -253,6 +253,35 @@ def called(value: expr.Expr) -> expr.Call | None:
     return None
 
 
+def has_custom_vjp(module: core.Module, function: core.Function) -> bool:
+    """Whether *function* is the entry of *module* and declares a sibling ``vjp``."""
+    return (
+        module.metadata.get(GENERATED) is None
+        and function is module.entry_function()
+        and any(each is not function and each.name == "vjp" for each in module.functions)
+    )
+
+
+def field_type_at(type_: types.Type, path: tuple[int, ...]) -> types.Type:
+    """Resolve the nested tuple field type at *path*."""
+    current = type_
+    for index in path:
+        current = current.fields[index]
+    return current
+
+
+def forward_projection(node: expr.Expr, scope: "Scope") -> tuple[expr.Expr, tuple[int, ...]] | None:
+    """Resolve a constant ``TupleGetItem`` chain rooted at a forward non-Tuple value."""
+    indices: list[int] = []
+    current = node
+    while tensor.is_get_item(current) and isinstance(current.args[1], expr.Constant):
+        indices.append(int(current.args[1].value))
+        current = current.args[0]
+    if not indices or id(current) not in scope.nodes or isinstance(current, expr.Tuple):
+        return None
+    return current, tuple(reversed(indices))
+
+
 def is_float(type_: types.Type) -> bool:
     if isinstance(type_, types.TupleType):
         return any(is_float(item) for item in type_.fields)
@@ -270,6 +299,17 @@ def gradient_type(type_: types.Type) -> types.Type:
 
 def fields_of(type_: types.Type) -> tuple[types.Type, ...]:
     return type_.fields if isinstance(type_, types.TupleType) else (type_,)
+
+
+def projection_paths(type_: types.Type, prefix=()) -> tuple[tuple[int, ...], ...]:
+    """The field paths of a possibly nested tuple, with a scalar's empty path."""
+    if not isinstance(type_, types.TupleType):
+        return (prefix,)
+    return tuple(
+        path
+        for index, field in enumerate(type_.fields)
+        for path in projection_paths(field, (*prefix, index))
+    )
 
 
 def leaves(value, path=()):
@@ -395,6 +435,27 @@ class Derived:
     saved_params: tuple[int | None, ...] = ()
 
 
+@dataclass(frozen=True)
+class SavedPlan:
+    """The authored saved requests and their physical slot metadata."""
+
+    requests: tuple[tuple[expr.Var, tuple], ...]
+    values: tuple[Saved, ...]
+    saved_params: tuple[int | None, ...]
+
+
+def same_saved_key(left: tuple, right: tuple) -> bool:
+    if left[0] != right[0]:
+        return False
+    if left[0] in ("extra", "field"):
+        return left[1] is right[1] and left[2] == right[2]
+    if left[0] == "callee":
+        return left[1] is right[1] and left[2:] == right[2:]
+    if left[0] in ("save", "save_bwd"):
+        return left[1] == right[1]
+    return left[1] is right[1]
+
+
 @dataclass
 class Scope:
     """The values of a function body, or of one MeshRegion body inside it."""
@@ -452,6 +513,184 @@ class RegionBackward:
     node: core.MeshRegion
 
 
+@dataclass
+class ForwardScope:
+    """One lexical forward scope and the values bound directly within it."""
+
+    node: core.MeshRegion | core.LoopRegion | None
+    parent: "ForwardScope | None"
+    roots: tuple[expr.Expr, ...] = ()
+    values: dict[int, expr.Expr] = field(default_factory=dict)
+
+    def bind(self, value: expr.Expr) -> None:
+        self.values[id(value)] = value
+
+
+class ForwardScopeIndexer(core.ExprWalker[None]):
+    """Index values by their lexical forward scope, not by data dependencies."""
+
+    def __init__(self, function: core.Function) -> None:
+        super().__init__()
+        self.function = function
+        self.top = ForwardScope(None, None, (function.body,))
+        self.current = self.top
+        self.scopes = {id(self.top): self.top}
+        self.regions: dict[int, ForwardScope] = {}
+
+    def dispatch_visit(self, node: expr.Expr, ctx) -> None:
+        method = getattr(self, f"visit_{type(node).__name__}", None)
+        if method is not None:
+            return method(node, ctx)
+        self.current.bind(node)
+        for child in core.expr_children(node):
+            self.visit(child, ctx)
+
+    def default_visit(self, node: expr.Expr, ctx) -> None:
+        self.current.bind(node)
+        super().default_visit(node, ctx)
+
+    def visit_MeshRegion(self, node: core.MeshRegion, ctx) -> None:
+        self.region(node, node.body)
+
+    def visit_LoopRegion(self, node: core.LoopRegion, ctx) -> None:
+        self.region(node, node.body, *node.yield_values)
+
+    def region(self, node, *roots: expr.Expr) -> None:
+        outer = self.current
+        for arg in node.args:
+            self.visit(arg, None)
+        held = self.regions.get(id(node))
+        if held is not None:
+            held.bind(node)
+            self.current.bind(node)
+            return
+        inner = ForwardScope(node, outer, roots)
+        self.regions[id(node)] = inner
+        self.scopes[id(inner)] = inner
+        self.current = inner
+        if isinstance(node, core.LoopRegion):
+            inner.bind(node.induction_var)
+        for param in node.params:
+            inner.bind(param)
+        for root in roots:
+            self.visit(root, None)
+        self.current = outer
+        outer.bind(node)
+
+    def run(self) -> dict[int, ForwardScope]:
+        self.visit(self.function.body, None)
+        for param in self.function.params:
+            self.top.bind(param)
+        return self.scopes
+
+
+def forward_scopes(function: core.Function) -> dict[int, ForwardScope]:
+    """Index each value by its forward lexical scope without following operands."""
+    return ForwardScopeIndexer(function).run()
+
+
+class RetainedCloner(core.BindingSubstitutionCloner):
+    """Clone retained function bodies and record their reachable call graph."""
+
+    def __init__(self, module: core.Module, roots: tuple[core.Function, ...]) -> None:
+        super().__init__()
+        self.source = module
+        self.roots = roots
+        self.current = module
+        self.required: set[int] = {id(module), *(id(root) for root in roots)}
+        self.reachable: set[int] = {id(module)}
+        self.pending: list[tuple[core.Module, core.Function]] = []
+        self.modules: dict[int, core.Module] = {}
+        self.functions: dict[int, core.Function] = {}
+        self.aliases: dict[int, dict[str, core.Module]] = {}
+        self.alias_keys: dict[tuple[int, core.FunctionRef], str] = {}
+
+    def visit_Call(self, node: expr.Call, ctx) -> expr.Call:
+        if isinstance(node.target, core.FunctionRef):
+            owner, function = core.resolve(self.current, node.target)
+            for each in (*core.descend(self.current, node.target), owner):
+                if id(each) not in self.reachable:
+                    self.reachable.add(id(each))
+                    self.required.add(id(each))
+            entry = owner.entry_function() if node.target.name is None or owner.entry is not None else None
+            if entry is not None and id(entry) not in self.required:
+                self.required.add(id(entry))
+                self.pending.append((owner, entry))
+            if id(function) not in self.required:
+                self.required.add(id(function))
+                self.pending.append((owner, function))
+            if node.target.name is None and sum(isinstance(part, str) for part in node.target.path) > 1:
+                if any(each.weights for each in core.module_definition_order(owner)):
+                    raise ValueError(
+                        f"differentiate: nested retained entry {node.target.qualified_name!r} owns constants; "
+                        "moving its resource path is not supported"
+                    )
+                key = (id(self.current), node.target)
+                alias = self.alias_keys.get(key)
+                if alias is None:
+                    names = {
+                        *self.current.children,
+                        *self.aliases.get(id(self.current), {}),
+                        *(function.name for function in self.current.functions),
+                    }
+                    index = len(self.alias_keys)
+                    alias = f"retained_{index}"
+                    while alias in names:
+                        index += 1
+                        alias = f"retained_{index}"
+                    self.alias_keys[key] = alias
+                    self.aliases.setdefault(id(self.current), {})[alias] = owner
+                copied = super().visit_Call(node, ctx)
+                return replace(copied, target=core.FunctionRef((alias,)))
+        return super().visit_Call(node, ctx)
+
+    def function(self, module: core.Module, function: core.Function) -> core.Function:
+        held = self.functions.get(id(function))
+        if held is not None:
+            return held
+        if not isinstance(function, core.Function) or function.body is None:
+            return function
+        outer = self.current
+        self.current = module
+        params = tuple(replace(param) for param in function.params)
+        env = {id(old): new for old, new in zip(function.params, params)}
+        body = self.visit(function.body, env)
+        self.current = outer
+        held = replace(function, params=params, body=body)
+        self.functions[id(function)] = held
+        return held
+
+    def module(self) -> core.Module:
+        """Copy the complete callable trees reachable from the authored roots."""
+        self.pending.extend((self.source, root) for root in self.roots)
+        while self.pending:
+            owner, function = self.pending.pop()
+            self.function(owner, function)
+        for source in core.module_definition_order(self.source):
+            if id(source) not in self.reachable:
+                continue
+            functions = [
+                self.function(source, function)
+                for function in source.functions
+                if id(function) in self.required and (source is not self.source or function is not self.roots[0])
+            ]
+            children = {}
+            for key, slot in source.children.items():
+                retained = tuple(
+                    self.modules[id(each)] if id(each) in self.modules else each
+                    for each in core.instances(slot)
+                )
+                children[key] = retained if isinstance(slot, tuple) else retained[0]
+            children.update(self.aliases.get(id(source), {}))
+            entry = self.roots[1].name if source is self.source else source.entry
+            if source is not self.source and entry is not None and not any(
+                id(function) in self.required and function.name == entry for function in source.functions
+            ):
+                entry = None
+            self.modules[id(source)] = replace(source, functions=tuple(functions), children=children, entry=entry)
+        return self.modules[id(self.source)]
+
+
 class Differentiator:
     """Differentiate a Module tree, each Module and function once.
 
@@ -464,17 +703,180 @@ class Differentiator:
         self.modules: dict[int, tuple[core.Module, core.Module]] = {}
         self.functions: dict[int, Derived] = {}
         self.owned: dict[int, list[tuple[core.Function, Derived]]] = {}
+        self.raw_helpers: dict[int, tuple[core.Function, ...]] = {}
         self.slots: dict[int, dict[str, tuple]] = {}
+        self.passthrough_slots: dict[int, set[str]] = {}
+
+    def wrap_blackbox_function(
+        self,
+        source: core.Module,
+        fn: core.Function,
+        slot_name: str,
+        *,
+        is_entry: bool = False,
+        meshes: tuple[types.Mesh, ...] = (),
+        bind_output: bool = False,
+    ) -> tuple[core.Module, core.Function]:
+        """Wrap *fn* in a ``blackbox=True`` child Module and return ``(child, wrapper_fn)``."""
+        methods: dict[str, object] = {}
+        specific = f"{fn.name}_impl"
+        if specific in source.methods:
+            methods["impl"] = source.methods[specific]
+        elif is_entry and "impl" in source.methods:
+            methods["impl"] = source.methods["impl"]
+        child_suffix = fn.name.capitalize()
+        child = core.Module(
+            name=f"{source.name}{child_suffix}Kernel",
+            functions=(fn,),
+            entry=fn.name,
+            children=source.children if is_entry else {},
+            target=source.target,
+            topologies=source.topologies,
+            blackbox=True,
+            methods=methods,
+        )
+        outer_params = tuple(replace(param) for param in fn.params)
+        has_const = any(param.is_const for param in outer_params)
+        ref = core.FunctionRef((slot_name,), fn.name if has_const else None)
+        metadata = (expr.BindingMetadata("output"),) if bind_output else ()
+        if not meshes:
+            body: expr.Expr = expr.Call(ref, outer_params, type=fn.return_type, metadata=metadata)
+        else:
+            params_per_level = [
+                [
+                    expr.Var(name=f"{param.name}_m{idx}", type=param.type, annotation=param.annotation)
+                    for param in outer_params
+                ]
+                for idx in range(len(meshes))
+            ]
+            body = expr.Call(
+                ref, tuple(params_per_level[-1]), type=fn.return_type, metadata=metadata
+            )
+            for level_idx in range(len(meshes) - 1, -1, -1):
+                outer_args = outer_params if level_idx == 0 else params_per_level[level_idx - 1]
+                pairs = list(zip(params_per_level[level_idx], outer_args, strict=True))
+                ordered = sorted(pairs, key=capture_name)
+                body = core.MeshRegion(
+                    mesh=meshes[level_idx],
+                    params=tuple(inner for inner, _ in ordered),
+                    args=tuple(arg for _, arg in ordered),
+                    body=body,
+                    type=body.type,
+                )
+        wrapper = core.Function.from_parts(
+            name=fn.name,
+            params=outer_params,
+            body=body,
+            return_type=fn.return_type,
+            return_annotation=fn.return_annotation,
+        )
+        return child, wrapper
+
+    def normalize_blackbox(
+        self,
+        module: core.Module,
+        entry: core.Function,
+        custom: core.Function,
+        save: core.Function | None,
+    ) -> tuple[core.Module, core.Function, core.Function, core.Function | None]:
+        """Lower a ``blackbox=True`` custom-VJP Module into concrete wrapper functions."""
+        if not module.blackbox:
+            return module, entry, custom, save
+        used = {*module.children, *(fn.name for fn in module.functions), *module.methods}
+        extra_children: dict[str, core.Module] = {}
+        replaced: dict[int, core.Function] = {}
+
+        cotangent_count = sum(is_float(item) for item in fields_of(entry.return_type))
+        saved_source = custom.params[cotangent_count:] if save is None else save.params
+        saved_names = {param.name for param in saved_source}
+        boundary_names = {param.name for param in entry.params} | {"output"}
+        recomputed_inside = entry.body is not None and any(
+            id(node) in self.recompute for node in core.collect_exprs(entry.body)
+        )
+        wrap_entry = entry.body is None or (saved_names <= boundary_names and not recomputed_inside)
+
+        if wrap_entry:
+            slot = "forward_kernel"
+            idx = 1
+            while slot in used:
+                slot = f"forward_kernel_{idx}"
+                idx += 1
+            used.add(slot)
+            meshes: list[types.Mesh] = []
+            cur = entry.body if entry.body is not None else (save.body if save is not None else None)
+            while isinstance(cur, core.MeshRegion):
+                meshes.append(cur.mesh)
+                cur = cur.body
+            child, wrapped_entry = self.wrap_blackbox_function(
+                module, entry, slot, is_entry=True, meshes=tuple(meshes), bind_output=True
+            )
+            extra_children[slot] = child
+            replaced[id(entry)] = wrapped_entry
+            entry = wrapped_entry
+
+        if save is not None and save.body is None:
+            slot = "save_kernel"
+            idx = 1
+            while slot in used:
+                slot = f"save_kernel_{idx}"
+                idx += 1
+            used.add(slot)
+            child, wrapped_save = self.wrap_blackbox_function(module, save, slot)
+            extra_children[slot] = child
+            replaced[id(save)] = wrapped_save
+            save = wrapped_save
+
+        if custom.body is None:
+            slot = "vjp_kernel"
+            idx = 1
+            while slot in used:
+                slot = f"vjp_kernel_{idx}"
+                idx += 1
+            used.add(slot)
+            child, wrapped_custom = self.wrap_blackbox_function(module, custom, slot)
+            extra_children[slot] = child
+            replaced[id(custom)] = wrapped_custom
+            custom = wrapped_custom
+
+        if not replaced:
+            return module, entry, custom, save
+        functions = tuple(replaced.get(id(fn), fn) for fn in module.functions)
+        normalized = core.Module(
+            name=module.name,
+            functions=functions,
+            entry=module.entry,
+            children={**module.children, **extra_children},
+            target=module.target,
+            topologies=module.topologies,
+            blackbox=False,
+            metadata=dict(module.metadata),
+        )
+        return normalized, entry, custom, save
 
     def module(self, module: core.Module, wrt: tuple[str, ...] | None = None) -> tuple[core.Module, core.Module]:
         """The forward and backward of *module*; *wrt* ``None`` takes each trainable parameter."""
         if wrt is None and id(module) in self.modules:
             return self.modules[id(module)]
-        entry = module.entry_function()
-        if not isinstance(entry, core.Function) or entry.body is None:
+        original_module = module
+        original_entry = module.entry_function()
+        entry = original_entry
+        if not isinstance(entry, core.Function) or (entry.body is None and not module.blackbox):
             raise ValueError(f"differentiate: the entry of {module.name!r} is not a HIR function with a body")
+        custom = self.custom_vjp(module, entry)
+        if module.blackbox and custom is None:
+            raise ValueError(f"differentiate: blackbox module {module.name!r} defines no 'vjp'")
+        save = self.custom_save(module, entry) if custom is not None else None
+        if custom is not None and any(function.name == "backward" for function in module.functions):
+            raise ValueError(f"differentiate: {module.name!r} declares a function named 'backward'")
+        if custom is not None and module.blackbox:
+            module, entry, custom, save = self.normalize_blackbox(module, entry, custom, save)
         self.owned[id(module)] = []
+        self.raw_helpers[id(module)] = ()
         self.slots[id(module)] = {}
+        self.passthrough_slots[id(module)] = set()
+        roots = (entry, custom) if save is None else (entry, custom, save)
+        retained = RetainedCloner(module, roots) if custom is not None else None
+        retained_module = None if retained is None else retained.module()
         self.function(module, entry, None if wrt is None else wrt_indices(module, entry, wrt))
         functions = sorted(self.owned[id(module)], key=lambda pair: pair[0] is not entry)
         names = [function.name for function, _ in functions]
@@ -486,10 +888,29 @@ class Differentiator:
             indexed = isinstance(module.children[key], tuple)
             children_forward[key] = forwards if indexed else forwards[0]
             children_backward[key] = backwards if indexed else backwards[0]
+        for key in self.passthrough_slots[id(module)]:
+            children_forward[key] = module.children[key]
+            if any(
+                isinstance(node, expr.Call)
+                and isinstance(node.target, core.FunctionRef)
+                and node.target.path[:1] == (key,)
+                for _, derived in functions
+                for node in core.collect_exprs(derived.backward.body)
+            ):
+                children_backward[key] = module.children[key]
 
+        if retained_module is None:
+            forward_functions = tuple(derived.forward for _, derived in functions)
+            backward_functions = tuple(derived.backward for _, derived in functions)
+        else:
+            forward_functions = (functions[0][1].forward, *retained_module.functions, *self.raw_helpers[id(module)])
+            backward_functions = (functions[0][1].backward, *retained_module.functions, *self.raw_helpers[id(module)])
+            retained_module = replace(retained_module, entry="backward")
+            children_forward = retained_module.children
+            children_backward = retained_module.children
         forward = core.Module(
             name=f"{module.name}Forward",
-            functions=tuple(derived.forward for _, derived in functions),
+            functions=forward_functions,
             entry=module.entry,
             children=children_forward,
             target=module.target,
@@ -498,7 +919,7 @@ class Differentiator:
         )
         backward = core.Module(
             name=f"{module.name}Backward",
-            functions=tuple(derived.backward for _, derived in functions),
+            functions=backward_functions,
             entry="backward",
             children=children_backward,
             target=module.target,
@@ -512,9 +933,34 @@ class Differentiator:
                 )
                 typeinfer.infer_function(function, context)
                 verifier.verify_function(function, module=generated)
+        if original_entry is not entry:
+            self.functions[id(original_entry)] = self.functions[id(entry)]
         if wrt is None:
-            self.modules[id(module)] = (forward, backward)
+            self.modules[id(original_module)] = (forward, backward)
         return forward, backward
+
+    def retain_passthrough_slot(self, module: core.Module, key: str) -> None:
+        self.passthrough_slots[id(module)].add(key)
+
+    def should_differentiate_call(self, module: core.Module, call: expr.Call) -> bool:
+        """Whether *call* enters a differentiable callee rather than a skipped blackbox."""
+        ref = call.target
+        if not ref.path:
+            return True
+        if sum(isinstance(segment, str) for segment in ref.path) != 1 or ref.name is not None:
+            return True
+        key = ref.path[0]
+        slot = core.instances(module.children[key])
+        if all(
+            child.blackbox and self.custom_vjp(child, child.entry_function()) is None
+            for child in slot
+        ):
+            self.retain_passthrough_slot(module, key)
+            return False
+        return True
+
+    def retain_raw_helper(self, module: core.Module, helper: core.Function) -> None:
+        self.raw_helpers[id(module)] += (helper,)
 
     def function(self, module: core.Module, function: core.Function, wrt: tuple[int, ...] | None) -> Derived:
         """Differentiate *function* of *module*; *wrt* ``None`` takes each trainable parameter.
@@ -529,10 +975,49 @@ class Differentiator:
             wrt = tuple(
                 index for index, param in enumerate(function.params) if not param.is_const and is_float(param.type)
             )
-        derived = FunctionDifferentiator(self, module, function, wrt, entry).run()
+        owner = FunctionDifferentiator(self, module, function, wrt, entry)
+        derived = owner.custom() if self.custom_vjp(module, function) is not None else owner.run()
         self.functions[id(function)] = derived
         self.owned[id(module)].append((function, derived))
         return derived
+
+    def custom_vjp(self, module: core.Module, function: core.Function) -> core.Function | None:
+        """The concrete sibling VJP of a Module entry, if it declares one."""
+        return self.sibling_hook(module, function, "vjp")
+
+    def custom_save(self, module: core.Module, function: core.Function) -> core.Function | None:
+        """The optional sibling save hook paired with an entry's ``vjp``."""
+        if self.custom_vjp(module, function) is None:
+            return None
+        return self.sibling_hook(module, function, "save")
+
+    def sibling_hook(
+        self, module: core.Module, function: core.Function, name: str
+    ) -> core.Function | None:
+        """Validate and return a sibling HIR hook function named *name*, if present."""
+        if module.metadata.get(GENERATED) is not None or function is not module.entry_function():
+            return None
+        found = tuple(each for each in module.functions if each is not function and each.name == name)
+        if not found:
+            return None
+        hook = found[0]
+        if not isinstance(hook, core.Function) or (hook.body is None and not module.blackbox):
+            raise ValueError(f"differentiate: {module.name!r}.{name} is not a HIR function with a body")
+        if any(
+            isinstance(value, expr.Call) and value.target == core.FunctionRef()
+            for value in core.collect_exprs(hook.body)
+        ):
+            raise ValueError(f"differentiate: {module.name!r}.{name} makes a recursive self-entry call")
+        if any(
+            isinstance(value, expr.Call) and isinstance(value.target, core.FunctionRef)
+            and value.target.path and value.target.name is not None
+            for value in core.collect_exprs(hook.body)
+        ):
+            raise ValueError(
+                f"differentiate: {module.name!r}.{name} calls a child function by name; "
+                "a HIR call must name the child instance's entry"
+            )
+        return hook
 
     def callee(self, module: core.Module, ref: core.FunctionRef, call: expr.Call) -> Derived:
         """Differentiate what *ref* calls from *module*, keeping the slot it lives in."""
@@ -594,12 +1079,25 @@ class FunctionDifferentiator(expr.Functor[None]):
         self.function = function
         self.wrt = wrt
         self.placeholders: dict[int, tuple] = {}
+        self.custom_vjp = differ.custom_vjp(module, function)
+        self.custom_save = differ.custom_save(module, function) if self.custom_vjp is not None else None
+        self.forward_owners: dict[int, ForwardScope] | None = None
+        self.forward_scopes: dict[int, Scope] = {}
+        self.custom_params: tuple[expr.Var, ...] = ()
+        self.custom_nodes: set[int] = set()
+        self.custom_regions: dict[int, tuple[Scope, list[tuple], expr.Expr | None]] = {}
+        self.save_forward_inputs: tuple[tuple, ...] = ()
+        self.save_computed: tuple[tuple[int, types.Type, str], ...] = ()
+        self.save_bwd_inputs: tuple[tuple[tuple, Scope, expr.Expr | None], ...] = ()
+        self.save_bwd_call: expr.Expr | None = None
         self.regions: dict[int, RegionBackward] = {}
         values = core.function_values(function)
-        self.callees: dict[int, Derived] = {
+        self.callees: dict[int, Derived] = {} if self.custom_vjp is not None else {
             id(value): differ.callee(module, value.target, value)
             for value in values
-            if isinstance(value, expr.Call) and isinstance(value.target, core.FunctionRef)
+            if isinstance(value, expr.Call)
+            and isinstance(value.target, core.FunctionRef)
+            and differ.should_differentiate_call(module, value)
         }
         self.saved_keys: list[tuple] = []
         self.unsaved: dict[int, str] = {}
@@ -628,10 +1126,14 @@ class FunctionDifferentiator(expr.Functor[None]):
         self.names.add(name)
         return name
 
+    def cotangents(self) -> tuple[types.Type | None, ...]:
+        results = fields_of(self.function.return_type)
+        return tuple(gradient_type(item) if is_float(item) else None for item in results)
+
     def run(self) -> Derived:
         function = self.function
         results = fields_of(function.return_type)
-        cotangents = tuple(gradient_type(item) if is_float(item) else None for item in results)
+        cotangents = self.cotangents()
         names = ["dy"] if sum(item is not None for item in cotangents) == 1 else [
             f"dy{index}" for index in range(len(cotangents))
         ]
@@ -682,11 +1184,828 @@ class FunctionDifferentiator(expr.Functor[None]):
             saved=self.saved.type,
             gradients=backward.return_type,
             saved_values=tuple(self.record(index, key) for index, key in enumerate(self.saved_keys)),
-            saved_params=tuple(
-                next((index for index, param in enumerate(function.params) if key[1] is param), None)
-                if key[0] == "node" else None
-                for key in self.saved_keys
+            saved_params=self.derived_saved_params(),
+        )
+
+    def custom(self) -> Derived:
+        """Wrap the entry's authored VJP using the ordinary saved-value machinery."""
+        function = self.function
+        vjp = self.differ.custom_vjp(self.module, function)
+        cotangents = self.cotangents()
+        leading = tuple(param for param in vjp.params[: sum(item is not None for item in cotangents)])
+        wanted = tuple(item for item in cotangents if item is not None)
+        for param, type_ in zip(leading, wanted, strict=False):
+            self.require_type(param, type_, f"VJP parameter {param.name!r} cotangent")
+        expected = len(wanted)
+        post = vjp.params[expected:]
+        if len(vjp.params) < expected:
+            raise ValueError(f"differentiate: {self.module.name}.vjp has too few cotangent parameters")
+        requests = []
+        looped = core.innermost_loops(core.collect_exprs(function.body))
+        save = self.custom_save
+        save_inputs: list[tuple[expr.Var, tuple, Scope]] = []
+        recompute_save = False
+        if save is None:
+            for param in post:
+                value, scope = self.resolve_saved(param)
+                if id(value) in looped:
+                    raise ValueError(
+                        f"differentiate: VJP parameter {param.name!r} names a value inside its own loop"
+                    )
+                self.require_type(param, value.type, f"VJP parameter {param.name!r} saved value")
+                self.require_saved_placement(param, value, scope, vjp)
+                requests.append((param, ("node", value), scope))
+        else:
+            for sparam in save.params:
+                value, scope = self.resolve_saved(sparam)
+                if id(value) in looped:
+                    raise ValueError(
+                        f"differentiate: save parameter {sparam.name!r} names a value inside its own loop"
+                    )
+                self.require_type(sparam, value.type, f"save parameter {sparam.name!r} saved value")
+                self.require_saved_placement(sparam, value, scope, save)
+                save_inputs.append((sparam, ("node", value), scope))
+            save_fields = (
+                fields_of(save.return_type)
+                if len(post) != 1
+                or (
+                    not isinstance(post[0].type, types.TupleType)
+                    and isinstance(save.return_type, types.TupleType)
+                )
+                else (save.return_type,)
+            )
+            if len(save_fields) != len(post):
+                raise ValueError(
+                    f"differentiate: {self.module.name}.save returns {len(save_fields)} values; "
+                    f"expected {len(post)}, one per saved VJP parameter"
+                )
+            projections = self.raw_projections(save, self.module)
+            recompute_save = any(id(key[1]) in self.differ.recompute for _, key, _ in save_inputs)
+            computed_slots: list[tuple[int, types.Type, str]] = []
+            for index, (param, field_type) in enumerate(zip(post, save_fields, strict=True)):
+                self.require_type(param, field_type, f"VJP parameter {param.name!r} saved value")
+                path = () if len(post) == 1 else (index,)
+                forwarded = projections.get(path)
+                if forwarded is not None and ir_utils.types_compatible(param.type, forwarded.type):
+                    _, key, scope = next(item for item in save_inputs if item[0] is forwarded)
+                    self.require_saved_placement(param, key[1], scope, vjp)
+                    requests.append((param, key, scope))
+                else:
+                    self.require_save_output_placement(param, field_type, save, vjp)
+                    computed_slots.append((index, field_type, param.name))
+                    kind = "save_bwd" if recompute_save else "save"
+                    requests.append((param, (kind, index, field_type, param.name), self.top))
+            if computed_slots and not recompute_save:
+                self.save_forward_inputs = tuple(
+                    self.lift_to_top(key, scope) for _, key, scope in save_inputs
+                )
+                self.save_computed = tuple(computed_slots)
+        trainable = tuple(
+            index for index, param in enumerate(function.params) if not param.is_const and is_float(param.type)
+        )
+        fields = fields_of(vjp.return_type) if len(trainable) != 1 else (vjp.return_type,)
+        if len(fields) != len(trainable):
+            raise ValueError(
+                f"differentiate: {self.module.name}.vjp returns {len(fields)} gradients; "
+                f"expected {len(trainable)}, one per trainable forward parameter"
+            )
+        for index, result_type in enumerate(fields):
+            param = function.params[trainable[index]]
+            self.require_gradient(result_type, param.type, f"VJP result gradient {param.name!r}")
+        materialized = []
+        for _, key, scope in requests:
+            if key[0] == "save_bwd":
+                materialized.append(None)
+            elif key[0] == "save":
+                materialized.append(self.materialize(key, scope))
+            elif id(key[1]) in self.differ.recompute:
+                self.plan_custom_saved(key, scope)
+                materialized.append(None)
+            else:
+                materialized.append(
+                    self.capture(key, scope) if isinstance(key[1], expr.Var) else self.materialize(key, scope)
+                )
+        if save is not None and recompute_save and any(key[0] == "save_bwd" for _, key, _ in requests):
+            bwd_inputs = []
+            for _, key, scope in save_inputs:
+                if id(key[1]) in self.differ.recompute:
+                    self.plan_custom_saved(key, scope)
+                    bwd_inputs.append((key, scope, None))
+                else:
+                    held = self.capture(key, scope) if isinstance(key[1], expr.Var) else self.materialize(key, scope)
+                    bwd_inputs.append((key, scope, held))
+            self.save_bwd_inputs = tuple(bwd_inputs)
+        plan = SavedPlan(
+            requests=tuple((param, key) for param, key, _ in requests),
+            values=tuple(self.record(index, key) for index, key in enumerate(self.saved_keys)),
+            saved_params=self.derived_saved_params(),
+        )
+        recompute_requests = [
+            (key, scope)
+            for _, key, scope in requests
+            if key[0] == "node" and id(key[1]) in self.differ.recompute and scope is not self.top
+        ] + [
+            (key, scope)
+            for key, scope, _ in self.save_bwd_inputs
+            if id(key[1]) in self.differ.recompute and scope is not self.top
+        ]
+        for key, scope in recompute_requests:
+            _, keys, previous = self.custom_regions.setdefault(id(scope), (scope, [], None))
+            if previous is None and not any(same_saved_key(held, key) for held in keys):
+                keys.append(key)
+        saved_type = types.TupleType(tuple(self.key_type(key) for key in self.saved_keys))
+        self.saved.restamp(saved_type, saved_type)
+        params = tuple(
+            expr.Var(name=self.fresh(param.name), type=type_) for param, type_ in zip(leading, wanted)
+        )
+        self.custom_params = params
+        for param in params:
+            self.top.ctx.remember(param, param.type)
+        pending = tuple(self.saved_keys)
+        for scope in self.forward_scopes.values():
+            if scope is self.top or ("saved",) in scope.slots:
+                continue
+            for idx, key in enumerate(scope.extras):
+                dependency = self.key_node(key)
+                if id(dependency) not in self.differ.recompute and self.in_saved_plan(scope, idx):
+                    self.materialize(key, scope)
+        for scope, keys, _ in self.custom_regions.values():
+            if any(id(key[1]) in self.differ.recompute for key in keys):
+                self.export_custom_recompute(scope, keys)
+        self.saved.restamp(saved_type, saved_type)
+        call = self.custom_call(params, requests, materialized, vjp)
+        if tuple(self.saved_keys) != pending:
+            raise ValueError("differentiate: backward emission requested a value absent from the saved plan")
+        for scope in self.forward_scopes.values():
+            for param, arg in scope.region_params:
+                if arg is self.saved:
+                    param.restamp(saved_type, saved_type)
+                    scope.ctx.remember(param, saved_type)
+        self.top.ctx.remember(call, vjp.return_type)
+        returned_type = vjp.return_type if len(fields) == 1 else types.TupleType(fields)
+        if ir_utils.canonical(call.type) != ir_utils.canonical(returned_type):
+            if isinstance(returned_type, types.TensorType):
+                call = self.top.ctx.call(
+                    "bitcast", call, layout=types.normalize_layout(returned_type), storage=returned_type.storage
+                )
+            else:
+                self.top.ctx.remember(call, returned_type)
+        outputs = [call] if len(fields) == 1 else [
+            self.top.ctx.call("tuple_get_item", call, self.top.ctx.constant(index))
+            for index in range(len(fields))
+        ]
+        if self.entry:
+            selected = [outputs[trainable.index(index)] for index in self.wrt]
+            outputs = [
+                self.finish(
+                    self.split(output, self.top.ctx)
+                    if isinstance(function.params[index].type, types.TupleType)
+                    else output,
+                    function.params[index].type,
+                    self.top.ctx,
+                    reduce=True,
+                )
+                for output, index in zip(selected, self.wrt, strict=True)
+            ]
+        returned = call if not outputs else outputs[0] if len(outputs) == 1 else tensor.pack(tuple(outputs))
+        body = self.custom_rebuilt(returned, self.top)
+        backward = core.Function.from_parts(
+            name="backward",
+            params=(*params, self.saved),
+            body=body,
+            return_type=self.top.ctx.type_of(outputs[0]) if len(outputs) == 1 else types.TupleType(
+                tuple(self.top.ctx.type_of(output) for output in outputs)
             ),
+        )
+        forward = self.forward()
+        return Derived(
+            forward=forward,
+            backward=backward,
+            wrt=self.wrt,
+            results=len(fields_of(function.return_type)),
+            cotangents=cotangents,
+            saved=self.saved.type,
+            gradients=backward.return_type,
+            saved_values=plan.values,
+            saved_params=plan.saved_params,
+        )
+
+    def require_saved_placement(self, param: expr.Var, value: expr.Expr, scope: Scope, vjp) -> None:
+        source = self.producer_mesh(value, scope)
+        for mesh in self.vjp_saved_uses(vjp, self.module, param):
+            if source is None or mesh is None:
+                continue
+            common = set(ir_utils.topology_names(source)) & set(ir_utils.topology_names(mesh))
+            if common and ir_utils.same_mesh(mesh, source):
+                continue
+            if not self.mesh_transport_known(source, mesh, value):
+                raise ValueError(
+                    f"differentiate: VJP parameter {param.name!r} cannot transport its saved value "
+                    "between disjoint or sibling meshes; author an explicit Reshard"
+                )
+
+    def require_save_output_placement(
+        self, param: expr.Var, field_type: types.Type, save: core.Function, vjp: core.Function
+    ) -> None:
+        save_meshes = []
+        current = save.body
+        while isinstance(current, core.MeshRegion):
+            save_meshes.append(current.mesh)
+            current = current.body
+        source = ir_utils.from_meshes(*save_meshes) if save_meshes else None
+        probe = expr.Var(name=param.name, type=field_type)
+        for mesh in self.vjp_saved_uses(vjp, self.module, param):
+            if source is None or mesh is None:
+                continue
+            common = set(ir_utils.topology_names(source)) & set(ir_utils.topology_names(mesh))
+            if common and ir_utils.same_mesh(mesh, source):
+                continue
+            if not self.mesh_transport_known(source, mesh, probe):
+                raise ValueError(
+                    f"differentiate: VJP parameter {param.name!r} cannot transport its saved value "
+                    "between disjoint or sibling meshes; author an explicit Reshard"
+                )
+
+    def lift_to_top(self, key: tuple, scope: Scope) -> tuple:
+        """Export *key* through enclosing forward MeshRegions up to ``self.top``."""
+        current = scope
+        held = key
+        while current is not self.top:
+            if held[0] == "node" and any(held[1] is param for param in current.region.params):
+                position = next(i for i, param in enumerate(current.region.params) if param is held[1])
+                held = ("node", current.region.args[position])
+                current = current.parent
+                continue
+            existing = next(
+                (i for i, item in enumerate(current.extras) if same_saved_key(item, held)),
+                None,
+            )
+            if existing is None:
+                existing = len(current.extras)
+                current.extras.append(held)
+            held = ("extra", current, existing)
+            current = current.parent
+        return held
+
+    def in_saved_plan(self, scope: Scope, index: int) -> bool:
+        """Whether extra slot *index* of *scope* reaches ``self.saved_keys``."""
+        current = scope
+        probe = ("extra", current, index)
+        while current.parent is not self.top:
+            parent = current.parent
+            found = next(
+                (i for i, item in enumerate(parent.extras) if same_saved_key(item, probe)),
+                None,
+            )
+            if found is None:
+                return False
+            probe = ("extra", parent, found)
+            current = parent
+        return any(same_saved_key(held, probe) for held in self.saved_keys)
+
+    def mesh_transport_known(self, source, destination, value: expr.Expr) -> bool:
+        """Whether a saved type's layout and storage admit the actual consuming scope."""
+        if not set(ir_utils.topology_names(source)) & set(ir_utils.topology_names(destination)):
+            return False
+        for leaf in ir_utils.leaves_of(value.type):
+            layout = types.shard_layout_of(leaf.layout)
+            physical = None if layout is None else types.shard_layout_of(ir_utils.physical_layout(layout))
+            if physical is not None and any(not isinstance(attr, types.Broadcast) for attr in physical.attrs):
+                return False
+            producer = source if physical is None else physical.mesh
+            names = ir_utils.topology_names(producer)
+            try:
+                if not names or not all(
+                    ir_utils.topology_mesh(destination, name) is not None
+                    and ir_utils.within_mesh_scope(
+                        ir_utils.topology_mesh(destination, name),
+                        ir_utils.topology_mesh(producer, name),
+                    )
+                    for name in names
+                ):
+                    return False
+            except (TypeError, ValueError):
+                return False
+            if not ir_utils.storage_reaches(leaf.storage, source, destination):
+                return False
+        return True
+
+    def producer_mesh(self, value: expr.Expr, scope: Scope):
+        chain = [value.mesh] if isinstance(value, core.MeshRegion) else []
+        current = scope
+        while current is not self.top:
+            if isinstance(current.region, core.MeshRegion):
+                chain.append(current.region.mesh)
+            current = current.parent
+        return ir_utils.from_meshes(*reversed(chain)) if chain else None
+
+    def vjp_saved_uses(self, function, module, param, outer=(), seen=None):
+        yield from self.vjp_operations(function, module, param, outer, seen)
+
+    def raw_projections(self, function, module, seen=None) -> dict[tuple[int, ...], expr.Var]:
+        """The formal each result field forwards, including nested tuple fields."""
+        aliases = self.raw_bindings(function, module, seen)
+        body = function.body
+        if body is None:
+            return {}
+        while isinstance(body, core.MeshRegion):
+            body = body.body
+        result = {}
+        for key, origin in aliases.items():
+            formal = next((param for param in function.params if param is origin), None)
+            if formal is None:
+                continue
+            if key == id(body):
+                result[()] = formal
+            elif isinstance(key, tuple) and key[0] == id(body):
+                result[key[1:]] = formal
+        return result
+
+    def raw_aliases(self, function, module, seen=None) -> dict[int, expr.Var]:
+        """Map a raw result to the formal it forwards unchanged or projects."""
+        result = self.raw_projections(function, module, seen).get(())
+        return {} if result is None else {id(function): result}
+
+    def raw_bindings(self, function, module, seen=None) -> dict[int, expr.Var]:
+        """Propagate identity through raw calls, region captures/results, and tuple items."""
+        seen = set() if seen is None else seen
+        if id(function) in seen:
+            return {}
+        seen = {*seen, id(function)}
+        aliases = {id(formal): formal for formal in function.params}
+
+        def fields(value, path=()):
+            while isinstance(value, core.MeshRegion):
+                value = value.body
+            if isinstance(value, expr.Tuple):
+                for index, element in enumerate(value.elements):
+                    yield from fields(element, (*path, index))
+            elif isinstance(value, expr.Call) and isinstance(value.target, core.FunctionRef):
+                owner, callee = core.resolve(module, value.target)
+                supplied = [
+                    formal for formal in callee.params if not (value.target.path and formal.is_const)
+                ]
+                for suffix, formal in self.raw_projections(callee, owner, seen).items():
+                    if formal in supplied:
+                        actual = value.target.arguments(value.args)[supplied.index(formal)]
+                        for nested, leaf, identity in fields(actual):
+                            yield (*path, *suffix, *nested), leaf, identity
+            else:
+                yield path, value, aliases.get(id(value))
+
+        while True:
+            discovered = len(aliases)
+            for node in core.collect_exprs(function.body):
+                if isinstance(node, core.MeshRegion):
+                    for formal, arg in node.captures():
+                        if id(arg) in aliases:
+                            aliases[id(formal)] = aliases[id(arg)]
+                        for key, origin in list(aliases.items()):
+                            if isinstance(key, tuple) and key[0] == id(arg):
+                                aliases[(id(formal), *key[1:])] = origin
+                if isinstance(node, (core.MeshRegion, expr.Tuple)) or tensor.is_get_item(node) or (
+                    isinstance(node, expr.Call) and isinstance(node.target, core.FunctionRef)
+                ):
+                    sliced = tensor.is_get_item(node)
+                    source, prefix = (node.args[0], (node.args[1].value,)) if sliced else (node, ())
+                    for suffix, _, formal in fields(source, prefix):
+                        if formal is not None:
+                            path = suffix[1:] if sliced else suffix
+                            key = id(node) if not path else (id(node), *path)
+                            aliases[key] = formal
+                    if tensor.is_get_item(node):
+                        source, index = node.args
+                        candidates = [id(source)]
+                        if isinstance(source, core.MeshRegion):
+                            candidates.append(id(source.body))
+                        for root_id in candidates:
+                            for key, origin in list(aliases.items()):
+                                if (
+                                    isinstance(key, tuple)
+                                    and len(key) >= 2
+                                    and key[0] == root_id
+                                    and key[1] == index.value
+                                ):
+                                    rest = key[2:]
+                                    target_key = id(node) if not rest else (id(node), *rest)
+                                    aliases.setdefault(target_key, origin)
+            if len(aliases) == discovered:
+                break
+        return aliases
+
+    def vjp_meshes(self, function, module, outer=(), seen=None):
+        if isinstance(function, expr.Call) and isinstance(function.target, core.FunctionRef):
+            owner, callee = core.resolve(module, function.target)
+            function, module = callee, owner
+        yield from self.vjp_operations(function, module, None, outer, seen)
+
+    def vjp_operations(self, function, module, param, outer=(), seen=None):
+        """The meshes of Ops, or of those reading *param* through region/call aliases."""
+        seen = set() if seen is None else seen
+        if (id(function), id(param), outer) in seen:
+            return
+        seen.add((id(function), id(param), outer))
+        if function.body is None:
+            if param is None or any(held is param for held in function.params):
+                yield ir_utils.from_meshes(*outer) if outer else None
+            return
+
+        def walk(node, meshes, aliases):
+            if isinstance(node, core.MeshRegion):
+                for arg in node.args:
+                    yield from walk(arg, meshes, aliases)
+                inner = {
+                    id(formal): aliases[id(arg)]
+                    for formal, arg in node.captures() if id(arg) in aliases
+                }
+                yield from walk(node.body, (*meshes, node.mesh), {**aliases, **inner})
+                return
+            if isinstance(node, expr.Call) and isinstance(node.target, core.FunctionRef):
+                for arg in node.args:
+                    yield from walk(arg, meshes, aliases)
+                owner, callee = core.resolve(module, node.target)
+                params = (param for param in callee.params if not (node.target.path and param.is_const))
+                for formal, arg in zip(params, node.target.arguments(node.args), strict=True):
+                    if id(arg) in aliases:
+                        yield from self.vjp_operations(
+                            callee, owner, aliases[id(arg)] if param is None else formal,
+                            meshes, seen,
+                        )
+                if param is None:
+                    yield from self.vjp_operations(callee, owner, None, meshes, seen)
+                return
+            children = core.expr_children(node)
+            for child in children:
+                yield from walk(child, meshes, aliases)
+            if isinstance(node, expr.Call) and (
+                param is None or any(id(arg) in aliases for arg in node.args)
+            ):
+                yield ir_utils.from_meshes(*meshes) if meshes else None
+
+        aliases = self.raw_bindings(function, module)
+        if param is not None:
+            root = aliases.get(id(param), param)
+            aliases = {key: value for key, value in aliases.items() if value is root}
+        yield from walk(function.body, outer, aliases)
+
+    def plan_custom_saved(self, key: tuple, scope: Scope) -> None:
+        """Retain the unselected dependency closure of a recomputed request."""
+        value = key[1]
+        if id(value) in self.differ.recompute:
+            if isinstance(value, expr.Call) and not isinstance(value.target, dim.MeshCoord):
+                for operand in value.args:
+                    self.plan_custom_saved(("node", operand), scope)
+            return
+        if isinstance(value, (expr.Constant, core.ShapeOf)) or (
+            isinstance(value, expr.Call) and isinstance(value.target, dim.MeshCoord)
+        ):
+            return
+        self.materialize(key, scope)
+
+    def saved_key(self, key: tuple, scope: Scope) -> tuple:
+        while scope is not self.top:
+            index = next(index for index, held in enumerate(scope.extras) if same_saved_key(held, key))
+            key = ("extra", scope, index)
+            scope = scope.parent
+        return next(held for held in self.saved_keys if same_saved_key(held, key))
+
+    def saved_slot(self, key: tuple) -> int:
+        return next(index for index, held in enumerate(self.saved_keys) if same_saved_key(held, key))
+
+    def custom_save_bwd_value(self, index: int, field_type: types.Type, name: str) -> expr.Expr:
+        """Evaluate ``save`` in backward when one of its inputs was recomputed."""
+        save = self.custom_save
+        if self.save_bwd_call is None:
+            save_args = []
+            for key, scope, held in self.save_bwd_inputs:
+                if id(key[1]) in self.differ.recompute:
+                    item = self.custom_recompute(key, scope) if scope is not self.top else self.custom_read_saved(key[1], scope)
+                elif isinstance(key[1], expr.Tuple):
+                    item = self.custom_read_saved(key[1], scope)
+                else:
+                    slot_key = self.saved_key(key, scope)
+                    item = tensor.get_item(
+                        self.saved, self.saved_slot(slot_key), self.key_type(slot_key), self.read_name(slot_key)
+                    )
+                save_args.append(item)
+            call = expr.Call(core.FunctionRef((), "save"), tuple(save_args), type=save.return_type)
+            self.save_bwd_call = self.top.ctx.remember(call, save.return_type)
+        expected = sum(item is not None for item in self.cotangents())
+        total = len(self.custom_vjp.params) - expected
+        if total == 1:
+            return self.save_bwd_call
+        projected = tensor.get_item(self.save_bwd_call, index, field_type, self.fresh(name))
+        return self.top.ctx.remember(projected, field_type)
+
+    def custom_call(self, params, requests, materialized, vjp) -> expr.Expr:
+        """Call the authored VJP with saved arguments in declaration order."""
+        args = [*params]
+        for (_, key, scope), value in zip(requests, materialized, strict=True):
+            if key[0] == "save_bwd":
+                value = self.custom_save_bwd_value(key[1], key[2], key[3])
+            elif key[0] == "save":
+                slot = self.saved_slot(key)
+                value = tensor.get_item(self.saved, slot, self.key_type(key), self.read_name(key))
+            elif id(key[1]) in self.differ.recompute:
+                if scope is not self.top:
+                    value = self.custom_recompute(key, scope)
+                else:
+                    value = self.custom_read_saved(key[1], scope)
+            elif isinstance(key[1], expr.Tuple):
+                value = self.custom_read_saved(key[1], scope)
+            else:
+                key = self.saved_key(key, scope)
+                value = tensor.get_item(
+                    self.saved, self.saved_slot(key), self.key_type(key), self.read_name(key)
+                )
+            args.append(value)
+        call = expr.Call(core.FunctionRef((), "vjp"), tuple(args), type=vjp.return_type)
+        self.top.ctx.remember(call, vjp.return_type)
+        return call
+
+    def custom_read_saved(self, value: expr.Expr, scope: Scope) -> expr.Expr:
+        if isinstance(value, (expr.Constant, core.ShapeOf)) or (
+            isinstance(value, expr.Call) and isinstance(value.target, dim.MeshCoord)
+        ):
+            return replace(value)
+        if isinstance(value, expr.Tuple):
+            return replace(value, elements=tuple(self.custom_read_saved(item, scope) for item in value.elements))
+        if isinstance(value, expr.Var) and isinstance(scope.region, core.MeshRegion) and value in scope.region.params:
+            position = scope.region.params.index(value)
+            return self.custom_read_saved(scope.region.args[position], scope.parent)
+        if id(value) in self.differ.recompute and isinstance(value, expr.Call) and not isinstance(value.target, dim.MeshCoord):
+            return self.custom_rebuilt_value(value, scope)
+        key = self.saved_key(("node", value), scope)
+        return tensor.get_item(self.saved, self.saved_slot(key), self.key_type(key), self.read_name(key))
+
+    def custom_rebuilt_value(self, value: expr.Expr, scope: Scope) -> expr.Expr:
+        held = scope.slots.get(("node", id(value)))
+        if held is not None:
+            return held
+        result = replace(value, args=tuple(self.custom_read_saved(arg, scope) for arg in value.args))
+        scope.remember_slot(("node", id(value)), result)
+        return result
+
+    def custom_rebuilt(self, value: expr.Expr, scope: Scope) -> expr.Expr:
+        """Copy only the generated wrapper, preserving shared authored calls."""
+        return self.copy_custom(value, scope, {})
+
+    def copy_custom(self, value: expr.Expr, scope: Scope, memo: dict[int, expr.Expr]) -> expr.Expr:
+        if id(value) in memo:
+            return memo[id(value)]
+        if isinstance(value, core.MeshRegion):
+            if id(value) in self.custom_nodes:
+                return value
+            backward = self.regions.get(id(value))
+            if backward is None:
+                body = self.copy_custom(value.body, scope, memo)
+                result = replace(value, body=body, type=body.type)
+                memo[id(value)] = result
+                scope.ctx.remember(result, result.type)
+                return result
+            body = self.copy_custom(backward.node.body, backward.scope, memo)
+            captures = sorted(backward.scope.region_params, key=capture_name)
+            result = replace(
+                backward.node, body=body, type=body.type,
+                params=tuple(param for param, _ in captures),
+                args=tuple(self.copy_custom(arg, scope, memo) for _, arg in captures),
+            )
+            memo[id(value)] = result
+            scope.ctx.remember(result, result.type)
+            return result
+        if isinstance(value, expr.Call):
+            result = replace(value, args=tuple(self.copy_custom(arg, scope, memo) for arg in value.args))
+            memo[id(value)] = result
+            scope.ctx.remember(result, result.type)
+            return result
+        if isinstance(value, expr.Tuple):
+            result = replace(value, elements=tuple(self.copy_custom(item, scope, memo) for item in value.elements))
+            memo[id(value)] = result
+            scope.ctx.remember(result, result.type)
+            return result
+        return value
+
+    def export_custom_recompute(self, scope: Scope, keys: list[tuple]) -> None:
+        """Evaluate one scope's selected values in a raw function called with ``saved``."""
+        self.custom_recompute(keys[0], scope)
+        if len(keys) > 1:
+            for key in keys[1:]:
+                self.custom_recompute(key, scope)
+        body = self.custom_regions[id(scope)][2]
+        name = self.fresh("recompute_saved")
+        saved = expr.Var(name=self.fresh("saved"), type=self.saved.type)
+        body = core.BindingSubstitutionCloner().visit(body, {id(self.saved): saved})
+        helper = core.Function.from_parts(name=name, params=(saved,), body=body, return_type=body.type)
+        self.differ.retain_raw_helper(self.module, helper)
+        call = self.top.ctx.remember(
+            expr.Call(core.FunctionRef((), name), (self.saved,), type=body.type), body.type
+        )
+        self.custom_regions[id(scope)] = (scope, keys, call)
+
+    def custom_recompute(self, key, scope):
+        """Rebuild all selected requests of a scope in one exported region."""
+        if scope is self.top:
+            return self.custom_read_saved(key[1], scope)
+        held = self.custom_regions.get(id(scope))
+        if held is None:
+            held = (scope, [], None)
+            self.custom_regions[id(scope)] = held
+        _, keys, previous = held
+        if previous is None and not any(same_saved_key(held, key) for held in keys):
+            keys.append(key)
+        position = next(index for index, held in enumerate(keys) if same_saved_key(held, key))
+        if previous is not None:
+            if len(keys) == 1:
+                return previous
+            result = tensor.get_item(previous, position, self.key_type(key))
+            self.top.ctx.remember(result, result.type)
+            return result
+
+        memo = {}
+
+        def emit(value):
+            if id(value) in memo:
+                return memo[id(value)]
+            if id(value) in self.differ.recompute and isinstance(value, expr.Call):
+                result = replace(value, args=tuple(emit(arg) for arg in value.args))
+            elif isinstance(value, expr.Call) and isinstance(value.target, dim.MeshCoord):
+                result = replace(value)
+            else:
+                result = self.materialize(("node", value), scope)
+            memo[id(value)] = result
+            return result
+
+        rebuilt = tuple(emit(each[1]) for each in keys)
+        body = rebuilt[0] if len(rebuilt) == 1 else tensor.pack(rebuilt)
+        current = scope
+        while current is not self.top:
+            if isinstance(current.region, core.LoopRegion):
+                raise ValueError("differentiate: a custom entry cannot recompute inside its own loop")
+            captures = sorted(current.region_params, key=capture_name)
+            rebuilt_region = replace(
+                current.region,
+                params=tuple(param for param, _ in captures),
+                args=tuple(arg for _, arg in captures),
+                body=body,
+                type=body.type,
+            )
+            self.custom_nodes.add(id(rebuilt_region))
+            body = rebuilt_region
+            current = current.parent
+        self.custom_nodes.add(id(body))
+        self.top.ctx.remember(body, body.type)
+        self.custom_regions[id(scope)] = (scope, keys, body)
+        return body if len(keys) == 1 else self.top.ctx.call(
+            "tuple_get_item", body, self.top.ctx.constant(position)
+        )
+
+    def derived_saved_params(self) -> tuple[int | None, ...]:
+        return tuple(
+            next((index for index, param in enumerate(self.function.params) if key[1] is param), None)
+            if key[0] == "node" else None
+            for key in self.saved_keys
+        )
+
+    def resolve_saved(self, param: expr.Var) -> tuple[expr.Expr, Scope]:
+        values = core.collect_exprs(self.function.body)
+        looped = core.innermost_loops(values)
+        candidates = tuple(
+            value for value in (*self.function.params, *values)
+            if isinstance(value, expr.Var) and value.name == param.name
+        )
+        matches = []
+        for value in candidates:
+            if id(value) in looped:
+                raise ValueError(f"differentiate: VJP parameter {param.name!r} names a value inside its own loop")
+            scope = self.discover(value)
+            resolved = value
+            while scope.region is not None:
+                region = scope.region
+                positions = [index for index, held in enumerate(region.params) if held is resolved]
+                if len(positions) != 1:
+                    matches.append((resolved, scope))
+                    break
+                position = positions[0]
+                if isinstance(region, core.LoopRegion) and position < len(region.yield_values):
+                    parent = scope.parent
+                    result = region if position == 0 and len(region.yield_values) == 1 else tensor.get_item(
+                        region, position, region.params[position].type
+                    )
+                    matches.append((result, parent))
+                    break
+                resolved = region.args[position]
+                scope = self.discover(resolved)
+            else:
+                matches.append((resolved, scope))
+        matches += [(value, self.discover(value)) for value in values if expr.binding_name(value) == param.name]
+        matches = list({id(value): (value, scope) for value, scope in matches}.values())
+        if not matches:
+            raise ValueError(f"differentiate: VJP parameter {param.name!r} names no forward value")
+        if len(matches) > 1:
+            raise ValueError(f"differentiate: VJP parameter {param.name!r} names an ambiguous forward value")
+        value, scope = matches[0]
+        if id(value) in looped:
+            raise ValueError(f"differentiate: VJP parameter {param.name!r} names a value inside its own loop")
+        return value, scope
+
+    def discover(self, value: expr.Expr) -> Scope:
+        if isinstance(value, expr.Var) and any(value is param for param in self.function.params):
+            return self.top
+        owners = self.forward_owners
+        if owners is None:
+            owners = forward_scopes(self.function)
+            self.forward_owners = owners
+            top = next(scope for scope in owners.values() if scope.node is None)
+            self.forward_scopes = {id(top): self.top}
+            for forward in owners.values():
+                region = forward.node
+                if region is None:
+                    continue
+                if isinstance(region, core.LoopRegion):
+                    index = expr.Var(name=self.fresh("s"), type=region.induction_var.type)
+                    active = set()
+                    invariant = (region.induction_var, *region.params[len(region.yield_values):])
+                else:
+                    index = None
+                    active = set()
+                    invariant = ()
+                parent = self.forward_scopes[id(forward.parent)]
+                ctx = parent.ctx.enter_region(region)
+                params = (region.induction_var, *region.params) if isinstance(region, core.LoopRegion) else region.params
+                scope = new_scope(forward.roots, params, ctx, active, parent, region, index, map(id, invariant))
+                self.forward_scopes[id(forward)] = scope
+                if not isinstance(region, core.LoopRegion):
+                    self.regions[id(region)] = RegionBackward(scope, region)
+        forward = next(scope for scope in owners.values() if id(value) in scope.values)
+        return self.forward_scopes[id(forward)]
+
+    def require_type(self, param: expr.Var, expected: types.Type, label: str) -> None:
+        owners = self.differ.target.storage_owners
+        declared = ir_utils.owner_annotation(param.type, owners)
+        expected = ir_utils.owner_annotation(expected, owners)
+        if ir_utils.canonical(declared) != ir_utils.canonical(expected):
+            raise ValueError(
+                f"differentiate: {label} has type {declared!r}; expected {expected!r}"
+            )
+
+    def require_gradient(self, actual: types.Type, original: types.Type, label: str) -> None:
+        expected = ir_utils.owner_annotation(gradient_type(original), self.differ.target.storage_owners)
+        if ir_utils.canonical(actual) == ir_utils.canonical(expected):
+            return
+        if self.partial_sum(actual, expected, original):
+            return
+        raise ValueError(f"differentiate: {label} has type {actual!r}; expected {expected!r}")
+
+    def partial_sum(self, actual: types.Type, expected: types.Type, original: types.Type) -> bool:
+        if isinstance(expected, types.TupleType):
+            return (
+                isinstance(actual, types.TupleType)
+                and isinstance(original, types.TupleType)
+                and len(actual.fields) == len(expected.fields) == len(original.fields)
+                and all(
+                    self.partial_sum(got, want, before)
+                    for got, want, before in zip(actual.fields, expected.fields, original.fields, strict=True)
+                )
+            )
+        if not all(isinstance(item, types.TensorType) for item in (actual, expected, original)):
+            return False
+        owners = self.differ.target.storage_owners
+        actual = ir_utils.owner_annotation(actual, owners)
+        original = ir_utils.owner_annotation(original, owners)
+        if ir_utils.canonical(actual) == ir_utils.canonical(expected):
+            return True
+        if actual.shape != expected.shape or actual.dtype != expected.dtype or actual.storage != expected.storage:
+            return False
+        held = types.shard_layout_of(actual.layout)
+        if held is None or ir_utils.address_layout(actual.layout) != ir_utils.address_layout(expected.layout):
+            return False
+        declared = tuple(
+            layout
+            for type_ in (original, expected)
+            if (layout := types.shard_layout_of(type_.layout)) is not None
+        )
+        forward = {
+            layout.mesh
+            for value in core.function_values(self.function)
+            for leaf in ir_utils.leaves_of(value.type)
+            if (layout := types.shard_layout_of(leaf.layout)) is not None
+        }
+        forward.update(value.mesh for value in core.function_values(self.function) if isinstance(value, core.MeshRegion))
+        forward.update(
+            mesh for mesh in self.vjp_meshes(self.function, self.module) if mesh is not None
+        )
+        if any(layout.mesh != held.mesh for layout in declared) or not any(
+            ir_utils.same_mesh(mesh, held.mesh) for mesh in forward
+        ):
+            return False
+        expected_states = ir_utils.attrs_by_axis(expected, held.mesh)
+        original_states = ir_utils.attrs_by_axis(original, held.mesh)
+        actual_states = ir_utils.attrs_by_axis(actual, held.mesh)
+        return all(
+            attr == expected_states[key] or (
+                original_states[key] == expected_states[key] == types.Broadcast() and attr == types.Partial("sum")
+            )
+            for key, attr in actual_states.items()
         )
 
     def split(self, value: expr.Expr, ctx: autodiff.Context):
@@ -816,7 +2135,14 @@ class FunctionDifferentiator(expr.Functor[None]):
 
     def reverse_call(self, scope: Scope, call: expr.Call, gradient) -> None:
         ref = call.target
-        derived = self.callees[id(call)]
+        derived = self.callees.get(id(call))
+        if derived is None:
+            if not any(leaf is not None for _, leaf in leaves(gradient)):
+                return
+            owner, _ = core.resolve(self.module, ref)
+            raise ValueError(
+                f"differentiate: blackbox module {owner.name!r} defines no 'vjp'{expr.diagnostic_suffix(call)}"
+            )
         ctx = scope.ctx
         parts = gradient if isinstance(call.type, types.TupleType) else (gradient,)
         cotangents = []
@@ -997,21 +2323,47 @@ class FunctionDifferentiator(expr.Functor[None]):
 
     def materialize(self, key: tuple, scope: Scope) -> expr.Expr:
         """The backward's access, in *scope*, to the forward value *key* names."""
-        slot = (key[0], id(key[1]), *key[2:])
+        slot = (key[0], key[1], *key[2:]) if key[0] == "save" else (key[0], id(key[1]), *key[2:])
         held = scope.slots.get(slot)
         if held is not None:
             return held
         value = key[1]
+        if key[0] == "save":
+            result = tensor.get_item(self.saved, len(self.saved_keys), self.key_type(key), self.read_name(key))
+            self.saved_keys.append(key)
+            scope.remember_slot(slot, result)
+            return result
         if key[0] == "node" and isinstance(value, (expr.Constant, core.ShapeOf)):
             result = replace(value)
+        elif key[0] == "node" and value is self.saved:
+            result = scope.slots.get(("saved",))
+            if result is None:
+                result = self.saved_in(scope)
+                scope.remember_slot(("saved",), result)
+            scope.remember_slot(slot, result)
+            return result
         elif key[0] == "node" and isinstance(value, expr.Tuple):
             result = replace(value, elements=tuple(self.materialize(("node", item), scope) for item in value.elements))
+        elif key[0] == "field" and (id(value) in self.differ.recompute or self.recomputed(value, scope)):
+            result = self.materialize(("node", value), scope)
+            for index in key[2]:
+                result = scope.ctx.call("tuple_get_item", result, scope.ctx.constant(index))
         elif key[0] == "node" and (id(value) in self.differ.recompute or self.recomputed(value, scope)):
             result = replace(value, args=tuple(self.materialize(("node", arg), scope) for arg in value.args))
         elif key[0] == "callee" and len(key) == 2 and (
             isinstance(scope.region, core.LoopRegion) or any(index is not None for index in self.callees[id(value)].saved_params)
         ):
             result = self.callee_saved(value, scope)
+        elif (
+            isinstance(value, expr.Var)
+            and any(value is param for param in (*self.function.params, *self.custom_params))
+            and scope.parent is not None
+        ):
+            result = expr.Var(name=self.fresh(value.name), type=value.type)
+            scope.ctx.remember(result, result.type)
+            scope.region_params.append((result, value))
+            scope.remember_slot(slot, result)
+            return result
         elif scope.parent is None:
             result = tensor.get_item(self.saved, len(self.saved_keys), self.key_type(key), self.read_name(key))
             self.saved_keys.append(key)
@@ -1027,6 +2379,7 @@ class FunctionDifferentiator(expr.Functor[None]):
             if tensor.is_get_item(outer) and outer.args[0] is self.saved:
                 index = outer.args[1].value
                 result = tensor.get_item(self.saved_in(scope), index, self.key_type(key), self.read_name(key))
+                scope.ctx.remember(result, result.type)
             else:
                 result = expr.Var(name=self.fresh(self.key_name(key)[0] or "saved"), type=self.key_type(key))
                 scope.region_params.append((result, outer))
@@ -1054,6 +2407,7 @@ class FunctionDifferentiator(expr.Functor[None]):
         held = scope.slots.get(("saved",))
         if held is None:
             held = expr.Var(name=self.saved.name, type=self.saved.type)
+            scope.ctx.remember(held, held.type)
             scope.region_params.append((held, self.saved))
             scope.remember_slot(("saved",), held)
         return held
@@ -1154,11 +2508,17 @@ class FunctionDifferentiator(expr.Functor[None]):
         if key[0] == "extra":
             _, scope, index = key
             return self.key_node(scope.extras[index])
+        if key[0] == "save":
+            return self.custom_save.body
         return key[1]
 
     def key_type(self, key: tuple) -> types.Type:
         if key[0] == "node":
             return key[1].type
+        if key[0] == "field":
+            return field_type_at(key[1].type, key[2])
+        if key[0] == "save":
+            return key[2]
         if key[0] == "callee":
             saved = self.callees[id(key[1])].saved
             return saved if len(key) == 2 else saved.fields[key[2]]
@@ -1209,6 +2569,19 @@ class FunctionDifferentiator(expr.Functor[None]):
             ref = key[1].target
             item = "" if len(key) == 2 else f"[{key[2]}]"
             return f"{ref.qualified_name}.saved{item}", f"call {ref.qualified_name}  {expr.span_text(key[1], column=False, short=True) or ''}".rstrip()
+        if key[0] == "save":
+            span = expr.span_text(self.custom_save.body, column=False, short=True) or ""
+            return key[3], f"call save  {span}".rstrip()
+        if key[0] == "field":
+            base, origin = self.key_name(("node", key[1]))
+            suffix = "".join(f"[{index}]" for index in key[2])
+            if base is not None:
+                return f"{base}{suffix}", origin
+            if isinstance(key[1], expr.Call) and not isinstance(key[1].target, core.FunctionRef):
+                kind = getattr(key[1].target, "kind", None)
+                op_name = kind.value if isinstance(kind, Enum) else expr.op_registry.schema_of(type(key[1].target)).name
+                return f"{op_name}{suffix}", origin
+            return None, origin
         node = key[1]
         if isinstance(node, expr.Var):
             return node.name, "parameter" if any(node is param for param in self.function.params) else "carry"
@@ -1265,10 +2638,14 @@ class Rebuilder(core.ExprCloner):
 
     def default_visit(self, node: expr.Expr, ctx) -> expr.Expr:
         owner, scope = self.owner, self.scope
-        if id(node) in scope.nodes:
-            return owner.materialize(("node", node), scope)
         if id(node) in owner.placeholders:
             return owner.materialize(owner.placeholders[id(node)], scope)
+        if id(node) in scope.nodes:
+            return owner.materialize(("node", node), scope)
+        projected = forward_projection(node, scope)
+        if projected is not None:
+            root, path = projected
+            return owner.materialize(("field", root, path), scope)
         if id(node) in owner.regions:
             backward = owner.regions[id(node)]
             rebuild = owner.rebuild_loop if isinstance(node, core.LoopRegion) else owner.rebuild_region
@@ -1283,9 +2660,16 @@ class Rebuilder(core.ExprCloner):
 class Inliner(core.BindingSubstitutionCloner):
     """A copy with each region of one mesh replaced by its body, its params bound to its args."""
 
-    def __init__(self, mesh: types.Mesh) -> None:
+    def __init__(self, mesh: types.Mesh, lifted=None) -> None:
         super().__init__()
         self.mesh = mesh
+        self.lifted = {} if lifted is None else dict(lifted)
+
+    def visit(self, node, ctx=None):
+        if id(node) in self.lifted:
+            value = self.lifted[id(node)]
+            return value if ctx is None else self.visit(value, ctx)
+        return super().visit(node, ctx)
 
     def visit_MeshRegion(self, node: core.MeshRegion, ctx) -> expr.Expr:
         if node.mesh != self.mesh:
@@ -1302,7 +2686,7 @@ class Inliner(core.BindingSubstitutionCloner):
         return copied
 
 
-def enclose(body: expr.Expr, mesh: types.Mesh, params: tuple[expr.Var, ...]) -> core.MeshRegion:
+def enclose(body: expr.Expr, mesh: types.Mesh, params: tuple[expr.Var, ...], lifted=None) -> core.MeshRegion:
     """*body* as the whole-function region of *mesh*, the backward regions of that mesh inlined.
 
     A function that opens a mesh runs no op outside it. The region binds one
@@ -1310,7 +2694,9 @@ def enclose(body: expr.Expr, mesh: types.Mesh, params: tuple[expr.Var, ...]) -> 
     ``with`` on the class body's mesh.
     """
     inner = tuple(replace(param) for param in params)
-    region_body = Inliner(mesh).visit(body, {id(old): new for old, new in zip(params, inner)})
+    env = {id(old): new for old, new in zip(params, inner)}
+    env.update({id(old): env[id(new)] for old, new in (lifted or {}).items() if id(new) in env})
+    region_body = Inliner(mesh).visit(body, env)
     return core.MeshRegion(mesh=mesh, params=inner, args=params, body=region_body, type=region_body.type)
 
 
@@ -1327,10 +2713,15 @@ class ForwardCloner(core.BindingSubstitutionCloner):
             for backward in owner.regions.values()
         }
         self.loops: dict[int, tuple[core.LoopRegion, int, tuple[int, ...]]] = {}
+        self.save_outputs: dict[int, expr.Expr] | None = None
 
     def visit_Call(self, node: expr.Call, ctx) -> expr.Expr:
         copied = super().visit_Call(node, ctx)
-        if not isinstance(node.target, core.FunctionRef):
+        if (
+            not isinstance(node.target, core.FunctionRef)
+            or self.owner.custom_vjp is not None
+            or id(node) not in self.owner.callees
+        ):
             return copied
         copied = expr.remove_metadata(copied, expr.BindingMetadata)
         self.calls[id(node)] = copied
@@ -1410,10 +2801,95 @@ class ForwardCloner(core.BindingSubstitutionCloner):
             return tensor.get_item(loop, 0, node.type)
         return tensor.pack(tuple(tensor.get_item(loop, index, item) for index, item in enumerate(node.type.fields)))
 
+    def save_value(self, slot_index: int, env) -> expr.Expr:
+        """Materialize the forward ``save`` call once and project *slot_index*."""
+        if self.save_outputs is None:
+            save = self.owner.custom_save
+            raw_args = [
+                self.owner.bound(
+                    self.saved_value(top_key, env),
+                    self.owner.key_name(top_key)[0] or sparam.name,
+                )
+                for sparam, top_key in zip(save.params, self.owner.save_forward_inputs, strict=True)
+            ]
+            expected = sum(item is not None for item in self.owner.cotangents())
+            total = len(self.owner.custom_vjp.params) - expected
+            forward_meshes = []
+            cur_fwd = self.owner.function.body
+            while isinstance(cur_fwd, core.MeshRegion):
+                forward_meshes.append(cur_fwd.mesh)
+                cur_fwd = cur_fwd.body
+            any_forward_mesh = [
+                node.mesh
+                for node in core.collect_exprs(self.owner.function.body)
+                if isinstance(node, core.MeshRegion)
+            ]
+            save_meshes = []
+            cur_save = save.body
+            while isinstance(cur_save, core.MeshRegion):
+                save_meshes.append(cur_save.mesh)
+                cur_save = cur_save.body
+            meshes = (
+                save_meshes
+                if any_forward_mesh and save_meshes
+                else (forward_meshes if forward_meshes else any_forward_mesh[:1])
+            )
+            if not meshes:
+                call = expr.Call(core.FunctionRef((), "save"), tuple(raw_args), type=save.return_type)
+                self.save_outputs = {
+                    idx: call if total == 1 else tensor.get_item(call, idx, ftype, self.owner.fresh(fname))
+                    for idx, ftype, fname in self.owner.save_computed
+                }
+            else:
+                params_per_level = [
+                    [expr.Var(name=self.owner.fresh(sparam.name), type=sparam.type) for sparam in save.params]
+                    for _ in meshes
+                ]
+                call = expr.Call(
+                    core.FunctionRef((), "save"),
+                    tuple(params_per_level[-1]),
+                    type=save.return_type,
+                )
+                computed = self.owner.save_computed
+                extracted = [
+                    call if total == 1 else tensor.get_item(call, idx, ftype, self.owner.fresh(fname))
+                    for idx, ftype, fname in computed
+                ]
+                region = extracted[0] if len(extracted) == 1 else tensor.pack(tuple(extracted))
+                for level_idx in range(len(meshes) - 1, -1, -1):
+                    outer_args = raw_args if level_idx == 0 else params_per_level[level_idx - 1]
+                    pairs = list(zip(params_per_level[level_idx], outer_args, strict=True))
+                    ordered = sorted(pairs, key=capture_name)
+                    region = core.MeshRegion(
+                        mesh=meshes[level_idx],
+                        params=tuple(inner for inner, _ in ordered),
+                        args=tuple(arg for _, arg in ordered),
+                        body=region,
+                        type=region.type,
+                    )
+                if len(computed) == 1:
+                    idx, _, fname = computed[0]
+                    self.save_outputs = {idx: self.owner.bound(region, fname)}
+                else:
+                    self.save_outputs = {
+                        idx: tensor.get_item(region, pos, ftype, self.owner.fresh(fname))
+                        for pos, (idx, ftype, fname) in enumerate(computed)
+                    }
+        return self.save_outputs[slot_index]
+
     def saved_value(self, key: tuple, env) -> expr.Expr:
         """The forward value *key* names, in the scope *env* binds."""
         if key[0] == "node":
             return self.visit(key[1], env)
+        if key[0] == "field":
+            projected = self.visit(key[1], env)
+            current = key[1].type
+            for index in key[2]:
+                current = current.fields[index]
+                projected = tensor.get_item(projected, index, current)
+            return projected
+        if key[0] == "save":
+            return self.save_value(key[1], env)
         if key[0] == "callee":
             derived = self.owner.callees[id(key[1])]
             saved = tensor.get_item(self.calls[id(key[1])], derived.results, derived.saved)
@@ -1427,4 +2903,4 @@ class ForwardCloner(core.BindingSubstitutionCloner):
             found = [tensor.get_item(loop, first + offset, leaf) for offset, (_, leaf) in enumerate(leaves(flat(type_)))]
             return rebuild_structure(type_, iter(found))
         region, results = self.regions[id(scope.region)]
-        return tensor.get_item(region, results + index, self.owner.key_type(key))
+        return tensor.get_item(region, results + index, self.owner.key_type(key), self.owner.key_name(key)[0])

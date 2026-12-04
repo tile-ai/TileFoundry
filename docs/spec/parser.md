@@ -30,9 +30,10 @@ When either declares an annotation, the parser MUST require
 It is not a parser-only equality relation. An annotation with `layout=None` leaves
 layout unconstrained according to the shared type rule.
 
-A `pass` HIR function is a dispatch prototype and MUST declare `-> return-type`.
+A `pass` HIR function is a dispatch prototype or a `@module(..., blackbox=True)`
+boundary signature and MUST declare `-> return-type`.
 That annotation is its `Function.return_type` and callable return type.
-Every variant body MUST be compatible with that base return type.
+Every variant body of a dispatch prototype MUST be compatible with that base return type.
 The IR return type of a variant remains the exact base type.
 All variants share one dispatch signature.
 

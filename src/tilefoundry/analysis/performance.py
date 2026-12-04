@@ -42,7 +42,10 @@ class PerformanceVisitor(valuation.Visitor[None]):
     def visit_Call(self, call, ctx):
         self.visit_operands(call, ctx)
         callee = ctx.callee
-        if callee is None:
+        callee_ctx = ctx.callee_context()
+        if callee is None or (
+            callee_ctx is not None and callee_ctx.module is not None and callee_ctx.module.blackbox
+        ):
             return self.default_visit_leaf(call, (), ctx)
         summary = expr.get_metadata(callee, PerformanceSummaryMetadata, ctx=ctx)
         if summary is None:
@@ -158,11 +161,12 @@ def analyze_performance(function: core.Function, context: AnalyzeContext) -> Non
         active=active,
         parallel=topology,
     )
-    PerformanceVisitor().visit(function.body, performance_context)
+    if function.body is not None and not context.module.blackbox:
+        PerformanceVisitor().visit(function.body, performance_context)
     total_cursor = schedule(performance_context.occurrences, context, origin=context.scope.root)
     summary_end = total_cursor
     roofline = expr.get_metadata(function, RooflineMetadata)
-    if function is context.entry and roofline is not None:
+    if (function is context.entry or context.module.blackbox) and roofline is not None:
         summary_end = max(summary_end, roofline.ideal_ns)
     function.attach_metadata(PerformanceSummaryMetadata(
             timeline=TimelineMetadata(

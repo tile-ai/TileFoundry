@@ -97,6 +97,7 @@ class Module:
     children: dict[str, Module | tuple[Module, ...]] = field(default_factory=dict, hash=False)
     target: target.Target | None = None
     topologies: tuple[ir_types.Topology, ...] | None = field(default=None, hash=False)
+    blackbox: bool = False
     metadata: dict[str, object] = field(default_factory=dict, hash=False)
     methods: Mapping[str, object] = field(default_factory=dict, hash=False)
 
@@ -107,6 +108,8 @@ class Module:
         name shared by two of functions / modules / methods, validate the
         declared execution context, and require Module definitions in every slot.
         """
+        if not isinstance(self.blackbox, bool):
+            raise TypeError(f"Module {self.name!r}: blackbox must be a bool, got {self.blackbox!r}")
         if self.target is not None:
             target.instance(self.target)
         for fn in self.functions:

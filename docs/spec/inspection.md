@@ -174,6 +174,8 @@ as `ceildiv`. Importing then restores the same expression tree.
     decorator has not run while the class body is evaluated, so a body naming a
     child call could not resolve it ([parser §2.1](./parser.md#21-syntax)).
   - Child definitions MUST precede their slot bindings.
+- `blackbox=True` MUST round-trip through `@module(..., blackbox=True)` when `Module.blackbox` is `True`.
+- String-valued compiler metadata MUST round-trip through the decorator's `metadata` string-to-string mapping. Analysis records and other non-string values are not serialized in source.
 
 The printer MUST import the concrete Target class from its provider module and
 embed `repr(target)` as the constructor expression. That representation MUST

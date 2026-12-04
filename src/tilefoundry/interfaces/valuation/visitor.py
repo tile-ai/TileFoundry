@@ -93,7 +93,8 @@ class Definitions(Visitor):
 def index_contexts(function, ctx):
     """The environment each node of *function* is visited in, by node identity."""
     contexts = {id(function): ctx, **{id(param): ctx for param in function.params}}
-    Visitor(contexts=contexts).visit_function_body(function, ctx)
+    if function.body is not None:
+        Visitor(contexts=contexts).visit_function_body(function, ctx)
     return contexts
 
 
@@ -113,7 +114,8 @@ def definitions(context, *, postorder=False):
         seen.add(id(ctx.function))
         if not postorder:
             reached.append(ctx)
-        Definitions(visit).visit_function_body(ctx.function, ctx)
+        if ctx.function.body is not None:
+            Definitions(visit).visit_function_body(ctx.function, ctx)
         if postorder:
             reached.append(ctx)
 

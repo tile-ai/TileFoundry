@@ -753,7 +753,7 @@ def verify_module(fns) -> None:
                     f"top level; variants live on the base function's "
                     f"`variants`, not as Module.functions entries"
                 )
-            if f.body is None and not f.variants:
+            if f.body is None and not f.variants and not ctx.module.blackbox:
                 raise expr.VerifyError(
                     f"verify_module: {f.name!r} has no body and no variants; a "
                     f"module function must be callable"

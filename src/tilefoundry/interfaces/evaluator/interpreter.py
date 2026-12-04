@@ -16,6 +16,7 @@ from tilefoundry.ir import utils as ir_utils
 from .context import EvaluateContext
 from .dim import resolve_dim
 from .registry import registry
+from .utils import common_placements
 from .value import EvalError, TensorValue, TupleValue, Value, tensor_type_of, to_torch_dtype
 
 MISSING_PREPARED_WEIGHT = "[runtime §1.3](docs/spec/runtime.md#13-runtimedecoratorpy)"
@@ -196,6 +197,52 @@ class Visitor(ir_core.ExprVisitor):
         return carried[0] if len(carried) == 1 else TupleValue(tuple(carried))
 
 
+def evaluate_blackbox_method(
+    target: ir_core.Function, args: list[Value], ctx: EvaluateContext
+) -> Value:
+    """Invoke a Python method on ``ctx.module.methods`` for a bodyless blackbox function."""
+    impl = (
+        None
+        if ctx.module is None
+        else (ctx.module.methods.get(f"{target.name}_impl") or ctx.module.methods.get("impl"))
+    )
+    if impl is None:
+        owner = "<standalone>" if ctx.module is None else ctx.module.name
+        raise EvalError(
+            f"evaluator: blackbox function {target.name!r} of {owner!r} has no HIR body or Python implementation"
+        )
+    unwrapped = [unwrap(item) for item in args]
+    sharded = [item for item in unwrapped if isinstance(item, core.ShardTensor)]
+    if sharded and any(not item.is_global for item in sharded):
+        placements = common_placements(*sharded)
+        if not placements:
+            raise EvalError(
+                f"evaluator: blackbox function {target.name!r} inputs share no common placements"
+            )
+        per_unit = []
+        for placement in placements:
+            local_args = [
+                item.to_local(placement) if isinstance(item, core.ShardTensor) else item
+                for item in unwrapped
+            ]
+            per_unit.append((placement, impl(*local_args)))
+        if isinstance(target.return_type, types.TupleType):
+            return TupleValue(
+                tuple(
+                    TensorValue(
+                        core.ShardTensor(
+                            field_type,
+                            tuple((placement, values[idx]) for placement, values in per_unit),
+                        )
+                    )
+                    for idx, field_type in enumerate(target.return_type.fields)
+                )
+            )
+        return TensorValue(core.ShardTensor(target.return_type, tuple(per_unit)))
+    raw = impl(*(item.to_global().tensor if isinstance(item, core.ShardTensor) else item for item in unwrapped))
+    return bound_value(f"{target.name}.return", target.return_type, raw)
+
+
 def call_function(
     callee: ir_core.Function, arg_values, ctx: EvaluateContext, *, omit_weights: bool
 ) -> Value:
@@ -247,6 +294,8 @@ def call_function(
         device=ctx.device,
         dim_bindings=bind_dim_vars(target.params, args),
     )
+    if target.body is None:
+        return evaluate_blackbox_method(target, args, function_context)
     memo = {id(param): (param, arg) for param, arg in zip(target.params, args)}
     return Visitor(memo=memo).visit(target.body, function_context)
 
@@ -401,6 +450,8 @@ def run_bound(fn: ir_core.Function, args, *, context: EvaluateContext):
     """
     values = bound_values(fn, args)
     target = select_variant(fn, values) if fn.variants else fn
+    if target.body is None:
+        return unwrap(evaluate_blackbox_method(target, values, context))
     memo = {id(param): (param, value) for param, value in zip(target.params, values)}
     dim_env = bind_dim_vars(target.params, values)
     return unwrap(Visitor(memo=memo).visit(target.body, replace(context, dim_bindings=dim_env)))

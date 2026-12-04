@@ -820,6 +820,10 @@ class ScopeBuilder(valuation.Visitor[None]):
 
     def visit_Call(self, call, ctx):
         self.visit_operands(call, ctx)
+        callee_ctx = ctx.callee_context()
+        if callee_ctx is not None and callee_ctx.module is not None and callee_ctx.module.blackbox:
+            self.record_node(call, ctx)
+            return
         callee_scope = ctx.callee_scope
         if callee_scope is None:
             handler = getattr(self, f"visit_{type(call.target).__name__}", self.record_accesses)
@@ -849,7 +853,8 @@ class ScopeBuilder(valuation.Visitor[None]):
         ctx = replace(self.context, owner=self.graph, parent=None, mesh_scope=root.mesh)
         for param in self.graph.params:
             self.visit(param, ctx)
-        self.visit_function_body(self.graph, ctx)
+        if self.graph.body is not None:
+            self.visit_function_body(self.graph, ctx)
         return root
 
 
@@ -862,4 +867,5 @@ __all__ = [
     "Repeats",
     "ScopeBuilder",
     "build_scopes",
+    "units_at",
 ]

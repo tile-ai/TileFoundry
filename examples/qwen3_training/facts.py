@@ -356,8 +356,10 @@ class Reader:
                 f"{location(node)}call of {function.name!r} gives {len(given)} of {len(supplied)} args"
             )
         env = {id(param): arg for param, arg in zip(supplied, given, strict=True)}
-        kernel = kernel_of(module.name)
+        kernel = kernel_of(module.name) or (module.name if module.blackbox else None)
         if frame.inside:
+            if function.body is None:
+                return inside(node.type)
             return self.evaluate(function.body, env, Frame(**{**frame.__dict__, "module": module}))
         if kernel is None:
             segment, phase, backward = stage_segment(module.name, frame)
@@ -375,8 +377,12 @@ class Reader:
             if module.name.endswith("Backward")
             else ("f" if module.name.endswith("Forward") else frame.phase)
         )
-        shape = self.evaluate(
-            function.body, env, Frame(module, frame.ranks, frame.path, phase, False, inside=True)
+        shape = (
+            inside(node.type)
+            if function.body is None
+            else self.evaluate(
+                function.body, env, Frame(module, frame.ranks, frame.path, phase, False, inside=True)
+            )
         )
         flops = flops_of(node)
         if frame.composite and kernel == "FlashAttention":

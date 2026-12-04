@@ -40,7 +40,15 @@ def validate_topologies(topologies) -> tuple:
     return topologies
 
 
-def collect_module(cls, *, entry, target, topologies) -> core.Module:
+def validate_metadata(metadata) -> dict[str, str]:
+    if not isinstance(metadata, dict) or not all(
+        isinstance(key, str) and isinstance(value, str) for key, value in metadata.items()
+    ):
+        raise TypeError("@module: metadata must be a dict of string keys and string values")
+    return dict(metadata)
+
+
+def collect_module(cls, *, entry, target, topologies, blackbox, metadata) -> core.Module:
     """Collect the members of the class body *cls* into a ``Module``."""
     functions = []
     children = {}
@@ -108,37 +116,51 @@ def collect_module(cls, *, entry, target, topologies) -> core.Module:
         children=children,
         target=target,
         topologies=topologies,
+        blackbox=blackbox,
+        metadata=metadata,
         methods=methods,
     )
 
 
 def module(
-    cls=None, *, entry: str | None = None, target=None, topologies=UNDECLARED
+    cls=None,
+    *,
+    entry: str | None = None,
+    target=None,
+    topologies=UNDECLARED,
+    blackbox: bool = False,
+    metadata=None,
 ):
     """Collect a class body into a ``Module``.
 
     Members may be DSL functions, child modules, or orchestration methods. See
-    [parser §3](docs/spec/parser.md#3-implementation-overview).
-
-    ``entry`` optionally names which collected function is the default step.
-
-    ``target`` declares the hardware this execution domain runs on. A child
-    with no declaration inherits its caller's target. ``topologies``
-    declares the ordered parallel-resource hierarchy; omitting it inherits the
-    owning Module's hierarchy and ``()`` declares a topology-free Module.
+    [parser §3](docs/spec/parser.md#3-implementation-overview). ``entry`` names
+    the default step; ``target`` and ``topologies`` declare the execution domain
+    (omission inherits; ``topologies=()`` declares none). ``blackbox`` marks an
+    opaque boundary, and ``metadata`` preserves string compiler markers.
     """
     if target is not None:
         tilefoundry_target.instance(target)
+    if not isinstance(blackbox, bool):
+        raise TypeError(f"@module: blackbox must be a bool, got {blackbox!r}")
     declared_topologies = None if topologies is UNDECLARED else validate_topologies(topologies)
+    metadata = {} if metadata is None else validate_metadata(metadata)
     if cls is not None:
         return collect_module(
-            cls, entry=entry, target=target, topologies=declared_topologies
+            cls,
+            entry=entry,
+            target=target,
+            topologies=declared_topologies,
+            blackbox=blackbox,
+            metadata=metadata,
         )
     owner_frame = sys._getframe(1)
     context = create_module_context(
         entry=entry,
         target=target,
         topologies=declared_topologies,
+        blackbox=blackbox,
+        metadata=metadata,
         owner_frame=owner_frame,
         source_filename=owner_frame.f_code.co_filename,
     )

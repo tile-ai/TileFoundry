@@ -934,6 +934,8 @@ class ModuleBuildContext:
     entry: str | None = None
     target: object | None = None
     topologies: tuple[object, ...] | None = None
+    blackbox: bool = False
+    metadata: dict[str, str] = field(default_factory=dict)
     roots: list[object] = field(default_factory=list)
     bindings: dict[str, FunctionRole] = field(default_factory=dict)
     binding_values: dict[str, object] = field(default_factory=dict)
@@ -1157,6 +1159,8 @@ class ModuleBuildContext:
             children=children,
             target=self.target,
             topologies=self.topologies,
+            blackbox=self.blackbox,
+            metadata=self.metadata,
             methods=methods,
         )
         return result
@@ -1219,6 +1223,8 @@ def create_module_context(
     entry: str | None = None,
     target: object | None = None,
     topologies: tuple[object, ...] | None = None,
+    blackbox: bool = False,
+    metadata: dict[str, str] | None = None,
     closure: Mapping[str, object] | None = None,
     owner_frame: FrameType | None = None,
     owner_name: str | None = None,
@@ -1234,6 +1240,8 @@ def create_module_context(
         entry=entry,
         target=target,
         topologies=topologies,
+        blackbox=blackbox,
+        metadata={} if metadata is None else metadata,
     )
     register_module_context(context)
     return context

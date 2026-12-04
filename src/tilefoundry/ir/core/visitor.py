@@ -73,7 +73,7 @@ def expr_children(node: expr.Expr) -> tuple[expr.Expr, ...]:
         case LoopRegion(args=args, body=body, yield_values=yield_values):
             return (*args, body, *yield_values)
         case Function(body=body):
-            return (body,)
+            return () if body is None else (body,)
         case expr.Tuple(elements=elements):
             return elements
         case _:

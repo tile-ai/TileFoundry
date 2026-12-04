@@ -245,9 +245,11 @@ def check_program(
             memo=bindings,
         )
         typeinfer.infer_function(definition, context)
-        for value in (*definition.params, definition.body):
+        for value in (*definition.params, definition):
             verify.require_layouts(value)
-        CheckCalls(derive, label, definition).visit(definition.body, context)
+        if definition.body is not None:
+            verify.require_layouts(definition.body)
+            CheckCalls(derive, label, definition).visit(definition.body, context)
 
     root, module = bound_root, bound_module
     derive(
@@ -319,7 +321,8 @@ def check_analyses(
             continue
         checker.check_target_facts(ctx)
         for body in functions:
-            checker.visit(body.body, replace(ctx, function=body))
+            if body.body is not None:
+                checker.visit(body.body, replace(ctx, function=body))
 
 
 __all__ = [

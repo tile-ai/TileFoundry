@@ -293,8 +293,8 @@ def eval_slice(ctx):
         local_starts = [value.tensor.to_local(placement) for value in starts.elements]
         local_sizes = list(sizes)
         source_local = source.to_local(placement)
-        for axis, mesh_axis in enumerate(splits):
-            if mesh_axis is None:
+        for axis in splits:
+            if axis is None:
                 continue
             start = int(local_starts[axis].reshape(-1)[0].item())
             if sizes[axis] and (start != 0 or sizes[axis] != source.type.shape[axis]):

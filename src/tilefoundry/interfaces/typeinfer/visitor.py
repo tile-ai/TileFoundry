@@ -12,7 +12,7 @@ from tilefoundry.ir import core, dim, expr, types, utils
 from tilefoundry.ir.types import int_tuple
 
 from .context import TypeInferContext, TypeInferResults
-from .reachability import check_input_reachability
+from .reachability import check_blackbox_ownership, check_input_reachability
 from .registry import registry
 from .shard_propagate import induction_type, unite, unite_varying, varying_operands
 
@@ -84,11 +84,24 @@ def call_function(
         memo[id(param)] = (param, arg_type)
 
     if callee.body is None or callee.variants:
-        return (
+        result = (
             utils.owner_annotation(callee.return_type, caller_target.storage_owners)
             if inherits
             else callee.return_type
         )
+        if callee_ctx.module is not None and callee_ctx.module.blackbox:
+            try:
+                check_blackbox_ownership(
+                    callee,
+                    tuple(memo[id(param)][1] for param in callee.params),
+                    result,
+                    ctx.mesh_scope,
+                    ctx,
+                    module_name=callee_ctx.module.name,
+                )
+            except ValueError as error:
+                ctx.error(call, str(error))
+        return result
 
     inner = replace(callee_ctx, function=callee, owner=callee, parent=None, call_site=None, memo={})
     context = (
@@ -103,6 +116,18 @@ def call_function(
     result = TypeInferVisitor(memo=memo, owns_body=False, ranges=False).visit(
         callee.body, inner
     )
+    if callee_ctx.module is not None and callee_ctx.module.blackbox:
+        try:
+            check_blackbox_ownership(
+                callee,
+                tuple(memo[id(param)][1] for param in callee.params),
+                result,
+                ctx.mesh_scope,
+                inner,
+                module_name=callee_ctx.module.name,
+            )
+        except ValueError as error:
+            ctx.error(call, str(error))
     ctx.remember_instance(key, result)
     return result
 
@@ -348,11 +373,27 @@ class TypeInferVisitor(valuation.Visitor[types.Type]):
             for param in fn.params:
                 param.restamp(param.annotation, memo[id(param)][1])
         if fn.body is not None:
+            body_ctx = replace(ctx, memo=memo)
             TypeInferVisitor(
                 memo=memo,
                 owns_body=self.owns_body,
                 ranges=self.ranges,
-            ).visit(fn.body, replace(ctx, memo=memo))
+            ).visit(fn.body, body_ctx)
+        else:
+            body_ctx = replace(ctx, memo=memo)
+        if ctx.module is not None and ctx.module.blackbox:
+            inferred_return = fn.body.type if fn.body is not None else types.bind_annotation(fn.return_type)
+            try:
+                check_blackbox_ownership(
+                    fn,
+                    tuple(memo[id(param)][1] for param in fn.params),
+                    inferred_return,
+                    ctx.mesh_scope,
+                    body_ctx,
+                    module_name=ctx.module.name,
+                )
+            except ValueError as error:
+                ctx.error(fn, str(error))
         for nested in fn.variants:
             TypeInferVisitor(
                 owns_body=self.owns_body,

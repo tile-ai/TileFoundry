@@ -664,7 +664,11 @@ def emit_def(
 
     return_type = fn.return_type
     arrow = ""
-    if isinstance(return_type, types.TensorType):
+    if isinstance(return_type, types.TensorType) or (
+        fn.body is None
+        and isinstance(return_type, types.TupleType)
+        and return_type != types.TupleType.Void
+    ):
         with printer.type_surface(indent=indent):
             arrow = " -> " + printer.visit(return_type, ctx)
     elif return_type == types.TupleType.Void or not isinstance(return_type, types.TupleType):
@@ -1071,6 +1075,11 @@ def module_decorator_line(mod: core.Module, entry_name: str | None, ctx: HirPrin
         topo_strs = [f'Topology("{t.name}", {printer.visit(t.size, ctx)})' for t in mod.topologies]
         rendered_topologies = f"({', '.join(topo_strs)},)" if topo_strs else "()"
         kwargs.append(f"topologies={rendered_topologies}")
+    if mod.blackbox:
+        kwargs.append("blackbox=True")
+    metadata = {key: value for key, value in mod.metadata.items() if isinstance(value, str)}
+    if metadata:
+        kwargs.append(f"metadata={metadata!r}")
     return f"@module({', '.join(kwargs)})"
 
 

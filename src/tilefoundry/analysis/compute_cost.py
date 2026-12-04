@@ -371,7 +371,10 @@ def analyze_compute_cost(function: core.Function, context: AnalyzeContext) -> No
         **vars(context),
         topology_names=tuple(dict.fromkeys(name for name in topology_names if name is not None)),
     )
-    ComputeCostVisitor().visit(function.body, cost_context)
+    for name in cost_context.topology_names:
+        cost_context.by_unit.setdefault(name, {"flops": {}, "other_ops": {}})
+    if function.body is not None:
+        ComputeCostVisitor().visit(function.body, cost_context)
     function.attach_metadata(summary(cost_context))
 
 

@@ -410,7 +410,9 @@ class DimVarCollector(core.ExprVisitor[None]):
                 chosen = variant_for(fn, self.dims)
             if chosen.body is not None:
                 self.visit(chosen.body, ctx)
-            elif not chosen.variants:
+            elif not chosen.variants and (
+                ctx is None or ctx.module is None or not ctx.module.blackbox
+            ):
                 self.missing_bodies.append((fn.name, "/".join(self.path)))
         finally:
             self.memo = previous_memo

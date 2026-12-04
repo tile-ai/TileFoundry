@@ -29,7 +29,8 @@ def require_layouts(value: expr.Expr) -> None:
         if isinstance(node, core.LoopRegion):
             bound = (*bound, node.induction_var)
         for held in (node, *bound):
-            for tensor in ir_utils.tensor_types(held.type):
+            checked = held.return_type if isinstance(held, core.Function) else held.type
+            for tensor in ir_utils.tensor_types(checked):
                 require_layout(tensor.layout, held)
 
 
