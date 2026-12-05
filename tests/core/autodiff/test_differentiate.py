@@ -131,6 +131,7 @@ class Differentiated(Case):
     wrt: tuple[str, ...] = ()
     recompute: tuple[str, ...] = ()
     saved: frozenset[str] | None = None
+    saved_shapes: Mapping[str, tuple[int, ...]] | None = None
     slots: Mapping[str, tuple[str, ...]] | None = None
     loops: int | None = None
     index_inline: bool = False
@@ -154,6 +155,10 @@ class Differentiated(Case):
         check_gradients(module, forward, backward, self.wrt, self.rtol, self.atol, self.dims)
         if self.saved is not None:
             assert {value.name for value in differentiate.saved_values(forward)} == self.saved
+        if self.saved_shapes is not None:
+            assert {value.name: tuple(value.type.shape) for value in differentiate.saved_values(forward)} == dict(
+                self.saved_shapes
+            )
         if self.slots is not None:
             elements = {key: tuple(each.name for each in core.instances(slot)) for key, slot in forward.children.items()}
             assert elements == dict(self.slots)
@@ -506,6 +511,44 @@ class RepeatInterleave(Differentiated):
 class Topk(Differentiated):
     path: Path = FIXTURES / "topk.py"
     wrt: tuple[str, ...] = ('x',)
+    saved: frozenset[str] | None = frozenset({"values", "topk[1]"})
+    saved_shapes: Mapping[str, tuple[int, ...]] | None = MappingProxyType({"values": (4, 2), "topk[1]": (4, 2)})
+
+
+@case
+class TopkField(Differentiated):
+    path: Path = FIXTURES / "topk_field.py"
+    wrt: tuple[str, ...] = ("x", "b")
+    saved: frozenset[str] | None = frozenset({"pair[1]"})
+    saved_shapes: Mapping[str, tuple[int, ...]] | None = MappingProxyType({"pair[1]": (4, 2)})
+
+
+@case
+class TopkFieldRecomputed(TopkField):
+    recompute: tuple[str, ...] = ("TopkField:pair",)
+    saved: frozenset[str] | None = frozenset({"x"})
+    saved_shapes: Mapping[str, tuple[int, ...]] | None = MappingProxyType({"x": (4, 6)})
+
+
+@case
+class TopkLoop(Differentiated):
+    path: Path = FIXTURES / "topk_loop.py"
+    wrt: tuple[str, ...] = ("x", "w")
+    saved: frozenset[str] | None = frozenset({"pair[1]"})
+    saved_shapes: Mapping[str, tuple[int, ...]] | None = MappingProxyType({"pair[1]": (3, 4, 4)})
+    loops: int | None = 1
+
+
+@case
+class TopkSharded(Differentiated):
+    path: Path = FIXTURES / "topk_sharded.py"
+    wrt: tuple[str, ...] = ("x", "w")
+    saved: frozenset[str] | None = frozenset({"x", "v2", "pair[1]"})
+    saved_shapes: Mapping[str, tuple[int, ...]] | None = MappingProxyType(
+        {"x": (8, 4), "v2": (4, 2), "pair[1]": (4, 2)}
+    )
+    reshards: tuple = (((P,), (S0,)),)
+    every_reshard: bool = True
 
 
 @case
