@@ -99,11 +99,19 @@ class EmitContext:
     def blank(self) -> None:
         self.lines.append("")
 
-    def indent(self) -> None:
+    def indent(self, always: bool = False) -> None:
+        """Open a block; *always* says its body runs whenever its head is reached.
+
+        This context does not read *always*; a target asking which lines run on
+        every launch does.
+        """
         self.depth += 1
 
     def dedent(self) -> None:
         self.depth -= 1
+
+    def leaves(self) -> None:
+        """Say the statement being written can leave the function; this context does not read it."""
 
     def next_id(self) -> int:
         """The next number of the counter that suffixes every invented name."""

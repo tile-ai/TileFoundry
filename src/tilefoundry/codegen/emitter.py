@@ -9,7 +9,13 @@ from .scalar_expr import render_scalar_expr
 
 
 class CppEmitter(core.StmtVisitor[None]):
-    """Write C++ from TIR; the context carries state, this class traverses."""
+    """Write C++ from TIR; the context carries state, this class traverses.
+
+    It tells the context which blocks run whenever their head is reached -- a
+    ``for`` whose ``int`` index holds its constant bounds, with at least one
+    round -- and which statements can leave the function, for a target that
+    asks what runs on every launch.
+    """
 
     def __init__(self, *, context) -> None:
         self.context = context
@@ -21,8 +27,8 @@ class CppEmitter(core.StmtVisitor[None]):
     def emit(self, line: str) -> None:
         self.context.emit(line)
 
-    def indent(self) -> None:
-        self.context.indent()
+    def indent(self, always: bool = False) -> None:
+        self.context.indent(always)
 
     def dedent(self) -> None:
         self.context.dedent()
@@ -56,7 +62,7 @@ class CppEmitter(core.StmtVisitor[None]):
         stop = self.render_scalar(node.stop)
         step = self.render_scalar(node.step)
         self.emit(f"for (int {name} = {start}; {name} < {stop}; {name} += {step}) {{")
-        self.indent()
+        self.indent(always=runs_at_least_once(node))
         self.visit(node.body, ctx)
         self.dedent()
         self.emit("}")
@@ -69,6 +75,7 @@ class CppEmitter(core.StmtVisitor[None]):
         self.emit("}")
 
     def visit_Return(self, node: core.Return, ctx=None) -> None:
+        self.context.leaves()
         self.statement("return")
 
     def visit_Abort(self, node: tir.abort.Abort, ctx=None) -> None:
@@ -101,6 +108,24 @@ class CppEmitter(core.StmtVisitor[None]):
 
     def render_scalar(self, node) -> str:
         return render_scalar_expr(node, self.context)
+
+
+def runs_at_least_once(loop: core.For) -> bool:
+    """Whether *loop* has constant bounds and runs at least once.
+
+    ``visit_For`` writes the index as an ``int``, which narrows a start it
+    cannot hold, so the bounds are compared only when an ``int`` holds both.
+    """
+    start, stop, step = (constant_int(bound) for bound in (loop.start, loop.stop, loop.step))
+    held = all(bound is not None and -(2**31) <= bound < 2**31 for bound in (start, stop))
+    return held and step is not None and 0 < step and start < stop
+
+
+def constant_int(value) -> int | None:
+    """*value* as an ``int`` when it is a constant one, else None."""
+    if isinstance(value, expr.Constant):
+        value = value.value
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
 __all__ = ["CppEmitter"]
