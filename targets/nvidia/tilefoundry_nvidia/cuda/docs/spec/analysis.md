@@ -164,13 +164,14 @@ class PipelineMetadata(IRMetadata):
     count that access has on any path to the wait.
   - **Pipelines.** A loop runs its staged copies `lead = S - 1` iterations
     ahead, `S` the fewest slots of their rings, when every condition holds:
-    its bounds are constants and the CTA is one warp; each `cp.async` action in
+    its bounds are constants; each `cp.async` action in
     it is the only action of a `MeshRegion` child of its body and writes one
     `buffers=S` allocation that this loop and no outer one turns, and that no
     earlier action of the body accesses; each reads
     only global roots that no action writes, and its region uses no value the
     loop computes but its ring and the induction variable; every other access to those rings
-    is an action of the body itself. The family then removes the copies from
+    is an action of the body itself and, when the CTA is more than one warp, completes on
+    return through the generic proxy. The family then removes the copies from
     their places. It issues them `lead` times before the loop and after its
     entry copies, as lowering does, batch `b` at slot `b`, and once per
     iteration after the anchor, the first such access after

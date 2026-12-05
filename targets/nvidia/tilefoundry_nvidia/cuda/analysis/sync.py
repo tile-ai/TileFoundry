@@ -419,13 +419,14 @@ class Planner:
         [analysis §1](targets/nvidia/tilefoundry_nvidia/cuda/docs/spec/analysis.md#1-sync).
         ``issues_ahead`` judges each copy. This judges the loop, that each copy is alone in its
         region, and that every other access in the loop to the rings is a later action of the
-        body itself.
+        body itself and, in a CTA of more than one warp, completes on return through the generic
+        proxy.
         """
         loop = inner.owner
         bounds = tuple(expr.static_dim_value(value) for value in (loop.start, loop.extent, loop.step))
         threads = prod(topology.size for topology in self.context.topologies or () if topology.name == "thread")
-        warp = self.context.target.architecture.max_threads_per_warp
-        if None in bounds or bounds[2] <= 0 or bounds[1] <= bounds[0] or threads > warp:
+        several_warps = threads > self.context.target.architecture.max_threads_per_warp
+        if None in bounds or bounds[2] <= 0 or bounds[1] <= bounds[0]:
             return
         rings = self.staged_rings(loop)
         under = self.scopes_under(inner)
@@ -450,8 +451,11 @@ class Planner:
             return
         spans = {span for _, _, action in copies for use in action.uses if use.effect.write for span in use.spans}
         if any(
-            item[0] is not inner and item not in copies and any(touches(use, spans) for use in item[2].uses)
-            for item in actions
+            item not in copies and touches(use, spans) and (
+                item[0] is not inner
+                or several_warps and (use.effect.mechanism, use.effect.proxy) != (Mechanism.ON_RETURN, Proxy.GENERIC)
+            )
+            for item in actions for use in item[2].uses
         ):
             return
         for _, position, action in copies:
