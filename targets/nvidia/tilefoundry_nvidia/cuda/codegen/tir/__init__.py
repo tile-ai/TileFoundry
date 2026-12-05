@@ -11,6 +11,7 @@ from . import (
     nn,
     prim_function,
     reduce,
+    slice,
     stmts,
     sync,
     tuple_get_item,

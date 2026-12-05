@@ -145,6 +145,8 @@ class Context(codegen.EmitContext):
         """The name declared ahead of the kernel for each pair of operand types a check reads."""
         self.launch_checks: list[str] = []
         """What the launcher of the kernel being written tests before it launches."""
+        self.sources: dict[int, tuple] = {}
+        """What each bound view, pointer or tuple was written over; see ``write_over``."""
 
     def declare_smem_base(self, write: Callable[[Context], None]) -> None:
         """Run *write*, declaring the dynamic shared-memory base ahead of it if it names the base.
@@ -234,6 +236,18 @@ class Context(codegen.EmitContext):
         """Have the launcher test *check* before it launches, once however often it is asked."""
         if check not in self.launch_checks:
             self.launch_checks.append(check)
+
+    def write_over(self, var, sources: tuple) -> None:
+        """Record what *var* was written over, so a view over it is checked where it starts.
+
+        A view or a pointer gives each window of registers it may start at, a tuple each
+        tuple of elements it may hold.
+        """
+        self.sources[id(var)] = sources
+
+    def written_over(self, var) -> tuple:
+        """What *var* was written over; empty when it was written over no other value."""
+        return self.sources.get(id(var), ())
 
     def bind_extents(self, params: Iterable[codegen.TensorSignature]) -> None:
         """Say where the kernel reads the extent of every dimension its types leave open.

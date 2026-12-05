@@ -94,6 +94,25 @@ class Context(EmitContext):
     ([shard §6.1](../../../../../../docs/spec/shard.md#61-shard-attr-semantics)),
     and every emitter that asks how a value was written reads that projection.
     A tile that varies only per CTA is plain to the threads of that CTA.
+  - A `PtrOf` of a `Slice` points at the first element of the window. Over a
+    plain layout it adds the offset that layout gives the starts. Over a register
+    `ShardLayout` it adds the register the base holds the starts in
+    ([runtime §2.6.2](runtime.md#262-opscopycuh)), so the starts MUST be static.
+    A view over that pointer reads its own shape from there, as over memory: the
+    window's sizes are not read. Over registers the window MUST step 1 on each
+    axis, and the view MUST be a register `ShardLayout` at the base's rank that
+    lies within the base from the starts and numbers each element it reads as
+    the register the base holds it in. Codegen refuses any other view. It
+    compares registers only: which lane holds each element is the view's
+    own layout to state, as for any view. A `Slice` value over registers is
+    written as that view, typed as the `Slice`. A `Slice` value over any other
+    storage is refused. Each `Slice` and `TensorView` inline in the pointer is
+    held to the same rules as if it were bound: a `Slice` as the view its own
+    type states, a `TensorView` as itself. A view over another view starts
+    where that view does, so it is held to the same rules over the pointer that
+    view was written over, whether that view is inline, bound, behind a bound
+    pointer or a tuple element. Over an element picked at run time it is held
+    to them over each element it may pick.
   - A `Copy` of two plain operands with a dynamic shape reads each through its
     own layout, swizzle and offset included, at the run-time extents. An
     operand with no stated layout is read as one contiguous run. Each entry of
