@@ -290,6 +290,24 @@ class LocalViewCase(Case):
 
     def guard(self, state, problems):
         function = state.entry_function()
+        if self.name == "InnerSplitView":
+            source = torch.arange(6, dtype=torch.float32).reshape(3, 2)
+            pieces = tuple(
+                (types.Placement({"gpu": unit_id}), source[:, unit_id : unit_id + 1].clone())
+                for unit_id in range(2)
+            )
+            result = evaluator.evaluate(function, core.ShardTensor(function.params[0].type, pieces))
+            torch.testing.assert_close(result.to_global().tensor, source[1], rtol=0, atol=0)
+            return
+        if self.name == "BroadcastSplitView":
+            source = torch.arange(8, dtype=torch.float32).reshape(4, 2)
+            pieces = tuple(
+                (types.Placement({"gpu": unit_id}), source[unit_id * 2 : (unit_id + 1) * 2].clone())
+                for unit_id in range(2)
+            )
+            result = evaluator.evaluate(function, core.ShardTensor(function.params[0].type, pieces))
+            torch.testing.assert_close(result.to_global().tensor, source[:, 1:2], rtol=0, atol=0)
+            return
         source = torch.arange(256 * 8 * 4 * 128).reshape(256, 8, 4, 128).float()
         if self.name == "BroadcastView":
             pieces = ((types.Placement({"gpu": 0}), source),)
@@ -313,6 +331,18 @@ class LocalViewBroadcast(LocalViewCase):
 class LocalViewSplit(LocalViewCase):
     path: Path = _LOCAL_VIEW
     name: str | None = "SplitView"
+
+
+@case
+class LocalViewInnerSplit(LocalViewCase):
+    path: Path = _LOCAL_VIEW
+    name: str | None = "InnerSplitView"
+
+
+@case
+class LocalViewBroadcastSplit(LocalViewCase):
+    path: Path = _LOCAL_VIEW
+    name: str | None = "BroadcastSplitView"
 
 
 CASES = special(LocalViewCase)
