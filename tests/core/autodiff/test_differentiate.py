@@ -743,6 +743,67 @@ class Moe(Differentiated):
     wrt: tuple[str, ...] = ("x", "wg", "experts")
 
 
+@case
+class KcpChild(Differentiated):
+    path: Path = FIXTURES / "module_rule.py"
+    name: str | None = "KcpBlock"
+    wrt: tuple[str, ...] = ("x", "w")
+    saved: frozenset[str] | None = frozenset({"x", "w", "h", "kcp[1]"})
+    saved_shapes: Mapping[str, tuple[int, ...]] | None = MappingProxyType(
+        {"x": (8, 4), "w": (8, 4), "h": (8, 4), "kcp[1]": (1, 4)}
+    )
+    slots: Mapping[str, tuple[str, ...]] | None = MappingProxyType({"kcp": ("Kcp",)})
+    reshards: tuple = (((P,), (B,)),)
+    every_reshard: bool = True
+
+
+@case
+class KcpChildParentRecomputed(KcpChild):
+    recompute: tuple[str, ...] = ("KcpBlock",)
+    saved: frozenset[str] | None = frozenset({"x", "w", "kcp[1]"})
+    saved_shapes: Mapping[str, tuple[int, ...]] | None = MappingProxyType(
+        {"x": (8, 4), "w": (8, 4), "kcp[1]": (1, 4)}
+    )
+
+
+@case
+class KcpLoop(KcpChild):
+    name: str | None = "KcpLoop"
+    wrt: tuple[str, ...] = ("x",)
+    saved: frozenset[str] | None = frozenset({"h", "kcp[1]"})
+    saved_shapes: Mapping[str, tuple[int, ...]] | None = MappingProxyType({"h": (2, 8, 4), "kcp[1]": (2, 1, 4)})
+    slots: Mapping[str, tuple[str, ...]] | None = MappingProxyType({"kcp": ("Kcp",)})
+    loops: int | None = 1
+
+
+@case
+class KcpList(KcpChild):
+    """A loop calls each element of a ModuleList whose Module has a rule."""
+
+    name: str | None = "KcpList"
+    wrt: tuple[str, ...] = ("x",)
+    saved: frozenset[str] | None = frozenset({"h", "kcps.*[1]"})
+    saved_shapes: Mapping[str, tuple[int, ...]] | None = MappingProxyType({"h": (2, 8, 4), "kcps.*[1]": (2, 1, 4)})
+    slots: Mapping[str, tuple[str, ...]] | None = MappingProxyType({"kcps": ("Kcp", "Kcp")})
+    loops: int | None = 1
+
+
+@case
+class KcpStackOneLayer(KcpChild):
+    """An element cut out to recompute is copied; its child Module that has a rule is not."""
+
+    name: str | None = "KcpStack"
+    recompute: tuple[str, ...] = ("KcpStack.layers.1:h",)
+    saved: frozenset[str] | None = None
+    saved_shapes: Mapping[str, tuple[int, ...]] | None = None
+    slots: Mapping[str, tuple[str, ...]] | None = MappingProxyType(
+        {"layers_0": ("KcpBlockForward",), "layers_1": ("KcpBlock_1Forward",)}
+    )
+    loops: int | None = 2
+    index_inline: bool = True
+    every_reshard: bool = False
+
+
 CASES = special(Differentiated)
 
 
@@ -821,6 +882,8 @@ REFUSED = (
     ("module_list_range.py:Stack", ("x",), ("Stack.layers.1:h",), "loop over 'layers' must be range(a, b) with step 1"),
     ("module_list_const.py:Stack", ("x",), ("Stack.layers.1:h",), "'Layer' holds a ConstTensor"),
     ("module_list_name_taken.py:Stack", ("x",), ("Stack.layers.1:h",), "'layers_0' is already a name in 'Stack'"),
+    ("module_rule.py:KcpBlock", ("x",), ("Kcp:hm",), "'Kcp' has an autodiff rule; differentiate does not enter it"),
+    ("module_rule.py:KcpBlock", ("x",), ("KcpBlock.kcp",), "'Kcp' has an autodiff rule; differentiate does not enter it"),
 )
 
 

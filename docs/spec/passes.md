@@ -531,10 +531,9 @@ through `saved`.
   of each `wrt` parameter, in `wrt` order: one value for one name, a tuple for
   more. The gradient of a tuple parameter is a tuple of the same structure.
 - `saved` holds only what the backward reads: values the forward computed, and
-  parameters by reference; when the backward reads only constant-index fields of
-  a tuple value, `saved` (and a loop's stacks) holds only those fields. A value
-  named in `recompute` is computed again in the backward from what it reads,
-  which `saved` holds instead.
+  parameters by reference; of a tuple, only the fields read. A value named in
+  `recompute` is computed again in the backward from what it reads, which
+  `saved` holds instead.
 - A function of the same Module that the entry calls is differentiated with
   respect to each of its floating point parameters that is not a `ConstTensor`.
   Each Module keeps one forward and one backward version of it under its own
@@ -589,7 +588,10 @@ through `saved`.
   a loop's carry and each gradient parameter of a backward, which has
   `gradient_layout` of its result's layout.
 - Each Op that can be differentiated registers one rule
-  ([visitor-registry §12](./visitor-registry.md#12-instance-5--autodiff)).
+  ([visitor-registry §12](./visitor-registry.md#12-instance-5--autodiff)). A
+  `Module` can register one too. `differentiate` applies it at each call of
+  that `Module` and does not enter it; `<Name>Forward` keeps the call. The rule
+  reads the call without its run-time instance indices.
 - `recompute` items are selectors. `Root` is the name of *module*; a function
   left out is the entry; the variable is the name the author bound:
 
@@ -627,8 +629,8 @@ through `saved`.
   by a constant index `i` is `<slot>_<n>[i - start]`. An enclosing loop is not
   cut. A slot whose elements are all one definition is not cut.
 - `saved_values` lists the items of a generated forward's `saved` with the name
-  the author bound (`<name>[<i>]` for one field of a named tuple, `v<index>`
-  when there is none), the type, and the origin:
+  the author bound (`<name>[<i>]` for a field of a tuple, `v<index>` when there
+  is none), the type, and the origin:
   `parameter`, `carry`, the Op and its source line, or the call whose `saved`
   it is; a stack names the trip count first (`stack of 5: ...`). A saved view
   keeps the bytes of what it views alive: its `buffer` is the value reached
@@ -652,7 +654,8 @@ through `saved`.
     static, that has no carry, or that carries a tuple; a loop value the
     backward reads that is `Partial`; a call that reaches past one child slot;
     a callee named `backward`; a `recompute` selector that is empty or ends in
-    `:`, naming no reachable Module, a Module name two reachable Modules share,
+    `:`, naming a `Module` that has an autodiff rule, naming no reachable
+    Module, a Module name two reachable Modules share,
     no function, a function without a variable, no value, two values of one
     name, a parameter, a value computed by a call rather than an Op, or a value
     inside a loop body (the first version saves every value of a loop body); an

@@ -13,6 +13,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import NoReturn
 
+from tilefoundry.interfaces import autodiff
 from tilefoundry.ir import core, expr
 from tilefoundry.ir.hir import tensor
 
@@ -196,6 +197,8 @@ def copied(definition: core.Module, taken: set[str]) -> core.Module:
     memo: dict[int, core.Module] = {}
 
     def copy(module: core.Module) -> core.Module:
+        if autodiff.registry.has(module):
+            return module
         if id(module) not in memo:
             name = fresh(module.name, taken)
             children = {

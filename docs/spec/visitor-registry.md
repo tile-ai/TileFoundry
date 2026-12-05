@@ -1062,7 +1062,8 @@ full ordered matcher path. [schedule](./schedule.md) owns acceptance and
 reverse and asks this registry for the rule of each Op it meets. The package
 `tilefoundry.interfaces.autodiff` owns `registry`, the registration function
 `autodiff.register` and `autodiff.Context`. A rule is registered in the Op's
-own file, like the other rules of the Op.
+own file, like the other rules of the Op. A `Module` registers a rule the same
+way; its key is the `Module` object.
 
 ```python
 # tilefoundry.interfaces.autodiff
