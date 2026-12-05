@@ -18,7 +18,34 @@ This applies when it asks for more than 48 KiB of dynamic shared memory. A launc
 launch status immediately and returns the CUDA error text or null, including
 when the device refuses the raised limit. Host entries raise on an error; no
 exception crosses the C ABI and a refused launch never returns as though the
-kernel ran. A host unit MUST NOT reference CUDA or CuTe
+kernel ran. Before it launches, a launcher tests each parameter that a
+`copy_async` run on every launch reads, and returns the error text the same way
+when the copy would start off the boundary `cp.async` reads it on
+([runtime §2.6](runtime.md#26-cudaops)). A copy counts as run on every launch when
+every launch enters each block of the kernel around it and no statement written
+before it can leave the kernel. The blocks every launch enters are the kernel's
+body, a mesh scope, a `for` whose `int` index holds its constant bounds, with at
+least one round, and the guard of a slice that holds unit 0 of its topologies --
+CTA 0, or thread 0 of each CTA. No other unit is known to be launched, since the
+launcher holds neither the grid nor the block it is handed against the mesh. An
+`if`, a `while`, a variant's branch and a slice starting past unit 0 are blocks a
+launch may skip. A writer of a condition or loop in a kernel MUST open its body
+through the context's `indent`
+([codegen §2.3](../../../../../../docs/spec/codegen.md#23-emitcontext)),
+stating whether every launch enters it, and a writer of a statement that can leave
+the kernel MUST say so through `leaves`; codegen sees no block opened otherwise.
+Codegen traces where the copy
+starts in the parameter, through views and slices, as a constant and a step only
+the device knows. A loop index counts as its start plus a multiple of its step. A
+copy whose source it cannot trace to a parameter, or whose operand types are not
+static, is not tested, nor is an indexed copy with a fill, which may read no byte
+of its source. The runtime folds where each unit's slice starts into the
+boundary. So the launcher tests one condition per tested copy and walks no unit
+or block. For a tested copy that is not indexed, the kernel asserts at compile time
+that its two operands project to the views of the types the test names, and that
+their boundary is the one tested. An indexed copy is tested against the width it
+is handed, and the kernel asserts nothing for it.
+A host unit MUST NOT reference CUDA or CuTe
 types.
 
 CUDA registers the host writer for shared `Launch` at
@@ -67,6 +94,25 @@ class Context(EmitContext):
     ([shard §6.1](../../../../../../docs/spec/shard.md#61-shard-attr-semantics)),
     and every emitter that asks how a value was written reads that projection.
     A tile that varies only per CTA is plain to the threads of that CTA.
+  - A `PtrOf` of a `Slice` points at the first element of the window. Over a
+    plain layout it adds the offset that layout gives the starts. Over a register
+    `ShardLayout` it adds the register the base holds the starts in
+    ([runtime §2.6.2](runtime.md#262-opscopycuh)), so the starts MUST be static.
+    A view over that pointer reads its own shape from there, as over memory: the
+    window's sizes are not read. Over registers the window MUST step 1 on each
+    axis, and the view MUST be a register `ShardLayout` at the base's rank that
+    lies within the base from the starts and numbers each element it reads as
+    the register the base holds it in. Codegen refuses any other view. It
+    compares registers only: which lane holds each element is the view's
+    own layout to state, as for any view. A `Slice` value over registers is
+    written as that view, typed as the `Slice`. A `Slice` value over any other
+    storage is refused. Each `Slice` and `TensorView` inline in the pointer is
+    held to the same rules as if it were bound: a `Slice` as the view its own
+    type states, a `TensorView` as itself. A view over another view starts
+    where that view does, so it is held to the same rules over the pointer that
+    view was written over, whether that view is inline, bound, behind a bound
+    pointer or a tuple element. Over an element picked at run time it is held
+    to them over each element it may pick.
   - A `Copy` of two plain operands with a dynamic shape reads each through its
     own layout, swizzle and offset included, at the run-time extents. An
     operand with no stated layout is read as one contiguous run. Each entry of

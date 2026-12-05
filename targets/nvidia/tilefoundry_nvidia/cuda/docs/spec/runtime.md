@@ -386,6 +386,16 @@ __device__ void copy(TSrc const &src, TDst &dst);
 template <class TSrc, class TDst>
 __device__ void copy_async(TSrc const &src, TDst &dst);
 
+template <class TSrc, class TDst>
+CUTE_HOST_DEVICE constexpr int copy_async_start();
+
+inline const char *copy_async_misread(char const *name, void const *pointer,
+                                      int offset, int step, int bytes);
+
+template <class TSrc, class TDst>
+const char *copy_async_misread(char const *name, void const *pointer,
+                               int offset, int step);
+
 template <class ExecutionMesh, int Bytes, class TSrc, class TDst, class TIndex>
 __device__ void copy_async(TSrc const &src, TDst &dst, TIndex const &index);
 
@@ -421,6 +431,7 @@ The entry takes tensors. It reads the transfer shape, the strides, the element t
   - The name is the contract. If `cp.async` cannot move a pair of projected views in words of 4 bytes or more, the pair does not compile. Such a pair takes `ops::copy` instead. This entry has no hidden synchronous tier for the caller to wait on.
   - Every word lies inside both slices.
   - The two projected slices hold the same number of elements. When a unit owns part of a wider destination, the shard layout of the destination states that part. The runtime does not borrow the offset of the source for it.
+  - A source read from a kernel parameter MUST start on the boundary of the word `cp.async` reads it in. A PyTorch view at a storage offset need not. `copy_async_start` states that boundary for a pair of operand types: the word this entry takes from the two projected layouts, when the strides of the source's shard put every unit's slice on it. The launcher tests the parameter's address against it before the kernel runs ([codegen](codegen.md)), and `copy_async_misread` writes the error naming the parameter. An indexed copy is tested against the `Bytes` it is handed. No test is made for a copy codegen cannot show runs on every launch, for an indexed copy with a fill, when the slices start apart, when the source is swizzled, or when the device alone knows where the copy starts to within less than the word. Such a copy faults on the address at run time if it reads it.
   - Runtime implementation details such as vector width and tail handling live
     in code comments, not this spec entry.
 
