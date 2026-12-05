@@ -197,7 +197,7 @@ def copied(definition: core.Module, taken: set[str]) -> core.Module:
     memo: dict[int, core.Module] = {}
 
     def copy(module: core.Module) -> core.Module:
-        if autodiff.module_rule(module) is not None:
+        if autodiff.registry.has(module):
             return module
         if id(module) not in memo:
             name = fresh(module.name, taken)

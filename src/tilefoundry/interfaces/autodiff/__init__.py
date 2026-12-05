@@ -1,4 +1,4 @@
-"""Reverse-mode differentiation: rules registered per Op or Module."""
+"""Reverse-mode differentiation: rules registered per Op."""
 
 from .context import Context, build, gradient_layout, scalar
-from .registry import module_rule, register, registry
+from .registry import register, registry

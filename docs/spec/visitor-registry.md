@@ -1059,13 +1059,11 @@ full ordered matcher path. [schedule](./schedule.md) owns acceptance and
 ## 12. Instance 5 — `autodiff`
 
 `differentiate` ([passes](./passes.md)) walks the body of a forward function in
-reverse and asks this registry for the rule of each Op — or child `Module` — it
-meets. The package `tilefoundry.interfaces.autodiff` owns `registry`, the
-registration function `autodiff.register`, `autodiff.module_rule`, and
-`autodiff.Context`. An Op's rule is registered in the Op's own file, like the
-other rules of the Op; a `Module` registers a rule of the same signature with
-`@autodiff.register(Mod)` to state its backward from its inputs and outputs
-without differentiating inside its body.
+reverse and asks this registry for the rule of each Op it meets. The package
+`tilefoundry.interfaces.autodiff` owns `registry`, the registration function
+`autodiff.register` and `autodiff.Context`. A rule is registered in the Op's
+own file, like the other rules of the Op. A `Module` registers a rule the same
+way; its key is the `Module` object.
 
 ```python
 # tilefoundry.interfaces.autodiff
@@ -1096,9 +1094,7 @@ def scalar(value: int | float, dtype: DType) -> Constant:
     `ctx.call` is `build` plus type inference; `build` and `scalar` serve code
     whose values the type inference of the whole function types later, such
     as the stacks `differentiate` adds to a forward loop.
-  - One rule per Op class or `Module` instance; `module_rule` resolves a
-    `Module` by identity first and then by `Module.name` so a printed and
-    reloaded program keeps its rule. A rule dispatches on the kind of the Op (`Binary`,
+  - One rule per Op class. A rule dispatches on the kind of the Op (`Binary`,
     `Unary`, `Reduce`) itself; a kind it does not support raises `ValueError`
     naming the Op and the kind.
   - An Op with no rule raises `MissingHandlerError` from `registry.require`.

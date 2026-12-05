@@ -139,7 +139,6 @@ class Differentiated(Case):
     reshards: tuple[tuple[tuple, tuple], ...] = ()
     every_reshard: bool = False
     """True: ``reshards`` are all the Reshards of the backward, in any order."""
-    reload_before_differentiate: bool = False
     rtol: float = 1e-5
     atol: float = 1e-6
     dims: Mapping[str, int] = MappingProxyType({})
@@ -149,8 +148,6 @@ class Differentiated(Case):
         return f"{super().id}[{','.join(self.recompute)}]" if self.recompute else super().id
 
     def guard(self, module, problems):
-        if self.reload_before_differentiate:
-            module = reload(inspection.as_script(module), module.name)
         before = inspection.as_script(module)
         forward, backward = differentiate.differentiate(module, wrt=self.wrt, recompute=self.recompute)
         assert inspection.as_script(module) == before, "differentiate changed its input Module"
@@ -751,9 +748,9 @@ class KcpChild(Differentiated):
     path: Path = FIXTURES / "module_rule.py"
     name: str | None = "KcpBlock"
     wrt: tuple[str, ...] = ("x", "w")
-    saved: frozenset[str] | None = frozenset({"x", "w", "h", "v1"})
+    saved: frozenset[str] | None = frozenset({"x", "w", "h", "kcp[1]"})
     saved_shapes: Mapping[str, tuple[int, ...]] | None = MappingProxyType(
-        {"x": (8, 4), "w": (8, 4), "h": (8, 4), "v1": (1, 4)}
+        {"x": (8, 4), "w": (8, 4), "h": (8, 4), "kcp[1]": (1, 4)}
     )
     slots: Mapping[str, tuple[str, ...]] | None = MappingProxyType({"kcp": ("Kcp",)})
     reshards: tuple = (((P,), (B,)),)
@@ -761,44 +758,50 @@ class KcpChild(Differentiated):
 
 
 @case
-class KcpChildReloaded(KcpChild):
-    reload_before_differentiate: bool = True
-    saved: frozenset[str] | None = frozenset({"x", "w", "h", "o___[1]"})
-    saved_shapes: Mapping[str, tuple[int, ...]] | None = MappingProxyType(
-        {"x": (8, 4), "w": (8, 4), "h": (8, 4), "o___[1]": (1, 4)}
-    )
-
-    @property
-    def id(self) -> str:
-        return f"{super().id}[reloaded]"
-
-
-@case
 class KcpChildParentRecomputed(KcpChild):
     recompute: tuple[str, ...] = ("KcpBlock",)
-    saved: frozenset[str] | None = frozenset({"x", "w", "v2"})
+    saved: frozenset[str] | None = frozenset({"x", "w", "kcp[1]"})
     saved_shapes: Mapping[str, tuple[int, ...]] | None = MappingProxyType(
-        {"x": (8, 4), "w": (8, 4), "v2": (1, 4)}
+        {"x": (8, 4), "w": (8, 4), "kcp[1]": (1, 4)}
     )
 
 
 @case
-class KcpRoot(KcpChild):
-    name: str | None = "Kcp"
+class KcpLoop(KcpChild):
+    name: str | None = "KcpLoop"
     wrt: tuple[str, ...] = ("x",)
-    saved: frozenset[str] | None = frozenset({"x", "v1"})
-    saved_shapes: Mapping[str, tuple[int, ...]] | None = MappingProxyType({"x": (8, 4), "v1": (1, 4)})
-    slots: Mapping[str, tuple[str, ...]] | None = MappingProxyType({})
+    saved: frozenset[str] | None = frozenset({"h", "kcp[1]"})
+    saved_shapes: Mapping[str, tuple[int, ...]] | None = MappingProxyType({"h": (2, 8, 4), "kcp[1]": (2, 1, 4)})
+    slots: Mapping[str, tuple[str, ...]] | None = MappingProxyType({"kcp": ("Kcp",)})
+    loops: int | None = 1
 
 
 @case
-class KcpLoopCase(KcpChild):
-    name: str | None = "KcpLoop"
+class KcpList(KcpChild):
+    """A loop calls each element of a ModuleList whose Module has a rule."""
+
+    name: str | None = "KcpList"
     wrt: tuple[str, ...] = ("x",)
-    saved: frozenset[str] | None = frozenset({"h", "v1"})
-    saved_shapes: Mapping[str, tuple[int, ...]] | None = MappingProxyType({"h": (2, 8, 4), "v1": (2, 1, 4)})
-    slots: Mapping[str, tuple[str, ...]] | None = MappingProxyType({"kcp": ("Kcp",)})
+    saved: frozenset[str] | None = frozenset({"h", "kcps.*[1]"})
+    saved_shapes: Mapping[str, tuple[int, ...]] | None = MappingProxyType({"h": (2, 8, 4), "kcps.*[1]": (2, 1, 4)})
+    slots: Mapping[str, tuple[str, ...]] | None = MappingProxyType({"kcps": ("Kcp", "Kcp")})
     loops: int | None = 1
+
+
+@case
+class KcpStackOneLayer(KcpChild):
+    """An element cut out to recompute is copied; its child Module that has a rule is not."""
+
+    name: str | None = "KcpStack"
+    recompute: tuple[str, ...] = ("KcpStack.layers.1:h",)
+    saved: frozenset[str] | None = None
+    saved_shapes: Mapping[str, tuple[int, ...]] | None = None
+    slots: Mapping[str, tuple[str, ...]] | None = MappingProxyType(
+        {"layers_0": ("KcpBlockForward",), "layers_1": ("KcpBlock_1Forward",)}
+    )
+    loops: int | None = 2
+    index_inline: bool = True
+    every_reshard: bool = False
 
 
 CASES = special(Differentiated)

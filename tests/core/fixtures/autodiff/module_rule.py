@@ -1,4 +1,4 @@
-"""A Module with an @autodiff.register rule, inner Ops without rules, and compact saved output."""
+"""A Module with an autodiff rule: one call, a loop, a ModuleList, and a copied element."""
 
 from __future__ import annotations
 
@@ -58,4 +58,33 @@ class KcpLoop:
             for _ in range(2):
                 o, _ = kcp(h)
                 h = o
+            return h
+
+
+@module(entry="forward", target=TARGET, topologies=TOPOLOGIES)
+class KcpList:
+    mesh = MESH
+    kcps = ModuleList(Kcp, 2)
+
+    @func
+    def forward(x: SPLIT):
+        with mesh:
+            h = x
+            for t in range(2):
+                o, _ = kcps[t](h)
+                h = o
+            return h
+
+
+@module(entry="forward", target=TARGET, topologies=TOPOLOGIES)
+class KcpStack:
+    mesh = MESH
+    layers = ModuleList(KcpBlock, 2)
+
+    @func
+    def forward(x: SPLIT, w: SPLIT):
+        with mesh:
+            h = x
+            for t in range(2):
+                h = layers[t](h, w)
             return h
