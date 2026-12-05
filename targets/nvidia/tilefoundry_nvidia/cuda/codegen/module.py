@@ -21,6 +21,7 @@ from tilefoundry import codegen, target
 from tilefoundry.interfaces import valuation
 from tilefoundry.ir import core, expr
 from tilefoundry_nvidia.cuda import target as cuda_target
+from tilefoundry_nvidia.cuda.codegen.tir.memory import tensor_view
 
 from .abi import (
     PLACEMENT,
@@ -89,17 +90,42 @@ def define(
     kernel: codegen.CallableSignature,
     ctx: Context,
 ) -> None:
-    """The kernel and the launcher that launches it, in that order."""
-    define_kernel(fn, kernel, ctx)
+    """The kernel and the launcher that launches it, in that order.
+
+    The operand types the launcher's checks read are declared ahead of both,
+    since the kernel asserts its own operands project to the same views.
+    """
+    ctx.start_launch_checks(kernel.name, tensor_view.loop_indices(*written_bodies(fn)))
+    body = ctx.capture(lambda scope: define_kernel(fn, kernel, scope))
+    for (src, dst), name in ctx.launch_operands.items():
+        ctx.emit(f"using {name}_src = {src};")
+        ctx.emit(f"using {name}_dst = {dst};")
+    if ctx.launch_operands:
+        ctx.blank()
+    for line in body.split("\n"):
+        ctx.emit(line)
     ctx.blank()
     define_launcher(launcher, kernel, ctx)
+
+
+def written_bodies(fn: core.ModuleFunction) -> tuple[core.Sequential, ...]:
+    """The TIR bodies the kernel of *fn* writes.
+
+    A dispatch writes those of its variants in place of its own, and an HIR
+    function writes only calls to the device bodies a person fills in.
+    """
+    if not isinstance(fn, core.PrimFunction):
+        return ()
+    if fn.variants:
+        return tuple(body for variant in fn.variants for body in written_bodies(variant))
+    return (fn.body,)
 
 
 def define_kernel(fn: core.ModuleFunction, kernel: codegen.CallableSignature, ctx: Context) -> None:
     """The ``__global__``: what it was told, then what it was written to do."""
     ctx.reset_barrier_ids()
     ctx.emit(f"__global__ void {kernel.name}({ctx.parameters(kernel)}) {{")
-    ctx.indent()
+    ctx.indent(always=True)
     ctx.declare_smem_base(lambda scope: write_kernel_body(fn, kernel, scope))
     ctx.dedent()
     ctx.emit("}")
@@ -122,10 +148,14 @@ def define_launcher(
     CUDA grants a kernel 48 KiB of dynamic shared memory unless it opts in to more,
     so a larger request first raises the kernel's limit to what the launch asks for.
     It returns the CUDA error text when the device refuses either step and null
-    otherwise, so the host raises without an exception crossing the C ABI.
+    otherwise, so the host raises without an exception crossing the C ABI. A
+    ``copy_async`` reading a parameter off the boundary it reads on is refused
+    first, the same way, one test per copy that runs on every launch.
     """
     ctx.emit(f'extern "C" const char* {launcher.name}({ctx.parameters(launcher, exported=True)}) {{')
     ctx.indent()
+    for check in ctx.launch_checks:
+        ctx.emit(check)
     tell_the_block(launcher, ctx)
     grid_x, block_x, smem = (signature.name for signature in launcher.trailing)
     ctx.emit(f"dim3 grid({grid_x}, 1, 1);")

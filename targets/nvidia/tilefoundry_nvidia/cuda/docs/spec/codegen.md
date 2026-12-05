@@ -18,7 +18,34 @@ This applies when it asks for more than 48 KiB of dynamic shared memory. A launc
 launch status immediately and returns the CUDA error text or null, including
 when the device refuses the raised limit. Host entries raise on an error; no
 exception crosses the C ABI and a refused launch never returns as though the
-kernel ran. A host unit MUST NOT reference CUDA or CuTe
+kernel ran. Before it launches, a launcher tests each parameter that a
+`copy_async` run on every launch reads, and returns the error text the same way
+when the copy would start off the boundary `cp.async` reads it on
+([runtime §2.6](runtime.md#26-cudaops)). A copy counts as run on every launch when
+every launch enters each block of the kernel around it and no statement written
+before it can leave the kernel. The blocks every launch enters are the kernel's
+body, a mesh scope, a `for` whose `int` index holds its constant bounds, with at
+least one round, and the guard of a slice that holds unit 0 of its topologies --
+CTA 0, or thread 0 of each CTA. No other unit is known to be launched, since the
+launcher holds neither the grid nor the block it is handed against the mesh. An
+`if`, a `while`, a variant's branch and a slice starting past unit 0 are blocks a
+launch may skip. A writer of a condition or loop in a kernel MUST open its body
+through the context's `indent`
+([codegen §2.3](../../../../../../docs/spec/codegen.md#23-emitcontext)),
+stating whether every launch enters it, and a writer of a statement that can leave
+the kernel MUST say so through `leaves`; codegen sees no block opened otherwise.
+Codegen traces where the copy
+starts in the parameter, through views and slices, as a constant and a step only
+the device knows. A loop index counts as its start plus a multiple of its step. A
+copy whose source it cannot trace to a parameter, or whose operand types are not
+static, is not tested, nor is an indexed copy with a fill, which may read no byte
+of its source. The runtime folds where each unit's slice starts into the
+boundary. So the launcher tests one condition per tested copy and walks no unit
+or block. For a tested copy that is not indexed, the kernel asserts at compile time
+that its two operands project to the views of the types the test names, and that
+their boundary is the one tested. An indexed copy is tested against the width it
+is handed, and the kernel asserts nothing for it.
+A host unit MUST NOT reference CUDA or CuTe
 types.
 
 CUDA registers the host writer for shared `Launch` at
