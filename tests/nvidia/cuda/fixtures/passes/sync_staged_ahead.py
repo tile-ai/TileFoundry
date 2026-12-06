@@ -2,8 +2,12 @@
 
 The schedule is the same; only the stage tiles declare ``buffers=3``. The sync plan issues
 each slice's copies two slices ahead, so a slice's read waits for one group less than all.
+``FourWarps`` is ``sm89_atom_windows.py:FourWarps`` with both rings of three slots.
+``MixedSlots`` is that over eight K slices with a four-slot A ring, so each A copy refills the
+slot read two slices before.
 """
 
+from tests.nvidia.cuda.fixtures.integration.sm89_atom_windows import four_warps
 from tilefoundry.dsl import *
 from tilefoundry_nvidia import cuda
 
@@ -89,3 +93,5 @@ def _staged(K):
 
 OneSlice = _staged(32)
 FourSlices = _staged(128)
+FourWarps = four_warps(128, 3, 3)
+MixedSlots = four_warps(256, 4, 3)

@@ -382,6 +382,39 @@ class StagedCopiesAhead(SyncCase):
         assert [guarded for _, _, guarded in staged[:14]] == [False] * 10 + [True, True, False, False]
 
 
+def _four_warps_ahead(module):
+    """``StagedCopiesAhead``'s order up to the first MMA, with a barrier over all 128 threads."""
+    staged = _staged(module)
+    kinds = [type(op) for op, _, _ in staged]
+    copy, commit = tir.async_copy.CopyAsync, tir.async_copy.CpAsyncCommit
+    assert kinds[:14] == [copy, copy, commit] * 2 + _STEADY
+    assert staged[6][0].n == 1
+    assert tir.sync.classify(staged[7][0].mesh) is tir.sync.SyncBarrier.SYNCTHREADS
+    assert [guarded for _, _, guarded in staged[:14]] == [False] * 10 + [True, True, False, False]
+
+
+@case
+class StagedCopiesAheadFourWarps(SyncCase):
+    """Four warps keep the order of ``FourSlices``; the barrier before each read spans the CTA."""
+
+    path: Path = FIXTURES / "passes/sync_staged_ahead.py"
+    name: str | None = "FourWarps"
+
+    def guard(self, state, problems):
+        _four_warps_ahead(state)
+
+
+@case
+class StagedCopiesAheadMixedSlots(SyncCase):
+    """Rings of four and three slots run as far ahead as the smaller allows."""
+
+    path: Path = FIXTURES / "passes/sync_staged_ahead.py"
+    name: str | None = "MixedSlots"
+
+    def guard(self, state, problems):
+        _four_warps_ahead(state)
+
+
 @case
 class StagedCopiesAheadOneSlice(SyncCase):
     """One K slice: the second batch before the loop and the batch in it commit empty groups."""
@@ -516,12 +549,67 @@ class StagedWrittenBeforeCopy(SyncCase):
         _kept(state)
 
 
+def _rows_ahead(module):
+    """The row runs two iterations ahead and each read follows a wait for one group less than all.
+
+    Returns the kind and thread run of the barrier between that wait and the read.
+    """
+    staged = _staged(module)
+    kinds = [type(op) for op, _, _ in staged]
+    copy, commit = tir.async_copy.CopyAsync, tir.async_copy.CpAsyncCommit
+    wait = tir.async_copy.CpAsyncWait
+    assert kinds[:9] == [copy, commit, copy, commit, wait, tir.sync.Sync, memory.Copy, copy, commit]
+    assert staged[4][0].n == 1
+    scope = tir.sync.sync_scope(staged[5][0].mesh)
+    return tir.sync.classify(staged[5][0].mesh), scope.base, scope.count
+
+
 @case
 class StagedTwoWarps(SyncCase):
-    """A CTA of two warps keeps every copy in place."""
+    """A CTA of two warps runs the row ahead, with a barrier over both warps before each read."""
 
     path: Path = FIXTURES / "passes/sync_staged_kept.py"
     name: str | None = "TwoWarps"
+
+    def guard(self, state, problems):
+        assert _rows_ahead(state) == (tir.sync.SyncBarrier.SYNCTHREADS, 0, 64)
+
+
+@case
+class StagedHalfOfFourWarps(SyncCase):
+    """A loop on warps 0 and 1 of four runs ahead, its barrier a named one over those 64 threads."""
+
+    path: Path = FIXTURES / "passes/sync_staged_kept.py"
+    name: str | None = "HalfOfFourWarps"
+
+    def guard(self, state, problems):
+        assert _rows_ahead(state) == (tir.sync.SyncBarrier.BAR_SYNC, 0, 64)
+
+
+@case
+class StagedWgmmaReadsRings(SyncCase):
+    """Four warps whose WGMMA reads the rings keep both copies in place and wait for all groups."""
+
+    path: Path = FIXTURES / "passes/sync_staged_async_proxy.py"
+    name: str | None = "WgmmaReadsRings"
+
+    def guard(self, state, problems):
+        lowered = _lowered(state)
+        (loop,) = lowered.loops
+        body = _RetainedStatements()
+        body.visit(loop.body)
+        copy, wait = tir.async_copy.CopyAsync, tir.async_copy.CpAsyncWait
+        assert [type(op) for op in body.operations].count(copy) == 2
+        assert [type(op) for op in lowered.operations].count(copy) == 2
+        assert all(op.n == 0 for op in lowered.operations if isinstance(op, wait))
+
+
+@case
+class StagedTensorMapWrittenAfterCopy(SyncCase):
+    """A tensor map load, on the async proxy, over the copied row keeps the copy in place."""
+
+    path: Path = FIXTURES / "passes/sync_staged_async_proxy.py"
+    name: str | None = "TensorMapWrittenAfterCopy"
 
     def guard(self, state, problems):
         _kept(state)

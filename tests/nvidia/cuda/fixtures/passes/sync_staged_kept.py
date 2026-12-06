@@ -1,12 +1,12 @@
 """Rows staged through a three-slot ring, with and without the conditions for running ahead.
 
 ``RowsAhead`` meets every condition, as do ``WrittenAfterCopy``, which writes row ``i`` over the
-copied row ``3 - i`` before reading it, and ``SharedSeed``, whose lanes first read a row placed on
-the ring's first slot. ``ReadInSlice`` reads the ring off the warp's common path, ``SourceInLoop``
-takes the row outside the copy's region, ``CopyInInnerLoop`` copies from a loop in its region,
-``TwoCopiesOneRing`` copies rows ``i`` and ``i + 4`` into one ring, ``WrittenBeforeCopy`` writes
-the ring before its copy, ``TwoWarps`` runs on two warps, and ``WrittenSource`` copies a tensor
-the program wrote. In these seven, each copy stays where it is and each read waits for every group.
+copied row ``3 - i`` before reading it, ``SharedSeed``, whose lanes first read a row placed on the
+ring's first slot, ``TwoWarps`` on two warps and ``HalfOfFourWarps`` on warps 0 and 1 of four.
+``ReadInSlice`` reads the ring off the warp's common path, ``SourceInLoop`` takes the row outside
+the copy's region, ``CopyInInnerLoop`` copies from a loop in its region, ``TwoCopiesOneRing``
+copies rows ``i`` and ``i + 4`` into one ring, ``WrittenBeforeCopy`` writes the ring before its
+copy, and ``WrittenSource`` copies a tensor the program wrote. These six keep each copy in place.
 """
 
 from tilefoundry.dsl import *
@@ -173,6 +173,25 @@ class TwoWarps:
                     held = tf.schedule((row, tf.empty(Tensor[(1, 8), "f32", (1, 8), "rmem"])), op=T.copy())
                     acc = tf.insert_slice(acc, held, (i, 0))
                 return tf.schedule((acc, tf.empty(Tensor[(4, 8), "f32"])), op=T.copy())
+
+
+@module(entry="rows", target=TARGET, topologies=(Topology("cta", 1), Topology("thread", 128)))
+class HalfOfFourWarps:
+    @func
+    def rows(x: Tensor[(4, 8), "f32"]) -> Tensor[(4, 8), "f32"]:
+        with Mesh(("cta",), layout=(1,), names=("block",)) as _cta:
+            with Mesh(("thread",), layout=(128,), names=("lane",)) as threads:
+                with threads[0:64] as _half:
+                    acc = tf.zeros(Tensor[(4, 8), "f32", "rmem"])
+                    for i in range(4):
+                        ring = tf.empty(Tensor[(1, 8), "f32", Layout((1, 8), (8, 1)), "smem"], buffers=3)
+                        with Mesh(("thread",), layout=(64,), names=("thread",)) as flat:
+                            with flat[0:1] as _writer:
+                                row = tf.schedule((x[i:i + 1, :], ring), op=T.copy_async())
+                        held = tf.schedule((row, tf.empty(Tensor[(1, 8), "f32", (1, 8), "rmem"])), op=T.copy())
+                        acc = tf.insert_slice(acc, held, (i, 0))
+                    out = tf.schedule((acc, tf.empty(Tensor[(4, 8), "f32"])), op=T.copy())
+                return out
 
 
 @module(entry="rows", target=TARGET, topologies=TOPOLOGIES)
