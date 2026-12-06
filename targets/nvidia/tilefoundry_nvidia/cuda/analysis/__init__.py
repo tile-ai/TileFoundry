@@ -8,6 +8,7 @@ from .emission import (
     copies_insert_slice_update,
     execution_mesh_of,
     operand_roles,
+    over_groups,
     required_execution_mesh,
     result_param,
     tensor_map_load,
