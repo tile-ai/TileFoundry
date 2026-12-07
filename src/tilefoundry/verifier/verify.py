@@ -12,10 +12,17 @@ from tilefoundry import services, utils
 from tilefoundry.interfaces import valuation, verify
 from tilefoundry.ir import core, dim, expr, pattern, tir, types
 from tilefoundry.ir import utils as ir_utils
+from tilefoundry.ir.hir import tensor
 from tilefoundry.ir.tir import memory
 from tilefoundry.target import cpu
 
 PRIM_FUNCTION = "[tir §1.3](docs/spec/tir.md#13-primfunction)"
+
+BOUND_ONLY = (memory.AllocTensor, tensor.TupleGetItem)
+"""Ops whose Call MAY only be a whole ``LetStmt.value``."""
+
+VIEWS = (memory.PtrOf, memory.TensorView, tensor.Slice)
+"""Ops whose Call MAY NOT be an ``Evaluate`` argument."""
 
 
 verify_value_layouts = verify.require_layouts
@@ -357,6 +364,13 @@ class Visitor(core.StmtExprVisitor[None]):
             self.visit_expr(stmt.value, ctx)
         finally:
             self.let_value = outer
+        held = stmt.value.elements if isinstance(stmt.value, expr.Tuple) else ()
+        for index, element in enumerate(held):
+            if not isinstance(element, (expr.Var, expr.Constant)):
+                raise expr.VerifyError(
+                    f"{utils.spec_ref_render(PRIM_FUNCTION)}: LetStmt binding {stmt.var.name!r}: "
+                    f"element {index} is a {form(element)}; bind it with a LetStmt and hold its Var"
+                )
         verify_value_layouts(stmt.var)
         verify_value_layouts(stmt.value)
         value_ty = ctx.type_of(stmt.value)
@@ -413,6 +427,13 @@ class Visitor(core.StmtExprVisitor[None]):
         if not isinstance(stmt.callable, core.FunctionRef):
             self.visit_expr(stmt.callable, ctx)
         super().generic_visit(stmt, ctx)
+        for index, arg in enumerate(stmt.args):
+            if isinstance(arg, expr.Call) and isinstance(arg.target, VIEWS):
+                raise expr.VerifyError(
+                    f"{utils.spec_ref_render(PRIM_FUNCTION)}: argument {index} of "
+                    f"{type(stmt.callable).__name__} is a {form(arg)}; bind it with a LetStmt "
+                    f"and pass its Var"
+                )
         if isinstance(stmt.callable, tir.launch.Launch):
             verify_launch(stmt, self.function, ctx)
         elif isinstance(stmt.callable, core.FunctionRef):
@@ -426,16 +447,28 @@ class Visitor(core.StmtExprVisitor[None]):
             raise expr.VerifyError(f"{var.name} is used outside the scope that binds it")
 
     def visit_Call(self, call, ctx):
-        if isinstance(call.target, memory.AllocTensor) and call is not self.let_value:
+        if isinstance(call.target, BOUND_ONLY) and call is not self.let_value:
             raise expr.VerifyError(
-                f"{utils.spec_ref_render(PRIM_FUNCTION)}: Call(AllocTensor, ...) may only appear "
-                f"as a direct LetStmt.value; found nested inside another Expr"
+                f"{utils.spec_ref_render(PRIM_FUNCTION)}: {form(call)} may only appear as a "
+                f"direct LetStmt.value; found nested inside another Expr"
+            )
+        if isinstance(call.target, tensor.TupleGetItem) and not isinstance(call.args[0], expr.Var):
+            raise expr.VerifyError(
+                f"{utils.spec_ref_render(PRIM_FUNCTION)}: TupleGetItem selects from a "
+                f"{form(call.args[0])}; bind the tuple with a LetStmt and select from its Var"
             )
         for _, attr in iter_op_attrs(call.target):
             if isinstance(attr, types.ShardLayout):
                 assert_mesh_in_scope(attr.mesh, ctx, self.function)
         self.visit_expr(call.target, ctx)
         self.expr_generic_visit(call, ctx)
+
+
+def form(node) -> str:
+    """How a refusal names *node*: ``Call(<Op>, ...)`` for a Call, else its class."""
+    if isinstance(node, expr.Call):
+        return f"Call({type(node.target).__name__}, ...)"
+    return type(node).__name__
 
 
 def verify_rank0_int(ctx, stmt, node, field: str):
