@@ -19,6 +19,7 @@ from tilefoundry.passes import transforms
 
 from .ctas import Overlap, Reaches, overlap
 from .emission import required_execution_mesh
+from .reach import EVERY, UnprovenError, held, within
 
 
 def issued_op(planner, action):
@@ -83,28 +84,6 @@ def projected(type_list) -> types.Mesh | None:
     return layout.mesh if split else None
 
 
-def held_threads(mesh: types.Mesh) -> frozenset | None:
-    """The threads of one CTA that *mesh*'s thread topology holds, None when they are not static."""
-    names = utils.topology_names(mesh)
-    if "thread" not in names or (
-        isinstance(mesh.layout, types.ComposedLayout) and not isinstance(mesh.layout.offset, int)
-    ):
-        return None
-    thread = names.index("thread")
-    try:
-        layout = types.plain_layout(utils.unit_layout(mesh, thread))
-    except ValueError:
-        return None
-    first_unit_id = utils.first_unit_ids(mesh)[thread]
-    if layout is None or not isinstance(first_unit_id, int):
-        return None
-    count = types.size(layout)
-    if not isinstance(count, int):
-        return None
-    held = [first_unit_id + layout(index) for index in range(count)]
-    return frozenset(held) if all(isinstance(thread, int) for thread in held) else None
-
-
 def one_writer_each(mesh: types.Mesh | None, reach, threads: int | None) -> bool:
     """Whether a split over *mesh* gives each byte of *reach* one writer among its threads.
 
@@ -114,14 +93,14 @@ def one_writer_each(mesh: types.Mesh | None, reach, threads: int | None) -> bool
     those threads: a mesh that holds other threads, or fewer, repeats over them,
     and threads that read one unit's bytes write the same bytes.
     """
-    split = None if mesh is None else held_threads(mesh)
-    runners = None if threads is None else frozenset(range(threads))
-    for slice_ in reach.slices:
-        kept = held_threads(slice_)
-        if kept is None:
-            return False
-        runners = kept if runners is None else runners & kept
-    return split is not None and split == runners
+    if mesh is None or "thread" not in utils.topology_names(mesh):
+        return False
+    try:
+        split = held(mesh, "thread")
+        runners = within(reach.slices, "thread", EVERY if threads is None else range(threads))
+    except UnprovenError:
+        return False
+    return runners is not EVERY and frozenset(split) == frozenset(runners)
 
 
 def thread_coordinate(value) -> bool:

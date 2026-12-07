@@ -17,6 +17,7 @@ from tests.nvidia.cuda.analysis.sync_cases import (
     calls,
     cp_async,
     lowering,
+    reach,
     wgmma,
 )
 from tilefoundry import analysis, cli
@@ -37,7 +38,7 @@ def test_the_family_refuses_what_it_cannot_order(owner, name, value, message):
         _planned(cli.load_authored_ir(str(GEMM)))
 
 
-CATEGORIES = (calls, cp_async, lowering, wgmma)
+CATEGORIES = (calls, cp_async, lowering, reach, wgmma)
 CASES = special(SyncCase)
 
 

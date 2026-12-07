@@ -13,4 +13,5 @@ from .emission import (
     result_param,
     tensor_map_load,
 )
+from .reach import Need, UnprovenError, missing, operand_needs, within
 from .sync import PipelineMetadata, StepKind, SyncMetadata, SyncPlanMetadata, analyze_sync
