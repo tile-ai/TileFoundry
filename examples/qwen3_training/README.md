@@ -59,9 +59,12 @@ deadlocked, or, under `program`, its simulated peak differs from the graph's pea
 Open a `timeline.chrome.json` in <https://ui.perfetto.dev>: per rank, a compute lane,
 a communication lane, and a memory lane with the capacity and the peak.
 
-CPAttention contains its K/V gathers and local FlashAttention. The exporter names the
-local attention CPAttention and keeps its collectives as separate nodes, so groups,
-bytes, dependencies, and gathered-value lifetimes remain visible to the simulator.
+CPAttention contains its K/V gathers and local FlashAttention. FlashAttention calls
+`tf.flash_attention` to return `(o, lse)` and registers a Module-level
+`@autodiff.register` rule (`tf.flash_attention_bwd`) that reads only `lse`. The exporter
+names the local attention CPAttention and keeps its collectives as separate nodes, so
+groups, bytes, dependencies, and gathered-value lifetimes remain visible to the
+simulator.
 
 ### What the CPAttention export preserves
 
@@ -77,33 +80,38 @@ Forward, on rank 1, in the first microbatch, stage 0, layer 0:
 | --- | --- | --- | --- | ---: |
 | `k_all/all_gather` | `all_gather` | ranks `[0, 1]` | local `AttnIn` output | 33,554,432 |
 | `v_all/all_gather` | `all_gather` | ranks `[0, 1]` | local `AttnIn` output | 33,554,432 |
-| `CPAttention` | `compute` | — | `AttnIn`, both all-gathers | 671,088,640 |
+| `CPAttention` | `compute` | — | `AttnIn`, both all-gathers | 673,185,792 |
 
 Each gathered value is **64 MiB** per rank and is retained for both local attention and
-the saved-value insertion used by backward:
+the saved-value insertion used by backward, while `CPAttention` writes **2 MiB** of
+`lse` (`f32[B, H, T]` split over `data` and `cp`) for its backward rule:
 
 | value | producer | consumers |
 | --- | --- | --- |
 | `k_all` | K all-gather | `CPAttention`, K saved-value `insertslice` |
 | `v_all` | V all-gather | `CPAttention`, V saved-value `insertslice` |
+| `lse` | `CPAttention` | `lse` saved-value `insertslice` |
 
-Backward, on rank 5, in the first microbatch, stage 1, layer 0, local attention produces
-one `CPAttention_b` compute. Its dK and dV results each feed a **32 MiB**
-`reduce_scatter` over ranks `[4, 5]`; those two gradient outputs feed the following
-backward computation. Forward gathers therefore precede local compute, while backward
-local compute precedes the gradient collectives.
+Backward, on rank 5, in the first microbatch, stage 1, layer 3, local attention produces
+one `CPAttention_b` compute reading `do`, `q`, `k_all`, `v_all`, and saved `lse`. Its dK
+and dV results (`Partial("sum")` on `cp`) each feed a **32 MiB** `reduce_scatter` over
+ranks `[4, 5]`; those two gradient outputs feed the following backward computation.
+Forward gathers therefore precede local compute, while backward local compute precedes
+the gradient collectives.
 
 Timing remains separate: the local node uses the measured FlashAttention duration;
 each collective retains its own kind, group, bytes, and assumed-time record. The
-full-size `cp/none` export has **275,655,032,832 communication bytes**, a **51,741,663,232
-byte peak on rank 0**, and identical nodes, values, data edges, and groups to the
-original expanded graph after normalizing the CPAttention name.
+full-size `cp/none` export has **21,662 nodes**, **26,484 values**, **275,655,032,832
+communication bytes**, a **51,749,527,552-byte peak on rank 0**, and identical nodes,
+values, data edges, and groups to the expanded graph after normalizing the CPAttention
+name.
 
 The regression independently authors expanded and composite complete training steps and
 compares generated forward and backward under `none` and `layer`. It checks distinct
-K/V producer and consumer edges, every node's fields and dependencies, value lifetimes,
-peaks, and all four scheduling policies. A separate print/parse test ensures the
-`FlashAttention0` selector still targets the attention called by CPAttention.
+K/V and `lse` producer and consumer edges, every node's fields and dependencies, value
+lifetimes, peaks, and all four scheduling policies, checks two-layer loop-stacked
+sharded gradients against autograd through the evaluator, and verifies the Module rule
+on `Stage0`.
 
 ## The configurations
 
@@ -125,9 +133,9 @@ Recompute choices (`step.py`):
 
 | choice | the backward computes again |
 |---|---|
-| `none` | only the inside of FlashAttention and the head (always: they keep no scores and no logits) |
+| `none` | only the inside of the head (always: it keeps no full-vocabulary logits); FlashAttention uses its `@autodiff.register` rule from saved `lse` |
 | `regather` | also each layer's gathered weights: one more `all_gather` per weight in the backward |
-| `layer` | also every Op of each layer outside its kernels (weight and K/V gathers, index selects) and the inside of each kernel, so each kernel's backward runs its forward again |
+| `layer` | also every Op of each layer outside its kernels (weight and K/V gathers, index selects) and the inside of each transparent kernel, so each transparent kernel's backward runs its forward again while FlashAttention reads saved `lse` and regathered K/V |
 
 A recompute selector names Ops, not calls of child Modules: under `layer` a kernel's
 output, which the next kernel reads, stays saved.

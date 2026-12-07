@@ -30,7 +30,7 @@ from tilefoundry.ir.hir.sharding import Reshard
 from tilefoundry.ir.hir.tensor import TupleGetItem
 
 from .configs import AXES, GPUS, Config
-from .model import TARGET, TOPOLOGIES
+from .model import TARGET, TOPOLOGIES, FlashAttentionBwdOp
 
 KERNELS = (
     "AttnIn",
@@ -383,28 +383,34 @@ class Reader:
             kernel = frame.composite
         name = frame.path + (kernel + ("" if phase != "b" else "_b"),)
         inputs = [leaf for leaf in leaves(given) if isinstance(leaf, Inst)]
+        return self.compute(name, kernel, phase, flops, inputs, shape, frame.ranks)
+
+    def compute(self, name, op: str, phase: str, flops: int, inputs: list[Inst], shape, ranks):
         made: dict[int, Inst] = {}
-        outputs = [leaf for leaf in leaves(shape) if isinstance(leaf, Inside)]
-        for leaf in outputs:
+        for leaf in (leaf for leaf in leaves(shape) if isinstance(leaf, Inside)):
             root = leaf.root or leaf
             made.setdefault(id(root), Inst(root.type, {}, {}))
         fresh = list(made.values())
-        for rank in frame.ranks:
+        for rank in ranks:
             moved = sum(self.local_bytes(inst.type) for inst in inputs + fresh)
-            nid = self.node(
-                rank, name, "compute", kernel, phase, flops, moved, (), self.deps(inputs, rank)
-            )
+            nid = self.node(rank, name, "compute", op, phase, flops, moved, (), self.deps(inputs, rank))
             self.consume(inputs, rank, nid)
             for inst in fresh:
                 inst.producers[rank] = nid
-                inst.storage[rank] = self.value(
-                    rank, "/".join(name), self.local_bytes(inst.type), nid
-                )
+                inst.storage[rank] = self.value(rank, "/".join(name), self.local_bytes(inst.type), nid)
         return replace_leaves(shape, made)
 
     # ------------------------------------------------------------------- ops
     def op(self, node: expr.Call, args: tuple, frame: Frame):
         tensors = [leaf for leaf in leaves(args) if isinstance(leaf, Inst)]
+        if isinstance(node.type, types.TupleType):
+            shape = inside(node.type)
+            if not any(isinstance(leaf, Inside) for leaf in leaves(shape)):
+                return FREE
+            is_fa = isinstance(node.target, FlashAttentionBwdOp)
+            op = (frame.composite or "FlashAttention") if is_fa else type(node.target).__name__
+            label = f"{op}_b" if is_fa else (expr.binding_name(node) or op.lower())
+            return self.compute(frame.path + (label,), op, frame.phase, flops_of(node), tensors, shape, frame.ranks)
         if not isinstance(node.type, types.TensorType):
             if tensors:
                 raise ValueError(
@@ -417,26 +423,9 @@ class Reader:
         position = self.alias(node)
         if position is not None and isinstance(args[position], Inst):
             return view(args[position], node.type)
-        name = frame.path + (expr.binding_name(node) or type(node.target).__name__.lower(),)
-        flops = flops_of(node)
-        made = Inst(node.type, {}, {})
-        for rank in frame.ranks:
-            moved = sum(self.local_bytes(inst.type) for inst in tensors) + size
-            nid = self.node(
-                rank,
-                name,
-                "compute",
-                type(node.target).__name__,
-                frame.phase,
-                flops,
-                moved,
-                (),
-                self.deps(tensors, rank),
-            )
-            self.consume(tensors, rank, nid)
-            made.producers[rank] = nid
-            made.storage[rank] = self.value(rank, "/".join(name), size, nid)
-        return made
+        op = type(node.target).__name__
+        name = frame.path + (expr.binding_name(node) or op.lower(),)
+        return self.compute(name, op, frame.phase, flops_of(node), tensors, Inside(node.type), frame.ranks)
 
     def reshard(self, node: expr.Call, source, frame: Frame):
         if not isinstance(source, Inst):
