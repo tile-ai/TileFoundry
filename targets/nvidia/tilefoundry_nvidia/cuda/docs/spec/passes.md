@@ -38,6 +38,13 @@ class CudaLowering(Lowering):
   - `cuda/analysis/emission.py` decides which copies the loop and `InsertSlice`
     visits add. It also decides which parameters a Call's arguments supply and
     which mesh an instruction is issued on. The `sync` family also reads it.
+    An instruction with an execution mesh is issued on the lanes of the first
+    group of its owner's units when the owner holds one group. When it holds
+    several, every group issues: the instruction is issued on all the units of
+    that topology in the owner. An operand the lanes hold then names that mesh.
+    It is Varying along the group axes when it is Split or Partial over the
+    lanes, each group holding its own, and Broadcast along them otherwise,
+    when every lane holds it whole.
   - The visitor emits the steps a node's `SyncMetadata` holds for a tag, in
     order, where that tag's statements are lowered:
 

@@ -9,9 +9,11 @@ import pytest
 
 from examples.qwen3_training import facts, policies, step
 from examples.qwen3_training.configs import CONFIGS
-from tests.core._corpus import Case, case, check_case, reload, special
-from tilefoundry import cli, inspection
+from tests.core._corpus import Case, case, check_case, special
+from tests.core.autodiff.test_differentiate import check_gradients
+from tilefoundry import cli
 from tilefoundry.dsl import differentiate
+from tilefoundry.passes.transforms import differentiate as diff_pass
 
 FIXTURE = Path(__file__).parents[1] / "fixtures/hir/cp_attention.py"
 
@@ -34,11 +36,17 @@ def normalize(found: facts.Facts):
 
 
 def check_cp_values(found: facts.Facts) -> None:
-    """Each local attention consumes both independently gathered K and V tensors."""
+    """Each local attention consumes gathered K and V and forwards saved lse to backward."""
     for rank in range(4):
         compute = [node for node in found.nodes if node.rank == rank and node.op == "CPAttention"]
         assert len(compute) == 2
         assert {node.phase for node in compute} == {"f", "b"}
+        fwd = next(node for node in compute if node.phase == "f")
+        bwd = next(node for node in compute if node.phase == "b")
+        fwd_outputs = [item for item in found.values if item.rank == rank and item.producer == fwd.id]
+        assert sorted(item.bytes for item in fwd_outputs) == [128, 2048]
+        lse_val = next(item for item in fwd_outputs if item.bytes == 128)
+        assert bwd.id in lse_val.consumers
         for node in compute:
             producers = {
                 found.nodes[dep].name.rsplit("/", 1)[0].rsplit("/", 1)[-1]
@@ -101,22 +109,43 @@ class CompositeLayer(Conserved):
 
 
 @case
-class SelectorRoundTrip(CPAttentionCase):
-    """The recompute selector resolves the live child after HIR printing and parsing."""
+class StageRule(CPAttentionCase):
+    """FlashAttention's Module rule replaces the FlashAttention0 recompute selector on Stage0."""
 
     path: Path = FIXTURE
     name: str | None = "Stage0"
 
     def guard(self, module, problems):
-        stage = reload(inspection.as_script(module), "Stage0")
-        layer = stage.children["layers"][0]
-        assert list(layer.children) == ["attn_in", "cp_attention", "attn_out", "moe"]
-        assert layer.cp_attention.children["attention"].name == "FlashAttention0"
-        differentiate(
-            stage,
-            wrt=("table",) + step.LAYER_WEIGHTS,
-            recompute=step.selectors("none", 0),
+        assert step.selectors("none", 0) == ()
+        with pytest.raises(ValueError, match="'FlashAttention0' has an autodiff rule"):
+            differentiate(module, wrt=("table",) + step.LAYER_WEIGHTS, recompute=("FlashAttention0",))
+        forward, _ = differentiate(
+            module, wrt=("table",) + step.LAYER_WEIGHTS, recompute=step.selectors("none", 0)
         )
+        cpa_fwd = forward.children["layers"][0].children["cp_attention"]
+        assert cpa_fwd.children["attention"].name == "FlashAttention0"
+        saved_names = {row.name for row in diff_pass.saved_values(forward)}
+        assert not any("topk[0]" in name for name in saved_names)
+        differentiate(
+            module, wrt=("table",) + step.LAYER_WEIGHTS, recompute=step.selectors("layer", 0)
+        )
+
+
+@case
+class StackedGradients(CPAttentionCase):
+    """Two-layer loop-stacked CPAttention matches autograd under none and whole-stage recompute."""
+
+    path: Path = FIXTURE
+    name: str | None = "StackedCompositeStage"
+
+    def guard(self, module, problems):
+        for recompute, saves_gathered_kv in (((), True), (("StackedCompositeStage",), False)):
+            forward, backward = differentiate(module, wrt=("q", "k", "v"), recompute=recompute)
+            shapes = [row.type.shape for row in diff_pass.saved_values(forward)]
+            assert (2, 2, 4, 16) in shapes
+            assert (2, 2, 16, 64) not in shapes
+            assert ((2, 2, 16, 2, 16) in shapes) is saves_gathered_kv
+            check_gradients(module, forward, backward, wrt=("q", "k", "v"), rtol=1e-4, atol=1e-5)
 
 
 CASES = special(CPAttentionCase)
