@@ -421,9 +421,12 @@ class CudaLowering(transforms.Lowering):
         """Each operand as a unit of *op*'s execution mesh holds it, in parameter order.
 
         An operand is read physically: a topology where it is only Varying is omitted.
+        One the first group's lanes hold is held by each group on an issue mesh of
+        several groups, ``over_groups``.
         """
-        plan, type_list, execution_mesh = issue.plan, issue.types, issue.execution_mesh
+        plan, type_list = issue.plan, issue.types
         required = analysis.required_execution_mesh(op)
+        execution_mesh, _ = utils.find_execution_mesh(issue.execution_mesh, required)
         for region in ctx.builder.blocks[:-1]:
             for key, value in region.views.items():
                 ctx.builder.blocks[-1].views.setdefault(key, value)
@@ -476,7 +479,7 @@ class CudaLowering(transforms.Lowering):
                 if offset:
                     primitive = types.make_composed_layout(None, offset, primitive)
                 local = (
-                    replace(local, layout=primitive)
+                    analysis.over_groups(replace(local, layout=primitive), issue.execution_mesh)
                     if source is not None and isinstance(local, types.ShardLayout)
                     else primitive
                 )
@@ -494,7 +497,8 @@ class CudaLowering(transforms.Lowering):
         """Issue *op* through *emit* at each serial tile ``IssuePlan.points`` gives.
 
         The issue runs in the issuing region. A point is the operand windows of
-        one serial tile, not a unit of the execution mesh.
+        one serial tile, not a unit of the execution mesh. Each window is held as
+        ``local_operands`` holds its operand.
         """
         with ctx.builder.region(
             mesh=issue.execution_mesh, binding=expr.Var(ctx.names.fresh("threads"), type=transforms.BINDING)
@@ -510,6 +514,8 @@ class CudaLowering(transforms.Lowering):
                 for (role, _), base, desired, starts in zip(
                     issue.operands, locals_, issue.plan.tiles, windows, strict=True
                 ):
+                    if isinstance(desired, types.TensorType):
+                        desired = replace(desired, layout=analysis.over_groups(desired.layout, issue.execution_mesh))
                     item = ctx.storage.issue_window(base, desired, starts, ctx.builder.loops)
                     issued.append(
                         ctx.builder.bind(expr.Var(ctx.names.fresh(f"{role}_view"), type=item.type), item)
