@@ -183,9 +183,36 @@ class CudaLowering(transforms.Lowering):
         self.emit_steps(call, None, ctx)
         return super().visit_T(call, operands, ctx)
 
+    def scalar_cell(self, param, value, ctx) -> expr.Var:
+        """A register holding *value*, for the loop-carried scalar *param*."""
+        cell_type = replace(param.type, storage=expr.StorageKind.RMEM)
+        cell = ctx.builder.bind(
+            expr.Var(ctx.names.fresh(param.name), type=cell_type),
+            expr.Call(memory.AllocTensor(tensor_type=cell_type), (), type=cell_type),
+        )
+        ctx.builder.add(core.Evaluate(memory.Fill(), (cell, value)))
+        return cell
+
     def visit_LoopRegion(self, loop: core.LoopRegion, ctx) -> expr.Expr:
+        """Lower *loop*, keeping each rank-0 ``UMAT`` ``i64`` slot it carries in a register.
+
+        With more than one such slot, each yielded value first fills a register
+        of its own, so each reads the registers as the iteration leaves them.
+        """
         carried_values = []
         for slot, param in enumerate(loop.params[: len(loop.yield_values)]):
+            if staged_scalar(param.type):
+                if param.type.dtype != transforms.INDEX.dtype:
+                    raise transforms.LoweringError(
+                        f"{transforms.label(loop)} cannot carry the {param.type.dtype.name} scalar "
+                        f"{param.name!r}: a loop carries only i64 scalars"
+                    )
+                initial = self.visit(loop.args[slot], ctx=ctx, dimension=True)
+                self.emit_steps(loop, ("entry", slot), ctx)
+                carried = self.scalar_cell(param, initial, ctx)
+                self.memo[id(param)] = (param, carried)
+                carried_values.append(carried)
+                continue
             initial = self.visit(loop.args[slot], ctx=ctx)
             carried = ctx.result(param)
             if analysis.copies_carry_entry(loop, slot, ctx.storage.aliases_of):
@@ -215,13 +242,28 @@ class CudaLowering(transforms.Lowering):
         ) as scope:
             inner = self.on_region_start(loop, ctx)
             self.visit(loop.body, inner)
-            yielded = tuple(self.visit(value, inner) for value in loop.yield_values)
+            scalar = [staged_scalar(param.type) for param in loop.params[: len(init)]]
+            yielded = [
+                self.visit(value, inner, dimension=scalar[slot])
+                for slot, value in enumerate(loop.yield_values)
+            ]
             for slot, (source, carried, value) in enumerate(
                 zip(loop.yield_values, init, yielded, strict=False)
             ):
+                if scalar[slot]:
+                    continue
                 if analysis.copies_carry_backedge(loop, slot, ctx.storage.aliases_of):
                     self.emit_steps(loop, ("backedge", slot), ctx)
                     ctx.builder.transfer(value, carried, ctx=ctx, source_type=source.type)
+            scalars = [slot for slot in range(len(init)) if scalar[slot]]
+            if len(scalars) > 1:
+                yielded = [
+                    self.scalar_cell(loop.params[slot], value, ctx) if scalar[slot] else value
+                    for slot, value in enumerate(yielded)
+                ]
+            for slot in scalars:
+                self.emit_steps(loop, ("backedge", slot), ctx)
+                ctx.builder.add(core.Evaluate(memory.Fill(), (init[slot], yielded[slot])))
             for counter, one in (
                 values for key, values in ctx.builder.stage_counters.items() if key[-1] == id(loop)
             ):

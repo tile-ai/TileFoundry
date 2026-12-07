@@ -52,11 +52,11 @@ class CudaLowering(Lowering):
     |---|---|---|
     | `visit_MeshRegion`, `visit_callee`, `visit_T` | None | first, then the core visit; the operands are already lowered |
     | `visit_Zeros`, `visit_FullLike` | None | after the result storage is declared, before the `Fill` |
-    | `visit_LoopRegion` | `("entry", slot)` | before the slot's entry copy |
+    | `visit_LoopRegion` | `("entry", slot)` | before the slot's entry copy or fill |
     | `visit_LoopRegion` | None | after the entry copies and any prologue, before the loop |
     | `visit_LoopRegion` | `("prologue", batch)` | before a copy's issue in prologue `batch` |
     | `visit_Call` | `"ahead"` | after the anchor's statements, before the check around the copies' issue ahead |
-    | `visit_LoopRegion` | `("backedge", slot)` | inside the loop, before the slot's backedge copy |
+    | `visit_LoopRegion` | `("backedge", slot)` | inside the loop, before the slot's backedge copy or fill |
     | `visit_InsertSlice` | `"base"`, `"update"` | before the base copy, before the update copy |
     | `default_visit_T`, `visit_T_CopyAsyncTensor` | `"issue"` | before each issue |
     | `default_visit_T`, `visit_T_CopyAsyncTensor` | `"after"` | after the issues, inside the region that issues them |
@@ -73,6 +73,14 @@ class CudaLowering(Lowering):
     `k + lead * step` below the stop issues each template with the induction
     variable at that value, and `cp_async_commit` follows the `If`. Each issue
     renames the variables its template binds.
+  - A carried slot whose value is a rank-0 `UMAT` `i64` scalar lives in a
+    register. `visit_LoopRegion` declares a rank-0 `RMEM` tensor before the
+    loop and fills it with the initial value. A constant is written as an
+    integer, so every digit of the `i64` is kept. Inside the loop it fills the
+    register with the yielded value, after the backedge copies of the other
+    slots. With more than one such slot, each yielded value first fills a
+    register of its own, so each reads the values the iteration left. A
+    carried rank-0 `UMAT` scalar of another dtype raises `LoweringError`.
   - For `Group.CP_ASYNC` a commit is `cp_async_commit` and a wait
     `cp_async_wait(n)`; for `Group.WGMMA` a commit is `wgmma_commit_group`,
     a wait `wgmma_wait_group(n)` and a fence `wgmma_fence`. `n` is the step's. A
