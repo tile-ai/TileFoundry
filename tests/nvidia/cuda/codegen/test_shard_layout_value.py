@@ -1,4 +1,4 @@
-"""Render a sharded operand's ``ShardLayout`` value for a sliced mesh.
+"""Emit a sliced mesh, as a mesh scope's type and in a sharded operand's ``ShardLayout`` value.
 
 See [runtime §2.3.2](targets/nvidia/tilefoundry_nvidia/cuda/docs/spec/runtime.md#232-layoutmeshcuh).
 """
@@ -6,15 +6,54 @@ See [runtime §2.3.2](targets/nvidia/tilefoundry_nvidia/cuda/docs/spec/runtime.m
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
 import pytest
 
-from tilefoundry.ir import expr, types
+from tilefoundry import cli, codegen, passes, verifier
+from tilefoundry.ir import core, expr, types
+from tilefoundry_nvidia import cuda
+from tilefoundry_nvidia.cuda import codegen as cuda_codegen
 from tilefoundry_nvidia.cuda.codegen.tir import memory, stmts
 
-_BLOCK = types.Mesh(
-    (types.Topology("thread", 128),), types.Layout(shape=(4, 32), strides=(32, 1)), ("w", "t")
+_SLICES = Path(__file__).parents[1] / "fixtures" / "codegen" / "mesh_slices.py"
+
+_THREADS = (types.Topology("thread", 128),)
+_BLOCK = types.Mesh(_THREADS, types.Layout(shape=(4, 32), strides=(32, 1)), ("w", "t"))
+_TWO_CTAS = types.Mesh(
+    (types.Topology("cta", 2), types.Topology("thread", 128)),
+    types.Layout(((2,), (4, 32)), None),
+    ("c", "w", "t"),
 )
+_ONE_CTA = types.Mesh(
+    (types.Topology("cta", 1), types.Topology("thread", 128)),
+    types.Layout(((1,), (4, 32)), None),
+    ("c", "w", "t"),
+)
+_FOUR_CTAS = types.Mesh(
+    (types.Topology("cta", 4), types.Topology("thread", 128)),
+    types.Layout(((4,), (128,)), None),
+    ("c", "t"),
+)
+_NUMBERS = re.compile(r"cute::Int<(-?\d+)>")
+
+
+def _scope_line(mesh: types.Mesh) -> str:
+    """The mesh type a scope over *mesh* states, emitted from a verified module."""
+    index = types.TensorType.from_scalar(expr.DType.i64, storage=expr.StorageKind.RMEM)
+    scope = core.MeshScope(mesh, expr.Var(name="unit", type=index), core.Sequential(()))
+    function = core.PrimFunction(
+        name="scope",
+        params=(),
+        body=core.Sequential((scope,)),
+        target=cuda.Target("nvidia.h200_sxm"),
+        output_count=0,
+    )
+    verifier.verify_module(core.Module(name="Scope", functions=(function,)))
+    context = cuda_codegen.Context(target=function.target)
+    context.emit_node(function.body)
+    (line,) = [entry for entry in context.source().splitlines() if "using " in entry]
+    return line
 
 
 def _shard_layout(mesh: types.Mesh) -> types.ShardLayout:
@@ -43,13 +82,64 @@ def test_a_sliced_mesh_value_carries_its_offset_and_sub_box() -> None:
     )
 
 
-def test_the_sliced_mesh_type_and_value_state_the_same_geometry() -> None:
-    """Type and value round-trip through one geometry, not two readings of it."""
-    sliced = _BLOCK[2:4, :]
-    numbers = re.compile(r"cute::Int<(-?\d+)>")
-    assert numbers.findall(_mesh_layout_line(sliced)) == ["64", "2", "32", "32", "1"]
-    mesh_only = stmts.mesh_type(sliced)
-    assert numbers.findall(mesh_only) == ["64", "2", "32", "32", "1"]
+@pytest.mark.parametrize(
+    ("sliced", "expected"),
+    [
+        (_BLOCK[2:4, :], ["64", "2", "32", "32", "1"]),
+        (_TWO_CTAS[1:2, 1:3, :], ["160", "1", "2", "32", "128", "32", "1"]),
+        (_ONE_CTA[0:1, 1:3, :], ["32", "1", "2", "32", "0", "32", "1"]),
+        (_FOUR_CTAS[1:3, :], ["128", "2", "128", "128", "1"]),
+        (
+            types.Mesh(
+                _THREADS,
+                types.ComposedLayout(
+                    types.Layout((128,), (1,)), 64, types.Layout((2, 32), (32, 1))
+                ),
+            ),
+            ["64", "2", "32", "32", "1"],
+        ),
+        (
+            types.Mesh(
+                _THREADS,
+                types.ComposedLayout(types.Layout((128,), (2,)), 16, types.Layout((1,), (1,))),
+            ),
+            ["32", "1", "1"],
+        ),
+    ],
+    ids=[
+        "one topology",
+        "threads of one CTA",
+        "threads of a CTA of one",
+        "whole CTAs",
+        "inner identity",
+        "inner stride 2",
+    ],
+)
+def test_a_slice_starts_at_its_first_unit_in_the_scope_and_the_value(sliced, expected) -> None:
+    """Scope and value state the offset ``layout(0)`` and the same strides.
+
+    Over any topologies, and past an inner transform that keeps each unit on that step.
+    """
+    assert expected[0] == str(sliced.layout(0))
+    assert _NUMBERS.findall(_scope_line(sliced)) == expected
+    assert _NUMBERS.findall(_mesh_layout_line(sliced)) == expected
+
+
+@pytest.mark.parametrize(
+    ("mesh", "expected"),
+    [
+        (types.Mesh(_THREADS, types.Layout((1, 32), (-7, 1))), ["1", "32", "-7", "1"]),
+        (
+            types.Mesh(_THREADS, types.ComposedLayout(None, 32, types.Layout((1, 32), (-7, 1)))),
+            ["32", "1", "32", "-7", "1"],
+        ),
+    ],
+    ids=["not sliced", "sliced"],
+)
+def test_an_axis_of_one_unit_never_steps_whatever_its_stride(mesh, expected) -> None:
+    """An axis of extent 1 never steps, so its negative stride is stated, not refused."""
+    assert _NUMBERS.findall(_scope_line(mesh)) == expected
+    assert _NUMBERS.findall(_mesh_layout_line(mesh)) == expected
 
 
 def test_an_unsliced_mesh_value_stays_a_plain_layout() -> None:
@@ -62,33 +152,148 @@ def test_an_unsliced_mesh_value_stays_a_plain_layout() -> None:
     )
 
 
-def test_a_non_contiguous_mesh_slice_is_refused() -> None:
-    """A slice that is not one run of units has no single offset to emit."""
-    with pytest.raises(expr.VerifyError, match="contiguous thread interval"):
-        _mesh_layout_line(_BLOCK[:, 1:])
+@pytest.mark.parametrize(
+    ("mesh", "error", "match"),
+    [
+        (_BLOCK[:, 1:], expr.VerifyError, "contiguous thread interval"),
+        (_TWO_CTAS[:, 1:3, :], expr.VerifyError, "contiguous thread interval"),
+        (
+            types.Mesh(
+                _THREADS,
+                types.ComposedLayout(
+                    inner=types.Layout(shape=(4, 32), strides=(32, 1)), offset=0, outer=None
+                ),
+                ("w", "t"),
+            ),
+            NotImplementedError,
+            "states an identity box",
+        ),
+        (
+            types.Mesh(_THREADS, types.ComposedLayout(None, 63, types.Layout((32,), (-1,)))),
+            NotImplementedError,
+            "steps back by 1",
+        ),
+        (
+            types.Mesh(
+                _TWO_CTAS.topologies,
+                types.ComposedLayout(None, 128 + 63, types.Layout(((1,), (32,)), ((128,), (-1,)))),
+            ),
+            NotImplementedError,
+            "steps back by 1",
+        ),
+        (
+            types.Mesh((types.Topology("thread", 32),), types.Layout((32,), (-1,))),
+            NotImplementedError,
+            "steps back by 1",
+        ),
+        (
+            types.Mesh(_TWO_CTAS.topologies, types.Layout(((2,), (128,)), ((128,), (-1,)))),
+            NotImplementedError,
+            "steps back by 1",
+        ),
+        (
+            types.Mesh(
+                _TWO_CTAS.topologies,
+                types.ComposedLayout(None, 96, types.Layout(((1,), (64,)), ((128,), (1,)))),
+            ),
+            NotImplementedError,
+            "thread ids of this mesh run from 96 to 159, outside its units 0 to 127",
+        ),
+        (
+            types.Mesh(_TWO_CTAS.topologies, types.Layout(((1,), (2,)), ((128,), (128,)))),
+            NotImplementedError,
+            "thread ids of this mesh run from 0 to 128, outside its units 0 to 127",
+        ),
+        (
+            types.Mesh(_THREADS, types.ComposedLayout(None, -32, types.Layout((32,), (1,)))),
+            NotImplementedError,
+            "thread ids of this mesh run from -32 to -1, outside its units 0 to 127",
+        ),
+        (
+            types.Mesh(
+                _TWO_CTAS.topologies,
+                types.ComposedLayout(None, -32, types.Layout(((1,), (32,)), ((128,), (1,)))),
+            ),
+            NotImplementedError,
+            "cta ids of this mesh run from -1 to -1, outside its units 0 to 1",
+        ),
+        (
+            types.Mesh(
+                _THREADS,
+                types.ComposedLayout(types.Layout((2, 2), (1, 2)), 0, types.Layout((4,), (1,))),
+            ),
+            NotImplementedError,
+            "takes unit 1 of this mesh to 2",
+        ),
+    ],
+    ids=[
+        "not one run",
+        "threads 32 to 95 of each of two CTAs",
+        "identity box",
+        "steps back",
+        "steps back in CTA 1 of two",
+        "steps back, not sliced",
+        "steps back over two topologies, not sliced",
+        "threads 96 of CTA 0 to 31 of CTA 1",
+        "thread 128, not sliced",
+        "first index -32",
+        "first index -32 over two topologies",
+        "inner transform reorders units",
+    ],
+)
+def test_the_scope_and_the_value_refuse_the_same_meshes(mesh, error, match) -> None:
+    """Each mesh here is refused by name, by the scope and by the value alike.
+
+    A slice that is not one run of threads is refused by the check ``T.sync`` makes. An
+    identity ``outer`` names no sub-box. A mesh that steps back holds units below its first,
+    and one whose ids run outside a topology's units names units of another or of none. The
+    runtime reads neither, sliced or not. An inner transform that moves a unit off its first
+    unit's step is read elsewhere.
+    """
+    with pytest.raises(error, match=match):
+        _scope_line(mesh)
+    with pytest.raises(error, match=match):
+        _mesh_layout_line(mesh)
 
 
-def test_an_identity_box_of_units_is_refused() -> None:
-    """An identity ``outer`` names no sub-box, so no offset can start in one."""
-    identity_box = types.Mesh(
-        (types.Topology("thread", 128),),
-        types.ComposedLayout(inner=types.Layout(shape=(4, 32), strides=(32, 1)), offset=0, outer=None),
-        ("w", "t"),
-    )
-    with pytest.raises(NotImplementedError, match="states an identity box"):
-        _mesh_layout_line(identity_box)
+def _device_source(selection: str) -> str:
+    """The CUDA source of a program in the slices fixture, through the default pipeline."""
+    module = cli.load_authored_ir(f"{_SLICES}:{selection}")
+    module = passes.default_pipeline(module).run(module)
+    root = codegen.build_context(module)
+    (group,) = [group for group in root.groups if isinstance(group.target, cuda.Target)]
+    context = group.target.resolve(codegen.EmitContext, root.for_group(group))
+    return group.target.resolve(codegen.LinkableModule, module, group.functions, context).source
+
+
+@pytest.mark.parametrize(
+    ("selection", "match"),
+    [
+        ("Backward", "steps back by 1"),
+        ("BackwardInCta1", "steps back by 1"),
+        ("AcrossCtas", "thread ids of this mesh run from 96 to 159, outside its units 0 to 127"),
+        ("BelowCta0", "cta ids of this mesh run from -1 to -1, outside its units 0 to 1"),
+    ],
+)
+def test_a_program_on_a_mesh_the_runtime_misreads_stops_at_the_refusal(selection, match) -> None:
+    """Through the default pipeline, as compile runs it, the device source is refused by name."""
+    with pytest.raises(NotImplementedError, match=match):
+        _device_source(selection)
+
+
+@pytest.mark.parametrize(
+    ("selection", "first"),
+    [("StridedInner", 32), ("OneCtaThreads", 160), ("WholeCtas", 128), ("OneUnitAxisBack", 32)],
+)
+def test_a_program_on_a_slice_starts_its_mesh_at_its_first_unit(selection, first) -> None:
+    """Through the default pipeline, the scope's mesh starts at ``layout(0)``."""
+    assert f"cute::ComposedLayout<cute::identity, cute::Int<{first}>, " in _device_source(selection)
 
 
 def test_a_mesh_of_two_topologies_states_the_index_over_both() -> None:
     """Type and value carry the stored strides; ``get<L>`` divides them back in C++."""
-    mesh = types.Mesh(
-        (types.Topology("cta", 2), types.Topology("thread", 128)),
-        types.Layout(((2,), (4, 32)), None),
-        ("c", "w", "t"),
-    )
-    numbers = re.compile(r"cute::Int<(-?\d+)>")
-    assert numbers.findall(stmts.mesh_type(mesh)) == ["2", "4", "32", "128", "32", "1"]
-    assert numbers.findall(_mesh_layout_line(mesh)) == ["2", "4", "32", "128", "32", "1"]
+    assert _NUMBERS.findall(stmts.mesh_type(_TWO_CTAS)) == ["2", "4", "32", "128", "32", "1"]
+    assert _NUMBERS.findall(_mesh_layout_line(_TWO_CTAS)) == ["2", "4", "32", "128", "32", "1"]
 
 
 def test_a_static_mesh_type_refuses_a_symbolic_extent() -> None:

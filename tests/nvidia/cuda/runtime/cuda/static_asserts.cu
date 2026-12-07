@@ -156,6 +156,54 @@ __global__ void k() {
                   "every CTA and the first warp of each");
     static_assert(!tilefoundry::contains(mesh{}, cute::make_tuple(0, 32)),
                   "no thread past the first warp");
+
+    /// A slice of such a mesh starts at the index of its first unit, CTA 1 and
+    /// thread 32, and counts each topology from there.
+    using sliced = cute::ComposedLayout<
+        cute::identity, cute::Int<256 + 32>,
+        cute::Layout<
+            cute::Shape<cute::Shape<cute::Int<1>>, cute::Shape<cute::Int<64>>>,
+            cute::Stride<cute::Stride<cute::Int<256>>,
+                         cute::Stride<cute::Int<1>>>>>;
+    using sliced_mesh = Mesh<sliced, TopologyLevel::cta, TopologyLevel::thread>;
+    static_assert(
+        tilefoundry::contains(sliced_mesh{}, cute::make_tuple(1, 32)) &&
+            tilefoundry::contains(sliced_mesh{}, cute::make_tuple(1, 95)),
+        "threads 32 to 95 of CTA 1");
+    static_assert(
+        !tilefoundry::contains(sliced_mesh{}, cute::make_tuple(1, 31)) &&
+            !tilefoundry::contains(sliced_mesh{}, cute::make_tuple(1, 96)) &&
+            !tilefoundry::contains(sliced_mesh{}, cute::make_tuple(0, 32)),
+        "and no thread before or after them, or of another CTA");
+    static_assert(
+        int(cute::get<0>(cute::get<1>(tilefoundry::mesh_coords(
+            sliced_mesh{}, cute::make_tuple(1, 32))))) == 0 &&
+            int(cute::get<0>(cute::get<1>(tilefoundry::mesh_coords(
+                sliced_mesh{}, cute::make_tuple(1, 95))))) == 63,
+        "thread 32 of CTA 1 is unit 0 of the slice, and thread 95 unit 63");
+
+    /// A slice of whole CTAs is one run of threads across CTAs: CTAs 1 and 2,
+    /// from thread 0 of CTA 1.
+    using whole = cute::ComposedLayout<
+        cute::identity, cute::Int<256>,
+        cute::Layout<
+            cute::Shape<cute::Shape<cute::Int<2>>, cute::Shape<cute::Int<256>>>,
+            cute::Stride<cute::Stride<cute::Int<256>>,
+                         cute::Stride<cute::Int<1>>>>>;
+    using whole_mesh = Mesh<whole, TopologyLevel::cta, TopologyLevel::thread>;
+    static_assert(
+        tilefoundry::contains(whole_mesh{}, cute::make_tuple(1, 0)) &&
+            tilefoundry::contains(whole_mesh{}, cute::make_tuple(2, 255)),
+        "every thread of CTAs 1 and 2");
+    static_assert(
+        !tilefoundry::contains(whole_mesh{}, cute::make_tuple(0, 255)) &&
+            !tilefoundry::contains(whole_mesh{}, cute::make_tuple(3, 0)),
+        "and no thread of the CTA before or after them");
+    static_assert(int(cute::get<0>(cute::get<0>(tilefoundry::mesh_coords(
+                      whole_mesh{}, cute::make_tuple(2, 255))))) == 1 &&
+                      int(cute::get<0>(cute::get<1>(tilefoundry::mesh_coords(
+                          whole_mesh{}, cute::make_tuple(2, 255))))) == 255,
+                  "thread 255 of CTA 2 is unit (1, 255) of the slice");
 }
 #endif
 
