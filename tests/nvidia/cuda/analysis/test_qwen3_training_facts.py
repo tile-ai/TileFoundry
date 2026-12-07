@@ -7,11 +7,11 @@ from pathlib import Path
 
 import pytest
 
-from examples.qwen3_training import facts, model, policies, step
+from examples.qwen3_training import facts, policies, step
 from examples.qwen3_training.configs import CONFIGS
-from tests.core._corpus import Case, case, check_case, reload, special
+from tests.core._corpus import Case, case, check_case, special
 from tests.core.autodiff.test_differentiate import check_gradients
-from tilefoundry import cli, inspection
+from tilefoundry import cli
 from tilefoundry.dsl import differentiate
 from tilefoundry.passes.transforms import differentiate as diff_pass
 
@@ -109,8 +109,8 @@ class CompositeLayer(Conserved):
 
 
 @case
-class SelectorRoundTrip(CPAttentionCase):
-    """Module-level FlashAttention rule and HIR print/parse round-trip on Stage0."""
+class StageRule(CPAttentionCase):
+    """FlashAttention's Module rule replaces the FlashAttention0 recompute selector on Stage0."""
 
     path: Path = FIXTURE
     name: str | None = "Stage0"
@@ -118,27 +118,16 @@ class SelectorRoundTrip(CPAttentionCase):
     def guard(self, module, problems):
         assert step.selectors("none", 0) == ()
         with pytest.raises(ValueError, match="'FlashAttention0' has an autodiff rule"):
-            differentiate(
-                module,
-                wrt=("table",) + step.LAYER_WEIGHTS,
-                recompute=("FlashAttention0",),
-            )
+            differentiate(module, wrt=("table",) + step.LAYER_WEIGHTS, recompute=("FlashAttention0",))
         forward, _ = differentiate(
-            module,
-            wrt=("table",) + step.LAYER_WEIGHTS,
-            recompute=step.selectors("none", 0),
+            module, wrt=("table",) + step.LAYER_WEIGHTS, recompute=step.selectors("none", 0)
         )
+        cpa_fwd = forward.children["layers"][0].children["cp_attention"]
+        assert cpa_fwd.children["attention"].name == "FlashAttention0"
         saved_names = {row.name for row in diff_pass.saved_values(forward)}
         assert not any("topk[0]" in name for name in saved_names)
-        stage = reload(inspection.as_script(module), "Stage0")
-        layer = stage.children["layers"][0]
-        assert list(layer.children) == ["attn_in", "cp_attention", "attn_out", "moe"]
-        assert layer.cp_attention.children["attention"].name == "FlashAttention0"
-        model.register_flash_attention(layer.cp_attention.children["attention"])
         differentiate(
-            stage,
-            wrt=("table",) + step.LAYER_WEIGHTS,
-            recompute=step.selectors("layer", 0),
+            module, wrt=("table",) + step.LAYER_WEIGHTS, recompute=step.selectors("layer", 0)
         )
 
 

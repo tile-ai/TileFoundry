@@ -59,11 +59,9 @@ deadlocked, or, under `program`, its simulated peak differs from the graph's pea
 Open a `timeline.chrome.json` in <https://ui.perfetto.dev>: per rank, a compute lane,
 a communication lane, and a memory lane with the capacity and the peak.
 
-CPAttention contains its K/V gathers and local FlashAttention. FlashAttention wraps the
-causal GQA `tf.flash_attention` leaf Op returning `(o, lse)` and registers a
-Module-level `@autodiff.register` backward rule (`tf.flash_attention_bwd`) that reads
-only `lse` (tuple field 1), so per-field tuple saving keeps one `lse` per layer without
-materializing dense `T x T` scores or duplicating `Layer`'s saved `o`. The exporter
+CPAttention contains its K/V gathers and local FlashAttention. FlashAttention calls
+`tf.flash_attention` to return `(o, lse)` and registers a Module-level
+`@autodiff.register` rule (`tf.flash_attention_bwd`) that reads only `lse`. The exporter
 names the local attention CPAttention and keeps its collectives as separate nodes, so
 groups, bytes, dependencies, and gathered-value lifetimes remain visible to the
 simulator.
@@ -85,8 +83,8 @@ Forward, on rank 1, in the first microbatch, stage 0, layer 0:
 | `CPAttention` | `compute` | — | `AttnIn`, both all-gathers | 673,185,792 |
 
 Each gathered value is **64 MiB** per rank and is retained for both local attention and
-the saved-value insertion used by backward, while `CPAttention` also writes **2 MiB** of
-`lse` (`f32[B, H, T]` sharded over `data` and `cp`) for its backward rule:
+the saved-value insertion used by backward, while `CPAttention` writes **2 MiB** of
+`lse` (`f32[B, H, T]` split over `data` and `cp`) for its backward rule:
 
 | value | producer | consumers |
 | --- | --- | --- |
@@ -102,19 +100,18 @@ Forward gathers therefore precede local compute, while backward local compute pr
 the gradient collectives.
 
 Timing remains separate: the local node uses the measured FlashAttention duration;
-each collective retains its own kind, group, bytes, and assumed-time record. With
-per-field tuple saving (dropping `Router`'s unused `topk[0]` values while saving
-FlashAttention's `lse`), the full-size `cp/none` export has **21,662 nodes**, **26,484
-values**, **275,655,032,832 communication bytes**, a **51,749,527,552-byte peak on rank
-0**, and identical nodes, values, data edges, and groups to the expanded graph after
-normalizing the CPAttention name.
+each collective retains its own kind, group, bytes, and assumed-time record. The
+full-size `cp/none` export has **21,662 nodes**, **26,484 values**, **275,655,032,832
+communication bytes**, a **51,749,527,552-byte peak on rank 0**, and identical nodes,
+values, data edges, and groups to the expanded graph after normalizing the CPAttention
+name.
 
 The regression independently authors expanded and composite complete training steps and
 compares generated forward and backward under `none` and `layer`. It checks distinct
-K/V and `lse` producer/consumer edges, every node's fields and dependencies, value
-lifetimes, peaks, and all four scheduling policies, verifies two-layer loop-stacked
-sharded gradients against PyTorch autograd through the evaluator, and tests the
-Module-level FlashAttention rule and HIR print/parse round trip on `Stage0`.
+K/V and `lse` producer and consumer edges, every node's fields and dependencies, value
+lifetimes, peaks, and all four scheduling policies, checks two-layer loop-stacked
+sharded gradients against autograd through the evaluator, and verifies the Module rule
+on `Stage0`.
 
 ## The configurations
 

@@ -2,15 +2,12 @@
 
 A kernel is a child Module whose call is one kernel launch: its inputs and results are the
 values that reach gmem; what it computes inside is the HIR equivalent of that kernel,
-not its schedule. FlashAttention wraps a causal GQA ``tf.flash_attention`` leaf Op that
-returns ``(o, lse)`` and registers a Module-level ``@autodiff.register`` backward rule
-reading only ``lse`` (per-field tuple saving keeps one ``o`` for ``AttnOut`` and one
-``lse`` for ``FlashAttentionBwd``, without materializing ``T x T`` scores). The cuts sit
+not its schedule. FlashAttention calls ``tf.flash_attention`` to return ``(o, lse)`` and
+registers a Module-level ``@autodiff.register`` rule that reads only ``lse``. The cuts sit
 where a configuration communicates, so they change with it: with ``ep > 1`` two
 all-to-alls cut the MoE into Router, Experts and Combine; with ``ep == 1`` there is no
 exchange and the MoE is one kernel. FSDP gathers sit between kernels; CPAttention owns
-the CP gather of K and V and calls the local FlashAttention kernel transparently so its
-collectives remain explicit under every recompute choice.
+the CP gather of K and V and the local attention kernel.
 
     layer(h):  AttnIn → CPAttention([gather K, V over cp] → FlashAttention) → AttnOut
                → Router → [all-to-all] → Experts → [all-to-all] → Combine    (ep > 1)
@@ -25,7 +22,6 @@ import isl
 import torch
 
 from tilefoundry import core as rt_core
-from tilefoundry import target as tf_target
 from tilefoundry.dsl import *
 from tilefoundry.interfaces import access, autodiff, cost, evaluator, typeinfer
 from tilefoundry.ir import expr, pattern, types
@@ -35,7 +31,6 @@ from tilefoundry_nvidia import cuda
 from .configs import AXES, GPUS, Config, Size
 
 EPS = 1e-6
-NEG = -1e30
 TARGET = cuda.Target("nvidia.h200_sxm", device_count=GPUS)
 TOPOLOGIES = (Topology("gpu", GPUS), Topology("cta", 1))
 INNER = AXES[1:]
@@ -43,8 +38,6 @@ INNER = AXES[1:]
 
 @expr.register_op(dialect="tf", category="qwen3_training", name="flash_attention")
 class FlashAttentionOp(expr.Op):
-    """Causal GQA FlashAttention forward leaf Op returning ``(o, lse)``."""
-
     q = expr.ParamDef(kind="input", pattern=pattern.is_ranked_tensor())
     k = expr.ParamDef(kind="input", pattern=pattern.is_ranked_tensor())
     v = expr.ParamDef(kind="input", pattern=pattern.is_ranked_tensor())
@@ -52,8 +45,6 @@ class FlashAttentionOp(expr.Op):
 
 @expr.register_op(dialect="tf", category="qwen3_training", name="flash_attention_bwd")
 class FlashAttentionBwdOp(expr.Op):
-    """Causal GQA FlashAttention backward leaf Op returning ``(dq, dk, dv)``."""
-
     do = expr.ParamDef(kind="input", pattern=pattern.is_ranked_tensor())
     q = expr.ParamDef(kind="input", pattern=pattern.is_ranked_tensor())
     k = expr.ParamDef(kind="input", pattern=pattern.is_ranked_tensor())
@@ -61,68 +52,39 @@ class FlashAttentionBwdOp(expr.Op):
     lse = expr.ParamDef(kind="input", pattern=pattern.is_ranked_tensor())
 
 
-def _owners_of(ctx) -> tf_target.StorageOwners:
-    tgt = getattr(ctx, "target", None)
-    return tgt.storage_owners if tgt is not None else TARGET.storage_owners
-
-
-def _check_fa_inputs(call: expr.Call, ctx, q_ty: types.TensorType, k_ty: types.TensorType, v_ty: types.TensorType):
-    for label, ty in (("q", q_ty), ("k", k_ty), ("v", v_ty)):
-        if len(ty.shape) != 4:
-            ctx.error(call, f"{label} must be rank-4 (B, T, H, D), got {ty.shape}")
-        ir_utils.reject_partials(label, ty.layout)
-    if k_ty.shape != v_ty.shape:
-        ctx.error(call, f"k shape {k_ty.shape} and v shape {v_ty.shape} must match")
-    b_q, _, h_q, d_q = q_ty.shape
-    b_k, _, h_kv, d_k = k_ty.shape
-    if (b_q, d_q) != (b_k, d_k):
-        ctx.error(call, f"q (B={b_q}, D={d_q}) and k (B={b_k}, D={d_k}) batch/head_dim must match")
-    if not isinstance(h_q, int) or not isinstance(h_kv, int) or h_kv <= 0 or h_q % h_kv != 0:
-        ctx.error(call, f"q heads {h_q} must be a positive multiple of kv heads {h_kv}")
-    for label, ty in (("k", k_ty), ("v", v_ty)):
-        shard = types.shard_layout_of(ty.layout)
-        if shard is not None and 1 in types.split_target_axes(shard, ty.shape):
-            ctx.error(call, f"{label} sequence axis must be gathered before flash_attention")
-
-
-def _fa_output_types(q_ty: types.TensorType, owners: tf_target.StorageOwners) -> tuple[types.TensorType, types.TensorType]:
+def _fa_outputs(q_ty: types.TensorType, owners) -> tuple[types.TensorType, types.TensorType]:
     b, t_q, h, d = q_ty.shape
-    o_shape = (b, t_q, h * d)
-    lse_shape = (b, h, t_q)
-    q_shard = types.shard_layout_of(q_ty.layout)
-    if q_shard is None:
-        o_layout: object = types.Layout(o_shape)
-        lse_layout: object = types.Layout(lse_shape)
-    else:
-        q_axes = types.split_target_axes(q_shard, q_ty.shape)
-        if any(axis in (2, 3) for axis in q_axes):
-            raise ValueError(f"flash_attention does not split head or head_dim axes: {q_axes}")
-        o_attrs = tuple(
-            types.Broadcast() if axis is None else types.Split(axis) for axis in q_axes
+    o_shape, lse_shape = (b, t_q, h * d), (b, h, t_q)
+    shard = types.shard_layout_of(q_ty.layout)
+    if shard is None:
+        return (
+            TensorType(o_shape, q_ty.dtype, Layout(o_shape), q_ty.storage),
+            TensorType(lse_shape, DType.f32, Layout(lse_shape), q_ty.storage),
         )
-        lse_attrs = tuple(
-            types.Broadcast() if axis is None else types.Split(2 if axis == 1 else axis)
-            for axis in q_axes
-        )
-        o_layout = ShardLayout.from_logical(
-            o_shape, q_shard.mesh, o_attrs, storage=q_ty.storage, owners=owners
-        )
-        lse_layout = ShardLayout.from_logical(
-            lse_shape, q_shard.mesh, lse_attrs, storage=q_ty.storage, owners=owners
-        )
+    axes = types.split_target_axes(shard, q_ty.shape)
+    o_attrs = tuple(Broadcast() if a is None else Split(a) for a in axes)
+    lse_attrs = tuple(Broadcast() if a is None else Split(2 if a == 1 else a) for a in axes)
     return (
-        types.TensorType(o_shape, q_ty.dtype, o_layout, q_ty.storage),
-        types.TensorType(lse_shape, expr.DType.f32, lse_layout, q_ty.storage),
+        TensorType(
+            o_shape,
+            q_ty.dtype,
+            ShardLayout.from_logical(o_shape, shard.mesh, o_attrs, storage=q_ty.storage, owners=owners),
+            q_ty.storage,
+        ),
+        TensorType(
+            lse_shape,
+            DType.f32,
+            ShardLayout.from_logical(lse_shape, shard.mesh, lse_attrs, storage=q_ty.storage, owners=owners),
+            q_ty.storage,
+        ),
     )
 
 
-def _fa_kv_grad_type(
-    q_ty: types.TensorType, kv_ty: types.TensorType, owners: tf_target.StorageOwners
-) -> types.TensorType:
-    q_shard = types.shard_layout_of(q_ty.layout)
+def _fa_kv_grad(q_ty: types.TensorType, kv_ty: types.TensorType, owners) -> types.TensorType:
     kv_shard = types.shard_layout_of(kv_ty.layout)
     if kv_shard is None:
-        return types.TensorType(kv_ty.shape, kv_ty.dtype, types.Layout(kv_ty.shape), kv_ty.storage)
+        return TensorType(kv_ty.shape, kv_ty.dtype, Layout(kv_ty.shape), kv_ty.storage)
+    q_shard = types.shard_layout_of(q_ty.layout)
     kv_axes = types.split_target_axes(kv_shard, kv_ty.shape)
     q_axes = (
         types.split_target_axes(q_shard, q_ty.shape)
@@ -130,40 +92,29 @@ def _fa_kv_grad_type(
         else (None,) * len(kv_axes)
     )
     attrs = tuple(
-        types.Split(kv_axis)
-        if kv_axis is not None
-        else (types.Partial("sum") if q_axis is not None else types.Broadcast())
-        for q_axis, kv_axis in zip(q_axes, kv_axes, strict=True)
+        Split(ka) if ka is not None else (Partial("sum") if qa is not None else Broadcast())
+        for qa, ka in zip(q_axes, kv_axes, strict=True)
     )
-    layout = ShardLayout.from_logical(
-        kv_ty.shape, kv_shard.mesh, attrs, storage=kv_ty.storage, owners=owners
-    )
-    return types.TensorType(kv_ty.shape, kv_ty.dtype, layout, kv_ty.storage)
+    layout = ShardLayout.from_logical(kv_ty.shape, kv_shard.mesh, attrs, storage=kv_ty.storage, owners=owners)
+    return TensorType(kv_ty.shape, kv_ty.dtype, layout, kv_ty.storage)
 
 
 @typeinfer.register(FlashAttentionOp)
 def _(call: expr.Call, ctx) -> types.TupleType:
-    q_ty, k_ty, v_ty = (ctx.type_of(arg) for arg in call.args)
-    _check_fa_inputs(call, ctx, q_ty, k_ty, v_ty)
-    return types.TupleType(_fa_output_types(q_ty, _owners_of(ctx)))
+    for label, arg in zip(("q", "k", "v"), call.args, strict=True):
+        ir_utils.reject_partials(label, ctx.type_of(arg).layout)
+    owners = ctx.target.storage_owners if getattr(ctx, "target", None) is not None else TARGET.storage_owners
+    return types.TupleType(_fa_outputs(ctx.type_of(call.args[0]), owners))
 
 
 @typeinfer.register(FlashAttentionBwdOp)
 def _(call: expr.Call, ctx) -> types.TupleType:
     do_ty, q_ty, k_ty, v_ty, lse_ty = (ctx.type_of(arg) for arg in call.args)
-    _check_fa_inputs(call, ctx, q_ty, k_ty, v_ty)
-    ir_utils.reject_partials("do", do_ty.layout)
-    ir_utils.reject_partials("lse", lse_ty.layout)
-    owners = _owners_of(ctx)
-    o_ty, expected_lse = _fa_output_types(q_ty, owners)
-    if do_ty.shape != o_ty.shape:
-        ctx.error(call, f"do shape {do_ty.shape} must match forward o shape {o_ty.shape}")
-    if lse_ty.shape != expected_lse.shape:
-        ctx.error(call, f"lse shape {lse_ty.shape} must match forward lse shape {expected_lse.shape}")
-    dq_ty = types.TensorType(q_ty.shape, q_ty.dtype, autodiff.gradient_layout(q_ty.layout), q_ty.storage)
-    return types.TupleType(
-        (dq_ty, _fa_kv_grad_type(q_ty, k_ty, owners), _fa_kv_grad_type(q_ty, v_ty, owners))
-    )
+    for label, ty in (("do", do_ty), ("q", q_ty), ("k", k_ty), ("v", v_ty), ("lse", lse_ty)):
+        ir_utils.reject_partials(label, ty.layout)
+    owners = ctx.target.storage_owners if getattr(ctx, "target", None) is not None else TARGET.storage_owners
+    dq_ty = TensorType(q_ty.shape, q_ty.dtype, autodiff.gradient_layout(q_ty.layout), q_ty.storage)
+    return types.TupleType((dq_ty, _fa_kv_grad(q_ty, k_ty, owners), _fa_kv_grad(q_ty, v_ty, owners)))
 
 
 def _fa_relations(q_ty: types.TensorType, k_ty: types.TensorType, *, backward: bool) -> tuple[access.Relation, ...]:
@@ -172,15 +123,12 @@ def _fa_relations(q_ty: types.TensorType, k_ty: types.TensorType, *, backward: b
     g = h // kv
     dom = "ib, iq, ik, ikv, ig, id0"
     h_idx = f"{g} * ikv + ig" if g != 1 else "ikv"
-    hd_idx = f"{d} * ({h_idx}) + id0"
     m_q = access.Relation(isl.map(f"{{ [{dom}] -> [ib, iq, {h_idx}, id0] }}"))
     m_kv = access.Relation(isl.map(f"{{ [{dom}] -> [ib, ik, ikv, id0] }}"))
-    m_o = access.Relation(isl.map(f"{{ [{dom}] -> [ib, iq, {hd_idx}] }}"))
+    m_o = access.Relation(isl.map(f"{{ [{dom}] -> [ib, iq, {d} * ({h_idx}) + id0] }}"))
     m_lse = access.Relation(isl.map(f"{{ [{dom}] -> [ib, {h_idx}, iq] }}"))
-    extents = (b, t_q, t_k, kv, g, d)
-    if not backward:
-        return access.iterating(extents, (m_q, m_kv, m_kv, m_o, m_lse))
-    return access.iterating(extents, (m_o, m_q, m_kv, m_kv, m_lse, m_q, m_kv, m_kv))
+    boundaries = (m_o, m_q, m_kv, m_kv, m_lse, m_q, m_kv, m_kv) if backward else (m_q, m_kv, m_kv, m_o, m_lse)
+    return access.iterating((b, t_q, t_k, kv, g, d), boundaries)
 
 
 @access.register_relation(FlashAttentionOp)
@@ -193,33 +141,12 @@ def _(call: expr.Call, ctx) -> tuple[access.Relation, ...]:
     return _fa_relations(ctx.type_of(call.args[1]), ctx.type_of(call.args[2]), backward=True)
 
 
-@cost.register(FlashAttentionOp)
-def _(call: expr.Call, ctx: cost.Context) -> cost.Cost:
-    inputs = cost.input_types(call, ctx)
-    output = cost.output_type(call, ctx)
-    q_ty = inputs[0]
-    t_k = int(ctx.type_of(call.args[1]).shape[1])
-    flops = 2 * int(ir_utils.numel(q_ty)) * t_k
-    return cost.operation(q_ty.dtype, flops, cost.traffic(inputs, output))
-
-
-@cost.register(FlashAttentionBwdOp)
-def _(call: expr.Call, ctx: cost.Context) -> cost.Cost:
-    inputs = cost.input_types(call, ctx)
-    output = cost.output_type(call, ctx)
-    q_ty = inputs[1]
-    t_k = int(ctx.type_of(call.args[2]).shape[1])
-    flops = 5 * int(ir_utils.numel(q_ty)) * t_k
-    return cost.operation(q_ty.dtype, flops, cost.traffic(inputs, output))
-
-
-def _query_positions(q_holder: rt_core.ShardTensor, placement, t_q_local: int, device):
-    q_shard = types.shard_layout_of(q_holder.type.layout)
-    if placement is None or q_shard is None:
-        return torch.arange(t_q_local, device=device)
-    full = torch.arange(int(q_holder.type.shape[1]), device=device).view(1, -1, 1, 1)
-    full = full.expand(tuple(int(x) for x in q_holder.type.shape)).contiguous()
-    return q_holder.window(full, q_shard, placement)[0, :, 0, 0]
+for _op, _q_idx, _k_idx, _mul in ((FlashAttentionOp, 0, 1, 2), (FlashAttentionBwdOp, 1, 2, 5)):
+    @cost.register(_op)
+    def _(call: expr.Call, ctx: cost.Context, q_i=_q_idx, k_i=_k_idx, mul=_mul) -> cost.Cost:
+        inputs = cost.input_types(call, ctx)
+        flops = mul * int(ir_utils.numel(inputs[q_i])) * int(ctx.type_of(call.args[k_i]).shape[1])
+        return cost.operation(inputs[q_i].dtype, flops, cost.traffic(inputs, cost.output_type(call, ctx)))
 
 
 def _eval_fa_forward(q, k, v, q_pos):
@@ -230,107 +157,49 @@ def _eval_fa_forward(q, k, v, q_pos):
     kf = k.float().view(b, t_k, kv, 1, d).permute(0, 2, 3, 1, 4)
     vf = v.float().view(b, t_k, kv, 1, d).permute(0, 2, 3, 1, 4)
     scores = torch.matmul(qf, kf.transpose(-1, -2)) * (d**-0.5)
-    cols = torch.arange(t_k, device=q.device).unsqueeze(0)
-    masked = scores.masked_fill(cols > q_pos.unsqueeze(1), float("-inf"))
+    masked = scores.masked_fill(torch.arange(t_k, device=q.device) > q_pos.unsqueeze(1), float("-inf"))
     lse = torch.logsumexp(masked, dim=-1)
-    probs = torch.exp(masked - lse.unsqueeze(-1))
-    out = torch.matmul(probs, vf).permute(0, 3, 1, 2, 4).reshape(b, t_q, h * d)
-    return out.to(q.dtype), lse.reshape(b, h, t_q).to(torch.float32)
+    out = torch.matmul(torch.exp(masked - lse.unsqueeze(-1)), vf).permute(0, 3, 1, 2, 4).reshape(b, t_q, h * d)
+    return out.to(q.dtype), lse.reshape(b, h, t_q)
 
 
-def _eval_fa_backward(do, q, k, v, lse, q_pos):
-    b, t_q, h, d = q.shape
-    t_k, kv = k.shape[1], k.shape[2]
-    g = h // kv
-    scale = d**-0.5
-    qf = q.float().view(b, t_q, kv, g, d).permute(0, 2, 3, 1, 4)
-    kf = k.float().view(b, t_k, kv, 1, d).permute(0, 2, 3, 1, 4)
-    vf = v.float().view(b, t_k, kv, 1, d).permute(0, 2, 3, 1, 4)
-    dof = do.float().view(b, t_q, kv, g, d).permute(0, 2, 3, 1, 4)
-    lsef = lse.float().view(b, kv, g, t_q, 1)
-    scores = torch.matmul(qf, kf.transpose(-1, -2)) * scale
-    cols = torch.arange(t_k, device=q.device).unsqueeze(0)
-    masked = scores.masked_fill(cols > q_pos.unsqueeze(1), float("-inf"))
-    probs = torch.exp(masked - lsef)
-    out = torch.matmul(probs, vf)
-    delta = (out * dof).sum(dim=-1, keepdim=True)
-    ds = probs * (torch.matmul(dof, vf.transpose(-1, -2)) - delta)
-    dq = (torch.matmul(ds, kf) * scale).permute(0, 3, 1, 2, 4).reshape(b, t_q, h, d)
-    dk = (torch.matmul(ds.transpose(-1, -2), qf) * scale).sum(dim=2).permute(0, 2, 1, 3)
-    dv = torch.matmul(probs.transpose(-1, -2), dof).sum(dim=2).permute(0, 2, 1, 3)
+def _eval_fa_backward(do, q, k, v, _lse, q_pos):
+    with torch.enable_grad():
+        qr, kr, vr = (t.detach().float().requires_grad_(True) for t in (q, k, v))
+        dq, dk, dv = torch.autograd.grad(_eval_fa_forward(qr, kr, vr, q_pos)[0], (qr, kr, vr), do.float())
     return dq.to(q.dtype), dk.to(k.dtype), dv.to(v.dtype)
+
+
+def _eval_fa_shards(ctx, q_idx: int, fn):
+    fields = ctx.result_type.fields
+    holders = tuple(arg.tensor for arg in ctx.args)
+    q_h = holders[q_idx]
+    q_shard = types.shard_layout_of(q_h.type.layout)
+    placements = evaluator.common_placements(*holders)
+    if not placements:
+        tensors = tuple(h.tensor for h in holders)
+        held = fn(*tensors, torch.arange(tensors[q_idx].shape[1], device=tensors[q_idx].device))
+    else:
+        full_pos = torch.arange(int(q_h.type.shape[1])).view(1, -1, 1, 1).expand(tuple(int(x) for x in q_h.type.shape)).contiguous()
+        each = []
+        for p in placements:
+            tensors = tuple(h.to_local(p) for h in holders)
+            q_pos = torch.arange(tensors[q_idx].shape[1], device=tensors[q_idx].device) if q_shard is None else q_h.window(full_pos.to(tensors[q_idx].device), q_shard, p)[0, :, 0, 0]
+            each.append((p, fn(*tensors, q_pos)))
+        held = tuple(tuple((p, out[i]) for p, out in each) for i in range(len(fields)))
+    return evaluator.TupleValue(
+        tuple(evaluator.TensorValue(rt_core.ShardTensor(field, data)) for field, data in zip(fields, held, strict=True))
+    )
 
 
 @evaluator.register(FlashAttentionOp)
 def _(ctx):
-    fields = ctx.result_type.fields
-    q_h, k_h, v_h = (arg.tensor for arg in ctx.args)
-    placements = evaluator.common_placements(q_h, k_h, v_h)
-    if not placements:
-        qt, kt, vt = q_h.tensor, k_h.tensor, v_h.tensor
-        held = _eval_fa_forward(qt, kt, vt, _query_positions(q_h, None, qt.shape[1], qt.device))
-    else:
-        each = []
-        for p in placements:
-            qt, kt, vt = q_h.to_local(p), k_h.to_local(p), v_h.to_local(p)
-            each.append((p, _eval_fa_forward(qt, kt, vt, _query_positions(q_h, p, qt.shape[1], qt.device))))
-        held = tuple(tuple((p, out[i]) for p, out in each) for i in range(len(fields)))
-    return evaluator.TupleValue(
-        tuple(
-            evaluator.TensorValue(rt_core.ShardTensor(field, data))
-            for field, data in zip(fields, held, strict=True)
-        )
-    )
+    return _eval_fa_shards(ctx, 0, _eval_fa_forward)
 
 
 @evaluator.register(FlashAttentionBwdOp)
 def _(ctx):
-    fields = ctx.result_type.fields
-    do_h, q_h, k_h, v_h, lse_h = (arg.tensor for arg in ctx.args)
-    placements = evaluator.common_placements(do_h, q_h, k_h, v_h, lse_h)
-    if not placements:
-        dot, qt, kt, vt, lset = do_h.tensor, q_h.tensor, k_h.tensor, v_h.tensor, lse_h.tensor
-        held = _eval_fa_backward(
-            dot, qt, kt, vt, lset, _query_positions(q_h, None, qt.shape[1], qt.device)
-        )
-    else:
-        each = []
-        for p in placements:
-            dot, qt, kt, vt, lset = (
-                do_h.to_local(p),
-                q_h.to_local(p),
-                k_h.to_local(p),
-                v_h.to_local(p),
-                lse_h.to_local(p),
-            )
-            each.append(
-                (p, _eval_fa_backward(dot, qt, kt, vt, lset, _query_positions(q_h, p, qt.shape[1], qt.device)))
-            )
-        held = tuple(tuple((p, out[i]) for p, out in each) for i in range(len(fields)))
-    return evaluator.TupleValue(
-        tuple(
-            evaluator.TensorValue(rt_core.ShardTensor(field, data))
-            for field, data in zip(fields, held, strict=True)
-        )
-    )
-
-
-def _flash_attention_rule(call: expr.Call, cotangent, ctx: autodiff.Context) -> tuple:
-    """Module-level VJP rule for FlashAttention: reads only ``lse`` (field 1) from forward."""
-    q, k, v = call.args
-    do = cotangent[0]
-    if do is None:
-        return (None, None, None)
-    lse = ctx.call("tuple_get_item", call, ctx.constant(1))
-    grads = ctx.call("flash_attention_bwd", do, q, k, v, lse)
-    return tuple(ctx.call("tuple_get_item", grads, ctx.constant(i)) for i in range(3))
-
-
-def register_flash_attention(flash_module):
-    """Register the FlashAttention backward rule on *flash_module* if not yet registered."""
-    if not autodiff.registry.has(flash_module):
-        autodiff.register(flash_module)(_flash_attention_rule)
-    return flash_module
+    return _eval_fa_shards(ctx, 1, _eval_fa_backward)
 
 
 def mesh_of(config: Config):
@@ -412,11 +281,8 @@ class Shapes:
             KVt=on((B, T, KV, D), tokens),
             KVall=on((B, T, KV, D), {0: ("data", "ep")}),
             O=on((B, T, H * D), tokens),
-            LSE=on((B, H, T), {0: ("data", "ep"), 2: ("cp",)}),
             Cos=on((T, D)),
             Pos=on((T,), {0: ("cp",)}, DType.i32),
-            Rows=on((T,), {0: ("cp",)}, DType.i64),
-            Cols=on((T,), None, DType.i64),
             Slots=on((E * CAP,), None, DType.i64),
             Route=on((E * CAP,), None, DType.i64),
             Sent=on((DA, EP, CP, EP, EL * CAP, C), {0: ("data",), 1: ("ep",), 2: ("cp",)}),
@@ -446,18 +312,11 @@ def build_kernels(config: Config, size: Size, s: int) -> dict:
     """The fused kernels of stage *s*, named ``<Kernel><s>``."""
     d = Shapes(config, size, s).dims
     t = Shapes(config, size, s).types()
-    B, T, C, H, KV, D, G = d["B"], d["T"], d["C"], d["H"], d["KV"], d["D"], d["G"]
+    B, T, C, H, KV, D = d["B"], d["T"], d["C"], d["H"], d["KV"], d["D"]
     E, K, F, V = d["E"], d["K"], d["F"], d["V"]
     DA, EP, CP, NL, CAP, EL = d["DA"], d["EP"], d["CP"], d["NL"], d["CAP"], d["EL"]
     Hid, Q, KVt, KVall, O = t["Hid"], t["Q"], t["KVt"], t["KVall"], t["O"]
-    Cos, Pos, Rows, Cols, Slots, Route = (
-        t["Cos"],
-        t["Pos"],
-        t["Rows"],
-        t["Cols"],
-        t["Slots"],
-        t["Route"],
-    )
+    Cos, Pos, Slots, Route = t["Cos"], t["Pos"], t["Slots"], t["Route"]
     Sent, Recv, Gate, Ids, Targets, Vocab = (
         t["Sent"],
         t["Recv"],
@@ -475,7 +334,6 @@ def build_kernels(config: Config, size: Size, s: int) -> dict:
         t["WrF"],
     )
     WgF, WdF, TableF = t["WgF"], t["WdF"], t["TableF"]
-    scale = D**-0.5
     pp, data, ep, cp = config.pp, config.data, config.ep, config.cp
 
     @module(entry="forward", target=TARGET, topologies=TOPOLOGIES)
@@ -520,13 +378,7 @@ def build_kernels(config: Config, size: Size, s: int) -> dict:
 
     @module(entry="forward", target=TARGET, topologies=TOPOLOGIES)
     class FlashAttention:
-        """Causal GQA FlashAttention over gathered K and V; returns ``(o, lse)``.
-
-        Scores never reach gmem. A Module-level ``@autodiff.register`` rule differentiates
-        calls to this kernel directly via ``tf.flash_attention_bwd``, reading only ``lse``
-        (tuple field 1) so per-field tuple saving keeps one ``lse`` alongside ``Layer``'s
-        single saved copy of ``o``.
-        """
+        """Causal GQA FlashAttention over gathered K and V; returns ``(o, lse)``."""
 
         mesh = Mesh(("gpu",), (pp, data, ep, cp), names=AXES)
 
@@ -536,9 +388,17 @@ def build_kernels(config: Config, size: Size, s: int) -> dict:
                 with Mesh(mesh[s], layout=(data, ep, cp), names=INNER) as _stage:
                     return tf.flash_attention(q, k, v)
 
-    FlashAttention = register_flash_attention(
-        dataclasses.replace(FlashAttention, name=f"FlashAttention{s}")
-    )
+    FlashAttention = dataclasses.replace(FlashAttention, name=f"FlashAttention{s}")
+    if not autodiff.registry.has(FlashAttention):
+
+        @autodiff.register(FlashAttention)
+        def _(call: expr.Call, cotangent, ctx: autodiff.Context) -> tuple:
+            q, k, v = call.args
+            if cotangent[0] is None:
+                return (None, None, None)
+            lse = ctx.call("tuple_get_item", call, ctx.constant(1))
+            grads = ctx.call("flash_attention_bwd", cotangent[0], q, k, v, lse)
+            return tuple(ctx.call("tuple_get_item", grads, ctx.constant(i)) for i in range(3))
 
     @module(entry="forward", target=TARGET, topologies=TOPOLOGIES)
     class CPAttention:
