@@ -7,8 +7,8 @@ policies = 60 directories ``runs/<config>/<recompute>/<policy>/``. The structure
 (configuration, recompute) pair is read once (``facts.py``) and written once per policy;
 only the order edges differ between the four files.
 
-Times. A FlashAttention node takes FA4's measured time (``calibration/compute.json``):
-FA4 is the whole kernel, and the HIR's roofline also counts the masked scores. A kernel
+Times. A FlashAttention node takes FA4's measured time (``calibration/compute.json``) at
+the full sequence length and its causal FlashAttention roofline otherwise. A kernel
 measured by its GEMMs takes the GEMMs' time, never less than its fused roofline; under
 ``layer`` its backward runs its forward again, so it also takes the forward's GEMMs.
 Any other compute node takes its fused roofline (D62, D69). CPAttention uses its local
@@ -102,9 +102,10 @@ FORWARD_AGAIN = {
 }
 """The GEMM kernels whose backward computes their forward again, by recompute choice.
 
-``Layer<s>`` names the layer's whole subtree, so each kernel in it recomputes its inside
-from its saved inputs. FlashAttention and the head are recomputed under every choice;
-their measured backward already includes it.
+``Layer<s>`` names the layer's whole subtree, so each transparent kernel in it recomputes
+its inside from its saved inputs (and ``CPAttention<s>`` regathers K and V in backward).
+FlashAttention uses its Module-level ``@autodiff.register`` rule from saved ``lse``, while
+the head is recomputed under every choice; their measured backwards already match that.
 """
 
 
