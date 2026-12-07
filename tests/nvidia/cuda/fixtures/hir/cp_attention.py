@@ -43,7 +43,8 @@ class Expanded:
             with Mesh(mesh[0], layout=(CONFIG.data, CONFIG.ep, CONFIG.cp), names=model.INNER):
                 k_all = tf.reshard(k, layout=KVall.layout, storage="gmem")
                 v_all = tf.reshard(v, layout=KVall.layout, storage="gmem")
-                return attention(q, k_all, v_all)
+                o, _ = attention(q, k_all, v_all)
+                return o
 
 
 @module(entry="forward", target=model.TARGET, topologies=model.TOPOLOGIES)
@@ -82,12 +83,28 @@ class CompositeStage:
                 return inner(q, k, v)
 
 
+@module(entry="forward", target=model.TARGET, topologies=model.TOPOLOGIES)
+class StackedCompositeStage:
+    mesh = Mesh(("gpu",), (CONFIG.pp, CONFIG.data, CONFIG.ep, CONFIG.cp), names=model.AXES)
+    layers = ModuleList(Composite, 2)
+
+    @func
+    def forward(q: Q, k: KVt, v: KVt):
+        with mesh:
+            with Mesh(mesh[0], layout=(CONFIG.data, CONFIG.ep, CONFIG.cp), names=model.INNER):
+                cur = q
+                for i in range(2):
+                    o = layers[i](cur, k, v)
+                    cur = cur + tf.reshape(o, new_shape=Q.shape)
+                return cur
+
+
 def training(source, *layer: str):
     """A complete forward/backward training step of *source*; *layer* also recomputes the stage."""
     generated_forward, generated_backward = differentiate(
         dataclasses.replace(source, name="Stage0"),
         wrt=("q", "k", "v"),
-        recompute=("FlashAttention0", *layer),
+        recompute=layer,
     )
 
     @module(entry="step", target=model.TARGET, topologies=model.TOPOLOGIES)

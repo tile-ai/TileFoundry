@@ -30,7 +30,7 @@ from tilefoundry.ir.hir.sharding import Reshard
 from tilefoundry.ir.hir.tensor import TupleGetItem
 
 from .configs import AXES, GPUS, Config
-from .model import TARGET, TOPOLOGIES
+from .model import TARGET, TOPOLOGIES, FlashAttentionBwdOp
 
 KERNELS = (
     "AttnIn",
@@ -405,6 +405,40 @@ class Reader:
     # ------------------------------------------------------------------- ops
     def op(self, node: expr.Call, args: tuple, frame: Frame):
         tensors = [leaf for leaf in leaves(args) if isinstance(leaf, Inst)]
+        if isinstance(node.type, types.TupleType):
+            shape = inside(node.type)
+            outputs = [leaf for leaf in leaves(shape) if isinstance(leaf, Inside)]
+            if not outputs:
+                return FREE
+            if isinstance(node.target, FlashAttentionBwdOp):
+                op_name = frame.composite or "FlashAttention"
+                name = frame.path + (f"{op_name}_b",)
+            else:
+                op_name = type(node.target).__name__
+                name = frame.path + (expr.binding_name(node) or op_name.lower(),)
+            flops = flops_of(node)
+            made = {id(leaf): Inst(leaf.type, {}, {}) for leaf in outputs}
+            fresh = list(made.values())
+            for rank in frame.ranks:
+                moved = sum(self.local_bytes(inst.type) for inst in tensors + fresh)
+                nid = self.node(
+                    rank,
+                    name,
+                    "compute",
+                    op_name,
+                    frame.phase,
+                    flops,
+                    moved,
+                    (),
+                    self.deps(tensors, rank),
+                )
+                self.consume(tensors, rank, nid)
+                for inst in fresh:
+                    inst.producers[rank] = nid
+                    inst.storage[rank] = self.value(
+                        rank, "/".join(name), self.local_bytes(inst.type), nid
+                    )
+            return replace_leaves(shape, made)
         if not isinstance(node.type, types.TensorType):
             if tensors:
                 raise ValueError(
