@@ -11,7 +11,7 @@ from tests.core._corpus import case
 from tests.nvidia.cuda.analysis.sync_cases import FIXTURES, GEMM, SyncCase, _analyzed
 from tests.nvidia.cuda.schedule._support import _RetainedStatements
 from tilefoundry import analysis
-from tilefoundry.ir import core, expr, tir, types
+from tilefoundry.ir import core, expr, tir, types, utils
 from tilefoundry.ir.tir import memory
 from tilefoundry.passes import transforms
 from tilefoundry.schedule import finalize
@@ -212,6 +212,53 @@ class WgmmaRegisterOperand(SyncCase):
             sync.WgmmaCommitGroup,
             sync.WgmmaWaitGroup,
         ]
+
+
+class _Wgmmas(_Issuers):
+    """``_Issuers`` that keeps each ``TiledMma`` statement with the mesh of the scope around it."""
+
+    def __init__(self):
+        super().__init__()
+        self.wgmmas = []
+
+    def visit_Evaluate(self, stmt, ctx=None):
+        super().visit_Evaluate(stmt, ctx)
+        if isinstance(stmt.callable, nn.TiledMma):
+            self.wgmmas.append((stmt, self.meshes[-1]))
+
+
+def _every_group_issues(module, first):
+    """Each WGMMA issues on the 256 threads from *first*, its accumulator Varying per group."""
+    result = _analyzed(module)
+    found = _Wgmmas()
+    found.visit(finalize(result).lookup(result.function.name).body)
+    assert found.wgmmas
+    for stmt, mesh in found.wgmmas:
+        assert tuple(utils.first_unit_ids(mesh)) == (first,)
+        assert types.size(mesh.layout) == 256
+        acc = stmt.args[0].type.layout
+        assert acc.mesh == mesh
+        assert isinstance(acc.attrs[0], types.Varying)
+
+
+@case
+class EveryGroupIssuesShifted(SyncCase):
+    """Both warpgroups of threads 128 to 383 issue, each on its own accumulator."""
+
+    path: Path = FIXTURES / "passes/wgmma_shifted_groups.py"
+
+    def guard(self, state, problems):
+        _every_group_issues(state, 128)
+
+
+@case
+class EveryGroupIssuesAtZero(SyncCase):
+    """The same WGMMA from thread 0, the control for ``EveryGroupIssuesShifted``."""
+
+    path: Path = FIXTURES / "schedule/hir/wgmma_b_mn_major_grouped_n64.py"
+
+    def guard(self, state, problems):
+        _every_group_issues(state, 0)
 
 
 @case

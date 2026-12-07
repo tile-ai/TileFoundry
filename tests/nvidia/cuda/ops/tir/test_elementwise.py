@@ -15,6 +15,7 @@ import pytest
 import torch
 
 import tilefoundry
+from tests.nvidia.cuda.ops.tir.targets import CUDA_TARGETS, retarget
 from tilefoundry import cli, verifier
 from tilefoundry.dsl import *
 from tilefoundry.ir import core, expr, tir
@@ -99,3 +100,18 @@ def test_cast_and_fill_execute() -> None:
 
     assert torch.equal(out, a.half())
     assert torch.equal(filled, torch.full_like(filled, 0.5))
+
+
+@pytest.mark.parametrize("target", CUDA_TARGETS)
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
+def test_fill_reads_a_scalar_parameter(target: cuda.Target) -> None:
+    """``T.fill`` writes the value a rank-zero parameter holds, not its address."""
+    module = retarget(cli.load_authored_ir(f"{OPS / 'fill_scalar.py'}:FillFromParameter"), target)
+    runtime = tilefoundry.compile(module, target=target)
+    value = torch.tensor(2.5, dtype=torch.float32, device="cuda")
+    out = torch.zeros(1, dtype=torch.float32, device="cuda")
+
+    runtime(value, out)
+    torch.cuda.synchronize()
+
+    assert torch.equal(out, value.reshape(1))

@@ -1,0 +1,23 @@
+"""``T.fill`` with the value a rank-zero parameter holds in global memory."""
+
+from __future__ import annotations
+
+from tilefoundry.dsl import *
+from tilefoundry.target import cpu
+from tilefoundry_nvidia import cuda
+
+
+@module(
+    entry="fill_scalar_host",
+    target=cuda.Target("nvidia.h200_sxm"),
+    topologies=(Topology("thread", 1),),
+)
+class FillFromParameter:
+    @prim_func(target=cuda.Target("nvidia.h200_sxm"))
+    def fill_scalar_device(value: Tensor[(), "f32"], out: Tensor[(1,), "f32"]):
+        with Mesh((Topology("thread", 1),), layout=(1,), names=("t",)) as _thread:
+            T.fill(out, value)
+
+    @prim_func(target=cpu.Target())
+    def fill_scalar_host(value: Tensor[(), "f32"], out: Tensor[(1,), "f32"]):
+        launch(fill_scalar_device, value, out, grid=(1, 1, 1), block=(1, 1, 1))
