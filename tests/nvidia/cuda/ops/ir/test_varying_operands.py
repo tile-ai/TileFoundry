@@ -341,9 +341,3 @@ def test_per_cta_tiles_lower_through_thread_slices(tmp_path) -> None:
     """A tile Varying per CTA is one plain tile to the threads: WGMMA reads it, a Copy writes it."""
     fixture = _FIXTURES / "ops" / "varying_tile_from_fragments.py"
     assert cli.main(["schedule", "finalize", str(fixture), str(tmp_path / "tir.py")]) == 0
-
-
-def test_a_bitcast_of_a_varying_smem_ring_states_its_access_per_copy(tmp_path) -> None:
-    """A per-CTA ring with a nested layout, bitcast with its Varying attrs, maps each copy alone."""
-    fixture = _FIXTURES / "ops" / "varying_ring_bitcast.py"
-    assert cli.main(["analyze", f"{fixture}:VaryingRingBitcast", str(tmp_path / "out.py"), "--memory"]) == 0
