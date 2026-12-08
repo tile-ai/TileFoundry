@@ -12,7 +12,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import replace
 
 from tilefoundry import codegen
-from tilefoundry.ir import core, dim, expr, tir, types, utils
+from tilefoundry.ir import core, dim, expr, types, utils
 from tilefoundry.ir.hir import tensor
 from tilefoundry.ir.tir import memory
 from tilefoundry_nvidia.cuda import target
@@ -204,26 +204,11 @@ def render_shard_layout_value(var_name: str, sl: types.ShardLayout, dynamic_exte
                 "and rebuilding this layout from register strides would drop it"
             )
         sll = types.Layout(shape=sll.shape, strides=utils.register_strides(sl))
-    mesh_base = 0
-    if isinstance(sl.mesh.layout, types.ComposedLayout):
-        if sl.mesh.layout.outer is None:
-            raise NotImplementedError(
-                "render_shard_layout_value: a sliced mesh needs its box of units "
-                "as a strided Layout; this states an identity box, with no sub-box"
-            )
-        mesh_base = sl.mesh.layout.offset
-        tir.sync.sync_scope(sl.mesh)
+    ml_base = stmts.first_unit(sl.mesh)
     stated = sl.mesh.layout
     if isinstance(stated, types.ComposedLayout):
         stated = stated.outer
     topos = stmts.program_topologies(sl.mesh)
-    if len(topos) > 1 and mesh_base:
-        raise NotImplementedError(
-            "render_shard_layout_value: a mesh naming several topologies cannot also "
-            "be sliced; the slice and the topology boundary would both be deciding "
-            "which units these are"
-        )
-    ml_base = int(mesh_base)
     mesh_axes = types.flatten(types.plain_layout(stated))
     topo = topos[0]
 
