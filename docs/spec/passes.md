@@ -257,6 +257,14 @@ class ConvertHIRToTIR(ModulePass):
     and the Target. A target visitor overrides the visits it changes and
     implements the rest: loops, `InsertSlice`, `Zeros`, `FullLike` and
     instruction issue.
+  - A `TupleGetItem` at a constant index of a tuple that lowering holds as a
+    `Tuple` is that element. Lowering binds any other selection with a
+    `LetStmt` and selects it from a `Var`
+    ([tir §1.3](./tir.md#13-primfunction)). Each scope that reads a selected
+    tensor binds it once, as it binds a selected stage. A selected tuple is
+    bound where it is selected. A tuple selected at an index known only at run
+    time is bound before the selection. Each tuple, view and computed value it
+    holds is bound first, so the tuple holds only `Var`s and `Constant`s.
   - On entry to the function body, the core visitor first lowers the children
     that `LivenessMetadata.orders` lists for it, in that order
     ([analysis §1.2.2](./analysis.md#122-memory)). It does the same for any region's

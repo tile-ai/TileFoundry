@@ -1512,13 +1512,31 @@ class Lowering(valuation.Visitor[expr.Expr | View]):
         ctx.builder.add(core.Evaluate(target, (*indices, *passed)))
         return destination
 
-    def visit_TupleGetItem(self, call: expr.Call, operands, ctx) -> expr.Expr:
+    def visit_TupleGetItem(self, call: expr.Call, operands, ctx) -> expr.Expr | View:
+        """A literal tuple's element at a constant index, else a selection a ``LetStmt`` binds.
+
+        A selected tensor is bound in each scope that reads it, as a staged buffer's stage is.
+        """
         source, index = operands
-        return (
-            source.elements[index.value]
-            if isinstance(source, expr.Tuple) and isinstance(index, expr.Constant)
-            else expr.Call(call.target, (source, index), type=call.type)
-        )
+        if isinstance(source, expr.Tuple):
+            if isinstance(index, expr.Constant):
+                return source.elements[index.value]
+            source = self.hold(source, ctx)
+        selected = expr.Call(call.target, (source, index), type=call.type)
+        if isinstance(call.type, types.TensorType):
+            return View(selected, (), tuple(call.type.shape), call.type, source.name)
+        return ctx.builder.bind(expr.Var(ctx.names.fresh(source.name), type=call.type), selected)
+
+    def hold(self, value, ctx) -> expr.Var | expr.Constant:
+        """*value* as a bound tuple holds it: a ``Constant``, else a bound ``Var``."""
+        if isinstance(value, expr.Tuple):
+            elements = tuple(self.hold(element, ctx) for element in value.elements)
+            value = expr.Tuple(elements, type=types.TupleType(tuple(element.type for element in elements)))
+        else:
+            value = ctx.builder.value(value, ctx=ctx)
+            if isinstance(value, (expr.Var, expr.Constant)):
+                return value
+        return ctx.builder.bind(expr.Var(ctx.names.fresh("held"), type=value.type), value)
 
     def view_of(self, call: expr.Call, operands, ctx) -> View:
         """The view *call* authors of its aliased operand."""
