@@ -102,11 +102,22 @@ def address_table(layout, count: int, logical_shape: tuple):
     return tuple(addresses)
 
 
+def per_copy(source, result):
+    """Both ends' address layouts and the source shard when each copy is re-laid out alone."""
+    held, stated = types.shard_layout_of(source), types.shard_layout_of(result)
+    if held is None or stated is None or (stated.mesh, stated.attrs) != (held.mesh, held.attrs) or any(
+        isinstance(attr, (types.Split, types.Partial)) for attr in held.attrs
+    ):
+        return source, result, None
+    return ir_utils.address_layout(source), ir_utils.address_layout(result), held
+
+
 @cache
 def address_mapping(
     source, result, count: int, source_shape: tuple, result_shape: tuple
 ) -> tuple[int, ...]:
     """Result colex coordinates mapped bijectively within the same units' copies."""
+    source, result, _ = per_copy(source, result)
     shards = tuple(types.shard_layout_of(layout) for layout in (source, result))
     varying = tuple(
         tuple(axis for axis, attr in enumerate(shard.attrs) if isinstance(attr, types.Varying))
@@ -175,21 +186,11 @@ def _(call: expr.Call, ctx) -> types.TensorType:
         return stated_type
     if not expr.is_literal_shape(source.shape):
         ctx.error(call, "source tensor shape must be literal")
-    held = types.shard_layout_of(source.layout)
-    stated = types.shard_layout_of(stated_layout)
     varying = ir_utils.varying_axis(stated_type, source)
-    if stated is None and varying is not None:
+    if types.shard_layout_of(stated_layout) is None and varying is not None:
         ctx.error(call, f"the source is Varying on {varying[0]}; end the layout with {varying[1]}")
-    if (
-        held is not None
-        and stated is not None
-        and not any(isinstance(attr, (types.Split, types.Partial)) for attr in held.attrs)
-        and (stated.mesh, stated.attrs) == (held.mesh, held.attrs)
-    ):
-        source = replace(source, layout=ir_utils.address_layout(source.layout))
-        stated_layout = ir_utils.address_layout(stated_layout)
-    else:
-        held = None
+    source_layout, stated_layout, held = per_copy(source.layout, stated_layout)
+    source = replace(source, layout=source_layout)
     sharded = isinstance(source.layout, types.ShardLayout) or isinstance(stated_layout, types.ShardLayout)
     shape = source.shape if sharded else tuple(prod(types.flatten_to_tuple(mode)) for mode in stated_layout.shape)
     result = types.TensorType(
