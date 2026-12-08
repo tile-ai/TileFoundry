@@ -54,13 +54,51 @@ def execution_mesh_of(
     """The mesh lowering issues *op* on, None for the enclosing mesh scope.
 
     An instruction without an execution mesh is issued on its owner; one with
-    an execution mesh on the mesh axes ``find_execution_mesh`` finds for it within
-    the owner, or within *mesh_scope* when nothing owns it.
+    an execution mesh on ``issue_mesh`` of the owner, or of *mesh_scope* when
+    nothing owns it.
     """
     required = required_execution_mesh(op)
     if required is None:
         return owner
-    return utils.find_execution_mesh(owner or mesh_scope, required)[0]
+    return issue_mesh(owner or mesh_scope, required)
+
+
+def issue_mesh(mesh: types.Mesh, required: types.Mesh) -> types.Mesh:
+    """The units of *mesh* that issue an instruction whose execution mesh is *required*.
+
+    ``find_execution_mesh`` gives the lanes of the first group of *mesh*'s units,
+    a slice at its first unit. When *mesh* holds several groups, every group
+    issues on its own lanes: the instruction is issued on all the units of that
+    topology in *mesh*.
+    """
+    lanes, _ = utils.find_execution_mesh(mesh, required)
+    units = utils.topology_mesh(mesh, types.topology_name(lanes.topologies[0]))
+    return units if types.size(units.layout) > types.size(lanes.layout) else lanes
+
+
+def over_groups(layout, mesh: types.Mesh):
+    """*layout*, held on the lanes of the first group of *mesh*, as each group holds its own.
+
+    Those lanes are the last mesh axes of *mesh*, from its first unit, and the
+    mesh axes before them number the groups. A layout Split or Partial over the
+    lanes is Varying along them: each group holds its own. One every lane holds
+    whole is Broadcast along them, as on the lanes' mesh repeated over the groups,
+    where a group's own part is in its address. Any other layout is returned as it is.
+    """
+    if not isinstance(layout, types.ShardLayout) or layout.mesh.topologies != mesh.topologies:
+        return layout
+    lanes = types.flatten(types.plain_layout(layout.mesh.layout))
+    units = types.flatten(types.plain_layout(mesh.layout))
+    groups = len(units.shape) - len(lanes.shape)
+    if (
+        groups <= 0
+        or (units.shape[groups:], units.strides[groups:]) != (lanes.shape, lanes.strides)
+        or utils.first_unit_ids(layout.mesh) != utils.first_unit_ids(mesh)
+    ):
+        return layout
+    split = any(isinstance(attr, (types.Split, types.Partial)) for attr in layout.attrs)
+    group = types.Varying() if split else types.Broadcast()
+    return types.ShardLayout(layout.layout, (group,) * groups + tuple(layout.attrs), mesh)
 
 
 def tied(aliases: Sequence[analysis.BufferAlias], kind: analysis.AliasKind, target: core.SSAValue) -> bool:
@@ -111,7 +149,9 @@ __all__ = [
     "copies_insert_slice_base",
     "copies_insert_slice_update",
     "execution_mesh_of",
+    "issue_mesh",
     "operand_roles",
+    "over_groups",
     "required_execution_mesh",
     "result_param",
     "tensor_map_load",

@@ -11,8 +11,9 @@ each stage updates its weights:
     the rest: SGD with momentum, each unit on its own shard
 
 The Muon here is ours, written for its communication and memory; it is not DMuon.
-The FlashAttention and Head kernels are always recomputed: they keep no
-scores and no logits.
+FlashAttention registers a Module-level ``@autodiff.register`` rule (saving only ``lse``
+from ``(o, lse)`` without materializing scores); the Head kernel is always recomputed so
+it keeps no full-vocabulary logits.
 """
 
 from __future__ import annotations
@@ -37,7 +38,7 @@ def selectors(recompute: str, s: int) -> tuple[str, ...]:
     """What stage *s* recomputes in its backward under *recompute*."""
     if recompute not in RECOMPUTE:
         raise ValueError(f"recompute {recompute!r}: expected one of {', '.join(RECOMPUTE)}")
-    always = (f"FlashAttention{s}",) + ((f"Head{s}",) if s == 1 else ())
+    always = (f"Head{s}",) if s == 1 else ()
     chosen = {
         "none": (),
         "regather": tuple(f"Layer{s}:{name}_full" for name in LAYER_WEIGHTS)

@@ -39,13 +39,12 @@ def test_callable_op_states_relation_once() -> None:
     effect-declared instructions, but effect declaration alone does not require
     registration until an HIR consumer needs that instruction.
     """
-    callable_ops = {
+    tf_ops = {
         schema.op_class
         for schema in expr.iter_schemas()
-        if schema.dialect == "tf"
-        and schema.op_class is not None
-        and schema.op_class.__module__.startswith("tilefoundry.")
+        if schema.dialect == "tf" and schema.op_class is not None
     }
+    callable_ops = {op for op in tf_ops if op.__module__.startswith("tilefoundry.")}
     assert len(callable_ops) > 40, "the surface got smaller than this gate expects"
     missing = sorted(
         op.__name__ for op in callable_ops if not access.relation_registry.has(op)
@@ -59,10 +58,10 @@ def test_callable_op_states_relation_once() -> None:
         and schema.op_class is not None
         and all(param.effect is not None for param in schema.signature if param.kind == "input")
     }
-    tir_stated = stated - callable_ops
+    tir_stated = stated - tf_ops
     assert tir_stated, "no TIR instruction states access relations for an HIR consumer"
-    assert stated <= callable_ops | effect_declared_tir, sorted(
-        op.__name__ for op in stated - callable_ops - effect_declared_tir
+    assert stated <= tf_ops | effect_declared_tir, sorted(
+        op.__name__ for op in stated - tf_ops - effect_declared_tir
     )
 
 
