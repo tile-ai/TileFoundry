@@ -13,7 +13,8 @@ the work, structural Stmts carry control flow.
   `Evaluate(op, args)` ([§1.4](#14-evaluate)).
 - **Value Ops** (`AllocTensor`, `Span`, `PtrOf`, `TensorView`)
   are anchored by `LetStmt` so their result `Var` has stable
-  identity.
+  identity. `PtrOf` and `TensorView` may also nest in the pointer of a
+  `TensorView` ([§1.3](#13-primfunction)).
 - **No HIR Ops** reach TIR. A program is TIR before the pass pipeline
   ([passes](./passes.md)) reads it.
 
@@ -193,9 +194,13 @@ resolved and an `Evaluate(FunctionRef)` is rejected):
   permitted.
 - **`LetStmt` typing**. `LetStmt.var.type` MUST equal the typeinfer
   of `LetStmt.value`.
-- **`AllocTensor` call position**. `Call(AllocTensor, ...)` MAY only
-  appear directly as `LetStmt.value`. Nesting it inside any other
-  Expr is rejected.
+- **Bound values**. A tensor, a tuple and a tuple element reach codegen
+  through the `Var` that binds them ([§2.3](#23-tir-ops)).
+  `Call(AllocTensor, ...)` and `Call(TupleGetItem, ...)` MAY only appear
+  directly as `LetStmt.value`, and a `TupleGetItem` selects from a `Var`. An
+  `Evaluate` argument MUST NOT be a `PtrOf`, `TensorView` or `Slice` Call. A
+  `Tuple` bound by a `LetStmt` holds only `Var`s and `Constant`s. `PtrOf`,
+  `TensorView` and `Slice` MAY still nest in the pointer of a `TensorView`.
 - **`MeshScope` mesh in scope**. Any embedded `ShardLayout` MUST
   reference one of three meshes. The first is a mesh on the active TIR `MeshScope` traversal cache.
   The second is the composition of that stack. The third is a parameter's `ShardLayout.mesh`.
@@ -392,7 +397,8 @@ MUST preserve it. It is distinct from HIR `tf.shape_of`.
 ### 2.3 TIR Ops
 
 Value Ops MUST be anchored by `LetStmt.value` — their result `Var` is the only
-handle. Effect Ops appear in Stmt position as `Evaluate(op, args)`
+handle. `PtrOf` and `TensorView` MAY also nest in the pointer of a `TensorView`
+([§1.3](#13-primfunction)). Effect Ops appear in Stmt position as `Evaluate(op, args)`
 ([§1.4](#14-evaluate)). Each Op's full contract lives here, in its catalog entry
 below; code carries only a one-line purpose docstring
 ([SPEC-RULES](../SPEC-RULES.md)).

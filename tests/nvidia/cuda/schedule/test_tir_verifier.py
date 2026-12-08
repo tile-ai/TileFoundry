@@ -54,3 +54,19 @@ def test_verifier_rejects_noninteger_slot_index():
     malformed = replace(lowered, functions=functions)
     with pytest.raises(expr.VerifyError, match="index must be an integer scalar"):
         verifier.verify_module(malformed)
+
+
+@pytest.mark.parametrize(
+    "fixture,refused",
+    [
+        ("tuple_element_inline", r"Call\(TupleGetItem, \.\.\.\) may only appear as a direct"),
+        ("select_from_tuple_literal", "TupleGetItem selects from a Tuple"),
+        ("view_argument_inline", r"argument 0 of Copy is a Call\(TensorView, \.\.\.\)"),
+        ("tuple_in_tuple", "'pairs': element 0 is a Tuple"),
+    ],
+)
+def test_verifier_refuses_a_value_codegen_names_written_inline(fixture, refused):
+    """Load refuses a value codegen names when it is written inline instead of bound."""
+    source = Path(__file__).parents[1] / f"fixtures/diagnostics/verify_{fixture}.py"
+    with pytest.raises(expr.VerifyError, match=refused):
+        cli.load_authored_ir(str(source))

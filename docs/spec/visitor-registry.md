@@ -690,7 +690,7 @@ class Visitor(StmtExprVisitor[None]):
     def visit_Sequential(self, stmt, ctx): ...        # also LetStmt, For, While, If, MeshScope, Return, Evaluate
     def generic_visit(self, stmt, ctx): ...           # any other Stmt: its verify.registry entry, then its Expr fields
     def visit_Var(self, var, ctx): ...                # every use must be visible
-    def visit_Call(self, call, ctx): ...              # AllocTensor call position and embedded ShardLayout meshes
+    def visit_Call(self, call, ctx): ...              # bound values and embedded ShardLayout meshes
 ```
 
 - constraints:
