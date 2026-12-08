@@ -31,13 +31,15 @@
 
 ## Latest News
 
+- 12/2026 🧪: Reverse-mode HIR `autodiff` and [Qwen3-MoE distributed training](https://github.com/tile-ai/TileFoundry/tree/main/examples/qwen3_training), plus opaque `@autodiff.register(Module)` kernel contracts and a [training optimization tutorial](https://github.com/tile-ai/TileFoundry/blob/main/docs/tutorial/training.md) by [sablin39](https://github.com/sablin39) on pricing `Saved` state, collectives, and custom kernels (`lse`-only FlashAttention).
 - 12/2026 🍎: [Whisper large-v3-turbo on Apple M2 Pro](https://github.com/zhen8838/foundry-whisper-apple) — ANE + Metal gives the 6-bit encoder **25% lower latency than WhisperKit** on 30-second inputs.
 - 11/2026 🧪: [FSDP and HSDP training in HIR](https://github.com/tile-ai/TileFoundry/tree/main/examples/fsdp_training) by [sablin39](https://github.com/sablin39) — a sharded training step that matches PyTorch autograd, with its collectives and peak storage reported by the analysis.
 - 10/2026 📝: [Scheduling, Designed for Agents](https://tile-ai.github.io/TileFoundry.github.io/blog/schedule-built-for-agents-to-solve/) — kernel scheduling as a constrained optimization problem for agents to solve.
-- 10/2026 🚀: **TileFoundry 0.0.3 is on PyPI** — a new instruction-level schedule, a restructured analysis, and prefill examples on H200 and Apple AMX.
 
 <details>
 <summary>Earlier</summary>
+
+- 10/2026 🚀: **TileFoundry 0.0.3 is on PyPI** — a new instruction-level schedule, a restructured analysis, and prefill examples on H200 and Apple AMX.
 
 - 10/2026 ⚡: [Qwen3.8-27B prefill](https://github.com/tile-ai/TileFoundry/tree/main/examples/qwen3_8_27b_prefill-tilelang) — a 64-layer gated-delta-net / attention hybrid, **faster than SGLang** at 1024 / 4096 / 8192 tokens, and [**1.88x–1.03x faster** at 128–1024 tokens](https://github.com/tile-ai/TileFoundry/tree/main/examples/qwen3_8_27b_prefill_short-tilelang), across the roofline ridge.
 - 10/2026 🍎: [Qwen prefill on Apple AMX](https://github.com/tile-ai/TileFoundry/tree/main/examples/qwen_prefill-amx) — Qwen3-1.7B and Qwen3.5-4B text prefill on an M2 Pro, with the large projections as FP16 AMX outer products.

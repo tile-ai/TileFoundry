@@ -73,7 +73,7 @@ def _reproduce(match: re.Match[str], region: str, *, python: Path, cwd: Path) ->
     assert ahead.startswith(shown), f"{block}\n{_difference(shown, ahead)}"
 
 
-NOTEBOOK_PAGES = ("migrate", "optimize", "schedule", "showcase")
+NOTEBOOK_PAGES = ("migrate", "optimize", "schedule", "showcase", "training")
 
 
 def test_the_index_names_the_pages_there_are(tf) -> None:
@@ -85,7 +85,7 @@ def test_the_index_names_the_pages_there_are(tf) -> None:
         assert page in done.stdout, page
 
 
-@pytest.mark.parametrize("page", ("migrate", "optimize"))
+@pytest.mark.parametrize("page", ("migrate", "optimize", "training"))
 def test_a_workflow_page_hands_the_reference_questions_on(tf, page) -> None:
     """The tutorial MUST point at `spec` and `check --help`; the pages are where.
 

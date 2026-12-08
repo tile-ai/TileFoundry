@@ -8,7 +8,7 @@ from pathlib import Path
 from . import data
 from .models import render_source_directory, source_summary
 
-PAGES: tuple[str, ...] = ("index", "migrate", "optimize", "schedule", "showcase")
+PAGES: tuple[str, ...] = ("index", "migrate", "optimize", "schedule", "showcase", "training")
 
 
 def page_path(page: str) -> Path:
