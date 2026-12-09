@@ -425,9 +425,9 @@ in the order of [§4](#4-composedlayout).
 Mesh composition uses the following rules:
 
 - `utils.from_meshes(*meshes)` MUST append a mesh whose topology names are disjoint from
-  those in force. It MUST replace them entirely when the inner mesh names every
-  one. It MUST replace the trailing topologies when the inner mesh names a suffix
-  of them. In that case it MUST keep the topologies above and their names unchanged. Topology names
+  those in force. It MUST replace the trailing topologies when the inner mesh names
+  an ordered suffix of them, including the whole mesh. In that case it MUST keep
+  the topologies above and their names unchanged. Topology names
   overlapping in any other way MUST be rejected rather than decomposed.
 - Append and replacement place each kept topology's `unit_layout` in the new
   `T` by `composition(get(T, t), unit_layout)`. When a joined mesh is sliced,
@@ -435,8 +435,8 @@ Mesh composition uses the following rules:
   An offset of 0 leaves the layout plain.
 - Replacing a suffix with a sliced mesh MUST preserve each retained upper topology's
   first unit id. It MUST take each replaced topology's first unit id and layout
-  from the inner mesh. Replacing an unsliced suffix
-  and replacing the whole mesh retain their existing behavior. Every replaced
+  from the inner mesh. Replacing the whole mesh is replacing the suffix containing
+  every topology in force, in the same order. Every replaced
   topology MUST select a continuous unit set contained in the enclosing topology's
   continuous unit set. Continuity and containment MUST hold throughout the
   declared dimension envelopes. A replacement or enclosing selection with holes
