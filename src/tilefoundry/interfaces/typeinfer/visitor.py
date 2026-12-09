@@ -329,7 +329,11 @@ class TypeInferVisitor(valuation.Visitor[types.Type]):
             owns_body=self.owns_body,
             ranges=self.ranges,
         )
-        return inner.visit(node.body, replace(ctx.enter_region(node), memo=memo))
+        try:
+            entered = ctx.enter_region(node)
+        except ValueError as error:
+            ctx.error(node, str(error))
+        return inner.visit(node.body, replace(entered, memo=memo))
 
     def visit_Function(self, fn: core.Function, ctx: TypeInferContext) -> types.Type:
         """Refresh one complete function after binding its parameter types."""

@@ -39,12 +39,11 @@ class Expanded:
 
     @func
     def forward(q: Q, k: KVt, v: KVt):
-        with mesh:
-            with Mesh(mesh[0], layout=(CONFIG.data, CONFIG.ep, CONFIG.cp), names=model.INNER):
-                k_all = tf.reshard(k, layout=KVall.layout, storage="gmem")
-                v_all = tf.reshard(v, layout=KVall.layout, storage="gmem")
-                o, _ = attention(q, k_all, v_all)
-                return o
+        with Mesh(mesh[0], layout=(CONFIG.data, CONFIG.ep, CONFIG.cp), names=model.INNER):
+            k_all = tf.reshard(k, layout=KVall.layout, storage="gmem")
+            v_all = tf.reshard(v, layout=KVall.layout, storage="gmem")
+            o, _ = attention(q, k_all, v_all)
+            return o
 
 
 @module(entry="forward", target=model.TARGET, topologies=model.TOPOLOGIES)
@@ -54,9 +53,8 @@ class Composite:
 
     @func
     def forward(q: Q, k: KVt, v: KVt):
-        with mesh:
-            with Mesh(mesh[0], layout=(CONFIG.data, CONFIG.ep, CONFIG.cp), names=model.INNER):
-                return cp_attention(q, k, v)
+        with Mesh(mesh[0], layout=(CONFIG.data, CONFIG.ep, CONFIG.cp), names=model.INNER):
+            return cp_attention(q, k, v)
 
 
 @module(entry="forward", target=model.TARGET, topologies=model.TOPOLOGIES)
@@ -66,9 +64,8 @@ class ExpandedStage:
 
     @func
     def forward(q: Q, k: KVt, v: KVt):
-        with mesh:
-            with Mesh(mesh[0], layout=(CONFIG.data, CONFIG.ep, CONFIG.cp), names=model.INNER):
-                return inner(q, k, v)
+        with Mesh(mesh[0], layout=(CONFIG.data, CONFIG.ep, CONFIG.cp), names=model.INNER):
+            return inner(q, k, v)
 
 
 @module(entry="forward", target=model.TARGET, topologies=model.TOPOLOGIES)
@@ -78,9 +75,8 @@ class CompositeStage:
 
     @func
     def forward(q: Q, k: KVt, v: KVt):
-        with mesh:
-            with Mesh(mesh[0], layout=(CONFIG.data, CONFIG.ep, CONFIG.cp), names=model.INNER):
-                return inner(q, k, v)
+        with Mesh(mesh[0], layout=(CONFIG.data, CONFIG.ep, CONFIG.cp), names=model.INNER):
+            return inner(q, k, v)
 
 
 @module(entry="forward", target=model.TARGET, topologies=model.TOPOLOGIES)

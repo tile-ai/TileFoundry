@@ -276,3 +276,43 @@ def test_a_constant_slice_is_proved_by_its_sub_box() -> None:
     )
     with pytest.raises(ValueError, match="'cta' steps by 1, which is not a multiple of its unit 128"):
         types.Mesh(whole.topologies, types.ComposedLayout(None, 160, types.Layout(((2,), (32,)), ((1,), (1,)))))
+
+
+_THREAD = types.Mesh((types.Topology("thread", 128),), types.Layout((128,), (1,)), ("lane",))
+
+
+@pytest.mark.parametrize(
+    ("outer", "inner"),
+    (
+        (_THREAD[16:96], _THREAD[32:64]),
+        (_THREAD, types.Mesh(_THREAD.topologies, types.Layout((4, 32), (32, 1)), ("warp", "lane"))),
+        (_THREAD, types.Mesh(_THREAD.topologies, types.Layout((64,), (1,)), ("half",))),
+    ),
+    ids=("contained-slices", "reshape", "partial-unsliced"),
+)
+def test_whole_mesh_replacement_keeps_the_inner_selection_and_names(outer, inner) -> None:
+    assert utils.from_meshes(outer, inner) == inner
+
+
+@pytest.mark.parametrize(
+    ("outer", "inner"),
+    (
+        (_THREAD[:32], _THREAD),
+        (_THREAD[32:64], types.Mesh(_THREAD.topologies, types.Layout((32,), (1,)))),
+        (utils.from_meshes(CTA, _THREAD[:32]), _THREAD),
+    ),
+    ids=("whole-outside", "unsliced-outside-offset", "suffix-outside"),
+)
+def test_mesh_replacement_must_stay_within_the_parent_selection(outer, inner) -> None:
+    with pytest.raises(ValueError, match="replacement selection must be contained in its parent selection"):
+        utils.from_meshes(outer, inner)
+
+
+@pytest.mark.parametrize(
+    ("outer", "inner"),
+    ((THR, CT), (CT, CTA), (CT, utils.from_meshes(THR, CTA))),
+    ids=("more-topologies", "prefix-only", "reordered-topologies"),
+)
+def test_overlapping_mesh_topologies_must_be_an_ordered_suffix(outer, inner) -> None:
+    with pytest.raises(ValueError, match="must name an ordered suffix of parent topologies"):
+        utils.from_meshes(outer, inner)

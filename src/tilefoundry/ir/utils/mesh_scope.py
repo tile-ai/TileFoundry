@@ -274,7 +274,7 @@ def from_meshes(*meshes: types.Mesh) -> types.Mesh:
 
     A scope naming topologies disjoint from the one in force adds them inside it;
     one naming a suffix of its topologies replaces that suffix and must select
-    within it; one naming all of them replaces it.
+    within it; replacing every topology is the same rule with no prefix kept.
     """
     if not meshes:
         raise ValueError("make_mesh requires at least one mesh")
@@ -282,39 +282,35 @@ def from_meshes(*meshes: types.Mesh) -> types.Mesh:
     for inner in meshes[1:]:
         here, there = topology_names(result), topology_names(inner)
         if set(here).isdisjoint(there):
-            result = joined(result, len(here), inner, (*result.names, *inner.names))
-        elif set(here) <= set(there):
-            result = inner
-        elif len(there) < len(here) and here[-len(there) :] == there:
-            current = result
-            kept = len(here) - len(there)
-            stated = types.plain_layout(result.layout)
-            named = sum(types.rank(types.flatten(types.get(stated, t))) for t in range(kept))
-            result = joined(result, kept, inner, (*result.names[:named], *inner.names))
-            if not within_mesh_scope(result, current):
-                raise ValueError(
-                    f"replacement scope selects runs {runs(inner, there)}, outside parent "
-                    f"scope runs {runs(current, there)}; both must be continuous and each "
-                    "replacement selection must be contained in its parent selection"
-                )
-        else:
-            shared = sorted(set(here) & set(there))
-            unnamed = sorted(set(here) - set(there))
+            result = joined(result, len(here), inner)
+            continue
+        kept = len(here) - len(there)
+        if kept < 0 or here[kept:] != there:
             raise ValueError(
-                f"{shared} named again while {unnamed} is not; a scope either "
-                "replaces the topologies in force or adds topologies below them"
+                f"inner scope topologies {there} must name an ordered suffix of parent "
+                f"topologies {here}, or be disjoint from them"
+            )
+        current, result = result, joined(result, kept, inner)
+        if not within_mesh_scope(result, current):
+            raise ValueError(
+                f"replacement scope selects runs {runs(inner, there)}, outside parent "
+                f"scope runs {runs(current, there)}; both must be continuous and each "
+                "replacement selection must be contained in its parent selection"
             )
     types.check_topology(result)
     return result
 
 
-def joined(outer: types.Mesh, kept: int, inner: types.Mesh, names: tuple) -> types.Mesh:
+def joined(outer: types.Mesh, kept: int, inner: types.Mesh) -> types.Mesh:
     """The first *kept* topologies of *outer* with every topology of *inner* inside them.
 
     Each topology's ``unit_layout`` moves to the new ``T = make_layout(sizes)`` by
     ``composition(get(T, t), ·)``; the first index is ``crd2idx`` of the first unit
     ids in ``T``.
     """
+    stated = types.plain_layout(outer.layout)
+    named = sum(types.rank(types.flatten(types.get(stated, t))) for t in range(kept))
+    names = (*outer.names[:named], *inner.names)
     topologies = (*outer.topologies[:kept], *inner.topologies)
     if any(not isinstance(topology, types.Topology) for topology in topologies):
         raise ValueError("a multi-topology Mesh requires Topology values")
