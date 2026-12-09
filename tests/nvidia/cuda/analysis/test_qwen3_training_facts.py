@@ -11,7 +11,6 @@ from examples.qwen3_training import facts, policies, step
 from examples.qwen3_training.configs import CONFIGS
 from tests.core._corpus import Case, case, check_case, special
 from tests.core.autodiff.test_differentiate import check_gradients
-from tests.nvidia.cuda.fixtures.hir.cp_attention import SIZE
 from tilefoundry import cli
 from tilefoundry.dsl import differentiate
 from tilefoundry.passes.transforms import differentiate as diff_pass
@@ -159,4 +158,5 @@ def test_cp_attention_case(case: CPAttentionCase) -> None:
 
 @pytest.mark.parametrize("config", CONFIGS.values(), ids=lambda config: config.name)
 def test_training_step_builds_with_stage_local_callees(config) -> None:
-    step.build_step(config, SIZE)
+    namespace, _ = cli.load_namespace(f"{FIXTURE}:SIZE")
+    step.build_step(config, namespace["SIZE"])
