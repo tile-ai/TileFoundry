@@ -156,13 +156,13 @@ def authored_span(node: ast.AST, context: "MatchContext") -> expr.SourceSpanMeta
 
 
 def attach_authored_metadata(value: object, node: ast.AST, context: "MatchContext") -> object:
-    """Attach *node*'s source identity to each unmarked Call it constructs; a loop gets its span."""
-    if not isinstance(value, (expr.Call, core.LoopRegion)):
+    """Attach authored source identity to unmarked Calls and regions."""
+    if not isinstance(value, (expr.Call, core.LoopRegion, core.MeshRegion)):
         return value
     span = authored_span(node, context)
     if span is None:
         return value
-    if isinstance(value, core.LoopRegion):
+    if isinstance(value, (core.LoopRegion, core.MeshRegion)):
         if expr.get_metadata(value, expr.SourceSpanMetadata) is None:
             value.attach_metadata(span)
         return value

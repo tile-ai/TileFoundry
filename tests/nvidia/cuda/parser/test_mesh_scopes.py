@@ -156,3 +156,19 @@ def test_placement_rejects_external_mesh() -> None:
         parser.ParseError, match="'_EXTERNAL_PLACEMENT_MESH' is not a lexical Mesh binding"
     ):
         cli.load_authored_ir(str(DIAGNOSTICS / "parser_placement_external_mesh.py"))
+
+
+@pytest.mark.parametrize(
+    ("fixture", "error_type", "declaration"),
+    (
+        ("parser_mesh_replacement_outside.py", parser.ParseError, 'with Mesh(("thread",), layout=(128,), names=("thread",)) as flat:'),
+        ("parser_mesh_replacement_cta.py", parser.ParseError, 'with Mesh(ctas[0:2], layout=(2,), names=("block",)) as first:'),
+        ("typeinfer_callee_mesh_outside.py", expr.VerifyError, 'with Mesh(("thread",), layout=(128,), names=("thread",)) as flat:'),
+    ),
+)
+def test_mesh_replacement_outside_the_parent_is_refused_at_its_declaration(fixture, error_type, declaration) -> None:
+    path = DIAGNOSTICS / fixture
+    line = next(i for i, text in enumerate(path.read_text().splitlines(), 1) if text.strip() == declaration)
+    with pytest.raises(error_type, match="must be contained in its parent selection") as raised:
+        cli.load_authored_ir(str(path))
+    assert f"{fixture}:{line}:" in str(raised.value)

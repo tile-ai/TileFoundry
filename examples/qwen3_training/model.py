@@ -355,26 +355,25 @@ def build_kernels(config: Config, size: Size, s: int) -> dict:
             sin: Cos,
             pos: Pos,
         ):
-            with mesh:
-                with Mesh(mesh[s], layout=(data, ep, cp), names=INNER) as _stage:
-                    x = tf.rms_norm(h, wn, eps=EPS)
-                    q = tf.rms_norm(
-                        tf.reshape(tf.matmul(x, wq, b_layout="NK"), new_shape=(B, T, H, D)),
-                        gq,
-                        eps=EPS,
-                    )
-                    k = tf.rms_norm(
-                        tf.reshape(tf.matmul(x, wk, b_layout="NK"), new_shape=(B, T, KV, D)),
-                        gk,
-                        eps=EPS,
-                    )
-                    v = tf.reshape(tf.matmul(x, wv, b_layout="NK"), new_shape=(B, T, KV, D))
-                    rq, rk = tf.rope(q, k, cos, sin, pos)
-                    return (
-                        tf.reshard(rq, layout=Q.layout, storage="gmem"),
-                        tf.reshard(rk, layout=KVt.layout, storage="gmem"),
-                        tf.reshard(v, layout=KVt.layout, storage="gmem"),
-                    )
+            with Mesh(mesh[s], layout=(data, ep, cp), names=INNER) as _stage:
+                x = tf.rms_norm(h, wn, eps=EPS)
+                q = tf.rms_norm(
+                    tf.reshape(tf.matmul(x, wq, b_layout="NK"), new_shape=(B, T, H, D)),
+                    gq,
+                    eps=EPS,
+                )
+                k = tf.rms_norm(
+                    tf.reshape(tf.matmul(x, wk, b_layout="NK"), new_shape=(B, T, KV, D)),
+                    gk,
+                    eps=EPS,
+                )
+                v = tf.reshape(tf.matmul(x, wv, b_layout="NK"), new_shape=(B, T, KV, D))
+                rq, rk = tf.rope(q, k, cos, sin, pos)
+                return (
+                    tf.reshard(rq, layout=Q.layout, storage="gmem"),
+                    tf.reshard(rk, layout=KVt.layout, storage="gmem"),
+                    tf.reshard(v, layout=KVt.layout, storage="gmem"),
+                )
 
     @module(entry="forward", target=TARGET, topologies=TOPOLOGIES)
     class FlashAttention:
@@ -384,9 +383,8 @@ def build_kernels(config: Config, size: Size, s: int) -> dict:
 
         @func
         def forward(q: Q, k: KVall, v: KVall):
-            with mesh:
-                with Mesh(mesh[s], layout=(data, ep, cp), names=INNER) as _stage:
-                    return tf.flash_attention(q, k, v)
+            with Mesh(mesh[s], layout=(data, ep, cp), names=INNER) as _stage:
+                return tf.flash_attention(q, k, v)
 
     FlashAttention = dataclasses.replace(FlashAttention, name=f"FlashAttention{s}")
     if not autodiff.registry.has(FlashAttention):
@@ -409,12 +407,11 @@ def build_kernels(config: Config, size: Size, s: int) -> dict:
 
         @func
         def forward(q: Q, k: KVt, v: KVt):
-            with mesh:
-                with Mesh(mesh[s], layout=(data, ep, cp), names=INNER) as _stage:
-                    k_all = tf.reshard(k, layout=KVall.layout, storage="gmem")
-                    v_all = tf.reshard(v, layout=KVall.layout, storage="gmem")
-                    o, _ = attention(q, k_all, v_all)
-                    return o
+            with Mesh(mesh[s], layout=(data, ep, cp), names=INNER) as _stage:
+                k_all = tf.reshard(k, layout=KVall.layout, storage="gmem")
+                v_all = tf.reshard(v, layout=KVall.layout, storage="gmem")
+                o, _ = attention(q, k_all, v_all)
+                return o
 
     @module(entry="forward", target=TARGET, topologies=TOPOLOGIES)
     class AttnOut:
@@ -424,12 +421,11 @@ def build_kernels(config: Config, size: Size, s: int) -> dict:
 
         @func
         def forward(o: O, h: Hid, wo: WoF, wn: NormF):
-            with mesh:
-                with Mesh(mesh[s], layout=(data, ep, cp), names=INNER) as _stage:
-                    h1 = h + tf.matmul(o, wo, b_layout="NK")
-                    return h1, tf.reshard(
-                        tf.rms_norm(h1, wn, eps=EPS), layout=Hid.layout, storage="gmem"
-                    )
+            with Mesh(mesh[s], layout=(data, ep, cp), names=INNER) as _stage:
+                h1 = h + tf.matmul(o, wo, b_layout="NK")
+                return h1, tf.reshard(
+                    tf.rms_norm(h1, wn, eps=EPS), layout=Hid.layout, storage="gmem"
+                )
 
     @module(entry="forward", target=TARGET, topologies=TOPOLOGIES)
     class Router:
@@ -444,24 +440,23 @@ def build_kernels(config: Config, size: Size, s: int) -> dict:
 
         @func
         def forward(x: Hid, wr: WrF, route: Route):
-            with mesh:
-                with Mesh(mesh[s], layout=(data, ep, cp), names=INNER) as _stage:
-                    tokens = tf.reshape(x, new_shape=(DA, EP, CP, NL, C))
-                    probs = tf.softmax(tf.matmul(tokens, wr, b_layout="NK"), axis=-1)
-                    top, _ = tf.topk(probs, k=K, axis=-1)
-                    total = tf.reduce(top, axes=(4,), kind=ReduceKind.SUM, keepdim=False)
-                    slot = route * E + tf.floor_div(tf.arange(type=Slots), CAP)
-                    chosen = tf.index_select(
-                        tf.reshape(probs, new_shape=(DA, EP, CP, NL * E)), slot, dim=3
-                    )
-                    gate = chosen / tf.index_select(total, route, dim=3)
-                    sent = tf.reshape(
-                        tf.index_select(tokens, route, dim=3),
-                        new_shape=(DA, EP, CP, EP, EL * CAP, C),
-                    )
-                    return tf.reshard(sent, layout=Sent.layout, storage="gmem"), tf.reshard(
-                        gate, layout=Gate.layout, storage="gmem"
-                    )
+            with Mesh(mesh[s], layout=(data, ep, cp), names=INNER) as _stage:
+                tokens = tf.reshape(x, new_shape=(DA, EP, CP, NL, C))
+                probs = tf.softmax(tf.matmul(tokens, wr, b_layout="NK"), axis=-1)
+                top, _ = tf.topk(probs, k=K, axis=-1)
+                total = tf.reduce(top, axes=(4,), kind=ReduceKind.SUM, keepdim=False)
+                slot = route * E + tf.floor_div(tf.arange(type=Slots), CAP)
+                chosen = tf.index_select(
+                    tf.reshape(probs, new_shape=(DA, EP, CP, NL * E)), slot, dim=3
+                )
+                gate = chosen / tf.index_select(total, route, dim=3)
+                sent = tf.reshape(
+                    tf.index_select(tokens, route, dim=3),
+                    new_shape=(DA, EP, CP, EP, EL * CAP, C),
+                )
+                return tf.reshard(sent, layout=Sent.layout, storage="gmem"), tf.reshard(
+                    gate, layout=Gate.layout, storage="gmem"
+                )
 
     @module(entry="forward", target=TARGET, topologies=TOPOLOGIES)
     class Experts:
@@ -471,28 +466,27 @@ def build_kernels(config: Config, size: Size, s: int) -> dict:
 
         @func
         def forward(x: Recv, wg: WgF, wu: WgF, wd: WdF):
-            with mesh:
-                with Mesh(mesh[s], layout=(data, ep, cp), names=INNER) as _stage:
-                    grouped = tf.transpose(
-                        tf.reshape(x, new_shape=(DA, EP, CP, EP, EL, CAP, C)),
-                        perm=(3, 4, 0, 2, 1, 5, 6),
-                    )
-                    rows = tf.reshape(grouped, new_shape=(EP, EL, DA, CP, EP * CAP, C))
-                    wg_view = tf.reshape(wg, new_shape=(EP, EL, 1, 1, F, C))
-                    wu_view = tf.reshape(wu, new_shape=(EP, EL, 1, 1, F, C))
-                    wd_view = tf.reshape(wd, new_shape=(EP, EL, 1, 1, C, F))
-                    g = tf.matmul(rows, wg_view, b_layout="NK")
-                    u = tf.matmul(rows, wu_view, b_layout="NK")
-                    y = tf.matmul(tf.silu(g) * u, wd_view, b_layout="NK")
-                    back = tf.transpose(
-                        tf.reshape(y, new_shape=(EP, EL, DA, CP, EP, CAP, C)),
-                        perm=(2, 4, 3, 0, 1, 5, 6),
-                    )
-                    return tf.reshard(
-                        tf.reshape(back, new_shape=(DA, EP, CP, EP, EL * CAP, C)),
-                        layout=Recv.layout,
-                        storage="gmem",
-                    )
+            with Mesh(mesh[s], layout=(data, ep, cp), names=INNER) as _stage:
+                grouped = tf.transpose(
+                    tf.reshape(x, new_shape=(DA, EP, CP, EP, EL, CAP, C)),
+                    perm=(3, 4, 0, 2, 1, 5, 6),
+                )
+                rows = tf.reshape(grouped, new_shape=(EP, EL, DA, CP, EP * CAP, C))
+                wg_view = tf.reshape(wg, new_shape=(EP, EL, 1, 1, F, C))
+                wu_view = tf.reshape(wu, new_shape=(EP, EL, 1, 1, F, C))
+                wd_view = tf.reshape(wd, new_shape=(EP, EL, 1, 1, C, F))
+                g = tf.matmul(rows, wg_view, b_layout="NK")
+                u = tf.matmul(rows, wu_view, b_layout="NK")
+                y = tf.matmul(tf.silu(g) * u, wd_view, b_layout="NK")
+                back = tf.transpose(
+                    tf.reshape(y, new_shape=(EP, EL, DA, CP, EP, CAP, C)),
+                    perm=(2, 4, 3, 0, 1, 5, 6),
+                )
+                return tf.reshard(
+                    tf.reshape(back, new_shape=(DA, EP, CP, EP, EL * CAP, C)),
+                    layout=Recv.layout,
+                    storage="gmem",
+                )
 
     @module(entry="forward", target=TARGET, topologies=TOPOLOGIES)
     class Combine:
@@ -502,17 +496,16 @@ def build_kernels(config: Config, size: Size, s: int) -> dict:
 
         @func
         def forward(y: Sent, gate: Gate, route: Route, h: Hid):
-            with mesh:
-                with Mesh(mesh[s], layout=(data, ep, cp), names=INNER) as _stage:
-                    weighted = tf.reshape(y, new_shape=(DA, EP, CP, E * CAP, C)) * tf.reshape(
-                        gate, new_shape=(DA, EP, CP, E * CAP, 1)
-                    )
-                    out = tf.index_add(
-                        tf.reshape(h, new_shape=(DA, EP, CP, NL, C)), route, weighted, dim=3
-                    )
-                    return tf.reshard(
-                        tf.reshape(out, new_shape=(B, T, C)), layout=Hid.layout, storage="gmem"
-                    )
+            with Mesh(mesh[s], layout=(data, ep, cp), names=INNER) as _stage:
+                weighted = tf.reshape(y, new_shape=(DA, EP, CP, E * CAP, C)) * tf.reshape(
+                    gate, new_shape=(DA, EP, CP, E * CAP, 1)
+                )
+                out = tf.index_add(
+                    tf.reshape(h, new_shape=(DA, EP, CP, NL, C)), route, weighted, dim=3
+                )
+                return tf.reshard(
+                    tf.reshape(out, new_shape=(B, T, C)), layout=Hid.layout, storage="gmem"
+                )
 
     CPAttention = dataclasses.replace(CPAttention, name=f"CPAttention{s}")
 
@@ -533,10 +526,9 @@ def build_kernels(config: Config, size: Size, s: int) -> dict:
 
             @func
             def forward(x: Hid, h: Hid, wr: WrF, wg: WgF, wu: WgF, wd: WdF, route: Route):
-                with mesh:
-                    with Mesh(mesh[s], layout=(data, ep, cp), names=INNER) as _stage:
-                        sent, gate = router(x, wr, route)
-                        return combine(experts(sent, wg, wu, wd), gate, route, h)
+                with Mesh(mesh[s], layout=(data, ep, cp), names=INNER) as _stage:
+                    sent, gate = router(x, wr, route)
+                    return combine(experts(sent, wg, wu, wd), gate, route, h)
 
         moe = dataclasses.replace(MoE, name=f"MoE{s}")
 
@@ -548,10 +540,9 @@ def build_kernels(config: Config, size: Size, s: int) -> dict:
 
         @func
         def forward(ids: Ids, table: TableF):
-            with mesh:
-                with Mesh(mesh[s], layout=(data, ep, cp), names=INNER) as _stage:
-                    rows = tf.reshape(tf.index_select(table, ids, dim=0), new_shape=(B, T, C))
-                    return tf.reshard(rows, layout=Hid.layout, storage="gmem")
+            with Mesh(mesh[s], layout=(data, ep, cp), names=INNER) as _stage:
+                rows = tf.reshape(tf.index_select(table, ids, dim=0), new_shape=(B, T, C))
+                return tf.reshard(rows, layout=Hid.layout, storage="gmem")
 
     @module(entry="forward", target=TARGET, topologies=TOPOLOGIES)
     class Head:
@@ -565,17 +556,16 @@ def build_kernels(config: Config, size: Size, s: int) -> dict:
 
         @func
         def forward(h: Hid, wn: NormF, head: TableF, targets: Targets):
-            with mesh:
-                with Mesh(mesh[s], layout=(data, ep, cp), names=INNER) as _stage:
-                    probs = tf.softmax(
-                        tf.matmul(tf.rms_norm(h, wn, eps=EPS), head, b_layout="NK"), axis=-1
-                    )
-                    vocab = tf.reshape(tf.arange(type=Vocab), new_shape=(1, 1, V))
-                    hit = tf.cast(tf.cmp_eq(tf.reshape(targets, new_shape=(B, T, 1)), vocab), "f32")
-                    picked = tf.reduce(probs * hit, axes=(2,), kind=ReduceKind.SUM, keepdim=False)
-                    return tf.reduce(
-                        tf.neg(tf.log(picked)), axes=(0, 1), kind=ReduceKind.SUM, keepdim=False
-                    )
+            with Mesh(mesh[s], layout=(data, ep, cp), names=INNER) as _stage:
+                probs = tf.softmax(
+                    tf.matmul(tf.rms_norm(h, wn, eps=EPS), head, b_layout="NK"), axis=-1
+                )
+                vocab = tf.reshape(tf.arange(type=Vocab), new_shape=(1, 1, V))
+                hit = tf.cast(tf.cmp_eq(tf.reshape(targets, new_shape=(B, T, 1)), vocab), "f32")
+                picked = tf.reduce(probs * hit, axes=(2,), kind=ReduceKind.SUM, keepdim=False)
+                return tf.reduce(
+                    tf.neg(tf.log(picked)), axes=(0, 1), kind=ReduceKind.SUM, keepdim=False
+                )
 
     named = {
         kernel.name.rstrip("0123456789"): kernel
@@ -644,30 +634,29 @@ def build_stage(config: Config, size: Size, s: int):
                 pos: Pos,
                 route: Route,
             ):
-                with mesh:
-                    with Mesh(mesh[s], layout=(data, ep, cp), names=INNER) as _stage:
-                        wn1_full = tf.reshard(wn1, layout=NormF.layout, storage="gmem")
-                        wq_full = tf.reshard(wq, layout=WqF.layout, storage="gmem")
-                        wk_full = tf.reshard(wk, layout=WkF.layout, storage="gmem")
-                        wv_full = tf.reshard(wv, layout=WkF.layout, storage="gmem")
-                        gq_full = tf.reshard(gq, layout=QNormF.layout, storage="gmem")
-                        gk_full = tf.reshard(gk, layout=QNormF.layout, storage="gmem")
-                        q, k, v = attn_in(
-                            h, wn1_full, wq_full, wk_full, wv_full, gq_full, gk_full, cos, sin, pos
-                        )
-                        o = cp_attention(q, k, v)
-                        wo_full = tf.reshard(wo, layout=WoF.layout, storage="gmem")
-                        wn2_full = tf.reshard(wn2, layout=NormF.layout, storage="gmem")
-                        h1, x = attn_out(o, h, wo_full, wn2_full)
-                        wr_full = tf.reshard(wr, layout=WrF.layout, storage="gmem")
-                        sent, gate = router(x, wr_full, route)
-                        received = tf.reshard(sent, layout=Recv.layout, storage="gmem")
-                        wg_full = tf.reshard(wg, layout=WgF.layout, storage="gmem")
-                        wu_full = tf.reshard(wu, layout=WgF.layout, storage="gmem")
-                        wd_full = tf.reshard(wd, layout=WdF.layout, storage="gmem")
-                        y = experts(received, wg_full, wu_full, wd_full)
-                        returned = tf.reshard(y, layout=Sent.layout, storage="gmem")
-                        return combine(returned, gate, route, h1)
+                with Mesh(mesh[s], layout=(data, ep, cp), names=INNER) as _stage:
+                    wn1_full = tf.reshard(wn1, layout=NormF.layout, storage="gmem")
+                    wq_full = tf.reshard(wq, layout=WqF.layout, storage="gmem")
+                    wk_full = tf.reshard(wk, layout=WkF.layout, storage="gmem")
+                    wv_full = tf.reshard(wv, layout=WkF.layout, storage="gmem")
+                    gq_full = tf.reshard(gq, layout=QNormF.layout, storage="gmem")
+                    gk_full = tf.reshard(gk, layout=QNormF.layout, storage="gmem")
+                    q, k, v = attn_in(
+                        h, wn1_full, wq_full, wk_full, wv_full, gq_full, gk_full, cos, sin, pos
+                    )
+                    o = cp_attention(q, k, v)
+                    wo_full = tf.reshard(wo, layout=WoF.layout, storage="gmem")
+                    wn2_full = tf.reshard(wn2, layout=NormF.layout, storage="gmem")
+                    h1, x = attn_out(o, h, wo_full, wn2_full)
+                    wr_full = tf.reshard(wr, layout=WrF.layout, storage="gmem")
+                    sent, gate = router(x, wr_full, route)
+                    received = tf.reshard(sent, layout=Recv.layout, storage="gmem")
+                    wg_full = tf.reshard(wg, layout=WgF.layout, storage="gmem")
+                    wu_full = tf.reshard(wu, layout=WgF.layout, storage="gmem")
+                    wd_full = tf.reshard(wd, layout=WdF.layout, storage="gmem")
+                    y = experts(received, wg_full, wu_full, wd_full)
+                    returned = tf.reshard(y, layout=Sent.layout, storage="gmem")
+                    return combine(returned, gate, route, h1)
     else:
 
         @module(entry="forward", target=TARGET, topologies=TOPOLOGIES)
@@ -700,26 +689,25 @@ def build_stage(config: Config, size: Size, s: int):
                 pos: Pos,
                 route: Route,
             ):
-                with mesh:
-                    with Mesh(mesh[s], layout=(data, ep, cp), names=INNER) as _stage:
-                        wn1_full = tf.reshard(wn1, layout=NormF.layout, storage="gmem")
-                        wq_full = tf.reshard(wq, layout=WqF.layout, storage="gmem")
-                        wk_full = tf.reshard(wk, layout=WkF.layout, storage="gmem")
-                        wv_full = tf.reshard(wv, layout=WkF.layout, storage="gmem")
-                        gq_full = tf.reshard(gq, layout=QNormF.layout, storage="gmem")
-                        gk_full = tf.reshard(gk, layout=QNormF.layout, storage="gmem")
-                        q, k, v = attn_in(
-                            h, wn1_full, wq_full, wk_full, wv_full, gq_full, gk_full, cos, sin, pos
-                        )
-                        o = cp_attention(q, k, v)
-                        wo_full = tf.reshard(wo, layout=WoF.layout, storage="gmem")
-                        wn2_full = tf.reshard(wn2, layout=NormF.layout, storage="gmem")
-                        h1, x = attn_out(o, h, wo_full, wn2_full)
-                        wr_full = tf.reshard(wr, layout=WrF.layout, storage="gmem")
-                        wg_full = tf.reshard(wg, layout=WgF.layout, storage="gmem")
-                        wu_full = tf.reshard(wu, layout=WgF.layout, storage="gmem")
-                        wd_full = tf.reshard(wd, layout=WdF.layout, storage="gmem")
-                        return moe(x, h1, wr_full, wg_full, wu_full, wd_full, route)
+                with Mesh(mesh[s], layout=(data, ep, cp), names=INNER) as _stage:
+                    wn1_full = tf.reshard(wn1, layout=NormF.layout, storage="gmem")
+                    wq_full = tf.reshard(wq, layout=WqF.layout, storage="gmem")
+                    wk_full = tf.reshard(wk, layout=WkF.layout, storage="gmem")
+                    wv_full = tf.reshard(wv, layout=WkF.layout, storage="gmem")
+                    gq_full = tf.reshard(gq, layout=QNormF.layout, storage="gmem")
+                    gk_full = tf.reshard(gk, layout=QNormF.layout, storage="gmem")
+                    q, k, v = attn_in(
+                        h, wn1_full, wq_full, wk_full, wv_full, gq_full, gk_full, cos, sin, pos
+                    )
+                    o = cp_attention(q, k, v)
+                    wo_full = tf.reshard(wo, layout=WoF.layout, storage="gmem")
+                    wn2_full = tf.reshard(wn2, layout=NormF.layout, storage="gmem")
+                    h1, x = attn_out(o, h, wo_full, wn2_full)
+                    wr_full = tf.reshard(wr, layout=WrF.layout, storage="gmem")
+                    wg_full = tf.reshard(wg, layout=WgF.layout, storage="gmem")
+                    wu_full = tf.reshard(wu, layout=WgF.layout, storage="gmem")
+                    wd_full = tf.reshard(wd, layout=WdF.layout, storage="gmem")
+                    return moe(x, h1, wr_full, wg_full, wu_full, wd_full, route)
 
     Layer = dataclasses.replace(Layer, name=f"Layer{s}")
 
