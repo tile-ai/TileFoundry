@@ -64,9 +64,8 @@ class ExpandedStage:
 
     @func
     def forward(q: Q, k: KVt, v: KVt):
-        with mesh:
-            with Mesh(mesh[0], layout=(CONFIG.data, CONFIG.ep, CONFIG.cp), names=model.INNER):
-                return inner(q, k, v)
+        with Mesh(mesh[0], layout=(CONFIG.data, CONFIG.ep, CONFIG.cp), names=model.INNER):
+            return inner(q, k, v)
 
 
 @module(entry="forward", target=model.TARGET, topologies=model.TOPOLOGIES)
@@ -76,9 +75,8 @@ class CompositeStage:
 
     @func
     def forward(q: Q, k: KVt, v: KVt):
-        with mesh:
-            with Mesh(mesh[0], layout=(CONFIG.data, CONFIG.ep, CONFIG.cp), names=model.INNER):
-                return inner(q, k, v)
+        with Mesh(mesh[0], layout=(CONFIG.data, CONFIG.ep, CONFIG.cp), names=model.INNER):
+            return inner(q, k, v)
 
 
 @module(entry="forward", target=model.TARGET, topologies=model.TOPOLOGIES)

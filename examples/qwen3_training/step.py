@@ -81,16 +81,15 @@ def build_muon(config: Config, s: int, name: str, stored: TensorType):
 
             @func
             def forward(m: Owned):
-                with mesh:
-                    with Mesh(mesh[s, 0, 0, 0], layout=(1,), names=("owner",)) as _owner:
-                        x = m * tf.rsqrt(
-                            tf.reduce(m * m, axes=last_two, kind=ReduceKind.SUM, keepdim=True)
-                            + 1e-7
-                        )
-                        for _ in range(5):
-                            gram = tf.matmul(x, x, a_layout="KM")
-                            x = x * a + tf.matmul(x, gram * b + tf.matmul(gram, gram) * c)
-                        return x
+                with Mesh(mesh[s, 0, 0, 0], layout=(1,), names=("owner",)) as _owner:
+                    x = m * tf.rsqrt(
+                        tf.reduce(m * m, axes=last_two, kind=ReduceKind.SUM, keepdim=True)
+                        + 1e-7
+                    )
+                    for _ in range(5):
+                        gram = tf.matmul(x, x, a_layout="KM")
+                        x = x * a + tf.matmul(x, gram * b + tf.matmul(gram, gram) * c)
+                    return x
     else:
 
         @module(entry="forward", target=TARGET, topologies=TOPOLOGIES)
@@ -101,16 +100,15 @@ def build_muon(config: Config, s: int, name: str, stored: TensorType):
 
             @func
             def forward(m: Owned):
-                with mesh:
-                    with Mesh(mesh[s, 0, 0, 0], layout=(1,), names=("owner",)) as _owner:
-                        x = m * tf.rsqrt(
-                            tf.reduce(m * m, axes=last_two, kind=ReduceKind.SUM, keepdim=True)
-                            + 1e-7
-                        )
-                        for _ in range(5):
-                            gram = tf.matmul(x, x, b_layout="NK")
-                            x = x * a + tf.matmul(gram * b + tf.matmul(gram, gram) * c, x)
-                        return x
+                with Mesh(mesh[s, 0, 0, 0], layout=(1,), names=("owner",)) as _owner:
+                    x = m * tf.rsqrt(
+                        tf.reduce(m * m, axes=last_two, kind=ReduceKind.SUM, keepdim=True)
+                        + 1e-7
+                    )
+                    for _ in range(5):
+                        gram = tf.matmul(x, x, b_layout="NK")
+                        x = x * a + tf.matmul(gram * b + tf.matmul(gram, gram) * c, x)
+                    return x
 
     @module(entry="forward", target=TARGET, topologies=TOPOLOGIES)
     class Muon:
@@ -119,7 +117,7 @@ def build_muon(config: Config, s: int, name: str, stored: TensorType):
 
         @func
         def forward(g: stored, m: stored, w: stored):
-            with mesh:
+            with Mesh(mesh[s], layout=(data, ep, cp), names=INNER):
                 with Mesh(mesh[s], layout=(data, ep, cp), names=INNER) as _stage:
                     m_next = m * MOMENTUM + g
                     whole = tf.reshard(m_next, layout=Whole.layout, storage="gmem")
