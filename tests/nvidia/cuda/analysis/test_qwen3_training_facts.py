@@ -154,3 +154,9 @@ CASES = special(CPAttentionCase)
 @pytest.mark.parametrize("case", CASES, ids=lambda case: case.id)
 def test_cp_attention_case(case: CPAttentionCase) -> None:
     check_case(case)
+
+
+@pytest.mark.parametrize("config", CONFIGS.values(), ids=lambda config: config.name)
+def test_training_step_builds_with_stage_local_callees(config) -> None:
+    namespace, _ = cli.load_namespace(f"{FIXTURE}:SIZE")
+    step.build_step(config, namespace["SIZE"])

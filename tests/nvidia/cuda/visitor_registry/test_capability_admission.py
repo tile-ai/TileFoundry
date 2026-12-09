@@ -21,7 +21,7 @@ FIXTURES = Path(__file__).parents[1] / "fixtures"
 MM_HANDWRITTEN = f"{FIXTURES / 'tir' / 'mma.py'}:MmHandwritten"
 
 _SMEM_BAR = types.TensorType.from_shape((1,), expr.DType.from_name("i64"), storage="smem")
-_PHASE = types.TensorType.from_shape((), expr.DType.from_name("i32"), storage="rmem")
+_PHASE = types.TensorType.from_shape((), expr.DType.from_name("bool"), storage="rmem")
 _GMEM_TILE = types.TensorType.from_shape((32,), expr.DType.f32, storage="gmem")
 _SMEM_TILE = types.TensorType.from_shape((32,), expr.DType.f32, storage="smem")
 
