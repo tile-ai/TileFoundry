@@ -168,18 +168,17 @@ class Reaches:
         )
 
     def added(self, action) -> tuple:
-        """The sliced meshes of the topology among the regions lowering opens for *action*.
+        """The sliced mesh of the topology that lowering guards a copy or fill it adds with.
 
-        Lowering runs each copy and fill it adds inside every region
-        ``transfer_meshes`` gives, and an instruction inside the region of the
-        mesh it is issued on (``Action.layers``).
+        Lowering runs each copy and fill it adds inside the regions
+        ``transfer_meshes`` gives, the innermost being the action's mesh; it
+        opens no region for an instruction's mesh.
         """
-        return tuple(
-            mesh
-            for mesh in action.layers
-            if isinstance(mesh.layout, types.ComposedLayout)
-            and any(topology.name == self.topology for topology in mesh.topologies)
-        )
+        mesh = action.mesh
+        sliced = mesh is not None and isinstance(mesh.layout, types.ComposedLayout)
+        if sliced and any(topology.name == self.topology for topology in mesh.topologies):
+            return (mesh,)
+        return ()
 
     def bound(self, action, call: expr.Call, recorded, reads, writes, slices=()) -> list[Reach]:
         """Reaches for *action*'s uses, from *call*'s ``(path, write, reached)`` records.
@@ -228,7 +227,7 @@ class Reaches:
         supplied, produced = operand_roles(call, params)
         reads = {param.name: index for index, param in enumerate(supplied)}
         writes = {param.name for param in produced}
-        found = self.bound(action, call, self.records(call), reads, writes, self.added(action))
+        found = self.bound(action, call, self.records(call), reads, writes)
         kind = op.kind if isinstance(op, memory.CopyReduceAsyncTensor) else None
         return [replace(reach, reduction=kind) if reach.async_proxy else reach for reach in found]
 
@@ -491,11 +490,4 @@ def refuse_cta_overlaps(planner) -> None:
                 )
 
 
-__all__ = [
-    "Overlap",
-    "Reaches",
-    "mesh_axis_numbering",
-    "overlap",
-    "refuse_cta_overlaps",
-    "topology_numbering",
-]
+__all__ = ["Overlap", "Reaches", "mesh_axis_numbering", "overlap", "refuse_cta_overlaps"]

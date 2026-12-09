@@ -107,34 +107,6 @@ class WgmmaDivergentLoop(SyncCase):
 
 
 @case
-class WgmmaShiftedIssuers(SyncCase):
-    """Threads 32 to 287 issue a WGMMA, so its issuers are not whole warpgroups."""
-
-    path: Path = FIXTURES / "analysis/sync_wgmma_shifted.py"
-    name: str | None = "IssueShiftedPlain"
-
-    def guard(self, state, problems):
-        with pytest.raises(analysis.Error, match="needed over threads 32-287, which are not whole groups of 128"):
-            _planned(state)
-
-
-@case
-class WgmmaReachedByPartialGroups(SyncCase):
-    """Threads 32 to 287 reach where the WGMMA and its reader meet, so it completes in place.
-
-    The scope there names 384 threads, three whole warpgroups; the threads that reach it decide.
-    """
-
-    path: Path = FIXTURES / "analysis/sync_wgmma_shifted.py"
-    name: str | None = "GroupInShiftedScope"
-
-    def guard(self, state, problems):
-        _function, attached = _planned(state)
-        assert ("TiledMma", "after", _WAITED) in _steps(attached)
-        assert all(steps != _WAITED for kind, tag, steps in _steps(attached) if tag != "after")
-
-
-@case
 class WgmmaGroupLoop(SyncCase):
     """A loop bounded by the warpgroup runs as often for each of its threads.
 

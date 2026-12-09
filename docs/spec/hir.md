@@ -133,8 +133,6 @@ visitor memo with the actual argument types bound to the callee's formal
 parameters. Then it walks the callee body in a child context that retains the
 call site's mesh. A callee without a mesh declaration runs in that scope.
 A `MeshRegion` in its body composes with it using the usual nested-region rules.
-This decides only how the callee names its units: the units that reach the
-callee are those that reach the call site ([§1.2.1](#121-meshregion)).
 Call typing is type inference only. It does not rebuild a `Function`, mutate the
 target, or create a per-call instance. Inference reads the callee body under the
 callee's effective Target. It writes none of its nodes. Only a walk that owns
@@ -455,18 +453,6 @@ class MeshRegion(Expr):
   - `MeshRegion` is type-transparent: `MeshRegion.type == MeshRegion.body.type`.
     Its execution domain never changes the result's `ShardLayout`.
   - A body with no value is permitted only when a value escapes through a later binding. A body with no value and no escaping value is a parse error.
-- execution:
-  - The target states which regions guard their body. The units that reach a
-    region are those every guarding region around it holds, from the launch or,
-    in a callee, from each call site. A region that only renames the units keeps
-    none of them out.
-  - Every coordinate an action uses MUST have a unit that executes the action and
-    reads it. These are each coordinate of an operand's mesh axes that split,
-    sum or vary its value ([shard §6.1](./shard.md#61-shard-attr-semantics)),
-    where a broadcast mesh axis needs any one, and each unit of the region an
-    instruction with an execution mesh issues on. The target's analysis refuses
-    an action that leaves one undone. A region that only names units need not
-    be covered.
 
 **Minimal example** — loop-carried accumulator:
 

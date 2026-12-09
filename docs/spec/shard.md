@@ -435,17 +435,12 @@ Mesh composition uses the following rules:
   An offset of 0 leaves the layout plain.
 - Replacing a suffix with a sliced mesh MUST preserve each retained upper topology's
   first unit id. It MUST take each replaced topology's first unit id and layout
-  from the inner mesh. Replacing an unsliced suffix retains its existing
-  behavior. Every topology a suffix replacement replaces MUST select a continuous
-  unit set contained in the enclosing topology's continuous unit set. Continuity
-  and containment MUST hold throughout the declared dimension envelopes. A
-  replacement or enclosing selection with holes MUST be rejected rather than
-  approximated as an interval.
-- Replacing the whole mesh renames the units only: the inner mesh replaces the
-  enclosing one, and no containment is checked.
-- Composition decides how a region names its units, not which units execute its
-  body. A target decides that and refuses work no executing unit does
-  ([hir §1.2.1](./hir.md#121-meshregion)).
+  from the inner mesh. Replacing an unsliced suffix
+  and replacing the whole mesh retain their existing behavior. Every replaced
+  topology MUST select a continuous unit set contained in the enclosing topology's
+  continuous unit set. Continuity and containment MUST hold throughout the
+  declared dimension envelopes. A replacement or enclosing selection with holes
+  MUST be rejected rather than approximated as an interval.
 - `utils.from_meshes(*meshes)` invokes `check_topology` on its result. For each
   named topology with a concrete declared extent, `size(get(L, t))` MUST NOT exceed
   that extent. The check defers a symbolic extent until dimensions are bound.

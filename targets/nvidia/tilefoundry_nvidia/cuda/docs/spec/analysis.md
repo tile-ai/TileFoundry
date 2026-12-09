@@ -133,42 +133,29 @@ class PipelineMetadata(IRMetadata):
     register storage. This state is exact only while every access to one
     register storage runs on the threads that hold its value. See
     [hir Reshard](../../../../../../docs/spec/hir.md#reshard).
-  - **Units.** The threads that execute an action with a `unit` effect MUST be
-    whole units aligned on multiples of its size, on every path of calls. A step
-    of its group runs on the threads that reach where it lands. They MUST be
-    whole aligned units that hold the executing threads. Every loop around a
-    step MUST have bounds that the threads of each of those units see alike.
-    Such a bound is one that a barrier accepts, or a thread coordinate that
-    reads one value across each unit. A group fence before the call that fails
-    this runs before each issue instead. A commit and a wait where both accesses
-    meet that fail it make the action complete in place. It also completes in
+  - **Units.** An action with a `unit` effect MUST run in a scope whose mesh is
+    whole, aligned units. These units hold the threads of the execution mesh. Every loop around that
+    scope MUST have bounds that the threads of each unit see alike. Such a
+    bound is one that a barrier accepts, or a thread coordinate that reads one
+    value across each unit. A step of that group needs the same from its scope.
+    If that scope fails, the action completes in place. It also completes in
     place when such an effect can be in flight at the return. Then its group's
-    commit and wait run under the tag `"after"`, on the executing threads. The
-    family plans the Function again. The accesses of the action stay recorded
-    as complete.
+    commit and wait run under the tag `"after"`. The family plans the Function
+    again. The accesses of the action stay recorded as complete.
   - **Execution mesh.** An action runs on the mesh that lowering issues it on, or on
     its lexical scope's mesh when that is None. That mesh MUST lie within its
     lexical scope's mesh, as `within_mesh_scope` decides. The family places steps in
     the innermost scope that holds both accesses, before the child that holds
-    the later one. When one thread reaches that scope on every path of calls,
-    no barrier runs: the thread's own program order orders its plain accesses.
-    Only the barrier is left out. The commit and wait of a group in flight and
-    a proxy fence still run. An asynchronous write reaches even its executing
-    thread only through them. Otherwise the mesh of that scope MUST be a thread
-    mesh that `classify` supports. Of the threads that reach it, a barrier
-    orders these groups. `__syncthreads` orders all of them when they are
-    every thread of the CTA. `bar.sync` orders the threads of its mesh when all
-    of them reach it. `__syncwarp` is one barrier per warp that reaches it, and
-    the reaching lanes of every such warp MUST be exactly its mask's. It then
-    orders the reaching threads of each warp. A barrier orders two accesses
-    when, on every path of calls, one group holds the threads that execute
-    both. The barrier runs over the mesh of that scope when it orders the two
-    accesses it is placed for. Otherwise it runs over the first mesh of a
-    region further out that does. When none does, the family refuses the
-    Function. Every loop around the position MUST have bounds that every thread
-    sees alike. A barrier accepts constants, kernel parameters and their
-    captures, and induction variables of such loops. It also accepts
-    coordinates of topologies that its mesh does not span.
+    the later one. A barrier runs over the mesh of that scope. When that mesh
+    holds one thread, no barrier runs: the thread's own program order orders
+    its plain accesses. Only the barrier is left out. The commit and wait of a
+    group in flight and a proxy fence still run. An asynchronous write reaches
+    even its executing thread only through them. Otherwise the mesh MUST
+    be a thread mesh that `classify` supports. Every loop around the position
+    MUST have bounds that every thread sees alike. A barrier accepts constants,
+    kernel parameters and their captures, and induction variables of such
+    loops. It also accepts coordinates of topologies that its mesh does not
+    span.
   - **Groups in flight.** A committed group access counts the commits of its
     group that followed its own, up to `AGE_LIMIT` (7). A wait with `n`
     completes the accesses whose count is at least `n` (PTX
@@ -268,41 +255,14 @@ class PipelineMetadata(IRMetadata):
     a plain operand through it. Two different threads that reach one element are otherwise
     decided by the rows of the **CTAs** table. The family checks **Threads**
     after **CTAs**.
-  - **Reach.** The units of a topology that reach a scope are those that every
-    sliced mesh of a region around it holds. In a callee, the regions around
-    each call site count too, one path of calls at a time, however deep. Paths
-    that reach a function with the same units decide the same, so the family
-    follows the first of them only. The units that
-    execute an action are those that reach where lowering emits it and that
-    every slice lowering opens for it holds. These are the slices among the
-    regions `transfer_meshes` gives a copy or fill it adds, the region an
-    instruction issues on, and the regions of the loop body a copy issued ahead
-    takes along. For the CTA and thread topologies, on each path of calls, the
-    executing units MUST read every coordinate the action uses
-    ([hir §1.2.1](../../../../../../docs/spec/hir.md#121-meshregion)). A unit reads
-    `((id - first) / stride) % extent` on each mesh axis of a mesh that is not a
-    slice, and only its own coordinates on a slice. The family refuses an action
-    that leaves a share to no unit. It also refuses one whose units it cannot
-    state statically. A run of consecutive units is stated by its ends, however
-    many units it holds. A need of one share is done when some executing unit
-    reads the mesh. On a mesh whose axes, taken by stride, number consecutive
-    units, each unit of a slice reads its own coordinates, and a run of units
-    reads as many coordinates of a mesh that is not a slice as it holds units,
-    up to the mesh's size; a need on every axis that has more than one unit
-    counts them without listing. The family lists the units otherwise, and
-    refuses as unproven what would list more than 2^20 of them: a slice whose
-    axes do not number consecutive units and that spans more than 2^20 units,
-    or more than 2^20 units reading any other need, such as one of several
-    shares on only some axes of a mesh. The family checks **Reach** after
-    **Threads**.
   - **Word users.** The word of warp `k` has one user, thread `W * k`. Whole
     aligned warps execute a `CopyAsyncTensor`, as its execution mesh pattern
     states ([tir](./tir.md#copyasynctensor)). So its first executing
     thread starts a warp. The plan orders no word.
   - **Refusals.** The family raises `analysis.Error` when an action or a barrier
     breaks a MUST of **Units** or **Execution mesh**. It also raises it for a loop
-    whose state does not settle within its limit, for a pair that
-    **CTAs** or **Threads** refuses, and for an action that **Reach** refuses.
+    whose state does not settle within its limit, and for a pair that
+    **CTAs** or **Threads** refuses.
 
 ## 2. Completion registry
 

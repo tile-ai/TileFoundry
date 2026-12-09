@@ -36,17 +36,6 @@ from .emission import (
     result_param,
     tensor_map_load,
 )
-from .reach import (
-    EVERY,
-    UnprovenError,
-    aligned,
-    call_chains,
-    executing,
-    orders,
-    participants,
-    reaching,
-    refuse_unreached,
-)
 from .threads import refuse_thread_overlaps
 
 DONE = -1
@@ -143,9 +132,7 @@ class Action:
     """One instruction or retained call lowering emits for an HIR node.
 
     ``position`` orders it among its scope's children; ``owner`` and ``tag``
-    name it the way lowering reaches it. ``layers`` are the meshes of the regions
-    lowering opens around it, outermost first, the last being ``mesh``; ``op`` and
-    ``types`` are what it is issued as, empty for a retained call.
+    name it the way lowering reaches it.
     """
 
     position: tuple[int, int]
@@ -154,9 +141,6 @@ class Action:
     uses: tuple[Use, ...]
     name: str
     mesh: types.Mesh | None
-    layers: tuple[types.Mesh, ...] = ()
-    op: expr.Op | None = None
-    types: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -164,12 +148,11 @@ class Access:
     """One access a later one may have to follow.
 
     ``state`` is ``UNCOMMITTED``, ``DONE``, or once committed its group's commits since, up to
-    ``AGE_LIMIT``; ``slot`` is its use's. ``ordered`` holds ``(mesh chain, published, groups)``
-    per barrier that ordered it, for threads inside that scope; ``published`` says a proxy fence
-    ran before the barrier, and ``groups`` are, for each path of calls to the Function, the
-    groups of threads the barrier orders among themselves. ``fenced`` says the executing threads
-    ran the proxy fence after it, and ``group_fenced`` that its group's fence ran since this
-    register access. ``unit`` is the collective unit its issuing threads run its steps with.
+    ``AGE_LIMIT``; ``slot`` is its use's. ``ordered`` holds ``(mesh chain, published)`` per
+    barrier that ordered it, for threads inside that scope; ``published`` says a proxy fence ran
+    before the barrier. ``fenced`` says the executing threads ran the proxy fence after it, and
+    ``group_fenced`` that its group's fence ran since this register access. ``execution_mesh``
+    and ``unit`` are the threads that issue it and the collective unit they run its steps with.
     """
 
     position: tuple[int, int]
@@ -181,6 +164,7 @@ class Access:
     group: Group | None = None
     proxy: Proxy = Proxy.GENERIC
     chain: tuple[int, expr.DType] | None = None
+    execution_mesh: types.Mesh | None = None
     unit: types.Mesh | None = None
     threads: types.ShardLayout | None = None
     ordered: frozenset = frozenset()
@@ -293,15 +277,14 @@ def mesh_chain(scope) -> tuple[int, ...]:
     return tuple(id(s.owner) for s in reversed(list(scope.ancestors())) if isinstance(s.owner, core.MeshRegion))
 
 
-def spans_of(threads: frozenset) -> str:
-    """*threads* as runs of consecutive ids, for a refusal."""
-    runs: list[list[int]] = []
-    for thread in sorted(threads):
-        if runs and thread == runs[-1][1] + 1:
-            runs[-1][1] = thread
-        else:
-            runs.append([thread, thread])
-    return ", ".join(str(a) if a == b else f"{a}-{b}" for a, b in runs) or "none"
+def alone(mesh: types.Mesh | None) -> bool:
+    """Whether *mesh* holds one thread, whose own program order orders its accesses."""
+    if mesh is None or any(topology.name != "thread" for topology in mesh.topologies):
+        return False
+    try:
+        return tir.sync.sync_scope(mesh).count == 1
+    except expr.VerifyError:
+        return False
 
 
 def innermost_mesh(scope) -> types.Mesh | None:
@@ -357,7 +340,6 @@ class Planner:
         self.by_id = {id(node): node for node in self.nodes.values()}
         self.kids: dict[int, list] = {id(node): [] for node in self.nodes.values()}
         self.actions: dict[tuple[int, int], Action] = {}
-        self.placed: dict[tuple[int, int], object] = {}
         self.names: dict[tuple[int, int], tuple[expr.Expr, object]] = {}
         self.paths: dict[tuple[int, int], tuple] = {}
         self.planned: dict[tuple[int, int], list[SyncStep]] = {}
@@ -368,11 +350,6 @@ class Planner:
         self.loads = False
         self.pipelines: dict[int, Pipeline] = {}
         self.commits: frozenset = frozenset()
-        named = [topology.size for topology in context.topologies or () if topology.name == "thread"]
-        self.everyone = frozenset(range(prod(named))) if named else frozenset()
-        self.calls: list[tuple] | None = None
-        self.reaches: dict[int, tuple[frozenset, ...]] = {}
-        self.executes: dict[tuple[int, int], tuple[frozenset, ...]] = {}
         self.build()
         for node in tuple(self.nodes.values()):
             if isinstance(node.owner, core.LoopRegion):
@@ -403,53 +380,8 @@ class Planner:
 
     def add(self, scope, action: Action) -> None:
         self.actions[action.position] = action
-        self.placed[action.position] = scope
         self.names[action.position] = (action.owner, action.tag)
         self.kids[id(scope)].append((action.position, action))
-
-    def routes(self) -> list[tuple]:
-        """Each path of calls from the entry to the Function: the meshes around it, its call names.
-
-        A Function no call reaches is planned as the entry is, reached once by every thread.
-        """
-        if self.calls is None:
-            try:
-                self.calls = call_chains(self.context, self.function) or [((), ())]
-            except UnprovenError as error:
-                raise analysis.Error(
-                    f"sync: cannot prove which units reach {self.function.name!r}: {error}"
-                ) from None
-        return self.calls
-
-    def reached(self, scope) -> tuple[frozenset, ...]:
-        """The threads that reach *scope*, for each path of calls to the Function.
-
-        With no thread topology there are no threads to name, and no barrier is omitted.
-        """
-        if id(scope) not in self.reaches:
-            try:
-                self.reaches[id(scope)] = tuple(
-                    self.everyone if (units := reaching(scope, "thread", chain)) is EVERY else frozenset(units)
-                    for chain, _ in self.routes()
-                )
-            except UnprovenError as error:
-                raise analysis.Error(f"sync: cannot prove which threads reach a scope: {error}") from None
-        return self.reaches[id(scope)]
-
-    def executors(self, position) -> tuple[frozenset, ...]:
-        """The threads that execute the action at *position*, per path of calls to the Function."""
-        if position not in self.executes:
-            action = self.actions[position]
-            try:
-                self.executes[position] = tuple(
-                    self.everyone if (units := executing(self, action, "thread", chain)) is EVERY else frozenset(units)
-                    for chain, _ in self.routes()
-                )
-            except UnprovenError as error:
-                raise analysis.Error(
-                    f"sync: cannot prove which threads execute {action.name}: {error}"
-                ) from None
-        return self.executes[position]
 
     def scopes_under(self, scope):
         """*scope* and every scope inside it."""
@@ -643,26 +575,25 @@ class Planner:
     def copy(self, position, owner, tag, source, target, scope, name: str) -> Action:
         """A ``Copy`` lowering adds for *owner* from *source* into *target*'s storage."""
         type_list = (source.type, target.type)
-        layers = self.transferred(type_list, target.type, scope)
+        mesh = self.transferred(type_list, target.type, scope)
         return self.action(
-            position, owner, tag, memory.Copy(), (source, target), type_list, name, scope, layers
+            position, owner, tag, memory.Copy(), (source, target), type_list, name, scope, mesh
         )
 
-    def transferred(self, type_list, destination, scope) -> tuple[types.Mesh, ...]:
-        """The meshes of the regions lowering opens around a copy or fill it adds in *scope*."""
+    def transferred(self, type_list, destination, scope) -> types.Mesh | None:
+        """The mesh of the innermost region around a copy or fill that lowering adds in *scope*."""
         around = [scope.mesh, *(node.owner.mesh for node in scope.ancestors() if isinstance(node.owner, core.MeshRegion))]
-        return tuple(transforms.transfer_meshes(type_list, destination, around, self.context.topologies))
+        meshes = transforms.transfer_meshes(type_list, destination, around, self.context.topologies)
+        return meshes[-1] if meshes else None
 
     def action(
-        self, position, owner, tag, op, args, type_list, name: str, scope, layers, *, filled=(), result=()
+        self, position, owner, tag, op, args, type_list, name: str, scope, mesh, *, filled=(), result=()
     ) -> Action:
-        """*op* issued for *owner* with *args* of *types* in its parameters' order.
+        """*op* issued for *owner* on *mesh* with *args* of *types* in its parameters' order.
 
-        Lowering issues it inside the regions of *layers*. A parameter named in
-        *filled* is issued with the call's *result* storage, and also with its
-        argument when one is given.
+        A parameter named in *filled* is issued with the call's *result* storage,
+        and also with its argument when one is given.
         """
-        mesh = layers[-1] if layers else None
         if mesh is not None and (scope.mesh is None or not utils.within_mesh_scope(mesh, scope.mesh)):
             raise analysis.Error(f"sync: {name} is issued on a mesh not within its scope's")
         params = schedule.call_params(op, len(args))
@@ -678,7 +609,7 @@ class Planner:
         }
         effects = completion_of(Issued(op, params, tuple(type_list)))
         uses = self.uses(effects, leaves, threads)
-        return Action(position, owner, tag, uses, name, mesh, layers, op, tuple(type_list))
+        return Action(position, owner, tag, uses, name, mesh)
 
     def uses(self, effects, leaves, threads=None) -> tuple[Use, ...]:
         """Each effect on the shared memory bytes, the global memory roots and each register."""
@@ -814,9 +745,9 @@ class Planner:
     def fill(self, call: expr.Call, event: int, scope) -> list[Action]:
         """The one ``Fill`` lowering emits into *call*'s result."""
         type_list = (call.type, None)
-        layers = self.transferred((call.type,), call.type, scope)
+        mesh = self.transferred((call.type,), call.type, scope)
         return [self.action(
-            (event, 0), call, None, memory.Fill(), (call, None), type_list, "Fill", scope, layers,
+            (event, 0), call, None, memory.Fill(), (call, None), type_list, "Fill", scope, mesh,
         )]
 
     def visit_Zeros(self, call: expr.Call, event: int, scope) -> list[Action]:
@@ -848,7 +779,6 @@ class Planner:
         params = schedule.call_params(op, len(type_list))
         supplied, produced = operand_roles(call, params)
         given = dict(zip((param.name for param in supplied), call.args, strict=True))
-        mesh = execution_mesh_of(op, transforms.issue_owner(type_list), scope.mesh)
         return [
             self.action(
                 (event, 0),
@@ -859,7 +789,7 @@ class Planner:
                 type_list,
                 type(op).__name__,
                 scope,
-                () if mesh is None else (mesh,),
+                execution_mesh_of(op, transforms.issue_owner(type_list), scope.mesh),
                 filled=tuple(param.name for param in produced),
                 result=core.ssa_leaves(call),
             )
@@ -1041,8 +971,7 @@ class Planner:
     def evaluate(self, action: Action, scope, state):
         units = {use.effect.unit for use in action.uses if use.effect.unit is not None}
         for unit in units:
-            issuers = self.executors(action.position)
-            self.collective(scope, unit, issuers, issuers)
+            self.collective(scope, unit, action.mesh)
         for use in action.uses:
             state = self.order(action, use, scope, state)
         state = self.group_fence(action, scope, state)
@@ -1086,6 +1015,7 @@ class Planner:
             effect.group,
             effect.proxy,
             effect.chain,
+            action.mesh or innermost_mesh(scope),
             effect.unit,
             use.threads,
             global_roots=use.global_roots,
@@ -1111,7 +1041,7 @@ class Planner:
                         item[0].state != UNCOMMITTED,
                     ),
                 )
-                if self.conflicts(access, use, meshes, action.position)
+                if self.conflicts(access, use, meshes)
             ]
             if not pending:
                 return state
@@ -1121,9 +1051,8 @@ class Planner:
                 meeting, position = scope, action.position
             if access.state != DONE:
                 if access.unit is not None:
-                    held, issuers = self.reached(meeting), self.executors(access.position)
                     try:
-                        self.collective(meeting, access.unit, held, issuers)
+                        self.collective(meeting, access.unit, access.execution_mesh)
                     except analysis.Error as error:
                         raise UnplacedError(access.position, str(error)) from None
                 group = access.group
@@ -1145,16 +1074,17 @@ class Planner:
                     storage = expr.StorageKind.GMEM if access.global_roots else None
                     fence = SyncStep(StepKind.PROXY_FENCE, storage=storage)
                     state = self.plan(fence, meeting, position, state)
-                if all(len(threads) == 1 for threads in self.reached(meeting)):
-                    barrier = SyncStep(StepKind.BARRIER, innermost_mesh(meeting))
+                mesh = innermost_mesh(meeting)
+                if alone(mesh):
+                    barrier = SyncStep(StepKind.BARRIER, mesh)
                     state = self.effect(barrier, meeting, state, self.entered[position])
                 else:
-                    barrier = SyncStep(StepKind.BARRIER, self.barrier_mesh(meeting, access.position, action))
+                    barrier = SyncStep(StepKind.BARRIER, self.barrier_mesh(meeting))
                     state = self.plan(barrier, meeting, position, state)
             same = (access.position, access.write, access.meshes, seq)
             if any(
                 (other.position, other.write, other.meshes, later) == same
-                and self.conflicts(other, use, meshes, action.position)
+                and self.conflicts(other, use, meshes)
                 for other, later in state
             ):
                 raise analysis.Error(
@@ -1162,16 +1092,15 @@ class Planner:
                     f"{self.actions[access.position].name}"
                 )
 
-    def conflicts(self, access, use: Use, meshes, later) -> bool:
-        """Whether *use*, of the action at position *later*, must follow *access*.
+    def conflicts(self, access, use: Use, meshes) -> bool:
+        """Whether *use* must follow *access*.
 
         A register still in flight in a group takes no other access before the
         group's wait (PTX wgmma.wait_group); later effects of the same group only
         conflict when one writes and their chains differ. A completed access
         whose bytes the same threads touched, by the same layout, is behind *use*
         in each thread's own program order. Global memory roots only conflict
-        when one of the two accesses goes through the async proxy. A barrier
-        orders them when one group it orders holds both ends' threads on each path.
+        when one of the two accesses goes through the async proxy.
         """
         if use.register is not None or access.register is not None:
             if use.register != access.register or access.state == DONE:
@@ -1196,23 +1125,16 @@ class Planner:
             return False
         if use.threads is not None and use.threads == access.threads and access.state == DONE:
             return False
-        if not access.ordered:
-            return True
         visible = use.effect.proxy is Proxy.GENERIC or access.proxy is not Proxy.GENERIC
-        both = [a | b for a, b in zip(self.executors(access.position), self.executors(later), strict=True)]
         return not any(
-            meshes[: len(tag)] == tag
-            and (visible or published)
-            and all(orders(found, threads) for found, threads in zip(groups, both, strict=True))
-            for tag, published, groups in access.ordered
+            meshes[: len(tag)] == tag and (visible or published)
+            for tag, published in access.ordered
         )
 
     def group_fence(self, action: Action, scope, state):
         """Plan the group's fence before an action whose registers were touched since the last.
 
-        An action reading registers no chain links to takes the fence before each issue,
-        and so does one whose call the threads of whole collective units do not reach
-        together with its issuing threads.
+        An action reading registers no chain links to takes the fence before each issue.
         """
         fenced = [use for use in action.uses if use.register is not None and use.effect.fence]
         if not fenced:
@@ -1230,8 +1152,7 @@ class Planner:
         if not every and not any(needed(use) for use in fenced):
             return state
         step = SyncStep(StepKind.FENCE, group=fenced[0].effect.group)
-        unit = next((use.effect.unit for use in fenced if use.effect.unit is not None), None)
-        placed = self.issues if every or not self.together(scope, unit, action.position) else self.planned
+        placed = self.issues if every else self.planned
         steps = placed.setdefault(action.position, [])
         if step not in steps:
             steps.append(step)
@@ -1269,62 +1190,23 @@ class Planner:
             )
         return self.effect(step, scope, state, self.entered[position])
 
-    def barrier_mesh(self, scope, earlier, later: Action) -> types.Mesh:
-        """The thread mesh of a barrier at *scope* ordering the action at *earlier* before *later*.
+    def barrier_mesh(self, scope) -> types.Mesh:
+        """The thread mesh a barrier at *scope* runs over, once every thread reaches it.
 
-        It is the mesh of the innermost ``MeshRegion`` around *scope* when that barrier
-        orders the threads executing both on every path of calls, else the first such
-        mesh of a region further out (``participants``). The innermost mesh must make
-        a barrier at all.
+        It is the mesh of the innermost ``MeshRegion`` around *scope*.
         """
-        meshes = [node.owner.mesh for node in scope.ancestors() if isinstance(node.owner, core.MeshRegion)]
+        mesh = innermost_mesh(scope)
         try:
-            barrier = tir.sync.classify(meshes[0]) if meshes else None
+            barrier = None if mesh is None else tir.sync.classify(mesh)
         except expr.VerifyError as error:
             raise analysis.Error(f"sync: {error}") from None
         if barrier is None or barrier is tir.sync.SyncBarrier.GRID:
             raise analysis.Error("sync: a barrier is needed in a scope that no thread mesh binds")
-        reached = self.reached(scope)
-        both = [a | b for a, b in zip(self.executors(earlier), self.executors(later.position), strict=True)]
-        for mesh in meshes:
-            if all(
-                orders(participants(mesh, self.everyone, threads), ends)
-                for threads, ends in zip(reached, both, strict=True)
-            ):
-                self.uniform_loops(scope, mesh, "a barrier")
-                return mesh
-        index, path = next(
-            (index, path)
-            for index, (_, path) in enumerate(self.routes())
-            if not orders(participants(meshes[0], self.everyone, reached[index]), both[index])
-        )
-        through = f" through {' -> '.join(path)}" if path else ""
-        raise analysis.Error(
-            f"sync: no barrier around here orders {self.actions[earlier].name} before {later.name}"
-            f"{through}: threads {spans_of(reached[index])} reach it, threads "
-            f"{spans_of(self.executors(earlier)[index])} execute the first and threads "
-            f"{spans_of(self.executors(later.position)[index])} the second"
-        )
+        self.uniform_loops(scope, mesh, "a barrier")
+        return mesh
 
-    def together(self, scope, unit: types.Mesh | None, position) -> bool:
-        """Whether the threads that reach *scope* may run a collective step of *unit* there.
-
-        The step is for the action at *position*, whose issuing threads they must hold.
-        """
-        if unit is None:
-            return True
-        try:
-            self.collective(scope, unit, self.reached(scope), self.executors(position))
-        except analysis.Error:
-            return False
-        return True
-
-    def collective(self, scope, unit: types.Mesh, held: tuple, issuers: tuple) -> None:
-        """Require the threads *held* that run a collective step at *scope* to be whole *unit*s.
-
-        They must hold the action's *issuers*, on each path of calls, and agree on the
-        loops around *scope* within each *unit*.
-        """
+    def collective(self, scope, unit: types.Mesh, threads: types.Mesh | None) -> None:
+        """Require whole *unit*s of threads, *threads* among them, to reach *scope* together."""
         mesh = innermost_mesh(scope)
         if mesh is None:
             raise analysis.Error(
@@ -1332,32 +1214,33 @@ class Planner:
             )
         try:
             size = tir.sync.sync_scope(unit).count
+            held, needed = tir.sync.sync_scope(mesh), tir.sync.sync_scope(threads or mesh)
+            whole = sync.whole_groups(mesh, size)
         except expr.VerifyError as error:
             raise analysis.Error(f"sync: {error}") from None
-        for threads, issued in zip(held, issuers, strict=True):
-            if not aligned(threads, size):
-                raise analysis.Error(
-                    f"sync: a collective step is needed over threads {spans_of(threads)}, "
-                    f"which are not whole groups of {size}"
-                )
-            if not issued <= threads:
-                raise analysis.Error(
-                    "sync: a collective step is needed outside the threads that execute it"
-                )
-        bases = sorted({thread - thread % size for threads in held for thread in threads})
-        self.uniform_loops(scope, mesh, "a collective step", size, bases)
+        if not whole:
+            raise analysis.Error(
+                f"sync: a collective step is needed over {held.count} threads from {held.base}, "
+                f"which are not whole groups of {size}"
+            )
+        if needed.base < held.base or needed.base + needed.count > held.base + held.count:
+            raise analysis.Error(
+                "sync: a collective step is needed outside the threads that execute it"
+            )
+        self.uniform_loops(scope, mesh, "a collective step", size)
 
-    def uniform_loops(self, scope, mesh: types.Mesh, what: str, unit: int | None = None, bases=()) -> None:
+    def uniform_loops(self, scope, mesh: types.Mesh, what: str, unit: int | None = None) -> None:
         """Require every loop around *scope* to have bounds the threads of *mesh* agree on.
 
         A barrier needs all of them to agree. A collective step of *unit* threads
-        only needs the threads of each group of *unit* from *bases* to agree (PTX
+        only needs the threads of each aligned group of *unit* to agree (PTX
         ``.aligned``), so the trip count may differ from one group to the next.
         """
         spanned = set(utils.topology_names(mesh))
         groups = None
         if unit is not None and len(mesh.topologies) == 1:
-            groups = bases
+            held = tir.sync.sync_scope(mesh)
+            groups = range(held.base, held.base + held.count, unit)
 
         def fixed(coordinates: types.Mesh, mesh_axis: int) -> bool:
             if utils.axis_keys(coordinates)[mesh_axis][0] not in spanned:
@@ -1398,24 +1281,11 @@ class Planner:
         return False
 
     def effect(self, step: SyncStep, scope, state, limit, action=None):
-        """Apply *step*, run at *scope*, to the accesses issued before *limit*.
-
-        A barrier orders, on each path of calls, the groups ``participants`` gives,
-        or the one thread that reaches *scope*, by its own program order.
-        """
         meshes = mesh_chain(scope)
         registers = (
             {use.register for use in action.uses if use.register is not None}
             if step.kind is StepKind.FENCE and action is not None
             else set()
-        )
-        groups = (
-            tuple(
-                (threads,) if len(threads) == 1 else participants(step.mesh, self.everyone, threads)
-                for threads in self.reached(scope)
-            )
-            if step.kind is StepKind.BARRIER
-            else ()
         )
         out = set()
         for access, seq in state:
@@ -1433,7 +1303,7 @@ class Planner:
             ):
                 access = replace(access, fenced=True)
             elif issued and step.kind is StepKind.BARRIER and access.state == DONE:
-                access = replace(access, ordered=access.ordered | {(meshes, access.fenced, groups)})
+                access = replace(access, ordered=access.ordered | {(meshes, access.fenced)})
             elif step.kind is StepKind.FENCE and seq < limit and access.register in registers:
                 access = replace(access, group_fenced=True)
             out.add((access, seq))
@@ -1454,7 +1324,6 @@ def analyze_sync(function: core.Function, context: analysis.AnalyzeContext) -> N
     if context.entry is None or function is context.entry:
         refuse_cta_overlaps(planner)
     refuse_thread_overlaps(planner)
-    refuse_unreached(planner)
     while True:
         try:
             planner.run()
