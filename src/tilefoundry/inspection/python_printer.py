@@ -19,7 +19,7 @@ from tilefoundry.ir.expr import op_registry
 from tilefoundry.ir.hir import tensor
 
 from .module_names import definition_names, slot_binding
-from .print_context import HirPrintContext
+from .print_context import HirPrintContext, with_dim_names
 from .printer_base import PARTS, PythonPrinter, call_head
 from .tir_printer import function_block, tir_function_to_python, tir_module_to_python
 
@@ -883,9 +883,9 @@ def emit_def(
     return lines
 
 
-def new_hir_context(*, target=None) -> HirPrintContext:
+def new_hir_context(*, target=None, dims=None) -> HirPrintContext:
     """Create a HIR context with imports owned by the surrounding file."""
-    ctx = HirPrintContext(target=target)
+    ctx = HirPrintContext(target=target, dims=dims)
     if target is not None:
         rendered = target.to_python()
         ctx.imports.update(rendered.imports)
@@ -966,8 +966,12 @@ def render_hir_function(
     types name a mesh and *module* owns it, the Module's class header and mesh
     declarations come first and the function prints inside the class.
     """
+    return with_dim_names(hir_function_rendering, fn, options, printer or HirPrinter(), target, module)
+
+
+def hir_function_rendering(fn, options, printer, target, module, dims) -> PythonRendering:
     indent = "    "
-    ctx = HirPrintContext(target=target, value_printer=printer or HirPrinter())
+    ctx = HirPrintContext(target=target, value_printer=printer, dims=dims)
     statements: dict[int, PrintedStatement] = {}
     meshes = class_meshes((fn,)) if module is not None else []
     prefix: list[str] = []
@@ -1099,7 +1103,7 @@ def emit_module_class(
         if isinstance(fn, core.Function):
             blocks.append(emit_decorated_defs(fn, ctx, indent, options))
         elif isinstance(fn, core.PrimFunction):
-            tir_block = function_block(fn, ctx=valuation.Context(mod, fn))
+            tir_block = function_block(fn, ctx.dims, ctx=valuation.Context(mod, fn))
             ctx.imports.update(tir_block.imports)
             blocks.append(tir_block)
         else:
@@ -1174,9 +1178,13 @@ def modules_source(
         entry = root.entry_function() if root.entry is not None else None
         if entry is not None and not isinstance(entry, (core.Function, core.PrimFunction)):
             raise TypeError("Module printer requires a function entry")
+    return with_dim_names(modules_text, named_roots, order, options)
 
+
+def modules_text(named_roots, order, options, dims) -> str:
+    roots = tuple(root for root, _ in named_roots)
     indent4 = "    "
-    ctx = new_hir_context(target=roots[0].target)
+    ctx = new_hir_context(target=roots[0].target, dims=dims)
     names = definition_names(*named_roots)
     lines = []
     for node in order:

@@ -119,6 +119,13 @@ EXPECTED = {
     "inspection/f_nested_layout": dict(prints=("layout=ComposedLayout(", "outer=ShardLayout(")),
     "inspection/mixed": dict(prints=("@func", "@prim_func")),
     "inspection/control": dict(prints=("for i in range(0, 2, 1):", "if i < 1:")),
+    "inspection/tuple_parameter": dict(prints=("saved: Tuple[",)),
+    "inspection/dims_sharing_a_name": dict(
+        prints=('_N_3 = DimVar("N", 1, 16)', '_N_2 = DimVar("N_2", 1, 4)', "2 * _N_3")
+    ),
+    "inspection/mixed_tuple_parameter": dict(
+        prints=('_M = DimVar("M", 1, 8)', 'N_2 = DimVar("N", 1, 8)', "saved: Tuple[")
+    ),
 }
 NAMED = (
     ParserCase(path=TILE_WINDOWS, name="ScanCopy", prints=("x[row, :]",)),
