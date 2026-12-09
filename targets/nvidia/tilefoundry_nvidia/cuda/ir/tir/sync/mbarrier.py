@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from tilefoundry.interfaces import access, typeinfer
+from tilefoundry.interfaces import access, typeinfer, verify
 from tilefoundry.ir import expr, pattern, types
 
 __all__ = [
@@ -89,6 +89,25 @@ class MBarrierWaitParity(expr.Op):
 @typeinfer.register(MBarrierWaitParity)
 def _(call: "Call", ctx: "TypeInferContext") -> types.TupleType:
     return types.TupleType.Void
+
+
+@verify.register(MBarrierWaitParity)
+def verify_parity(call, ctx) -> None:
+    """Admit the constant 0 or 1, or a bool: PTX defines no other parity.
+
+    A value computed at run time reaches the check only by its type, so an
+    integer one is refused rather than trusted to stay 0 or 1.
+    """
+    phase = call.args[1]
+    if isinstance(phase, expr.Constant):
+        if not (isinstance(phase.value, int) and phase.value in (0, 1)):
+            ctx.error(call, f"MBarrierWaitParity phase is 0 or 1, got {phase.value}")
+    elif ctx.type_of(phase).dtype != expr.DType.bool:
+        ctx.error(
+            call,
+            "MBarrierWaitParity phase computed at run time must be a bool, "
+            "such as a comparison k == 1, so it can only be 0 or 1",
+        )
 
 
 @expr.register_op(dialect="T", category="sync", name="mbarrier_invalidate")

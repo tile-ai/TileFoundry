@@ -508,7 +508,7 @@ class MBarrierWaitParity(Op):
 
     Attributes:
         barrier: input; smem barrier object.
-        phase: input; the parity waited for.
+        phase: input; the parity waited for, 0 or 1.
     """
 
     barrier: Tensor
@@ -517,7 +517,10 @@ class MBarrierWaitParity(Op):
 - constraints:
   - `barrier` is smem.
   - The parity alternates `0, 1, 0, ...` across successive completions. This lets a fixed ring of barriers serve a
-    pipeline of any length. Stage `t` of a ring of `n` waits on parity `(t // n) & 1`.
+    pipeline of any length. Stage `t` of a ring of `n` waits on parity `(t // n) % 2 == 1`.
+  - `phase` is the constant 0 or 1, or a bool. PTX defines no other parity. Verification
+    reads a value computed at run time only by its type, so it refuses an integer one:
+    a comparison such as `k == 1` states the parity as a bool.
   - It requires the target's `mbarrier.try_wait` capability.
   - Lowers to a single `mbarrier.try_wait.parity.shared::cta.b64` under a **C++**
     loop, not a PTX one. Each instantiation emits a label inside inline asm.
@@ -526,8 +529,11 @@ class MBarrierWaitParity(Op):
     publishes no entry for it.
   - `phase` is a value, not an attribute, because the parity is a function of the
     stage index. It lowers through the same scalar-expression renderer as
-    `If.cond`. So a loop induction variable or a constant reaches the
-    instruction. Codegen refuses anything else.
+    `If.cond`. A constant or a comparison written in place reaches the instruction.
+    The renderer does not yet write a scalar `Binary` floor division or modulo, which
+    `//` and `%` on a loop index build, so the stage parity above stops in codegen.
+    A comparison bound by a `LetStmt` stops there too: CUDA codegen has no handler
+    that binds a `Binary`.
 
 ### MBarrierInvalidate
 

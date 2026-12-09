@@ -15,16 +15,22 @@ from tilefoundry_nvidia.cuda.ir.tir import sync
 
 _SMEM_BAR = TensorType.from_shape((1,), DType.from_name("i64"), storage="smem")
 _GMEM_BAR = TensorType.from_shape((1,), DType.from_name("i64"), storage="gmem")
-_PHASE = TensorType.from_shape((), DType.from_name("i32"), storage="rmem")
+_PHASE = TensorType.from_shape((), DType.from_name("bool"), storage="rmem")
+_COUNT = TensorType.from_shape((), DType.from_name("i32"), storage="rmem")
+_REAL = TensorType.from_shape((), DType.from_name("f32"), storage="rmem")
 
 
-def _pf(op, *types) -> core.PrimFunction:
-    args = tuple(expr.Var(type=t, name=f"a{i}") for i, t in enumerate(types))
+def _pf(op, *operands) -> core.PrimFunction:
+    """One call of *op*; an operand given as a type is a parameter, an Expr is passed as is."""
+    args = tuple(
+        operand if isinstance(operand, expr.Expr) else expr.Var(type=operand, name=f"a{i}")
+        for i, operand in enumerate(operands)
+    )
     mesh = Mesh((Topology("thread", 32),), Layout((32,), (1,)))
     return core.PrimFunction(
         target=cuda.Target("nvidia.h200_sxm"),
         name="fn",
-        params=args,
+        params=tuple(arg for arg in args if isinstance(arg, expr.Var)),
         body=core.Sequential(
             body=(
                 core.MeshScope(
@@ -80,3 +86,25 @@ def test_expect_tx_refuses_nonpositive_bytes(tx: int) -> None:
 
 def test_wait_parity_accepts_shared_barrier() -> None:
     verifier.verify_prim_function(_pf(sync.MBarrierWaitParity(), _SMEM_BAR, _PHASE))
+
+
+@pytest.mark.parametrize(("phase", "type_"), [(0, _COUNT), (1, _COUNT), (True, _PHASE)])
+def test_wait_parity_accepts_constant_parity(phase, type_) -> None:
+    verifier.verify_prim_function(
+        _pf(sync.MBarrierWaitParity(), _SMEM_BAR, expr.Constant(phase, type=type_))
+    )
+
+
+@pytest.mark.parametrize(("phase", "type_"), [(2, _COUNT), (-1, _COUNT), (1.0, _REAL)])
+def test_wait_parity_refuses_constant_outside_parity(phase, type_) -> None:
+    """PTX defines parity 0 and 1 only."""
+    with pytest.raises(expr.VerifyError, match=f"phase is 0 or 1, got {phase}"):
+        verifier.verify_prim_function(
+            _pf(sync.MBarrierWaitParity(), _SMEM_BAR, expr.Constant(phase, type=type_))
+        )
+
+
+def test_wait_parity_refuses_integer_computed_at_run_time() -> None:
+    """A run-time integer may hold any value; a bool states the parity."""
+    with pytest.raises(expr.VerifyError, match="must be a bool"):
+        verifier.verify_prim_function(_pf(sync.MBarrierWaitParity(), _SMEM_BAR, _COUNT))
