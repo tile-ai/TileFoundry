@@ -55,6 +55,7 @@ class EmitContext:
         self.lines: list[str] = []
         self.depth = 0
         self.var_names: dict[int, str] = {}
+        self.var_bounds: dict[int, tuple[int, int]] = {}
         self.counter = 0
         self.kernel_param_ids: set[int] = set()
 
@@ -126,6 +127,14 @@ class EmitContext:
         name = f"{var.name}_{self.next_id()}"
         self.var_names[key] = name
         return name
+
+    def bound(self, var, bounds: tuple[int, int]) -> None:
+        """Record the least and greatest value *var* holds wherever it is read."""
+        self.var_bounds[id(var)] = bounds
+
+    def bounds_of(self, var) -> tuple[int, int] | None:
+        """What ``bound`` recorded for *var*, or None."""
+        return self.var_bounds.get(id(var))
 
     def source(self) -> str:
         return "\n".join(self.lines) + "\n"

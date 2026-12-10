@@ -44,6 +44,7 @@ REGIONS: dict[str, str] = {
     "py-compile": "compiler/compilation.py",
     "py-compile-options": "compiler/options.py",
     "cpu-runtime": "cpu/runtime.h",
+    "cpu-integer": "cpu/integer.h",
     "cuda-runtime": "cuda/runtime.cuh",
     "layout-cute-ext": "cuda/layout/cute_ext.cuh",
     "layout-mesh": "cuda/layout/mesh.cuh",

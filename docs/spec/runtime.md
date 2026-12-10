@@ -1,7 +1,7 @@
 # TileFoundry Spec — Runtime
 
 This spec owns the Python runtime contract outside the IR compile pipeline
-and the packaged CPU runtime header. Target packages own their device runtime
+and the packaged CPU runtime headers. Target packages own their device runtime
 contracts.
 
 ## 1. Python Runtime Surface
@@ -922,3 +922,27 @@ decisions two reasonable implementations would differ on.
 
 - constraints:
   - The CPU target crosses the launch boundary as raw pointers and shape scalars, so nothing here is a type a caller names.
+
+#### 2.1.2 `cpu/integer.h`
+
+<!-- generated: cpu-integer -->
+```cpp
+// src/tilefoundry/runtime/include/tilefoundry/runtime/cpu/integer.h
+template <class A, class B>
+TILEFOUNDRY_HOST_DEVICE constexpr auto floor_div(A a, B b) -> decltype(a / b);
+
+template <class A, class B>
+TILEFOUNDRY_HOST_DEVICE constexpr auto floor_mod(A a, B b) -> decltype(a % b);
+
+template <class I, class S, class D>
+TILEFOUNDRY_HOST_DEVICE constexpr auto next_index(I i, S stop, D step) -> I;
+```
+<!-- /generated -->
+
+**Terms.** A dimension divides to the floor, and its remainder is zero or has the divisor's sign ([types §4](./types.md#4-dim--symbolic-shape-dimensions)). C++ `/` and `%` truncate toward zero instead. The two agree when the dividend is not negative and the divisor is positive. A loop runs while its index is below the stop; `next_index` is the index after `i`. `TILEFOUNDRY_HOST_DEVICE` is `__host__ __device__` when nvcc compiles the unit and nothing otherwise.
+
+- constraints:
+  - Codegen writes `floor_div` and `floor_mod` for a `DimFloorDiv` or `DimMod` whose operand bounds do not show that agreement, and `next_index` for a `For` with an `int64_t` index whose last increment may pass it, or whose bounds are not known or allow a step below 1 ([codegen §2.3](./codegen.md#23-emitcontext)). Every C++ unit that codegen writes reaches this header: a host unit through `cpu/runtime.h`, a CUDA device unit through `cuda/runtime.cuh`.
+  - `floor_div` and `floor_mod` return the type `a / b` has. Two `int` operands stay 32-bit; codegen widens an operand itself when the result needs `int64_t`. That type MUST be signed: codegen casts an unsigned operand first, and the helpers reject an unsigned type when they compile.
+  - `b` is not zero, and the floor of `a / b` fits the type. The helpers do not check either, as `/` does not. `floor_mod(a, -1)` is 0 without dividing, so the least value of a type has a remainder although its quotient by -1 does not fit.
+  - `next_index(i, stop, step)` takes `i` below `stop` and a positive `step`. It is `i + step` when that is below `stop`, and `stop` otherwise. It compares in the unsigned type of `i`, so no value it forms passes the type of `i`.

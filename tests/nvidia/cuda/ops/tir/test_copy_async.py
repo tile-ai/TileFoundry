@@ -235,8 +235,8 @@ def test_launch_checks_where_a_parameter_copy_starts(
 
 SKIPPED = (
     pytest.param("RowsInNoRound", 1, 1, None, id="copy in a loop of no rounds, one float in"),
-    pytest.param("RowsInNarrowedLoop", 1, 1, None, id="copy in a loop an int narrows to no rounds"),
     pytest.param("RowsInLoopFromIntMin", 1, 1, "4 bytes past the 16", id="one round from int min"),
+    pytest.param("RowsInLoopBelowIntMin", 1, 1, "4 bytes past the 16", id="one round below int min"),
     pytest.param("RowsAfterReturn", 1, 1, None, id="copy after a return, one float in"),
     pytest.param("ColumnsWhenLong", 4, 0, None, id="copy n skips one float in"),
     pytest.param("ColumnsWhenLong", 4, 1, "4 bytes past the 16", id="copy every launch runs one float in"),
@@ -249,9 +249,9 @@ SKIPPED = (
 def test_launch_checks_only_a_copy_every_launch_runs(name, length, offset, refusal, target) -> None:
     """A copy the kernel may skip is not tested, so the address it would misread is accepted.
 
-    No copy of ``RowsInNoRound``, ``RowsInNarrowedLoop`` or ``RowsAfterReturn``
-    runs, and the last writes nothing. ``RowsInLoopFromIntMin`` copies once and is
-    refused. ``ColumnsWhenLong`` copies a second time only when ``n`` holds more
+    No copy of ``RowsInNoRound`` or ``RowsAfterReturn`` runs, and the last writes
+    nothing. ``RowsInLoopFromIntMin`` and ``RowsInLoopBelowIntMin`` copy once and
+    are refused. ``ColumnsWhenLong`` copies a second time only when ``n`` holds more
     than four elements; its first copy runs on every launch and is refused.
     """
     module = retarget(cli.load_authored_ir(f"{OPS / 'copy_async_start.py'}:{name}"), target)
