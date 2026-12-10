@@ -12,9 +12,10 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from enum import Enum
 
-from tilefoundry import dispatch, verifier
+from tilefoundry import dispatch, services, verifier
 from tilefoundry.interfaces import access, autodiff, typeinfer
 from tilefoundry.ir import core, expr, types
+from tilefoundry.ir import dim as ir_dim
 from tilefoundry.ir import utils as ir_utils
 from tilefoundry.ir.hir import sharding, tensor
 
@@ -253,6 +254,16 @@ def called(value: expr.Expr) -> expr.Call | None:
     if isinstance(produced, expr.Call) and isinstance(produced.target, core.FunctionRef):
         return produced
     return None
+
+
+def constant_dim(value: expr.Expr) -> int | None:
+    """The integer dimension arithmetic *value* comes to, such as ``0 + 1``; ``None`` otherwise.
+
+    The backward writes it as that integer, as it writes a literal, rather than saving it.
+    """
+    if not expr.is_dim_op_call(value):
+        return None
+    return expr.static_dim_value(services.normalize_dim(value))
 
 
 def is_float(type_: types.Type) -> bool:
@@ -1082,6 +1093,8 @@ class FunctionDifferentiator(expr.Functor[None]):
         value = key[1]
         if key[0] == "node" and isinstance(value, (expr.Constant, core.ShapeOf)):
             result = replace(value)
+        elif key[0] == "node" and (number := constant_dim(value)) is not None:
+            result = ir_dim.i64_const(number)
         elif key[0] == "node" and isinstance(value, expr.Tuple):
             result = replace(value, elements=tuple(self.materialize(("node", item), scope) for item in value.elements))
         elif key[0] == "field" and self.is_recomputed(value, scope):

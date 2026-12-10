@@ -374,9 +374,28 @@ def emit_paired(
 
 
 def window_starts(window) -> tuple:
-    """Where a ``Slice`` *window* starts on each axis of its base."""
+    """Where a ``Slice`` *window* starts on each axis of its base.
+
+    Integer arithmetic in a start reads as the integer it comes to: a start ``2 * 2`` as ``4``,
+    and the ``(2 + 2)`` of a runtime start ``k * 8 + (2 + 2)`` as ``4``, so what divides the
+    start is read from ``k * 8 + 4``.
+    """
     origin = window.args[1]
-    return origin.elements if isinstance(origin, expr.Tuple) else (origin,)
+    starts = origin.elements if isinstance(origin, expr.Tuple) else (origin,)
+    return tuple(folded(start) for start in starts)
+
+
+def folded(value):
+    """*value* with each part of its arithmetic whose normal form is an integer written as it."""
+    if not expr.is_dim_op_call(value):
+        return value
+    number = expr.static_dim_value(tensor.normal_bound(value))
+    if number is not None:
+        return dim.i64_const(number)
+    args = tuple(folded(arg) for arg in value.args)
+    if all(new is old for new, old in zip(args, value.args, strict=True)):
+        return value
+    return replace(value, args=args)
 
 
 def register_engine(shard: types.ShardLayout, shape) -> types.Layout:
@@ -661,9 +680,7 @@ def pointer_origin(pointer, ctx: context.Context) -> context.Origin | None:
         layout = context.materialised_layout(base.type.layout)
         if within is None or not isinstance(layout, types.Layout):
             return None
-        origin = source.args[1]
-        starts = origin.elements if isinstance(origin, expr.Tuple) else (origin,)
-        offset, step = offset_terms(layout, starts, ctx.loop_terms)
+        offset, step = offset_terms(layout, window_starts(source), ctx.loop_terms)
         size = -(-base.type.dtype.bit_width // 8)
         return replace(
             within, offset=within.offset + size * offset, step=math.gcd(within.step, size * step)

@@ -24,9 +24,10 @@ class Slice(expr.Op):
 
 
 def slice_view(call: "expr.Call", ctx, *, affine_starts=False) -> tuple:
-    """Read stride*d + start; expand starts only for the mode-digit proof.
+    """Read stride*d + start; expand runtime starts only for the mode-digit proof.
 
-    Access relations retain the authored start as a parameter so lowering can
+    A start whose normal form is an integer reads as that integer, so ``i - i + 2`` reads
+    no ``i``. Access relations retain a runtime start as a parameter so lowering can
     reuse its expression. The window bounds also bound an opaque start.
     """
     rank = len(call.target.sizes)
@@ -43,7 +44,9 @@ def slice_view(call: "expr.Call", ctx, *, affine_starts=False) -> tuple:
             values.update(bound)
             return result.insert_dims(isl.dim_type.IN, 0, rank)
         start = None
-        if affine_starts or expr.static_dim_value(begin) is not None:
+        if (static := expr.static_dim_value(normal_bound(begin))) is not None:
+            start = affine(static)
+        elif affine_starts:
             try:
                 start = affine(begin)
             except (NotImplementedError, ArithmeticError, TypeError, ValueError, isl.Error):
@@ -187,9 +190,21 @@ def i64(value: int) -> expr.Constant:
     return dim.i64_const(value)
 
 
+def normal_bound(bound: expr.Expr) -> expr.Expr:
+    """A window *bound* in normal form when it is dimension arithmetic, else as written.
+
+    So ``8 * 2`` reads as ``16``. Tensor arithmetic an author passes to ``tf.slice`` as a start
+    is not dimension arithmetic, and keeps reading as a runtime value.
+    """
+    return services.normalize_dim(bound) if expr.is_dim_op_call(bound) else bound
+
+
 def slice_size(begin: expr.Expr, end: expr.Expr, stride: expr.Expr) -> expr.Expr:
-    """Return ``ceil((end - begin) / stride)`` as a dimension expression."""
-    static = tuple(expr.static_dim_value(value) for value in (begin, end, stride))
+    """Return ``ceil((end - begin) / stride)`` as a dimension expression.
+
+    A bound counts as static when its normal form is an integer, so ``2 * 2`` reads as ``4``.
+    """
+    static = tuple(expr.static_dim_value(normal_bound(value)) for value in (begin, end, stride))
     if all(value is not None for value in static):
         start, stop, step = static
         if step > 0 and stop < start:
@@ -208,8 +223,8 @@ def slice_size(begin: expr.Expr, end: expr.Expr, stride: expr.Expr) -> expr.Expr
 def _(call: "expr.Call", ctx: "TypeInferContext") -> types.TensorType:
     """Carry the source mapping onto the window, with no new plain-view offset.
 
-    A composed swizzle retains its inner mapping and accumulates static origins;
-    runtime origins remain in the access relation and view pointer. Any other
+    A composed swizzle retains its inner mapping and accumulates static origins, read in
+    normal form; runtime origins remain in the access relation and view pointer. Any other
     composed inner is refused rather than treating its outer strides as the
     complete address mapping.
     """
@@ -246,10 +261,11 @@ def _(call: "expr.Call", ctx: "TypeInferContext") -> types.TensorType:
         if composed is not None:
             outer = composed.outer.layout if isinstance(composed.outer, types.ShardLayout) else composed.outer
             grouped = types.unflatten(types.flatten(outer), int_tuple.compatible_profile(outer.shape, x_ty.shape))
-            _, moved = types.domain_offset(tuple(starts.elements), grouped)
+            origin = tuple(normal_bound(start) for start in starts.elements)
+            _, moved = types.domain_offset(origin, grouped)
             shifted = composed
             if expr.static_dim_value(moved) is not None:
-                shifted, _ = types.domain_offset(tuple(starts.elements), replace(composed, outer=grouped))
+                shifted, _ = types.domain_offset(origin, replace(composed, outer=grouped))
             new_layout = replace(new_layout, layout=replace(shifted, outer=new_layout.layout)) if shard is not None else replace(shifted, outer=new_layout)
     except ValueError as error:
         ctx.error(call, str(error))
@@ -323,7 +339,7 @@ def _(call: expr.Call, cotangent: expr.Expr, ctx: autodiff.Context) -> tuple:
     return ctx.call("insert_slice", zeros, cotangent, starts), None
 
 
-__all__ = ["Slice", "slice_size"]
+__all__ = ["Slice", "normal_bound", "slice_size"]
 
 
 @cost.register(Slice)

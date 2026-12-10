@@ -14,6 +14,8 @@ from tilefoundry.ir import expr
 
 FIXTURES = Path(__file__).parents[1] / "fixtures"
 TILE_WINDOWS = FIXTURES / "shapes/tile_window_syntax.py"
+LITERAL_DIMS = FIXTURES / "parser/literal_dims.py"
+ENDPOINT_VALUES = FIXTURES / "parser/endpoint_values.py"
 
 
 @dataclass(frozen=True)
@@ -124,6 +126,36 @@ NAMED = (
     ParserCase(path=TILE_WINDOWS, name="ScanCopy", prints=("x[row, :]",)),
     NestedScanCopy(),
     SequentialScanCopy(),
+    ParserCase(path=LITERAL_DIMS, name="Backward", prints=("((32,), (-1,)) + 31", "(32,) + -32")),
+    ParserCase(
+        path=LITERAL_DIMS, name="GroupedRow", prints=("out[task // (3 * 2):task // (3 * 2) + 1]",)
+    ),
+    ParserCase(path=LITERAL_DIMS, name="RuntimeRows", prints=("x[i:i + 2, 2 * 2:2 * 2 + 4]",)),
+    ParserCase(path=LITERAL_DIMS, name="RuntimeStop", prints=("x[i:n, 2 * 2:2 * 2 + 4]",)),
+    ParserCase(
+        path=LITERAL_DIMS,
+        name="ComputedCancelled",
+        prints=("x[(k - k) + 2:(k - k) + 2 + 6, :]",),
+    ),
+    ParserCase(path=LITERAL_DIMS, name="TileScale", prints=("z[t * (1 + 1)]",)),
+    ParserCase(path=LITERAL_DIMS, name="TileShiftBack", prints=("z[t + (-1 * (1 + 1))]",)),
+    ParserCase(
+        path=LITERAL_DIMS,
+        name="TileBesideCeildiv",
+        prints=("tf.slice(z, (t, ceildiv(7, 2)), sizes=(8, 4), strides=(1, 1))",),
+    ),
+    ParserCase(
+        path=LITERAL_DIMS,
+        name="CeildivSumDivisor",
+        prints=("x[ceildiv(7, 1 + 1):ceildiv(7, 1 + 1) + 4, :]",),
+    ),
+    ParserCase(path=LITERAL_DIMS, name="SpelledCeildiv", prints=("// (1 + 1)",)),
+    ParserCase(path=ENDPOINT_VALUES, name="ReversedArithmetic", prints=("x[2 * 2:2 * 2 + 0]",)),
+    ParserCase(
+        path=ENDPOINT_VALUES,
+        name="CancelledArithmetic",
+        prints=("x[(i - i) + 2:(i - i) + 2 + 6, :]",),
+    ),
 )
 CASES = cases(FIXTURES / "inspection", case_type=ParserCase, expected=EXPECTED) + NAMED
 CASES = unique_parser_cases(CASES)
