@@ -20,7 +20,7 @@ from .reduce import Reduce
 from .repeat_interleave import RepeatInterleave
 from .reshape import Reshape
 from .shape_of import ShapeOf
-from .slice import Slice, slice_size
+from .slice import Slice, normal_bound, slice_size
 from .split import Split
 from .stack import Stack
 from .topk import TopK

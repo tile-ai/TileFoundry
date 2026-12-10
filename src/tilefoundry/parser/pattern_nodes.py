@@ -94,6 +94,27 @@ class DimExprPattern(ElementPattern):
                     pattern_id="dim.literal",
                 ),
                 BranchPattern(
+                    "dim_signed_literal",
+                    AstNodePattern(
+                        ast.UnaryOp,
+                        FieldPattern("op", AstNodePattern(ast.USub)),
+                        FieldPattern(
+                            "operand",
+                            AstNodePattern(
+                                ast.Constant,
+                                PredicatePattern(
+                                    "integer-literal",
+                                    lambda node, context: (
+                                        isinstance(node.value, int) and not isinstance(node.value, bool)
+                                    ),
+                                ),
+                            ),
+                        ),
+                        CapturePattern("value", lambda node, context: -node.operand.value),
+                    ),
+                    pattern_id="dim.signed_literal",
+                ),
+                BranchPattern(
                     "dim_name",
                     AstNodePattern(
                         ast.Name,
@@ -172,7 +193,7 @@ class DimExprPattern(ElementPattern):
     )
 
     def construct(self, match, children, context):
-        if match.branch_id == "dim_literal":
+        if match.branch_id in ("dim_literal", "dim_signed_literal"):
             return match.captures["value"]
         if match.branch_id == "dim_name":
             return resolve_reference(match.node, context)
@@ -3156,6 +3177,19 @@ def schema_children(
     return tuple(children)
 
 
+def index_value(index):
+    """*index* as its integer when it is integer arithmetic that comes to one, else as written.
+
+    An index endpoint keeps arithmetic as written, so a slice start prints back as authored;
+    a subscript that picks a slot or a tuple field reads ``0 + 1`` as it reads ``1``.
+    """
+    if expr.is_dim_op_call(index):
+        value = runtime.static_dim_value(runtime.normalize_dim(index))
+        if value is not None:
+            return value
+    return index
+
+
 def folded_index(index) -> int | None:
     """An authored slot subscript as an integer path segment, when it is a constant integer.
 
@@ -3214,12 +3248,12 @@ def reference_index_children(steps) -> tuple[AstChild, ...]:
 def build_slot_reference(match, children, context, *, launch=False):
     """The reference a slot reference spells, its run-time index operands, and its function.
 
-    Integer scalar constants fold into the path; any other index stays a
-    leading operand that must be an integer scalar. Steps that end at a function
-    name name it; a call through subscripts alone names the instance entry. A
-    launch must name its function and refuses a run-time index. The function
-    comes from ``core.resolve`` in the declaring Module, given the complete
-    reference.
+    Integer scalar constants, and integer arithmetic that comes to one, fold into
+    the path; any other index stays a leading operand that must be an integer
+    scalar. Steps that end at a function name name it; a call through subscripts
+    alone names the instance entry. A launch must name its function and refuses a
+    run-time index. The function comes from ``core.resolve`` in the declaring
+    Module, given the complete reference.
     """
     root, steps = match.captures["reference"]
     path, operands, given = [root], [], iter(children[f"ref_index_{k}"] for k in range(len(steps)))
@@ -3227,7 +3261,7 @@ def build_slot_reference(match, children, context, *, launch=False):
         if kind == "attr":
             path.append(value)
             continue
-        index = next(given)
+        index = index_value(next(given))
         folded = folded_index(index)
         path.append(folded)
         if folded is None:
@@ -3700,7 +3734,6 @@ class SliceEndpointBinaryPattern(ElementPattern):
                         ),
                     ),
                 ),
-                CapturePattern("operator", lambda node, context: BINARY_OPERATORS[type(node.op)]),
                 CapturePattern(
                     "dimension_operator",
                     lambda node, context: {
@@ -3751,16 +3784,22 @@ class SliceEndpointBinaryPattern(ElementPattern):
             return slice(start, stop, runtime.normalize_dim(step))
         if op is ast.Div:
             raise ParseError.from_node(match.node, context, "index arithmetic uses //, not /")
-        numeric = all(
-            isinstance(value, (int, float)) and not isinstance(value, bool)
-            for value in (left, right)
-        )
+        if op in {ast.FloorDiv, ast.Mod}:
+            divisor = runtime.normalize_dim(right)
+            if type(divisor) is int and divisor == 0:
+                raise ParseError.from_node(match.node, context, "integer division or modulo by zero")
         try:
-            if numeric:
-                return match.captures["operator"](left, right)
-            return runtime.simplify_dim(match.captures["dimension_operator"], (left, right))
-        except (TypeError, ValueError, ZeroDivisionError) as error:
+            value = runtime.simplify_dim(match.captures["dimension_operator"], (left, right))
+        except (TypeError, ValueError) as error:
             raise ParseError.from_node(match.node, context, str(error)) from error
+        if value is NotImplemented:
+            raise ParseError.from_node(
+                match.node,
+                context,
+                "index arithmetic takes integers, dimensions and runtime values, "
+                f"not {type(left).__name__} and {type(right).__name__}",
+            )
+        return value
 
     RULES: ClassVar[tuple[AstRule[Any], ...]] = ()
 
@@ -3937,6 +3976,7 @@ class SubscriptExpressionPattern(ElementPattern):
                 match.node, context, "subscript requires TensorType or TupleType"
             )
         if isinstance(value.type, runtime.TupleType):
+            index = index_value(index)
             if isinstance(index, bool) or not isinstance(index, (int, runtime.Expr)):
                 raise ParseError.from_node(
                     match.node, context, "Tuple subscript requires an integer expression"

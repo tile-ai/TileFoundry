@@ -305,13 +305,25 @@ class Renderer:
         raise NotImplementedError(f"{op} by a symbolic divisor has no isl representation")
 
     def visit_DimFloorDiv(self, dim: expr.Call) -> str:
-        """``floor(a/b)`` for a divisor with one constant value."""
+        """``floor(a/b)`` for a divisor with one constant value.
+
+        isl divides by a positive integer, so a negative divisor divides the negated
+        dividend: ``a // -3`` is ``floor((-a)/3)``, as Python floors it.
+        """
         sa, divisor = self.divided(dim, "DimFloorDiv")
+        if divisor < 0:
+            return f"floor((-({sa}))/{-divisor})"
         return f"floor({sa}/{divisor})"
 
     def visit_DimMod(self, dim: expr.Call) -> str:
-        """``(a mod b)`` for a divisor with one constant value."""
+        """``(a mod b)`` for a divisor with one constant value.
+
+        isl takes a positive modulus. Python's remainder has the divisor's sign, so a
+        negative divisor gives ``a % -3`` as ``-((-a) mod 3)``.
+        """
         sa, divisor = self.divided(dim, "DimMod")
+        if divisor < 0:
+            return f"(-((-({sa})) mod {-divisor}))"
         return f"({sa} mod {divisor})"
 
     def visit_DimMax(self, dim: expr.Call) -> str:

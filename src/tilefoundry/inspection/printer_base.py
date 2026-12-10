@@ -70,7 +70,11 @@ def empty_without_default(value):
 
 
 def ceildiv_operands(value: expr.Call) -> tuple[object, object] | None:
-    """Recover the public constructor from ceildiv's canonical arithmetic tree."""
+    """Recover the public constructor from ceildiv's canonical arithmetic tree.
+
+    ceildiv reads its divisor twice: the same node, or two equal literals for an integer. A
+    tree that repeats an equal computed divisor as two nodes is someone else's and prints as held.
+    """
     if not isinstance(value.target, expr.DimFloorDiv) or len(value.args) != 2:
         return None
     numerator, divisor = value.args
@@ -87,8 +91,10 @@ def ceildiv_operands(value: expr.Call) -> tuple[object, object] | None:
         isinstance(added, expr.Call)
         and isinstance(added.target, expr.DimAdd)
         and len(added.args) == 2
-        and added.args[1] == divisor
     ):
+        return None
+    repeated = added.args[1]
+    if repeated is not divisor and not (isinstance(divisor, expr.Constant) and repeated == divisor):
         return None
     return added.args[0], divisor
 
@@ -802,4 +808,5 @@ __all__ = [
     "PythonPrinter",
     "TRIPS",
     "call_head",
+    "ceildiv_operands",
 ]

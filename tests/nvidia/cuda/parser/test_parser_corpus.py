@@ -396,6 +396,7 @@ class IndexedLaunch(ParserCase):
         (INDEXED_CALLS, "a.layers[2].run(x)", "a.layers[0.5].run(x)", "index must be an integer scalar"),
         (INDEXED_CALLS, "a.layers[2].run(x)", "a.layers[-1].run(x)", "index -1 out of range for N=3"),
         (INDEXED_CALLS, "a.layers[2].run(x)", "a.layers[3].run(x)", r"'a\.layers\.3\.run'.*index 3 out of range for N=3"),
+        (INDEXED_CALLS, "a.layers[2].run(x)", "a.layers[1 + 2].run(x)", r"'a\.layers\.3\.run'.*index 3 out of range for N=3"),
         (INDEXED_LAUNCH, "launch(layers[0].run", "launch(layers[2].run", r"'layers\.2\.run'.*index 2 out of range for N=2"),
         (INDEXED_LAUNCH, "launch(layers[0].run", "launch(layers[0].step", r"'layers\.0\.step' must resolve to exactly one function"),
         (INDEXED_LAUNCH, "launch(layers[0].run", "launch(layers", r"'layers': name the function to call"),
@@ -416,8 +417,9 @@ class IndexedLaunch(ParserCase):
         ),
     ],
     ids=[
-        "dynamic-launch", "mixed-dynamic", "bool", "float", "negative", "past-end", "launch-past-end",
-        "launch-missing", "launch-bare-slot", "unindexed-slot", "later-declaration",
+        "dynamic-launch", "mixed-dynamic", "bool", "float", "negative", "past-end",
+        "past-end-arithmetic", "launch-past-end", "launch-missing", "launch-bare-slot",
+        "unindexed-slot", "later-declaration",
     ],
 )
 def test_indexed_reference_refusals(tmp_path, source, old, new, refused):

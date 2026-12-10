@@ -84,7 +84,7 @@ def buffer_alias(call: expr.Call, owners: "StorageOwners") -> int | None:
             break
         parent = view.args[position]
         if isinstance(view.target, tensor.Slice):
-            starts = view.args[1].elements
+            starts = tuple(tensor.normal_bound(start) for start in view.args[1].elements)
             if all(expr.static_dim_value(start) is not None for start in starts):
                 held = parent.type.layout
                 held = held.layout if isinstance(held, types.ShardLayout) else held

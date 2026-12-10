@@ -20,7 +20,7 @@ from tilefoundry.ir.hir import tensor
 
 from .module_names import definition_names, slot_binding
 from .print_context import HirPrintContext
-from .printer_base import PARTS, PythonPrinter, call_head
+from .printer_base import PARTS, PythonPrinter, call_head, ceildiv_operands
 from .tir_printer import function_block, tir_function_to_python, tir_module_to_python
 
 
@@ -35,6 +35,9 @@ class HirPrinter(PythonPrinter):
         self.statements: dict[int, PrintedStatement] = {}
         self.param_alias: dict[int, expr.Expr] = {}
         self.moved_window = lambda start, size, stride: None
+        self.tile_variables: frozenset[int] = frozenset()
+        self.bound_starts: frozenset[int] = frozenset()
+        self.reading_endpoint = False
 
     def print(self, value, ctx=None, indent: str = "", *, options=None) -> str:
         """A whole HIR function under *options*; any other value as ``PythonPrinter`` does."""
@@ -63,11 +66,21 @@ class HirPrinter(PythonPrinter):
         names: dict[int, str],
         param_alias: dict[int, expr.Expr],
         moved_window,
+        tile_variables: frozenset[int] = frozenset(),
+        bound_starts: frozenset[int] = frozenset(),
     ) -> None:
-        """Install the value-naming environment for one function definition."""
+        """Install the value-naming environment for one function definition.
+
+        *tile_variables* holds the ids of the tile loops' induction variables: in a subscript such
+        a name reads back as the loop's window, so it cannot be written as a slice bound.
+        *bound_starts* holds the ids of window starts that keep their binding because something
+        besides a window reads them; a window writes such a start by its name.
+        """
         self.names = names
         self.param_alias = param_alias
         self.moved_window = moved_window
+        self.tile_variables = tile_variables
+        self.bound_starts = bound_starts
 
     def define(self, printer: HirPrinter, fn: core.Function, names: dict[int, str]) -> None:
         """Record *printer* as the owner of *fn* and of every value named in *names*."""
@@ -125,10 +138,59 @@ class HirPrinter(PythonPrinter):
         held, index = node.args
         return f"{self.reference(held)}[{self.visit(index, ctx)}]"
 
+    def endpoint(self, value, ctx=None) -> str:
+        """A window bound written in the subscript: a literal as its integer, arithmetic as written.
+
+        A value the function computes, read inside that arithmetic, is written by the name it is
+        bound to, as ``k`` in ``(k - k) + 2``, so the print reads it back as that one value.
+        Arithmetic the printer did not name is spelled out even when the parser tagged it with
+        the name of the statement that wrote it, as ``v10`` for ``v10 = z[t * (1 + 1)]``.
+        """
+        if isinstance(value, expr.Constant):
+            return repr(value.value)
+        if not isinstance(value, expr.Expr):
+            return self.visit(value, ctx)
+        if not expr.is_dim_op_call(value) or id(value) in self.names:
+            return self.reference(value, ctx)
+        return self.spelled(value, ctx)
+
+    def spelled(self, value: expr.Call, ctx=None) -> str:
+        """Dimension arithmetic written out, each operand as a window bound reads it."""
+        reading, self.reading_endpoint = self.reading_endpoint, True
+        try:
+            return self.visit(value, ctx)
+        finally:
+            self.reading_endpoint = reading
+
+    def visit_Call(self, value: expr.Call, ctx=None) -> str:
+        """A start that keeps its binding is defined reading its operands as a window bound does."""
+        if id(value) in self.bound_starts and not self.reading_endpoint:
+            return self.spelled(value, ctx)
+        return super().visit_Call(value, ctx)
+
+    def dim_entry(self, value, ctx=None, *, nested: bool = False) -> str:
+        """One dimension entry; inside a written window bound, a computed operand by its name.
+
+        A start that keeps its binding is read by that name too, as ``k`` in ``x[k:k + 4]``.
+        """
+        computed = isinstance(value, expr.Call) and not expr.is_dim_op_call(value)
+        if self.reading_endpoint and (computed or id(value) in self.bound_starts):
+            return self.reference(value, ctx)
+        return super().dim_entry(value, ctx, nested=nested)
+
     def slice_start(self, start, size, stride) -> str:
+        """A start not written as ``begin:stop``: a tile window, or an entry of ``tf.slice``.
+
+        A tile window moved by integer arithmetic, as ``t * (1 + 1)``, is written as the tree it
+        holds, never by a name, which would read back as an element; one moved by literals is
+        written with the offset and scale it comes to, as ``t * 2 + 4``. Any other start is written
+        as a window bound is, so arithmetic the printer did not name is spelled, not read by a name.
+        """
         moved = self.moved_window(start, size, stride)
         if moved is None:
-            return repr(start.value) if isinstance(start, expr.Constant) else self.reference(start)
+            return self.endpoint(start)
+        if moved_by_arithmetic(start):
+            return self.spelled(start)
         window, offset, scale = moved
         name = self.reference(window)
         if scale is not None:
@@ -147,6 +209,7 @@ class HirPrinter(PythonPrinter):
                 raise ValueError("canonical_source: Slice starts must be a Tuple")
             indexers: list[str] = []
             runtime_starts = False
+            written = any(constant_start(start) for start in starts.elements)
             for axis, (start, size, stride) in enumerate(
                 zip(starts.elements, target.sizes, target.strides)
             ):
@@ -157,16 +220,30 @@ class HirPrinter(PythonPrinter):
                 if isinstance(start, expr.Constant) and start.value == 0 and size == dim and stride == 1:
                     indexers.append(":")
                     continue
-                if not (
+                if (
                     isinstance(start, expr.Constant)
                     and isinstance(start.value, int)
                     and isinstance(size, int)
                     and isinstance(stride, int)
                 ):
+                    begin = int(start.value)
+                    stop = begin + size * stride
+                    indexers.append(f"{begin}:{stop}" if stride == 1 else f"{begin}:{stop}:{stride}")
+                    continue
+                if not (
+                    written
+                    and isinstance(stride, int)
+                    and id(capture_root(start, self.param_alias)) not in self.tile_variables
+                ):
                     runtime_starts = True
                     break
-                begin = int(start.value)
-                stop = begin + size * stride
+                begin = self.endpoint(start, ctx)
+                if isinstance(size, int):
+                    stop = f"{begin} + {size * stride}"
+                else:
+                    reach = services.simplify_dim("mul", (size, stride))
+                    end = services.normalize_dim(services.simplify_dim("add", (start, reach)))
+                    stop = self.endpoint(end, ctx)
                 indexers.append(f"{begin}:{stop}" if stride == 1 else f"{begin}:{stop}:{stride}")
             if runtime_starts:
                 start_refs = ", ".join(
@@ -417,6 +494,50 @@ def capture_root(value, param_alias):
     return value
 
 
+def constant_start(start) -> bool:
+    """Whether a Slice *start* is dimension arithmetic whose normal form is an integer.
+
+    It is written where it is used, in the subscript, as it was authored: bound to a name of
+    its own, ``8 * 2`` would read back as arithmetic on two scalar tensors, and so would it
+    in the starts of ``tf.slice``. A window with such a start writes every axis in the
+    subscript: a runtime start ``i`` as ``i:i + 2``, a runtime size as the stop it comes to,
+    ``i:n``. A tile loop's variable cannot be a subscript bound; a window that starts at one
+    keeps ``tf.slice``, where ``ceildiv(a, b)``, the one such start an author can write in
+    its starts, reads back as dimension arithmetic too.
+    """
+    return expr.is_dim_op_call(start) and (
+        expr.static_dim_value(services.normalize_dim(start)) is not None
+    )
+
+
+def endpoint_tree(start) -> Iterator[expr.Expr]:
+    """The arithmetic a written *start* spells: its dimension operations and integer literals.
+
+    A runtime value it reads, as ``i`` in ``i - i + 2``, is a parameter or a value defined
+    elsewhere, and keeps the name it is bound to.
+    """
+    if expr.is_dim_op_call(start):
+        for arg in start.args:
+            yield from endpoint_tree(arg)
+        yield start
+    elif isinstance(start, expr.Constant):
+        yield start
+
+
+def moved_by_arithmetic(start) -> bool:
+    """Whether a tile window's *start* moves it by integer arithmetic, as ``t * (1 + 1)``.
+
+    The subscript writes such a start as its tree, ``z[t * (1 + 1)]``, and its arithmetic is
+    printed there, not bound to names of its own. The parser holds ``t - c`` as
+    ``t + -1 * c``: that product only negates ``c``, and ``t - 1`` is moved by a literal.
+    """
+    if not expr.is_dim_op_call(start):
+        return False
+    if isinstance(start.target, expr.DimMul) and expr.static_dim_value(start.args[0]) == -1:
+        return constant_start(start.args[1])
+    return constant_start(start) or any(moved_by_arithmetic(arg) for arg in start.args)
+
+
 def window_base(start, stride, param_alias):
     """Recognize an induction window, optionally scaled and shifted by integers."""
     if (value := expr.static_dim_value(start)) is not None:
@@ -437,7 +558,8 @@ def window_base(start, stride, param_alias):
     if isinstance(window, expr.Call) and isinstance(window.target, expr.DimMul):
         for value, coefficient in (window.args, window.args[::-1]):
             root = capture_root(value, param_alias)
-            scale = expr.static_dim_value(capture_root(coefficient, param_alias))
+            factor = services.normalize_dim(capture_root(coefficient, param_alias))
+            scale = expr.static_dim_value(factor)
             if isinstance(root, expr.Var) and scale is not None and scale == stride:
                 return root, offset, scale
     return None
@@ -604,7 +726,59 @@ def emit_def(
             for nested in iter_exprs(node2.args[1], set()):
                 if not isinstance(nested, expr.Var):
                     tuple_index_ids.add(id(nested))
-    inlined_start_ids.update(tuple_index_ids)
+    constant_start_ids = {
+        id(nested)
+        for node2 in order
+        if isinstance(node2, expr.Call) and isinstance(node2.target, tensor.Slice)
+        and isinstance(node2.args[1], expr.Tuple)
+        for start in node2.args[1].elements
+        if constant_start(start) or (id(start) in inlined_start_ids and moved_by_arithmetic(start))
+        for nested in endpoint_tree(start)
+    }
+    spelled_ids = tuple_index_ids | constant_start_ids
+    readers: dict[int, list[expr.Expr | None]] = {}
+    if fn.body is not None:
+        readers[id(fn.body)] = [None]
+    for node2 in reversed(order):
+        if id(node2) in spelled_ids and id(node2) not in readers:
+            continue
+        operands = ceildiv_operands(node2) if isinstance(node2, expr.Call) else None
+        for child in operands or core.expr_children(node2):
+            readers.setdefault(id(child), []).append(node2)
+    start_tuples = {
+        id(node2.args[1])
+        for node2 in order
+        if isinstance(node2, expr.Call) and isinstance(node2.target, tensor.Slice)
+        and isinstance(node2.args[1], expr.Tuple)
+        and len(readers[id(node2.args[1])]) == 1
+    }
+
+    def written_in_place(key: int) -> bool:
+        """Whether the value *key* names has one reader, which writes it where it reads it.
+
+        Readers are counted as the print writes: ``ceildiv(a, b)`` writes ``a`` and ``b`` once each
+        and none of the arithmetic it stands for, so its divisor, read there twice, has one reader,
+        and that arithmetic has none. Dimension arithmetic spells its operands, a window its starts
+        and a tuple item its index. A value read twice would be written twice and read back as two
+        values; a return, or an operand of an Op or a tuple, reads it by a name. Either way it keeps
+        its binding.
+        """
+        match readers.get(key, ()):
+            case []:
+                return True
+            case [expr.Tuple() as reader]:
+                return id(reader) in start_tuples
+            case [expr.Call() as reader]:
+                return expr.is_dim_op_call(reader) or (
+                    isinstance(reader.target, tensor.TupleGetItem) and id(reader.args[1]) == key
+                )
+        return False
+
+    bound_start_ids = {key for key in spelled_ids if not written_in_place(key)}
+    tuple_index_ids -= bound_start_ids
+    constant_start_ids -= bound_start_ids
+    inlined_start_ids = {key for key in inlined_start_ids if written_in_place(key)}
+    inlined_start_ids.update(tuple_index_ids, constant_start_ids)
 
     def preferred_name(node: expr.Expr) -> str | None:
         key = id(node)
@@ -648,7 +822,7 @@ def emit_def(
         return name
 
     for node2 in order:
-        if id(node2) not in tuple_index_ids:
+        if id(node2) not in tuple_index_ids and id(node2) not in constant_start_ids:
             assign_name(node2)
     for node2 in order:
         if isinstance(node2, core.LoopRegion):
@@ -657,7 +831,9 @@ def emit_def(
     for node2 in order:
         if isinstance(node2, core.LoopRegion):
             assign_name(node2.induction_var)
-    printer.bind_def(names, param_alias, moved_window)
+    printer.bind_def(
+        names, param_alias, moved_window, frozenset(tile_window_steps), frozenset(bound_start_ids)
+    )
     shared = getattr(ctx, "value_printer", None) or printer
     shared.define(printer, fn, names)
     printer.share(fn, shared)

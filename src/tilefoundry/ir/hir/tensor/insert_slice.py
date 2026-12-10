@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from tilefoundry import core
+from tilefoundry import core, services
 from tilefoundry.interfaces import access, cost, evaluator, typeinfer
 from tilefoundry.ir import expr, pattern, types, utils
 
@@ -80,8 +80,10 @@ def check_axis(ax: int, dst_ext, upd_ext, off_expr, ctx, call) -> None:
     """Per-axis window checks: the update extent must fit.
 
     Per-axis window checks: the update extent must fit, and a *literal*
-    (``Constant``) offset must place an in-bounds, non-negative window. A
-    runtime offset is deferred to the eval bounds guard.
+    (``Constant``) offset must place an in-bounds, non-negative window. So must
+    dimension arithmetic whose normal form is an integer, such as a slice start
+    ``1 + 1`` its derivative writes back at. A runtime offset is deferred to the
+    eval bounds guard.
     """
     off_ty = ctx.type_of(off_expr)
     if off_ty.shape != ():
@@ -99,6 +101,11 @@ def check_axis(ax: int, dst_ext, upd_ext, off_expr, ctx, call) -> None:
         ctx.error(call, f"update extent {u} exceeds dst extent {d} on axis {ax}")
     if isinstance(off_expr, expr.Constant):
         o = int(off_expr.value)
+    elif expr.is_dim_op_call(off_expr):
+        o = expr.static_dim_value(services.normalize_dim(off_expr))
+    else:
+        o = None
+    if o is not None:
         if o < 0:
             ctx.error(call, f"offset {o} on axis {ax} must be non-negative")
         if d is not None and u is not None and o + u > d:

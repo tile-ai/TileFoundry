@@ -884,6 +884,8 @@ REFUSED = (
     ("module_list_name_taken.py:Stack", ("x",), ("Stack.layers.1:h",), "'layers_0' is already a name in 'Stack'"),
     ("module_rule.py:KcpBlock", ("x",), ("Kcp:hm",), "'Kcp' has an autodiff rule; differentiate does not enter it"),
     ("module_rule.py:KcpBlock", ("x",), ("KcpBlock.kcp",), "'Kcp' has an autodiff rule; differentiate does not enter it"),
+    ("window_starts.py:PastLiteral", ("x",), (), "differentiate: InsertSlice: window [2, 5) out of bounds on axis 0"),
+    ("window_starts.py:PastArithmetic", ("x",), (), "differentiate: InsertSlice: window [2, 5) out of bounds on axis 0"),
 )
 
 
@@ -894,6 +896,19 @@ def test_refusals_name_what_they_refuse(fixture, wrt, recompute, message) -> Non
     module = cli.load_authored_ir(str(FIXTURES / fixture))
     with pytest.raises(ValueError, match=re.escape(message)):
         differentiate.differentiate(module, wrt=wrt, recompute=recompute)
+
+
+@pytest.mark.parametrize("recompute", [False, True])
+def test_a_window_started_at_arithmetic_differentiates_as_at_its_value(recompute) -> None:
+    """``x[0 + 1:3, 2:5]`` has the backward ``x[1:3, 2:5]`` has, saved or recomputed."""
+    backwards = []
+    for form in ("Literal", "Arithmetic"):
+        name = f"Inside{form}"
+        module = cli.load_authored_ir(f"{FIXTURES / 'window_starts.py'}:{name}")
+        selected = (f"{name}.forward:window",) if recompute else ()
+        _, backward = differentiate.differentiate(module, wrt=("x",), recompute=selected)
+        backwards.append(inspection.as_script(backward).replace(name, ""))
+    assert backwards[1] == backwards[0]
 
 
 def test_refusals_point_at_the_source_line() -> None:
