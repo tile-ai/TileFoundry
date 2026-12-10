@@ -23,9 +23,7 @@ MBARRIER_BYTES = MBARRIER_DTYPE.bit_width // 8
 
 def mbarrier_words(count: int) -> types.TensorType:
     """The shared memory type of *count* mbarrier objects, one 64-bit word each."""
-    return types.TensorType(
-        (count,), MBARRIER_DTYPE, types.Layout((count,), (1,)), expr.StorageKind.SMEM
-    )
+    return types.TensorType((count,), MBARRIER_DTYPE, types.Layout((count,)), expr.StorageKind.SMEM)
 
 
 @expr.register_op(dialect="T", category="sync", name="mbarrier_init")

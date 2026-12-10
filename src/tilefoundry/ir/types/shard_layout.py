@@ -523,17 +523,17 @@ def unit_leaf_strides(shape, strides):
 
 
 def normalize_layout(layout: LayoutBase) -> LayoutBase:
-    """Normalize unit leaves without changing modes, shard attrs or addresses."""
+    """Normalize unit leaves, keeping modes, shard attrs and the address of each legal coordinate.
+
+    A ``ComposedLayout`` keeps its ``inner``: it reads the integer ``offset + outer(c)``,
+    which can reach a coordinate other than 0 on an extent-1 mode.
+    """
     if isinstance(layout, Layout):
         return replace(layout, strides=unit_leaf_strides(layout.shape, layout.strides))
     if isinstance(layout, ComposedLayout):
-        return replace(
-            layout,
-            outer=normalize_layout(layout.outer) if layout.outer is not None else None,
-            inner=normalize_layout(layout.inner)
-            if isinstance(layout.inner, LayoutBase)
-            else layout.inner,
-        )
+        if layout.outer is None:
+            return layout
+        return replace(layout, outer=normalize_layout(layout.outer))
     if isinstance(layout, ShardLayout):
         return replace(layout, layout=normalize_layout(layout.layout))
     raise TypeError(f"not a tensor layout: {type(layout).__name__}")

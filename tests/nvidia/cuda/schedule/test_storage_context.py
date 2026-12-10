@@ -84,6 +84,46 @@ def test_swizzled_window_phase_is_relative_to_its_pointer(bits, starts, phase):
     assert actual.layout.inner == source_type.layout.inner
 
 
+@pytest.mark.parametrize("producer", ("materialization", "issue_window", "view"))
+def test_a_view_stores_its_unit_mode_at_stride_zero_over_the_same_addresses(producer):
+    f32, smem = expr.DType.f32, expr.StorageKind.SMEM
+    source = expr.Var("source", type=types.TensorType((4, 32), f32, types.Layout((4, 32)), smem))
+    function = core.Function.from_parts(name="rows", params=(source,), body=source, return_type=source.type)
+    plan = transforms.StoragePlan(function)
+    row = types.Layout((1, 32), (32, 1))
+    desired = types.TensorType((1, 32), f32, row, smem)
+    starts = (dim.i64_const(2), dim.i64_const(0))
+    if producer == "materialization":
+        view = plan.materialization(transforms.View(source, starts, (1, 32), desired), source, ())
+    elif producer == "issue_window":
+        placed = types.TensorType((1, 32), f32, types.Layout((1, 32)), smem)
+        view = plan.issue_window(source, placed, starts, ())
+    else:
+        view = plan.view(0, None, desired)
+    assert view.target.layout == view.type.layout == types.Layout((1, 32), (0, 1))
+    assert [view.type.layout((0, j)) for j in range(32)] == [row((0, j)) for j in range(32)]
+
+
+@pytest.mark.parametrize(
+    "outer, offset, addresses",
+    (
+        (types.Layout((1, 8)), 0, range(0, 8)),
+        (types.Layout((1, 8)), 8, range(8, 16)),
+        (types.Layout((1, 8), (0, 2)), 0, range(0, 16, 2)),
+    ),
+    ids=("offset_0", "offset_8", "outer_stride_2"),
+)
+def test_a_view_keeps_the_addresses_of_a_composed_inner_layout(outer, offset, addresses):
+    """The inner reads ``offset + outer(c)``, which can reach a coordinate of its unit mode."""
+    composed = types.ComposedLayout(types.Layout((1, 8), (8, 1)), offset, outer)
+    desired = types.TensorType((1, 8), expr.DType.f32, composed, expr.StorageKind.SMEM)
+    source = expr.Var("source", type=desired)
+    function = core.Function.from_parts(name="row", params=(source,), body=source, return_type=desired)
+    view = transforms.StoragePlan(function).view(0, None, desired)
+    assert view.target.layout == view.type.layout
+    assert [view.type.layout((0, j)) for j in range(8)] == list(addresses)
+
+
 def test_loop_induction_cannot_escape_the_builder_region():
     builder = transforms.TirBuilder([transforms.TirScope()])
     induction = expr.Var("k", type=types.TensorType.from_umat_scalar())

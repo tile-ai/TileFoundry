@@ -75,6 +75,19 @@ def cut(base, starts, sizes, loops=()) -> expr.Call:
     return expr.Call(window.target, window.args, type=getattr(inferred, "type", inferred))
 
 
+def tensor_view(pointer, type_: types.TensorType, **attrs) -> expr.Call:
+    """A view of *pointer* as *type_*, its layout stored as the parser stores an explicit one.
+
+    ``normalize_layout`` gives each static unit leaf outside a composition's inner stride zero,
+    which keeps the address of every legal coordinate. The attribute and the call's type hold
+    that one layout, so the view loads back as built. See
+    [shard §9](docs/spec/shard.md#9-layout-construction-and-algebra).
+    """
+    type_ = replace(type_, layout=types.normalize_layout(type_.layout))
+    view = memory.TensorView(layout=type_.layout, shape=tuple(type_.shape), **attrs)
+    return expr.Call(view, (pointer,), type=type_)
+
+
 def addresses(shape, layout):
     """The isl map from coordinates of *shape* to addresses of *layout*."""
     flat = types.flatten(types.plain_layout(layout))
@@ -294,9 +307,15 @@ class TirBuilder:
             self.add(core.For(*loop, self.build(region)))
 
     def declare(self, leaf, *, ctx, values, desired=None):
-        """Declare one allocation root in its owning scope."""
+        """Declare one allocation root in its owning scope.
+
+        The root's type is inferred and may hold a window's layout, as ``full_like(x[0:1, :])``
+        does. Its layout is normalized as ``tensor_view`` normalizes a view's, so the allocation,
+        each buffer's view and its binding hold the layout the parser loads back.
+        """
         node = leaf.expr
         type_ = desired or ir_utils.leaves_of(node.type)[leaf.index]
+        type_ = replace(type_, layout=types.normalize_layout(type_.layout))
         buffers = getattr(node.target, "buffers", 1) if isinstance(node, expr.Call) else 1
         owner = (
             ctx.storage.declaration_sites[id(node)][0]
@@ -961,9 +980,7 @@ class StoragePlan:
         if not view.whole_tensor and not covers(view.starts, view.sizes, held.shape):
             source = cut(base, view.starts, view.sizes, loops)
         pointer = expr.Call(memory.PtrOf(), (source,), type=types.PointerType(held.dtype, held.storage))
-        return expr.Call(
-            memory.TensorView(layout=desired.layout, shape=tuple(desired.shape)), (pointer,), type=desired
-        )
+        return tensor_view(pointer, desired)
 
     def window(self, target, desired, starts):
         """Derive a window at already lowered coordinates.
@@ -1000,23 +1017,13 @@ class StoragePlan:
             if isinstance(shard_layout, types.ShardLayout)
             else address
         )
-        type_ = replace(window.type, layout=layout)
-        return expr.Call(memory.TensorView(layout=layout, shape=tuple(type_.shape)), (pointer,), type=type_)
+        return tensor_view(pointer, replace(window.type, layout=layout))
 
     def view(self, target, address, desired, *, values=None):
         """Derive an exact physical view; a proved composition carries its origin."""
         if isinstance(target, int):
             pointer = expr.Constant(target, type=types.PointerType(desired.dtype, desired.storage))
-            return expr.Call(
-                memory.TensorView(
-                    dtype=desired.dtype.name,
-                    storage=desired.storage,
-                    layout=desired.layout,
-                    shape=tuple(desired.shape),
-                ),
-                (pointer,),
-                type=desired,
-            )
+            return tensor_view(pointer, desired, dtype=desired.dtype.name, storage=desired.storage)
 
         relation = address.relation
         if relation.is_identity() and tuple(desired.shape) == tuple(target.type.shape):
@@ -1106,6 +1113,7 @@ class StoragePlan:
                         ),
                         offset=int(offset),
                     )
+                candidate = types.normalize_layout(candidate)
                 declared = addresses(tuple(desired.shape), candidate).intersect_domain(
                     relation.domain()
                 )
@@ -1670,5 +1678,6 @@ __all__ = [
     "operand_types",
     "scratch_buffers",
     "selected_op",
+    "tensor_view",
     "transfer_meshes",
 ]

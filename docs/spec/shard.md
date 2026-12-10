@@ -931,8 +931,9 @@ So the units write to disjoint offsets of a single underlying gmem
 buffer.
 
 Explicit non-default strides, such as an instruction fragment, retain their
-address map. Parser normalization sets statically unit leaves to stride zero.
-It does not replace the other written strides with defaults.
+address map. Parser normalization sets statically unit leaves to stride zero by
+the rule of [§9](#9-layout-construction-and-algebra). It does not replace the
+other written strides with defaults.
 
 ### 7.6 `local_layout`
 
@@ -1024,9 +1025,13 @@ profile. It uses compact row-major strides, CuTe `LayoutRight`, including
 symbolic products. A statically known extent 1 gets stride 0. Rank zero gives
 `Layout(())`. A shape and its strides MAY be one integer: that layout has one mode.
 `normalize_layout` applies only the extent-1 rule to an existing tensor layout.
-It preserves every other stride, mode, offset, swizzle and mesh. The parser uses
-this rule for explicit tensor layouts. Mesh layouts and algebra intermediates
-keep their own coordinate conventions.
+It preserves every other stride, mode, offset, swizzle and mesh. The rule holds
+within the tensor's legal coordinates, where a unit mode reads coordinate 0. A
+`ComposedLayout` keeps its `inner` as written. The inner reads the integer
+`offset + outer(c)`, and its outermost mode takes the whole quotient, so a unit
+mode of the inner can read a coordinate other than 0. The rule applies to the
+outer alone. The parser uses this rule for explicit tensor layouts. Mesh layouts
+and algebra intermediates keep their own coordinate conventions.
 
 The layout functions are a port of CuTe. Each function has the CuTe name,
 argument order and semantics. Its docstring names the CuTe header. One Python

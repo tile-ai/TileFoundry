@@ -1231,6 +1231,12 @@ EXPECTED = {
             "cta@0:1#0": RmemPeak(65, "parent envelope of the independent buffers and predicate"),
         },
     ),
+    "hir/register_full_like_row": dict(
+        rmem_peaks={
+            "thread@0:1#0": RmemPeak(97, "a 2x8 f32 tile, an 8-element f32 fill and a predicate"),
+            "cta@0:1#0": RmemPeak(97, "parent envelope of the tile, the fill and the predicate"),
+        },
+    ),
     "hir/register_index_window": dict(
         rmem_peaks={
             "thread@0:1#0": RmemPeak(
