@@ -835,7 +835,9 @@ Let `sl: ShardLayout`, `T: TensorType`, and `G = sl.layout.shape`.
   on every `Split`-bound layout dim. The parser canonicalizes surface sugar `N @ m.a` with
   `N > mesh_extent(a)` at parse time into a
   factorised form, `(mesh_extent(a) @ m.a, N // mesh_extent(a))`. The
-  factorised residual axis enters the IR as a non-`Split` layout dim. See
+  factorised residual axis enters the IR as a non-`Split` layout dim. A stated stride `s` of
+  the axis spreads row-major over the factors, `(N // mesh_extent(a) * s, s)` here, which keeps
+  the address of every coordinate. See
   [parser §2.1](./parser.md#21-syntax). A symbolic logical axis split across
   multiple mesh axes MUST be factored in mesh-axis order by exact successive
   quotients. Equal extents yield one. A `DimMul` containing the mesh extent

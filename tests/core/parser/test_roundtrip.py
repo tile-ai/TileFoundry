@@ -8,8 +8,8 @@ import pytest
 from tests.core._corpus import Case, case, check_case, reload, special
 from tilefoundry import inspection
 from tilefoundry.interfaces import valuation
-from tilefoundry.ir import expr
-from tilefoundry.ir.hir import math
+from tilefoundry.ir import core, expr, types
+from tilefoundry.ir.hir import math, sharding
 
 FIXTURES = Path(__file__).parents[1] / "fixtures"
 GQA_DECODE = FIXTURES / "placed" / "gqa_decode.py"
@@ -126,6 +126,48 @@ class SliceLayouts(RoundtripCase):
         assert [param.type for param in again.entry_function().params] == [
             param.type for param in state.entry_function().params
         ]
+
+
+@case
+class StatedStrideSplit(RoundtripCase):
+    """A stated stride on a split axis spreads over the axis's factors.
+
+    See [shard §7.1.1](docs/spec/shard.md#711-layoutshape).
+    """
+
+    path: Path = FIXTURES / "parser" / "stated_stride_split.py"
+
+    def guard(self, state, problems):
+        layout = state.entry_function().params[0].type.layout
+        assert (layout.layout, layout.attrs) == (
+            types.Layout((4, 8, 2), (16, 2, 1)),
+            (types.Split(0), types.Split(1)),
+        )
+
+
+def _reshard_layouts(module) -> list:
+    return [
+        value.target.layout
+        for value in core.collect_exprs(module.entry_function().body)
+        if isinstance(value, expr.Call) and isinstance(value.target, sharding.Reshard)
+    ]
+
+
+@case
+class SliceBroadcast(RoundtripCase):
+    """A layout on a slice binding's own mesh prints in a form that reads back unchanged.
+
+    See [inspection §2.3](docs/spec/inspection.md#23-dsl-text-forms).
+    """
+
+    path: Path = FIXTURES / "parser" / "slice_broadcast.py"
+
+    def guard(self, state, problems):
+        printed = inspection.as_script(state)
+        again = reload(printed, state.name)
+        assert inspection.as_script(again) == printed
+        layouts = _reshard_layouts(state)
+        assert len(layouts) == 1 and _reshard_layouts(again) == layouts
 
 
 @case

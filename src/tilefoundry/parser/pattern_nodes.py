@@ -669,18 +669,6 @@ def unit_set_text(mesh: types.Mesh) -> str:
     )
 
 
-def unit_set_in_scope(unit: types.Mesh, scope: types.Mesh) -> types.Mesh:
-    """*scope* with the topologies *unit* names replaced by *unit*'s; its other topologies stay."""
-    held, named = utils.topology_names(scope), utils.topology_names(unit)
-    if set(named) >= set(held):
-        return unit
-    if held[-len(named):] == named:
-        return utils.from_meshes(scope, unit)
-    return utils.from_meshes(
-        *(utils.topology_mesh(unit if name in named else scope, name) for name in held)
-    )
-
-
 @dataclass(frozen=True)
 class UnitSetRule:
     STATEMENT: ClassVar[str] = (
@@ -764,7 +752,7 @@ class ShardLayoutScopeRule:
                     context,
                     f"the layout's units ({unit_set_text(value.unit_set)}) are outside the current mesh scope",
                 )
-            mesh = value.unit_set if mesh is None else unit_set_in_scope(value.unit_set, mesh)
+            mesh = value.unit_set if mesh is None else utils.unit_set_in_scope(value.unit_set, mesh)
         meshes = shard_layout_meshes(value, context, match)
         if mesh is None:
             mesh = utils.from_meshes(*meshes_outermost_first(meshes, context))
@@ -819,8 +807,9 @@ class ShardLayoutConstructionRule:
     STATEMENT: ClassVar[str] = (
         "Shard layout sugar must construct a valid shard layout. Without splits, partials "
         "or stated strides, it uses row-major strides; Broadcast states do not "
-        "affect this default. A composed operand is retained directly without "
-        "canonical split decomposition."
+        "affect this default. A split axis is factored by its mesh extents, and a stated "
+        "stride spreads row-major over its factors. A composed operand is retained directly "
+        "without canonical split decomposition."
     )
 
     def apply(self, value, *, match, context):
@@ -833,13 +822,6 @@ class ShardLayoutConstructionRule:
             return PlacedLayout(
                 shape=value.shape, layout=runtime.Layout(shape=value.shape, strides=value.strides)
             )
-        if value.strides is not None:
-            return PlacedLayout(
-                value.shape,
-                runtime.ShardLayout(
-                    runtime.Layout(value.shape, value.strides), value.attrs, value.mesh
-                ),
-            )
         try:
             storage = context.values.get("layout_storage", runtime.StorageKind.GMEM)
             target = None if context.function is None else context.function.target
@@ -849,9 +831,12 @@ class ShardLayoutConstructionRule:
                 value.attrs,
                 storage=storage,
                 owners=target.storage_owners if target else tilefoundry_target.StorageOwners(),
+                strides=value.strides,
             )
         except (TypeError, ValueError) as error:
             raise ParseError.from_node(match.node, context, str(error)) from error
+        if value.strides is not None:
+            return PlacedLayout(value.shape, layout)
         return PlacedLayout(value.shape, layout if value.unit_set is None else utils.canonical_layout(layout))
 
 

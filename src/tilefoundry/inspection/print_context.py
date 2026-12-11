@@ -49,6 +49,7 @@ class PrintContext:
         self.imports: set[str] = set()
         self.dim_declarations: dict[str, tuple[object, str]] = {}
         self.mesh_bindings: list[tuple[types.Mesh, str]] = []
+        self.sliced_bindings: list[bool] = []
         self.class_bindings: list[tuple[types.Mesh, str]] = []
         self.used_mesh_names: set[str] = set()
         self.topologies = ()
@@ -103,12 +104,35 @@ class PrintContext:
         self.used_mesh_names.add(name)
         return name
 
-    def push_mesh(self, mesh: types.Mesh, name: str) -> None:
+    def push_mesh(self, mesh: types.Mesh, name: str, *, sliced: bool = False) -> None:
+        """Bind *mesh* to *name*, *sliced* when its header loads back as a slice."""
         self.mesh_bindings.append((mesh, name))
+        self.sliced_bindings.append(sliced)
         self.used_mesh_names.add(name)
+
+    def reads_as_slice(self, mesh: types.Mesh) -> bool:
+        """Whether a ``with`` header for *mesh* loads back as a slice, asked before it is bound."""
+        alias = self.mesh_alias(mesh)
+        return self.unit_set(alias) is not None if alias is not None else self.mesh_slice(mesh) is not None
+
+    def unit_set(self, name: str) -> types.Mesh | None:
+        """The mesh the innermost ``with`` binding of *name* holds, when it loads back as a slice.
+
+        Shard layout sugar naming the axes of such a binding takes that mesh as its unit set.
+        """
+        for (mesh, alias), sliced in zip(reversed(self.mesh_bindings), reversed(self.sliced_bindings)):
+            if alias == name:
+                return mesh if sliced else None
+        return None
+
+    def bound_mesh(self, name: str) -> types.Mesh | None:
+        """The mesh *name* binds, the innermost binding first."""
+        bindings = (*self.class_bindings, *self.mesh_bindings)
+        return next((mesh for mesh, alias in reversed(bindings) if alias == name), None)
 
     def pop_mesh(self) -> None:
         self.mesh_bindings.pop()
+        self.sliced_bindings.pop()
 
     @property
     def mesh_scope(self) -> types.Mesh | None:
@@ -127,6 +151,13 @@ class PrintContext:
 
     def mesh_axis_alias(self, mesh: types.Mesh, mesh_axis: int, *, declared: bool = False) -> str | None:
         """Name one mesh axis through an active scope binding, or with *declared* a class mesh."""
+        found = self.mesh_axis_binding(mesh, mesh_axis, declared=declared)
+        return None if found is None else found[1]
+
+    def mesh_axis_binding(
+        self, mesh: types.Mesh, mesh_axis: int, *, declared: bool = False
+    ) -> tuple[str, str] | None:
+        """The binding ``mesh_axis_alias`` names the axis through, and the name it writes."""
         names = mesh.names
         if mesh_axis >= len(names):
             return None
@@ -150,7 +181,7 @@ class PrintContext:
                     and ir_utils.topology_mesh(mesh, target_topology_name).layout
                     == ir_utils.topology_mesh(bound, target_topology_name).layout
                 ):
-                    return f"{alias}.{bound_name}"
+                    return alias, f"{alias}.{bound_name}"
         return None
 
     def mesh_slice(self, mesh: types.Mesh, *, declared: bool = True) -> str | None:
@@ -211,8 +242,10 @@ class TirPrintContext(PrintContext):
         Imports stay file-wide; mesh bindings and allocated names belong to this
         definition. A generated suffix cannot consume a later authored name.
         """
-        previous = self.mesh_bindings, self.used_mesh_names, self.binding_names, self.reserved_names
-        self.mesh_bindings, self.used_mesh_names = [], set()
+        previous = (
+            self.mesh_bindings, self.sliced_bindings, self.used_mesh_names, self.binding_names, self.reserved_names
+        )
+        self.mesh_bindings, self.sliced_bindings, self.used_mesh_names = [], [], set()
         self.binding_names = {}
         self.reserved_names = {
             binding.name for binding in bindings
@@ -223,7 +256,10 @@ class TirPrintContext(PrintContext):
                 self.binding_name(binding)
             yield
         finally:
-            self.mesh_bindings, self.used_mesh_names, self.binding_names, self.reserved_names = previous
+            (
+                self.mesh_bindings, self.sliced_bindings, self.used_mesh_names, self.binding_names,
+                self.reserved_names,
+            ) = previous
 
     def binding_name(self, binding) -> str:
         known = self.binding_names.get(id(binding))
