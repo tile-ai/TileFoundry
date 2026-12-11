@@ -109,8 +109,8 @@ class RowsInNoRound:
 
 
 @module(entry="host", target=_CUDA, topologies=(Topology("thread", 128),))
-class RowsInNarrowedLoop:
-    """``RowsInNoRound`` in one round as written, none once an ``int`` index narrows its start."""
+class RowsInLoopBelowIntMin:
+    """``RowsInNoRound`` in one round below the least ``int``, which an ``int64_t`` index holds."""
 
     @prim_func(target=_CUDA)
     def device(a: Tensor[(128, 4), "f32"], b: Tensor[(128, 4), "f32"]):

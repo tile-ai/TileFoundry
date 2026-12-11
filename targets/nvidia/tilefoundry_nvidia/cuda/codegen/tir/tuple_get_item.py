@@ -15,6 +15,8 @@ def value(node, ctx: context.Context) -> str:
     if isinstance(node, expr.Constant):
         if isinstance(node.value, bool):
             return "true" if node.value else "false"
+        if isinstance(node.value, int):
+            return codegen.integer_literal(node.value)
         return str(node.value)
     name = ctx.name_for(node)
     return f"{name}_tensor" if ctx.is_kernel_param(node) else name
@@ -22,14 +24,16 @@ def value(node, ctx: context.Context) -> str:
 
 def scalar_index(node, ctx: context.Context) -> str:
     if isinstance(node, expr.Constant) and isinstance(node.value, int):
-        return str(node.value)
+        return codegen.integer_literal(node.value)
     if isinstance(node, expr.Var):
         type_ = getattr(node, "type", None)
         if getattr(type_, "storage", None) in (None, expr.StorageKind.UMAT):
             return ctx.name_for(node)
         return context.scalar_read(node, ctx)
     if isinstance(node, expr.Call):
-        rendered = codegen.render_dim_call(node, lambda arg: scalar_index(arg, ctx))
+        rendered = codegen.render_dim_call(
+            node, lambda arg: scalar_index(arg, ctx), lambda leaf: codegen.value_bounds(leaf, ctx)
+        )
         if rendered is not None:
             return rendered
     raise NotImplementedError(

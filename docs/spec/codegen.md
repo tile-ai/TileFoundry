@@ -150,9 +150,39 @@ class Context(EmitContext):  # codegen.cpu.Context
     is reached, and `leaves` says that the statement being written can leave
     the function. This context reads neither; a target that asks which lines
     run on every launch reads both. `CppEmitter` writes a `For` index as an
-    `int` and opens its body with `always` set when an `int` holds its constant
-    bounds and they run it at least once, and calls `leaves` before it writes a
-    `Return`. Every other block it opens keeps the default.
+    `int` when an `int` holds the start, the stop and the step its bounds allow,
+    and every value the index can take: every value below the greatest stop, and
+    that value plus the greatest step after the last round. Otherwise the index
+    is an `int64_t`. When that last increment may pass an `int64_t`, the bounds
+    are not known, or they allow a step below 1, the loop steps by `next_index`
+    ([runtime §2.1.2](./runtime.md#212-cpuintegerh)), which ends it at the stop
+    instead, so it runs the rounds the IR's loop runs. A step below 1 at run
+    time is an error ([tir §1.2](./tir.md#12-structural-stmts-ircore)) that the
+    loop does not check, as a zero divisor is not checked.
+    An unsigned start, stop or step is cast to the index type. It opens the body
+    with `always` set when constant bounds run it at least once, and calls
+    `leaves` before it writes a `Return`. Every other block it opens keeps the
+    default.
+  - Dimension arithmetic computes what the IR computes, in one renderer that
+    every emitter of a scalar dimension shares. A step is written in `int` only
+    when the bounds of its operands and its result fit one, and in `int64_t`
+    otherwise. `DimFloorDiv` and `DimMod` are the truncating `/` and `%` only
+    when the dividend is bounded below by 0 and the divisor by 1; otherwise they
+    call `floor_div` and `floor_mod` ([runtime §2.1.2](./runtime.md#212-cpuintegerh)).
+    An operand of an unsigned dtype is cast to the step's type, so no step is
+    computed unsigned. A scalar comparison of two integers compares their values:
+    an unsigned operand is cast to `int` when both operands are bounded within one,
+    else to `int64_t`. Each of those emitters writes an integer constant through
+    `integer_literal`, as a literal of a signed type that holds it. The least
+    `i64` has no such literal and is written `(-9223372036854775807LL - 1)`. A
+    constant past an `i64` is refused.
+    A bound comes from a constant, the declared range of a `DimVar` or of a
+    tensor extent, a `For` index's start, stop and step, a stored range, or an
+    integer dtype. A value with none is not bounded. The
+    code computes the IR's value wherever each step's value fits an `i64`. A
+    step whose value does not, such as the least `i64` divided by -1, is past
+    the `i64` a dimension is ([types §4](./types.md#4-dim--symbolic-shape-dimensions)),
+    and the code does not check for it.
   - `declare` and `parameters` MUST use this context's own Target. Cross-target
     ABI selection MUST NOT occur in core: device packages register writers
     for cross-target calls using the caller's local names.

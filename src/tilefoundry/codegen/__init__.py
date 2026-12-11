@@ -12,7 +12,14 @@ from .linkable_module import LinkableModule
 from .linked_module import LinkedModule
 from .options import Options
 from .registry import Role, register, registry
-from .scalar_expr import render_dim_call, render_scalar_expr
+from .scalar_expr import (
+    dim_bounds,
+    integer_literal,
+    render_dim_call,
+    render_scalar_expr,
+    value_bounds,
+    within_int,
+)
 from .signature import (
     CallableSignature,
     LaunchSignature,

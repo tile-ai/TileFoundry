@@ -24,9 +24,9 @@ when the copy would start off the boundary `cp.async` reads it on
 ([runtime §2.6](runtime.md#26-cudaops)). A copy counts as run on every launch when
 every launch enters each block of the kernel around it and no statement written
 before it can leave the kernel. The blocks every launch enters are the kernel's
-body, a mesh scope, a `for` whose `int` index holds its constant bounds, with at
-least one round, and the guard of a slice that holds unit 0 of its topologies --
-CTA 0, or thread 0 of each CTA. No other unit is known to be launched, since the
+body, a mesh scope, a `for` over constant bounds with at least one round, and
+the guard of a slice that holds unit 0 of its topologies -- CTA 0, or thread 0
+of each CTA. No other unit is known to be launched, since the
 launcher holds neither the grid nor the block it is handed against the mesh. An
 `if`, a `while`, a variant's branch and a slice starting past unit 0 are blocks a
 launch may skip. A writer of a condition or loop in a kernel MUST open its body

@@ -189,7 +189,7 @@ class DimFloorDiv(Op):
 
 
 class DimMod(Op):
-    """Remainder of two dimensions."""
+    """Remainder of the floor quotient of two dimensions: zero or the divisor's sign."""
 
     dimension_arithmetic = True
 

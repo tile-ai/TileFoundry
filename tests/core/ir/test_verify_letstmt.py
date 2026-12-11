@@ -106,6 +106,21 @@ def test_var_escape_from_scope_refused(scope):
         verifier.verify_prim_function(_pf(binding, consumer))
 
 
+@pytest.mark.parametrize("step", (0, -1))
+def test_for_refuses_a_constant_step_below_one(step):
+    """A loop runs while its index is below the stop, so a step below 1 never reaches it."""
+    scalar = types.TensorType.from_shape((), expr.DType.i32, storage="rmem")
+    loop = core.For(
+        induction_var=expr.Var(type=scalar, name="i"),
+        start=expr.Constant(type=scalar, value=0),
+        stop=expr.Constant(type=scalar, value=4),
+        step=expr.Constant(type=scalar, value=step),
+        body=core.Sequential(body=()),
+    )
+    with pytest.raises(expr.VerifyError, match=f"For.step must be at least 1, got {step}"):
+        verifier.verify_prim_function(_pf(loop))
+
+
 @pytest.mark.parametrize("self_reference", (False, True))
 def test_letstmt_value_refuses_unbound_var(self_reference):
     """A value cannot read its own binding or a later statement's binding."""

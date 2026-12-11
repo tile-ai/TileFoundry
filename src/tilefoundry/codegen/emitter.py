@@ -5,7 +5,14 @@ from __future__ import annotations
 from tilefoundry import target
 from tilefoundry.ir import core, expr, tir, types
 
-from .scalar_expr import render_scalar_expr
+from .scalar_expr import (
+    INT64_BOUNDS,
+    dim_bounds,
+    render_scalar_expr,
+    signed,
+    value_bounds,
+    within_int,
+)
 
 
 class CppEmitter(core.StmtVisitor[None]):
@@ -58,10 +65,17 @@ class CppEmitter(core.StmtVisitor[None]):
 
     def visit_For(self, node: core.For, ctx=None) -> None:
         name = self.context.name_for(node.induction_var)
-        start = self.render_scalar(node.start)
-        stop = self.render_scalar(node.stop)
-        step = self.render_scalar(node.step)
-        self.emit(f"for (int {name} = {start}; {name} < {stop}; {name} += {step}) {{")
+        index, stops = index_type(node, self.context)
+        start, stop, step = (
+            signed(bound, self.render_scalar(bound), index)
+            for bound in (node.start, node.stop, node.step)
+        )
+        advance = (
+            f"{name} = tilefoundry::next_index({name}, {stop}, {step})"
+            if stops
+            else f"{name} += {step}"
+        )
+        self.emit(f"for ({index} {name} = {start}; {name} < {stop}; {advance}) {{")
         self.indent(always=runs_at_least_once(node))
         self.visit(node.body, ctx)
         self.dedent()
@@ -110,15 +124,34 @@ class CppEmitter(core.StmtVisitor[None]):
         return render_scalar_expr(node, self.context)
 
 
-def runs_at_least_once(loop: core.For) -> bool:
-    """Whether *loop* has constant bounds and runs at least once.
+def index_type(loop: core.For, ctx) -> tuple[str, bool]:
+    """The C++ type of *loop*'s index, and whether its increment stops at the stop.
 
-    ``visit_For`` writes the index as an ``int``, which narrows a start it
-    cannot hold, so the bounds are compared only when an ``int`` holds both.
+    The type holds the start, the stop and the step, and an unsigned one is cast to it.
+    The index runs from the least start to one below the greatest stop, and its last
+    increment adds the greatest step. It is an `int` when one holds all of these, else an
+    `int64_t`, the IR's width.
+    An `int64_t` steps through `next_index`, which stops at the stop, when its last
+    increment may pass it, its bounds are not known, or they allow a step below 1.
+    Records in *ctx* the bounds the index holds in the body.
     """
+    start, stop, step = (
+        dim_bounds(bound, lambda leaf: value_bounds(leaf, ctx))
+        for bound in (loop.start, loop.stop, loop.step)
+    )
+    if start is None or stop is None or step is None or step[0] < 1:
+        return "int64_t", True
+    ctx.bound(loop.induction_var, (start[0], max(start[0], stop[1] - 1)))
+    last = stop[1] - 1 + step[1]
+    if within_int((min(start[0], stop[0]), max(start[1], stop[1], step[1], last))):
+        return "int", False
+    return "int64_t", last > INT64_BOUNDS[1]
+
+
+def runs_at_least_once(loop: core.For) -> bool:
+    """Whether *loop* has constant bounds and runs at least once."""
     start, stop, step = (constant_int(bound) for bound in (loop.start, loop.stop, loop.step))
-    held = all(bound is not None and -(2**31) <= bound < 2**31 for bound in (start, stop))
-    return held and step is not None and 0 < step and start < stop
+    return None not in (start, stop, step) and 0 < step and start < stop
 
 
 def constant_int(value) -> int | None:

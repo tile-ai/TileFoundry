@@ -23,13 +23,13 @@ class HostIntExprVisitor(core.ExprVisitor[str]):
             raise ValueError(
                 f"emit_host_module: unsupported launch-extent node {type(node).__name__}"
             )
-        return str(value)
+        return codegen.integer_literal(value)
 
     def visit_ShapeOf(self, node: core.ShapeOf, ctx=None) -> str:
         return f"{node.param.name}.shape()[{node.axis}]"
 
     def visit_Call(self, node: expr.Call, ctx=None) -> str:
-        rendered = codegen.render_dim_call(node, lambda arg: self.visit(arg, ctx))
+        rendered = codegen.render_dim_call(node, lambda arg: self.visit(arg, ctx), codegen.value_bounds)
         if rendered is None:
             raise ValueError(f"emit_host_module: unsupported launch-extent op {type(node.target).__name__}")
         return rendered
@@ -47,7 +47,7 @@ def extent(node) -> str:
     """
     value = expr.static_dim_value(node)
     if value is not None:
-        return str(value)
+        return codegen.integer_literal(value)
     if not isinstance(node, (core.ShapeOf, expr.Call, expr.Constant)):
         raise ValueError(f"emit_host_module: unsupported launch-extent node {type(node).__name__}")
     return f"static_cast<int>({HostIntExprVisitor().visit(node)})"

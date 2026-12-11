@@ -135,6 +135,10 @@ class Return(Stmt):
   - the structural (control-flow / binding) Stmt family; bodies are `Sequential`.
   - `MeshScope.mesh` carries the `Mesh` object; the `binding` `Var` scopes it
     inside `body`.
+  - `For` runs its body for each index from `start` by `step` while the index is
+    below `stop`. `step` MUST be at least 1. The verifier refuses every constant
+    step below 1, also in a loop that runs no round. A run-time step below 1 in a
+    loop that is reached is an error that generated code does not check.
 
 ### 1.3 `PrimFunction`
 

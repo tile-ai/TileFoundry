@@ -13,7 +13,7 @@ from .tensor_view import coord_ref, tensor_reference
 def literal(value, dtype) -> str:
     """*value* as a C++ literal for an element of *dtype*: an integer keeps every digit."""
     if isinstance(dtype, expr.IntegerDType):
-        return f"{int(value)}LL" if dtype.bit_width == 64 else str(int(value))
+        return codegen.integer_literal(int(value), "LL" if dtype.bit_width == 64 else "")
     return context.float_literal(value)
 
 
