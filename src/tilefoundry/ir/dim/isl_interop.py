@@ -99,6 +99,14 @@ def pw_aff_of(node: str, params: dict[str, tuple[int, int] | None]) -> isl.pw_af
     return isl.pw_aff(prefix + f"{{ [{node}] }}")
 
 
+def integer_of(value) -> int:
+    """The integer an isl value holds, read exactly.
+
+    ``num_si`` reads it through a C ``long`` and gives 0 for one past it, such as ``2**63``.
+    """
+    return int(str(value))
+
+
 def bound_of(
     node: str,
     params: dict[str, tuple[int, int] | None],
@@ -119,7 +127,7 @@ def bound_of(
     maximum = pw_aff.max_val()
     if not minimum.is_int() or not maximum.is_int():
         return None
-    return int(minimum.num_si()), int(maximum.num_si()) + 1
+    return integer_of(minimum), integer_of(maximum) + 1
 
 
 def constant_value_of(
@@ -132,8 +140,8 @@ def constant_value_of(
     maximum = pw_aff.max_val()
     if not minimum.is_int() or not maximum.is_int():
         return None
-    lo = int(minimum.num_si())
-    return lo if lo == int(maximum.num_si()) else None
+    lo = integer_of(minimum)
+    return lo if lo == integer_of(maximum) else None
 
 
 def interval_mul(
@@ -305,13 +313,25 @@ class Renderer:
         raise NotImplementedError(f"{op} by a symbolic divisor has no isl representation")
 
     def visit_DimFloorDiv(self, dim: expr.Call) -> str:
-        """``floor(a/b)`` for a divisor with one constant value."""
+        """``floor(a/b)`` for a divisor with one constant value.
+
+        isl divides by a positive integer, so a negative divisor divides the negated
+        dividend: ``a // -3`` is ``floor((-a)/3)``, as Python floors it.
+        """
         sa, divisor = self.divided(dim, "DimFloorDiv")
+        if divisor < 0:
+            return f"floor((-({sa}))/{-divisor})"
         return f"floor({sa}/{divisor})"
 
     def visit_DimMod(self, dim: expr.Call) -> str:
-        """``(a mod b)`` for a divisor with one constant value."""
+        """``(a mod b)`` for a divisor with one constant value.
+
+        isl takes a positive modulus. Python's remainder has the divisor's sign, so a
+        negative divisor gives ``a % -3`` as ``-((-a) mod 3)``.
+        """
         sa, divisor = self.divided(dim, "DimMod")
+        if divisor < 0:
+            return f"(-((-({sa})) mod {-divisor}))"
         return f"({sa} mod {divisor})"
 
     def visit_DimMax(self, dim: expr.Call) -> str:
@@ -376,8 +396,16 @@ def raw_dim_call(op_cls, args: tuple):
 
 
 def decode_isl_expr(node, values: IslParamValues):
+    """The ShapeDim *node* spells; an integer an ``i64`` does not hold raises ValueError.
+
+    isl computes exactly, so its expression may hold such an integer, as ``2**63`` for the
+    negated least ``i64`` divisor; ``normalize`` then keeps the written form.
+    """
     if isinstance(node, isl.ast_expr_int):
-        return int(node.val().num_si())
+        value = integer_of(node.val())
+        if not -(2**63) <= value < 2**63:
+            raise ValueError(f"isl integer {value} does not fit an i64 dimension")
+        return value
     if isinstance(node, isl.ast_expr_id):
         name = node.id().name()
         if name not in values:

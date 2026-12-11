@@ -171,6 +171,7 @@ mesh-axis             ::= identifier
                           | identifier '[' expression ']'
                           | (identifier | identifier '[' expression ']') '.' identifier
 dim-expr              ::= integer-literal
+                          | '-' integer-literal
                           | identifier
                           | primary '.' identifier
                           | dim-expr ('+' | '-' | '*' | '//' | '%') dim-expr
