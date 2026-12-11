@@ -7,13 +7,15 @@ from pathlib import Path
 import pytest
 import torch
 
-from tests.core._corpus import case, cases
+from tests.core._corpus import case, cases, reload
 from tests.core.parser._parser_case import ParserCase, check_parser_case, unique_parser_cases
+from tilefoundry import parser, services
 from tilefoundry.interfaces import evaluator
 from tilefoundry.ir import expr
 
 FIXTURES = Path(__file__).parents[1] / "fixtures"
 TILE_WINDOWS = FIXTURES / "shapes/tile_window_syntax.py"
+NEGATIVE_LITERALS = FIXTURES / "parser/negative_literals.py"
 
 
 @dataclass(frozen=True)
@@ -131,6 +133,7 @@ NAMED = (
     ParserCase(path=TILE_WINDOWS, name="ScanCopy", prints=("x[row, :]",)),
     NestedScanCopy(),
     SequentialScanCopy(),
+    ParserCase(path=NEGATIVE_LITERALS, name="Backward", prints=("((32,), (-1,)) + 31", "(32,) + -32")),
 )
 CASES = cases(FIXTURES / "inspection", case_type=ParserCase, expected=EXPECTED) + NAMED
 CASES = unique_parser_cases(CASES)
@@ -139,3 +142,46 @@ CASES = unique_parser_cases(CASES)
 @pytest.mark.parametrize("case", CASES, ids=lambda case: case.id)
 def test_parser_case(case: ParserCase) -> None:
     check_parser_case(case)
+
+
+NEGATED_BOOLEAN_SHAPE = '''from __future__ import annotations
+
+from tilefoundry.dsl import *
+from tilefoundry.target import cpu
+
+
+@module(entry="run", target=cpu.Target())
+class NegatedBooleanShape:
+    @func
+    def run(x: Tensor[(-True,), "f32"]):
+        return x
+'''
+
+
+def test_a_negated_boolean_is_no_dimension_literal() -> None:
+    """``-True`` is ``-1`` in Python, but a dimension reads a minus only before an integer."""
+    with pytest.raises(parser.ParseError, match="tensor_dim_expr"):
+        reload(NEGATED_BOOLEAN_SHAPE, "NegatedBooleanShape")
+
+
+CONSTANT_PAST_I64_SHAPE = '''from __future__ import annotations
+
+from tilefoundry.dsl import *
+from tilefoundry.target import cpu
+
+N = DimVar("N", 1, 7)
+
+
+@module(entry="run", target=cpu.Target())
+class ConstantPastI64Shape:
+    @func
+    def run(x: Tensor[(4 + (N - 9223372036854775807 - 2),), "f32"]):
+        return x
+'''
+
+
+def test_a_shape_isl_folds_past_i64_keeps_its_value() -> None:
+    """Folding this shape's constants passes ``i64`` in isl, and each integer is read exactly."""
+    module = reload(CONSTANT_PAST_I64_SHAPE, "ConstantPastI64Shape")
+    (dim,) = module.entry_function().params[0].type.shape
+    assert services.dim_range(dim) == (4 - 2**63, 11 - 2**63)
