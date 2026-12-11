@@ -365,9 +365,7 @@ class PythonPrinter(core.PrinterBase, expr.Functor[str], types.TypeFunctor[str])
         return dtype.name
 
     def visit_DimVar(self, value: expr.DimVar, ctx=None) -> str:
-        if ctx is not None:
-            ctx.declare_dim(value.name, value)
-        return value.name
+        return value.name if ctx is None else ctx.declare_dim(value.name, value)
 
     def visit_Var(self, value: expr.Var, ctx=None) -> str:
         return value.name

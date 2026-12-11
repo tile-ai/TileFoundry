@@ -42,12 +42,63 @@ def identifier(name: str) -> str:
     return name
 
 
-class PrintContext:
-    """Imports, symbolic declarations, and lexical mesh bindings for one file."""
+class DimNames:
+    """The names a file writes its dimensions as, each declared once, in the order first reached.
 
-    def __init__(self, *, target=None, value_printer=None) -> None:
+    A name is asked for by the name a printer prefers for a `DimVar`, `N` in HIR or `_N`
+    in TIR, so one `DimVar` printed by both has two names. A variable gets the name it
+    prefers unless the file binds that name to another variable, as a same-name one with
+    other bounds; it then takes the first free `_2`, `_3`, … suffix. No suffix is one of
+    the *reserved* names.
+    """
+
+    def __init__(self, reserved: frozenset[str] = frozenset()) -> None:
+        self.reserved = reserved
+        self.names: dict[tuple[str, str, int, int], str] = {}
+        self.variables: dict[str, object] = {}
+
+    def name(self, preferred: str, var) -> str:
+        key = (preferred, var.name, var.lo, var.hi)
+        if key not in self.names:
+            name, suffix = preferred, 2
+            while name in self.variables or (name != preferred and name in self.reserved):
+                name = f"{preferred}_{suffix}"
+                suffix += 1
+            self.names[key] = name
+            self.variables[name] = var
+        return self.names[key]
+
+    def declarations(self) -> list[str]:
+        return [
+            f'{name} = DimVar("{var.name}", {var.lo}, {var.hi})'
+            for name, var in self.variables.items()
+        ]
+
+
+def with_dim_names(render, *args):
+    """``render(*args, names)`` for one file, where *names* is the file's `DimNames`.
+
+    When a variable took a suffix, it renders again with every preferred name reserved:
+    a suffix chosen before the file was read through could be a name a later variable prefers.
+    """
+    names = DimNames()
+    rendered = render(*args, names)
+    if any(name != preferred for (preferred, *_), name in names.names.items()):
+        rendered = render(*args, DimNames(frozenset(preferred for preferred, *_ in names.names)))
+    return rendered
+
+
+class PrintContext:
+    """Imports, symbolic declarations, and lexical mesh bindings for one file.
+
+    *dims* is the dimension-name table of the file being printed, shared with every other
+    context printing into it. A context without one, as for the viewer's labels, writes
+    each dimension by the name its printer prefers and declares none.
+    """
+
+    def __init__(self, *, target=None, value_printer=None, dims: DimNames | None = None) -> None:
         self.imports: set[str] = set()
-        self.dim_declarations: dict[str, tuple[object, str]] = {}
+        self.dims = dims
         self.mesh_bindings: list[tuple[types.Mesh, str]] = []
         self.class_bindings: list[tuple[types.Mesh, str]] = []
         self.used_mesh_names: set[str] = set()
@@ -72,8 +123,9 @@ class PrintContext:
             return rendered.text
         return rendered
 
-    def declare_dim(self, name: str, var) -> None:
-        self.dim_declarations.setdefault(name, (var, "DimVar"))
+    def declare_dim(self, name: str, var) -> str:
+        """The name *var* is written as: *name*, or the suffixed name the file's table gives it."""
+        return name if self.dims is None else self.dims.name(name, var)
 
     def header(self) -> list[str]:
         """Render file imports and declarations reached while rendering the body."""
@@ -84,12 +136,9 @@ class PrintContext:
             *utils.merge_imports(tuple(self.imports)),
             "",
         ]
-        if self.dim_declarations:
-            lines.extend(
-                f'{name} = {constructor}("{var.name}", {var.lo}, {var.hi})'
-                for name, (var, constructor) in self.dim_declarations.items()
-            )
-            lines.append("")
+        declarations = self.dims.declarations() if self.dims is not None else ()
+        if declarations:
+            lines.extend((*declarations, ""))
         return lines
 
     def mesh_name(self, mesh: types.Mesh, preferred: str | None = None) -> str:
@@ -193,8 +242,8 @@ class HirPrintContext(PrintContext):
 
 
 class TirPrintContext(PrintContext):
-    def __init__(self) -> None:
-        super().__init__()
+    def __init__(self, *, dims: DimNames | None = None) -> None:
+        super().__init__(dims=dims)
         self.binding_names = {}
         self.reserved_names = set()
         self.valuation = None
@@ -241,4 +290,11 @@ class TirPrintContext(PrintContext):
         return name
 
 
-__all__ = ["PrintContext", "HirPrintContext", "TirPrintContext", "identifier"]
+__all__ = [
+    "DimNames",
+    "PrintContext",
+    "HirPrintContext",
+    "TirPrintContext",
+    "identifier",
+    "with_dim_names",
+]

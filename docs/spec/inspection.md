@@ -364,6 +364,11 @@ MUST also emit, once, a declaration for each such name. The declaration binds th
 name to the `DimVar` it stands for, with the envelope bounds it was declared with.
 This lets the printed file import. The bounds are not recoverable from the name, so
 they are restated rather than inferred.
+A file MUST bind each name to one `DimVar`. When distinct `DimVar`s would print as one
+name, such as one name with other bounds, the first the output reaches keeps it. Each
+later one takes the first `_2`, `_3`, or later suffix that no `DimVar` in the file would
+print as. Every reference to it writes that name, and its declaration keeps its own name
+and bounds, as in `N_2 = DimVar("N", 1, 16)`.
 
 ### 2.8 Record comment forms
 

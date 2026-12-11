@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -80,3 +81,19 @@ def test_instance_calls_name_index_and_argument_ports():
     assert f"{vids[main]}:pout0 -> {vids[child]}:in0" in source
     dot = inspection.hir_function_to_dot(main)
     assert "child" in dot and "layers.*" in dot
+
+
+def test_labels_write_each_dimension_by_its_own_name():
+    """A graph is not a printed file: two `N`s with other bounds both read `N`, beside an `N_2`."""
+    functions = []
+    dims = (expr.DimVar("N", 1, 8), expr.DimVar("N", 1, 16), expr.DimVar("N_2", 1, 4))
+    for name, dim in zip("fgh", dims):
+        tensor = types.TensorType((dim,), expr.DType.f32, None, expr.StorageKind.GMEM)
+        x = expr.Var("x", type=tensor)
+        functions.append(
+            core.Function.from_parts(name=name, params=(x,), body=x, return_type=tensor)
+        )
+    root = core.Module("Dims", tuple(functions), "f")
+    source = viewer.Builder(root, collapsed=set()).build().source
+
+    assert re.findall(r"\bN(?:_\d+)*\b", source) == ["N", "N", "N_2"]
