@@ -338,6 +338,42 @@ def test_view_strides_distinguish_divisions(coordinate_division):
         assert view.type.layout == types.Layout((8,), (1,))
 
 
+class _StorageBindings(core.StmtVisitor[None]):
+    def __init__(self):
+        self.found = []
+
+    def visit_LetStmt(self, stmt, ctx=None):
+        value = stmt.value
+        if isinstance(value, expr.Call) and isinstance(value.target, memory.TensorView):
+            self.found.append((stmt.var.type.layout, value.target.layout, value.type.layout))
+        elif isinstance(value, expr.Call) and isinstance(value.target, memory.AllocTensor):
+            self.found.append((stmt.var.type.layout, value.target.tensor_type.layout, value.type.layout))
+
+
+@pytest.mark.parametrize(
+    "fixture",
+    (
+        "loop_outputs",
+        "register_full_like_row",
+        "sparse_decode",
+        "strided_return_window",
+        "tma_store_cta_windows",
+    ),
+)
+def test_lowered_storage_holds_its_layout_as_the_parser_does(fixture):
+    """A view or an allocation and its binding hold one layout, unit modes at stride zero."""
+    lowered = _finalized(cli.load_authored_ir(str(FIXTURES / "schedule" / "hir" / f"{fixture}.py")))
+    printed = inspection.as_script(lowered)
+    assert inspection.as_script(reload(printed, lowered.name)) == printed
+    bindings = _StorageBindings()
+    for function in lowered.functions:
+        if isinstance(function, core.PrimFunction):
+            bindings.visit(function)
+    assert bindings.found
+    for held, stored, typed in bindings.found:
+        assert held == stored == typed == types.normalize_layout(stored)
+
+
 def test_lowering_rejects_offsetless_result(
     monkeypatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

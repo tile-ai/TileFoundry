@@ -531,7 +531,7 @@ class CudaLowering(transforms.Lowering):
                     expr.Var(ctx.names.fresh(f"{role}_pointer"), type=pointer_type),
                     expr.Call(memory.PtrOf(), (base,), type=pointer_type),
                 )
-                base = expr.Call(memory.TensorView(layout=local, shape=local_shape), (pointer,), type=local_type)
+                base = transforms.tensor_view(pointer, local_type)
             locals_.append(base)
         return locals_
 

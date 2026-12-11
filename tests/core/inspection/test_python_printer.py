@@ -84,6 +84,32 @@ def test_umat_type_round_trips() -> None:
     assert rebuilt.return_type == tensor_type
 
 
+@pytest.mark.parametrize(
+    "outer, offset, addresses",
+    (
+        (Layout((1, 8)), 0, range(0, 8)),
+        (Layout((1, 8)), 8, range(8, 16)),
+        (Layout((1, 8), (0, 2)), 0, range(0, 16, 2)),
+    ),
+    ids=("offset_0", "offset_8", "outer_stride_2"),
+)
+def test_a_composed_inner_layout_loads_back_at_its_addresses(outer, offset, addresses) -> None:
+    """The parser keeps the inner strides of a composition, which reads ``offset + outer(c)``."""
+    composed = ComposedLayout(Layout((1, 8), (8, 1)), offset, outer)
+    tensor_type = TensorType((1, 8), DType.f32, composed, StorageKind.GMEM)
+    source = expr.Var(name="source", type=tensor_type)
+    function = core.Function.from_parts(
+        name="composed", params=(source,), body=source, return_type=tensor_type
+    )
+    rendered = inspection.as_script(
+        core.Module(name="Composed", functions=(function,), entry="composed", target=cpu.Target())
+    )
+    rebuilt = reload(rendered, "Composed")
+    layout = rebuilt.entry_function().params[0].type.layout
+    assert [layout((0, j)) for j in range(8)] == list(addresses)
+    assert inspection.as_script(rebuilt) == rendered
+
+
 def test_analysis_report_names_umat_storage() -> None:
     assert inspection.type_text(TensorType.from_umat_scalar()) == "i64[] umat"
 

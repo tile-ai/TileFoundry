@@ -20,6 +20,7 @@ from .convert_hir_to_tir import (
     operand_types,
     scratch_buffers,
     selected_op,
+    tensor_view,
     transfer_meshes,
 )
 from .host_entry import InsertHostEntryPass
