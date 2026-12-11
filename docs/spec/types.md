@@ -574,6 +574,10 @@ def ceildiv(a, b) -> Expr:
     `simplify_dim`. A `DimVar` and the `Call` produced by dimension arithmetic
     both support continued `+`, `-`, `*`, `//`, and `%` construction, including
     the reflected forms. Other `Call` values do not support this arithmetic.
+    A rank-0 integer `Var`, a leaf of the normal form below, supports it with a
+    non-boolean integer, an integer-valued `Constant` or another such `Var`. Any
+    other `Var` does not. With a `DimVar` or a dimension `Call` on the other side,
+    that operand's own operators build the expression.
   - `simplify_dim` MUST only construct dimension arithmetic. It wraps raw integer
     operands as integer `Constant` values and rejects boolean operands. It MUST
     NOT fold constants or apply algebraic identities.
@@ -597,9 +601,10 @@ def ceildiv(a, b) -> Expr:
   - `ceildiv(a, b)` composes add, subtract and floor-divide; it is not a distinct Op.
   - `substitute_dims` and `canonicalize_dims` take any of the eight type
     classes and return another value as it is. Each uses a
-    `types.TypeMutator` subclass. `canonicalize_dims` leaves a `TensorType` or `TupleType` with no
-    `DimVar` unchanged, but normalizes a `Topology`, `Layout` or `Mesh` even
-    when every entry is a constant.
+    `types.TypeMutator` subclass. `canonicalize_dims` leaves a `TensorType` or `TupleType` whose
+    entries are all integers unchanged. It normalizes any other entry, including
+    one built only from runtime scalars and constants with no `DimVar`. It
+    normalizes a `Topology`, `Layout` or `Mesh` even when every entry is a constant.
   - `is_dimension`, `minimum`, `maximum` and `ceildiv` live in
     `ir/dim/simplify.py` and `has_symbolic_dims` in `ir/dim/substitute.py`;
     `ir.dim` exports them.
@@ -838,8 +843,12 @@ parameter name to IR value.
     product of constants. A divisor with more than one value raises `NotImplementedError`.
     `isl_to_dimension` MUST decode an isl affine expression using `values`.
     `shape_to_isl_set(shape, values)` MUST return one shape's coordinate set over
-    dimensions `d0` to `d{rank-1}`. Every `Call` extent is one opaque parameter for the whole
-    extent. This includes dimension arithmetic such as `P // 4`. A
+    dimensions `d0` to `d{rank-1}`. A `DimVar` or rank-0 integer `Var` extent is one
+    parameter for that value, bounded by the range the value states, so a stored `1 * n`
+    that normalizes to `n` converts as `n`. Any other `Var` extent, such as a float, a
+    boolean or a ranked one, is a `TypeError`, as for the `Var` dimension operators
+    ([§4](#4-dim--symbolic-shape-dimensions)). Every `Call` extent is one opaque
+    parameter for the whole extent. This includes dimension arithmetic such as `P // 4`. A
     negative static extent is an empty set and a boolean extent is a
     `TypeError`.
   - A conversion MUST raise `ValueError` when a name in `values` is also the

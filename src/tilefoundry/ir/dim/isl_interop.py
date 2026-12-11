@@ -468,11 +468,13 @@ def value_range(dim) -> tuple[int, int] | None:
 def shape_to_isl_set(shape: tuple, values: IslParamValues) -> "isl.set":
     """The coordinates a value of *shape* has, ``0 <= d_i < shape[i]``.
 
-    A number is an extent; a DimVar is a parameter bounded by its envelope; any
-    other ``Call`` is one opaque parameter for the whole extent, bounded by
-    ``dim_range`` where it has one and unconstrained where it does not -- a
-    consumer that needs a bounded set refuses that parameter itself. Parameters
-    are named into *values* by identity, so one object is one parameter.
+    A number is an extent; a DimVar or a rank-0 integer ``Var`` is a parameter bounded
+    by the range it states, as ``1 * n`` stores ``n``, and any other ``Var`` is
+    refused, as the ``Var`` operators refuse it; any other ``Call`` is one opaque
+    parameter for the whole extent, bounded by ``dim_range`` where it has one and
+    unconstrained where it does not -- a consumer that needs a bounded set refuses
+    that parameter itself. Parameters are named into *values* by identity, so one
+    object is one parameter.
     """
     dims = [f"d{i}" for i in range(len(shape))]
     clash = set(values) & set(dims)
@@ -498,7 +500,7 @@ def shape_to_isl_set(shape: tuple, values: IslParamValues) -> "isl.set":
             constraints.append(f"0 <= d{i} < {extent}")
         elif isinstance(extent, expr.Constant):
             constraints.append(f"0 <= d{i} < {int(extent.value)}")
-        elif isinstance(extent, expr.DimVar):
+        elif isinstance(extent, expr.DimVar) or expr.integer_scalar(extent):
             constraints.append(f"0 <= d{i} < {bind(extent, leaf_bound(extent))}")
         elif isinstance(extent, expr.Call):
             constraints.append(f"0 <= d{i} < {bind(extent, value_range(extent))}")

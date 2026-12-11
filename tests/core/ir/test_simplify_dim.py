@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import operator
 
 import pytest
 
@@ -124,6 +125,51 @@ def test_non_dim_calls_do_not_gain_dimension_arithmetic() -> None:
     for operation in operations:
         with pytest.raises(TypeError):
             operation()
+
+
+OPERATORS = (
+    ("add", operator.add),
+    ("sub", operator.sub),
+    ("mul", operator.mul),
+    ("floordiv", operator.floordiv),
+    ("mod", operator.mod),
+)
+
+
+def _var(name: str, dtype: expr.DType, shape: tuple = ()) -> expr.Var:
+    type_ = types.TensorType.from_umat_tensor(shape, dtype) if shape else types.TensorType.from_scalar(dtype)
+    return expr.Var(name, type=type_)
+
+
+def test_an_integer_scalar_var_builds_dimension_arithmetic_in_both_directions() -> None:
+    """A rank-0 integer value, a leaf of the normal form, combines with any dimension."""
+    unit = _var("unit", expr.DType.i64)
+    seq = expr.DimVar("S_unit", 1, 1023)
+    for other in (8, _i64(8), _var("lane", expr.DType.i32), seq, seq - 1):
+        for kind, build in OPERATORS:
+            for left, right in ((unit, other), (other, unit)):
+                assert build(left, right) == services.simplify_dim(kind, (left, right))
+
+
+@pytest.mark.parametrize(
+    "left, right",
+    [
+        (_var("unit", expr.DType.i64), _var("scale", expr.DType.f32)),
+        (_var("unit", expr.DType.i64), 1.5),
+        (
+            _var("unit", expr.DType.i64),
+            expr.Constant(type=types.TensorType.from_scalar(expr.DType.bool), value=True),
+        ),
+        (_var("rows", expr.DType.i64, (8,)), 2),
+        (_var("scale", expr.DType.f32), 2),
+    ],
+    ids=["float_var", "float", "bool_constant", "tensor", "float_scalar"],
+)
+def test_a_var_gains_dimension_arithmetic_only_with_dimension_operands(left, right) -> None:
+    for _, build in OPERATORS:
+        for a, b in ((left, right), (right, left)):
+            with pytest.raises(TypeError):
+                build(a, b)
 
 
 def test_typeinfer_canonicalizes_equivalent_symbolic_shapes() -> None:

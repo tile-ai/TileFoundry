@@ -63,7 +63,11 @@ def covers(starts, sizes, shape) -> bool:
 
 
 def cut(base, starts, sizes, loops=()) -> expr.Call:
-    """*base* windowed at *starts* to *sizes*, with the type Slice infers for it."""
+    """*base* windowed at *starts* to *sizes*, with the type Slice infers for it.
+
+    The rule is called outside the type inference visitor, so its dimensions are put in normal
+    form here, as the visitor puts those of the types it stores.
+    """
     keys = expr.Tuple(starts, type=types.TupleType(tuple(start.type for start in starts)))
     window = expr.Call(
         tensor.Slice(sizes=tuple(sizes), strides=(1,) * len(sizes)), (base, keys), type=base.type
@@ -72,7 +76,8 @@ def cut(base, starts, sizes, loops=()) -> expr.Call:
         window,
         typeinfer.TypeInferContext(memo={id(arg): (arg, arg.type) for arg in (base, *starts)}, loops=loops),
     )
-    return expr.Call(window.target, window.args, type=getattr(inferred, "type", inferred))
+    stored = ir_dim.canonicalize_dims(getattr(inferred, "type", inferred))
+    return expr.Call(window.target, window.args, type=stored)
 
 
 def tensor_view(pointer, type_: types.TensorType, **attrs) -> expr.Call:
@@ -987,6 +992,7 @@ class StoragePlan:
 
         The layout offset is relative to the sliced pointer: reduce the
         displacement modulo the swizzle period; the pointer holds its full offset.
+        A reduced offset over a runtime value is put back in normal form.
         """
         type_ = cut(target, starts, desired.shape).type
         layout = type_.layout.layout if isinstance(type_.layout, types.ShardLayout) else type_.layout
@@ -996,7 +1002,7 @@ class StoragePlan:
             layout = replace(layout, offset=layout.offset % period)
         if isinstance(type_.layout, types.ShardLayout):
             layout = replace(type_.layout, layout=layout)
-        return starts, replace(desired, layout=layout, storage=target.type.storage)
+        return starts, ir_dim.canonicalize_dims(replace(desired, layout=layout, storage=target.type.storage))
 
     def issue_window(self, base, desired, starts, loops):
         """The operand one issue point takes: *base* cut at *starts*, placed as *desired*."""

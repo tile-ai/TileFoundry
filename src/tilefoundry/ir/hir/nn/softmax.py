@@ -30,10 +30,12 @@ def softmax_access(call: "expr.Call", ctx) -> tuple[access.Relation, ...]:
     logical_x = ctx.type_of(call.args[0])
     authored = call.target.axis
     axis = authored + len(logical_x.shape) if authored < 0 else authored
-    rows, names, guards = access.normalised_rows(x_ty, logical_x, axis)
+    rows, names, guards, values = access.normalised_rows(x_ty, logical_x, axis)
     domain = ", ".join(f"d{index}" for index in range(len(rows)))
     where = f" : {' and '.join(guards)}" if guards else ""
-    row = access.Relation(isl.map(f"{{ [{domain}] -> [{', '.join(names)}]{where} }}"))
+    row = access.Relation(
+        isl.map(f"{access.declared(values)}{{ [{domain}] -> [{', '.join(names)}]{where} }}"), values
+    )
     return access.iterating(
         rows,
         (row, row),

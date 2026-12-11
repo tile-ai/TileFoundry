@@ -150,7 +150,9 @@ def test_shape_to_isl_set_encoding():
 
     Static extents inline; a bare DimVar is a parameter bounded by its envelope;
     a composite mints one opaque param bounded by ``dim_range``, shared across
-    axes holding the same object. Every parameter is named into ``values``.
+    axes holding the same object. A runtime value an extent normalizes to, as
+    ``1 * rows`` stores ``rows``, is one parameter bounded by the range it states.
+    Every parameter is named into ``values``.
     """
     values = {}
     dom = dim.shape_to_isl_set((8, 4), values)
@@ -171,6 +173,32 @@ def test_shape_to_isl_set_encoding():
     lo, hi = services.dim_range(d)
     assert f"{lo} <= {name} <= {hi - 1}" in str(dom)
     assert values == {name: d}
+
+    values = {}
+    rows = expr.Var("rows", type=types.TensorType.from_scalar(expr.DType.i64))
+    rows.attach_metadata(expr.RangeMetadata(1, 65))
+    stored = services.normalize_dim(services.simplify_dim("mul", (1, rows)))
+    assert stored is rows
+    dom = dim.shape_to_isl_set((stored, 4, stored), values)
+    name = dom.get_dim_name(isl.dim_type.PARAM, 0)
+    assert values == {name: rows}
+    assert dom.params().is_equal(isl.set(f"[{name}] -> {{ : 1 <= {name} <= 64 }}"))
+
+
+@pytest.mark.parametrize(
+    "value_type",
+    [
+        types.TensorType.from_scalar(expr.DType.f32),
+        types.TensorType.from_scalar(expr.DType.bool),
+        types.TensorType.from_umat_tensor((8,), expr.DType.i64),
+    ],
+    ids=["float", "boolean", "ranked"],
+)
+def test_shape_to_isl_set_takes_only_the_var_a_dimension_operator_takes(value_type):
+    """A ``Var`` extent is a parameter only when it is a rank-0 integer, as for the operators."""
+    value = expr.Var("v", type=value_type)
+    with pytest.raises(TypeError, match="unsupported ShapeDim Var"):
+        dim.shape_to_isl_set((value, 4), {})
 
 
 def test_shape_to_isl_set_names_each_value_once():
