@@ -10,7 +10,7 @@ from tilefoundry.ir.hir import tensor
 from tilefoundry.ir.tir import memory
 
 from .module_names import definition_names, slot_binding
-from .print_context import TirPrintContext, identifier
+from .print_context import DimNames, TirPrintContext, identifier, with_dim_names
 from .printer_base import PythonPrinter, call_head
 
 LINE_LENGTH = 100
@@ -66,7 +66,8 @@ class TirPrinter(PythonPrinter, core.StmtVisitor[list[str]], core.ExprVisitor[st
         self.indent = indent
 
     def visit_DimVar(self, value, ctx=None) -> str:
-        return f"_{value.name}"
+        """Write the name and declare it: only a name the output reaches gets a declaration."""
+        return self.context.declare_dim(f"_{value.name}", value)
 
     def dim_entry(self, value, ctx=None, *, nested: bool = False) -> str:
         return super().dim_entry(value, ctx, nested=nested)
@@ -355,7 +356,9 @@ def definition_lines(fn: core.PrimFunction, name: str, ctx: TirPrintContext) -> 
         for param in fn.params:
             type_ = (
                 printer.visit(param.annotation, ctx)
-                if isinstance(param.annotation, (types.TensorType, types.PointerType))
+                if isinstance(
+                    param.annotation, (types.TensorType, types.TupleType, types.PointerType)
+                )
                 else repr(param.annotation)
             )
             if param.is_const and isinstance(param.type, types.TensorType):
@@ -373,24 +376,15 @@ def definition_lines(fn: core.PrimFunction, name: str, ctx: TirPrintContext) -> 
         return lines
 
 
-def function_block(
-    fn: core.PrimFunction, context: TirPrintContext | None = None, *, ctx=None
-) -> list[str]:
-    print_ctx = context or TirPrintContext()
+def function_block(fn: core.PrimFunction, dims: DimNames, *, ctx=None) -> list[str]:
+    """*fn* and its variants, writing each dimension by its name in *dims*, the file's names."""
+    print_ctx = TirPrintContext(dims=dims)
     print_ctx.bind_function(ctx, fn.target)
     target = print_ctx.use(fn.target.to_python())
-    dim_vars = {
-        d.name: d
-        for p in fn.params
-        if isinstance(p.type, types.TensorType)
-        for d in p.type.shape
-        if hasattr(d, "name")
-    }
-    lines = [f'_{d.name} = DimVar("{d.name}", {d.lo}, {d.hi})' for d in dim_vars.values()]
     attrs = [f"target={target}"]
     if fn.output_count != 1:
         attrs.append(f"output_count={fn.output_count}")
-    lines.append(f"@prim_func({', '.join(attrs)})")
+    lines = [f"@prim_func({', '.join(attrs)})"]
     lines.extend(definition_lines(fn, identifier(fn.name), print_ctx))
     for variant in fn.variants:
         pat = variant.specializations[0]
@@ -404,14 +398,17 @@ def function_block(
 
 
 def tir_function_to_python(fn: core.PrimFunction) -> str:
-    lines = function_block(fn)
-    ctx = TirPrintContext()
+    return with_dim_names(tir_function_source, fn)
+
+
+def tir_function_source(fn: core.PrimFunction, dims: DimNames) -> str:
+    ctx = TirPrintContext(dims=dims)
+    lines = function_block(fn, dims)
     ctx.imports.update(lines.imports)
-    lines = [*ctx.header(), "", *lines]
-    return "\n".join(lines) + "\n"
+    return "\n".join([*ctx.header(), "", *lines]) + "\n"
 
 
-def single_module_to_python(mod: core.Module, module_name: str, names) -> str:
+def single_module_to_python(mod: core.Module, module_name: str, names, dims: DimNames) -> str:
     name = module_name or mod.name
     lines: list[str] = []
     ctx = TirPrintContext()
@@ -444,35 +441,29 @@ def single_module_to_python(mod: core.Module, module_name: str, names) -> str:
             if isinstance(fn, core.Function):
                 raise NotImplementedError("mixed HIR/TIR module printing is not yet supported")
             raise TypeError(f"TIR printer cannot serialize {type(fn).__name__}")
-        block = function_block(fn, ctx=valuation.Context(mod, fn))
+        block = function_block(fn, dims, ctx=valuation.Context(mod, fn))
         ctx.imports.update(block.imports)
         blocks.append(block)
     for index, block in enumerate(blocks):
         if index:
             lines.append("")
-        lines.extend(("    " + line) if line else "" for line in block if " = DimVar(" not in line)
-    declarations = list(
-        dict.fromkeys(line for block in blocks for line in block if " = DimVar(" in line)
-    )
-    if declarations:
-        remaining = [line for line in lines if line not in declarations]
-        while remaining and not remaining[0]:
-            remaining.pop(0)
-        lines = declarations + ["", ""] + remaining
+        lines.extend(("    " + line) if line else "" for line in block)
     header = ctx.header()
-    if not declarations:
-        header.append("")
+    header.append("")
     return "\n".join(header + lines) + "\n"
 
 
 def tir_module_to_python(mod: core.Module, module_name: str | None = None) -> str:
     """Print shared TIR definitions once, with slots referring to those definitions."""
+    return with_dim_names(tir_module_source, mod, module_name)
+
+
+def tir_module_source(mod: core.Module, module_name: str | None, dims: DimNames) -> str:
     names = definition_names((mod, module_name or mod.name))
-    ctx = TirPrintContext()
-    declarations = []
+    ctx = TirPrintContext(dims=dims)
     lines = []
     for node in core.module_definition_order(mod):
-        source = single_module_to_python(node, names[id(node)], names).splitlines()
+        source = single_module_to_python(node, names[id(node)], names, dims).splitlines()
         start = next(index for index, line in enumerate(source) if line.startswith("@module"))
         for line in source[:start]:
             if line.startswith(("from ", "import ")) and line not in (
@@ -480,8 +471,6 @@ def tir_module_to_python(mod: core.Module, module_name: str | None = None) -> st
                 "from tilefoundry.dsl import *",
             ):
                 ctx.imports.add(line)
-            elif " = DimVar(" in line and line not in declarations:
-                declarations.append(line)
         if lines:
             lines.append("")
         lines.extend(source[start:])
@@ -495,8 +484,6 @@ def tir_module_to_python(mod: core.Module, module_name: str | None = None) -> st
             )
         )
     header = ctx.header()
-    if declarations:
-        header.extend([*declarations, ""])
     header.append("")
     return "\n".join([*header, *lines]) + "\n"
 
