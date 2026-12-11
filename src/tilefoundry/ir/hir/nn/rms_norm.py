@@ -61,10 +61,11 @@ def rms_norm_relation(call: "expr.Call", ctx) -> tuple[access.Relation, ...]:
     w_ty = ctx.type_of(call.args[1])
     logical_x = ctx.type_of(call.args[0])
     normalised = len(logical_x.shape) - 1
-    rows, names, guards = access.normalised_rows(x_ty, logical_x, normalised)
+    rows, names, guards, values = access.normalised_rows(x_ty, logical_x, normalised)
     domain = ", ".join(f"d{index}" for index in range(len(rows)))
     where = f" : {' and '.join(guards)}" if guards else ""
-    element = f"{{ [{domain}] -> [{', '.join(names)}]{where} }}"
+    prefix = access.declared(values)
+    element = f"{prefix}{{ [{domain}] -> [{', '.join(names)}]{where} }}"
     across = ", ".join(
         access.factored_image(
             [access.logical_term(names, x_ty, logical_x, normalised)],
@@ -75,9 +76,9 @@ def rms_norm_relation(call: "expr.Call", ctx) -> tuple[access.Relation, ...]:
     return access.iterating(
         rows,
         (
-            access.Relation(isl.map(element)),
-            access.Relation(isl.map(f"{{ [{domain}] -> [{across}]{where} }}")),
-            access.Relation(isl.map(element)),
+            access.Relation(isl.map(element), values),
+            access.Relation(isl.map(f"{prefix}{{ [{domain}] -> [{across}]{where} }}"), values),
+            access.Relation(isl.map(element), values),
         ),
     )
 

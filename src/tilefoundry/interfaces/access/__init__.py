@@ -45,6 +45,7 @@ from .registry import (
 from .relation import Relation, affine_of, param_name
 from .window import (
     control_read,
+    declared,
     normalised_rows,
     placed_window,
     reached_at,
