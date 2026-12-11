@@ -802,6 +802,7 @@ def emit_def(
         for arg in region.args:
             emit_expr(arg, prefix)
         bound = ctx.mesh_alias(region.mesh)
+        sliced = ctx.reads_as_slice(region.mesh)
         comments = metadata_comments(region, options, printer, ctx)
         if bound is not None:
             lines.append(f"{prefix}with {bound}:{comments}")
@@ -811,7 +812,7 @@ def emit_def(
             lines.append(f"{prefix}with {mesh_text} as {bound}:{comments}")
         printed.add(key)
         inner = prefix + "    "
-        ctx.push_mesh(region.mesh, bound)
+        ctx.push_mesh(region.mesh, bound, sliced=sliced)
         try:
             if terminal and isinstance(region.body, core.MeshRegion):
                 emit_mesh_region(region.body, inner, terminal=True)

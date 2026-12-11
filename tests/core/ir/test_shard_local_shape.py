@@ -135,6 +135,39 @@ def test_symbolic_split_local_extent_decidable(
         assert types.shard_layout_local_shape(layout, require_static=require_static) == expected
 
 
+def test_stated_stride_spreads_over_split_factors() -> None:
+    """A stated stride spreads row-major over the factors, so each coordinate keeps its address.
+
+    A symbolic stride spreads as products of it, and a nested one is refused.
+    """
+    mesh = types.Mesh(
+        (types.Topology("thread", 32),),
+        types.Layout(shape=(4, 8), strides=(8, 1)),
+        names=("y", "t"),
+    )
+
+    def construct(stride):
+        return types.ShardLayout.from_logical(
+            (64,),
+            mesh,
+            (types.Split(0), types.Split(0)),
+            storage=expr.StorageKind.GMEM,
+            owners=target.StorageOwners(),
+            strides=(stride,),
+        )
+
+    layout = construct(2)
+    assert layout == types.ShardLayout(
+        types.Layout(shape=(4, 8, 2), strides=(32, 4, 2)), (types.Split(0), types.Split(1)), mesh
+    )
+    assert types.shard_layout_local_shape(layout) == (1, 1, 2)
+    symbolic = construct(_N)
+    assert (symbolic.layout.shape, symbolic.attrs) == ((4, 8, 2), layout.attrs)
+    assert services.normalize_dim(symbolic.layout.strides) == services.normalize_dim((16 * _N, 2 * _N, _N))
+    with pytest.raises(ValueError, match="cannot spread over the split factors"):
+        construct((2, 1))
+
+
 def test_unresolved_symbolic_split_is_rejected() -> None:
     layout = _symbolic_layout(_N, _M, split=True)
 

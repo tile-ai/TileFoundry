@@ -209,6 +209,7 @@ class TirPrinter(PythonPrinter, core.StmtVisitor[list[str]], core.ExprVisitor[st
         return lines or [f"{indent}pass"]
 
     def visit_MeshScope(self, stmt, ctx=None):
+        sliced = self.context.reads_as_slice(stmt.mesh)
         rendered = self.mesh_context(stmt.mesh, self.context)
         line = f"{self.indent}with {rendered} as {self.visit(stmt.binding)}:"
         if len(line) + 4 <= LINE_LENGTH:
@@ -220,7 +221,7 @@ class TirPrinter(PythonPrinter, core.StmtVisitor[list[str]], core.ExprVisitor[st
                 f"{self.indent}    {content}",
                 f"{self.indent}) as {self.visit(stmt.binding)}:",
             ]
-        self.context.push_mesh(stmt.mesh, self.visit(stmt.binding))
+        self.context.push_mesh(stmt.mesh, self.visit(stmt.binding), sliced=sliced)
         lines.extend(self.block_body(stmt.body))
         self.context.pop_mesh()
         return lines

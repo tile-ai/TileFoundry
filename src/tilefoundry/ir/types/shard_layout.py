@@ -185,6 +185,23 @@ def factor_axis(axis_size, mesh_shape, splitting_mesh_axes, logical_axis):
     return tuple(factors)
 
 
+def spread_stride(stride, factors, logical_axis):
+    """The strides of *factors* row-major from one logical axis's *stride*; addresses are kept.
+
+    A symbolic stride or factor gives products. A factor of extent 1 keeps its step, not 0. A
+    nested stride or mode is kept whole on an unsplit axis and refused on a split one.
+    """
+    if len(factors) > 1 and any(isinstance(entry, tuple) for entry in (stride, *factors)):
+        raise ValueError(
+            f"logical axis {logical_axis} with nested stride or mode {stride!r} cannot spread "
+            f"over the split factors {factors!r}"
+        )
+    strides = [stride]
+    for factor in reversed(factors[1:]):
+        strides.append(strides[-1] * factor)
+    return tuple(reversed(strides))
+
+
 @dataclass(frozen=True)
 class ShardLayout(LayoutBase):
     """Bind an underlying layout's domain axes to a mesh."""
@@ -194,8 +211,12 @@ class ShardLayout(LayoutBase):
     mesh: Mesh
 
     @classmethod
-    def from_logical(cls, shape, mesh, attrs, *, storage, owners):
-        """Factor logical axes by their mesh splits, then construct default strides."""
+    def from_logical(cls, shape, mesh, attrs, *, storage, owners, strides=None):
+        """Factor logical axes by their mesh splits, then construct strides.
+
+        Without *strides* the modes take the owner's default strides; a stated stride spreads
+        over its axis's factors by ``spread_stride``.
+        """
         mesh_shape = mesh.shape
         bindings = {}
         for mesh_axis, attr in enumerate(attrs):
@@ -203,18 +224,25 @@ class ShardLayout(LayoutBase):
                 if mesh_axis >= len(mesh_shape) or attr.axis >= len(shape):
                     raise ValueError(f"Split({attr.axis}) has no matching mesh axis {mesh_axis}")
                 bindings.setdefault(attr.axis, []).append(mesh_axis)
-        layout_shape, factor_mode = [], {}
+        layout_shape, layout_strides, factor_mode = [], [], {}
         for logical_axis, axis_size in enumerate(shape):
             splitting = bindings.get(logical_axis, ())
             for index, mesh_axis in enumerate(splitting):
                 factor_mode[mesh_axis] = len(layout_shape) + index
-            layout_shape.extend(factor_axis(axis_size, mesh_shape, splitting, logical_axis) if splitting else (axis_size,))
+            factors = (axis_size,)
+            if splitting:
+                factors = factor_axis(axis_size, mesh_shape, splitting, logical_axis)
+            layout_shape.extend(factors)
+            if strides is not None:
+                layout_strides.extend(spread_stride(strides[logical_axis], factors, logical_axis))
 
         remapped_attrs = tuple(
             Split(factor_mode[mesh_axis]) if isinstance(attr, Split) else attr
             for mesh_axis, attr in enumerate(attrs)
         )
         layout_shape = tuple(layout_shape)
+        if strides is not None:
+            return cls(Layout(layout_shape, tuple(layout_strides)), remapped_attrs, mesh)
 
         return cls.from_modes(layout_shape, mesh, remapped_attrs, storage=storage, owners=owners)
 
