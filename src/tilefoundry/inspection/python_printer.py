@@ -19,7 +19,7 @@ from tilefoundry.ir.expr import op_registry
 from tilefoundry.ir.hir import tensor
 
 from .module_names import definition_names, slot_binding
-from .print_context import HirPrintContext, with_dim_names
+from .print_context import HirPrintContext, MeshBinding, with_dim_names
 from .printer_base import PARTS, PythonPrinter, call_head
 from .tir_printer import function_block, tir_function_to_python, tir_module_to_python
 
@@ -802,6 +802,7 @@ def emit_def(
         for arg in region.args:
             emit_expr(arg, prefix)
         bound = ctx.mesh_alias(region.mesh)
+        sliced = ctx.reads_as_slice(region.mesh)
         comments = metadata_comments(region, options, printer, ctx)
         if bound is not None:
             lines.append(f"{prefix}with {bound}:{comments}")
@@ -811,7 +812,7 @@ def emit_def(
             lines.append(f"{prefix}with {mesh_text} as {bound}:{comments}")
         printed.add(key)
         inner = prefix + "    "
-        ctx.push_mesh(region.mesh, bound)
+        ctx.push_mesh(region.mesh, bound, sliced=sliced)
         try:
             if terminal and isinstance(region.body, core.MeshRegion):
                 emit_mesh_region(region.body, inner, terminal=True)
@@ -1123,7 +1124,7 @@ def declare_meshes(meshes, ctx) -> list[str]:
     for mesh in meshes:
         name = ctx.mesh_name(mesh)
         lines.append(f"{name} = {HirPrinter().mesh_text(mesh, ctx, layout_position=len(mesh.topologies) == 1)}")
-        ctx.class_bindings.append((mesh, name))
+        ctx.class_bindings.append(MeshBinding(mesh, name))
     return lines
 
 
