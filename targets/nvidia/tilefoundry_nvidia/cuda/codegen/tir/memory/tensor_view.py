@@ -280,7 +280,7 @@ def render_shard_layout_value(var_name: str, sl: types.ShardLayout, dynamic_exte
 
 class CoordinateVisitor(core.ExprVisitor[str]):
     def visit_Constant(self, node: expr.Constant, ctx: context.Context) -> str:
-        return str(int(node.value))
+        return codegen.integer_literal(int(node.value))
 
     def visit_Call(self, node: expr.Call, ctx: context.Context) -> str:
         rendered = codegen.render_dim_call(node, lambda arg: self.visit(arg, ctx))

@@ -462,7 +462,7 @@ class DimFloorDiv(Op):
 
 
 class DimMod(Op):
-    """Produce the remainder of two dimensions.
+    """Produce the remainder of the floor quotient of two dimensions: zero or the divisor's sign.
 
     Attributes:
         a: input; Dividend.

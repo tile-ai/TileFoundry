@@ -287,7 +287,11 @@ class SourceSpanMetadata(IRMetadata):
     the start column is one-based. `end_column`, when present, is the physical
     source-file offset using Python AST's exclusive-end convention.
   - `RangeMetadata(lo, hi)` (in `ir/expr/metadata.py`) records conservative
-    half-open value bounds `[lo, hi)`; type inference attaches it.
+    half-open value bounds `[lo, hi)`; type inference attaches it. A TIR `For`
+    index carries one too: the range of the `LoopRegion` index it is lowered
+    from, or, as the parser reads it, the range type inference gives a loop
+    index over the same bounds. A `ShapeOf` carries its stated extent's
+    ([tir §2.2](./tir.md#22-shapeof)).
 
 ```python
 class Expr:

@@ -135,6 +135,11 @@ class Return(Stmt):
   - the structural (control-flow / binding) Stmt family; bodies are `Sequential`.
   - `MeshScope.mesh` carries the `Mesh` object; the `binding` `Var` scopes it
     inside `body`.
+  - `For` runs its body for each index from `start` by `step` while the index is
+    below `stop`. `step` MUST be at least 1. The verifier refuses a step that is an
+    integer literal below 1, also in a loop that runs no round. Any other step
+    below 1 in a loop that is reached is an error that generated code does not
+    check.
 
 ### 1.3 `PrimFunction`
 
@@ -382,6 +387,8 @@ MUST preserve it. It is distinct from HIR `tf.shape_of`.
 
 - constraints:
   - `type` is a rank-0 `i32` `TensorType` (scalar): one runtime tensor extent.
+  - it carries the `RangeMetadata` of the extent `param.type` states at `axis`,
+    where `dim_range` gives that extent one.
   - `param` MUST resolve to a parameter `Var` of the enclosing
     `PrimFunction`; `axis` MUST be a valid axis index of `param.type`.
   - the type is the only record that an axis is open.

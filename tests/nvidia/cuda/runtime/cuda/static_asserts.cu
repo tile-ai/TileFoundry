@@ -204,6 +204,8 @@ __global__ void k() {
                       int(cute::get<0>(cute::get<1>(tilefoundry::mesh_coords(
                           whole_mesh{}, cute::make_tuple(2, 255))))) == 255,
                   "thread 255 of CTA 2 is unit (1, 255) of the slice");
+    static_assert(tilefoundry::floor_div(-7, 2) == -4,
+                  "a device unit reaches the integer helpers here");
 }
 #endif
 
