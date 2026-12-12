@@ -373,7 +373,7 @@ def layout_offsets(t):
     """The byte address of each element of *t*, in row-major order of its logical shape."""
     layout = t.layout
     return tuple(
-        types.crd2idx(types.idx2crd(index, t.shape), layout.shape, layout.strides)
+        types.crd2idx(types.idx2crd(index, t.shape), layout.shape, layout.strides, major="col")
         * t.dtype.bit_width
         // 8
         for index in range(prod(t.shape))
