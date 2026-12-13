@@ -322,8 +322,9 @@ def shape_div(a, b, *, major="row"):
     """CuTe ``int_tuple.hpp`` ``shape_div``; a tuple divided by an int folds from mode 0.
 
     Static extents require the CuTe divisibility condition. Symbolic extents are a
-    project extension (CuTe divides only integers): equal extents divide to one, a
-    product divides by either factor to the other, and any other pair is refused.
+    project extension (CuTe divides only integers): one leaves the extent, equal extents
+    divide to one, a product divides by either factor to the other, and any other pair
+    is refused.
     """
     if major == "row":
         return reverse_modes(shape_div(reverse_modes(a), reverse_modes(b), major="col"))
@@ -342,6 +343,8 @@ def shape_div(a, b, *, major="row"):
         if x % y and y % x:
             raise ValueError(f"shape_div: {x} and {y} do not divide one another")
         return (x + y - 1) // y
+    if y == 1:
+        return a
     if compatible(a, b):
         return 1
     quotient = expr.exact_quotient(a, b)

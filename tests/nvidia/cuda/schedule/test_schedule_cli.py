@@ -558,6 +558,18 @@ def test_candidates_nk_layout(tmp_path, capsys):
     problems.dump()
 
 
+def test_candidates_for_a_runtime_reduction_match_its_literal_twin(tmp_path, capsys):
+    """``x[0:n, :]`` read K-major is offered and refused what ``x[0:8, :]`` is."""
+    variant = Path(__file__).parents[1] / "fixtures/schedule/variants/runtime_km_matmul.py"
+    offered = {}
+    for name in ("RuntimeRows", "LiteralRows"):
+        out = tmp_path / f"{name}.json"
+        assert cli.main(["schedule", "candidates", f"{variant}:{name}", str(out), "--json"]) == 0
+        (line,) = _quiet_json(out, capsys.readouterr())["lines"]
+        offered[name] = (line["op"], line["candidates"], line["refused"])
+    assert offered["RuntimeRows"] == offered["LiteralRows"]
+
+
 @pytest.mark.parametrize("case", FIXTURES, ids=lambda case: case.name)
 def test_cli_case(case: ScheduleCliCase, tmp_path, capsys):
     problems = Problems(case)

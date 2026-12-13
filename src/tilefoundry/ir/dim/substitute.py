@@ -122,21 +122,38 @@ class DimSubstituter(types.TypeMutator):
         return substitute_shape_entry(entry, bindings)
 
 
+class ExpressionFinder(types.TypeVisitor[None]):
+    """Add each entry of a type that is not an integer to the ``found`` list given as context."""
+
+    def visit_dim(self, entry, found) -> None:
+        if not isinstance(entry, int):
+            found.append(entry)
+
+
 class DimCanonicalizer(types.TypeMutator):
     """Put every dimension in isl normal form.
 
-    A tensor or tuple type with no `DimVar` comes back unchanged; a topology,
-    layout or mesh is normalized throughout, constants included.
+    A tensor or tuple type whose entries are all integers comes back unchanged.
+    Any other entry is normalized, also one built only from scalars and
+    constants, such as an offset over a mesh coordinate; a topology, layout or
+    mesh is normalized throughout.
     """
 
     def visit_dim(self, entry, ctx):
         return normalize(entry)
 
     def visit_TensorType(self, value, ctx):
-        return super().visit_TensorType(value, ctx) if has_symbolic_dims(value) else value
+        return super().visit_TensorType(value, ctx) if holds_expressions(value) else value
 
     def visit_TupleType(self, value, ctx):
-        return super().visit_TupleType(value, ctx) if has_symbolic_dims(value) else value
+        return super().visit_TupleType(value, ctx) if holds_expressions(value) else value
+
+
+def holds_expressions(value: object) -> bool:
+    """Whether an entry of the type *value* is not an integer."""
+    found: list = []
+    ExpressionFinder().visit_part(value, found)
+    return bool(found)
 
 
 def substitute_dims(value: object, bindings: Mapping[str, int]) -> object:

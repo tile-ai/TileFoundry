@@ -71,12 +71,15 @@ def normalised_rows(local: "types.Type", logical: "types.Type", first: int) -> t
     Normalising needs the whole of what it normalises before any of it can be
     written, so the axes from `first` on are not coordinates the Op is asked by:
     they are free in the images. Returns the extents walked, one name per
-    mode of `local`, and the guards bounding the free ones.
+    mode of `local`, the guards bounding the free ones, and what the guards'
+    parameters are: a free axis only known later is bounded by a parameter bound
+    to its extent, as `placed_window` binds one.
     """
     belongs = logical_axes_of(local, logical)
     extents: list = []
     names: list[str] = []
     guards: list[str] = []
+    values: dim.IslParamValues = {}
     for mode, owner in enumerate(belongs):
         extent = local.shape[mode]
         if owner < first:
@@ -85,9 +88,11 @@ def normalised_rows(local: "types.Type", logical: "types.Type", first: int) -> t
         elif expr.static_dim_value(extent) == 1:
             names.append("0")
         else:
+            term, bound = affine_term(extent, f"n{mode}")
+            values.update(bound)
             names.append(f"j{mode}")
-            guards.append(f"0 <= j{mode} < {extent}")
-    return tuple(extents), tuple(names), tuple(guards)
+            guards.append(f"0 <= j{mode} < {term}")
+    return tuple(extents), tuple(names), tuple(guards), values
 
 
 def control_leaves(type_: "types.Type") -> int:
@@ -221,6 +226,7 @@ def declared(values: dim.IslParamValues) -> str:
 __all__ = [
     "control_leaves",
     "control_read",
+    "declared",
     "normalised_rows",
     "placed_window",
     "reached_at",

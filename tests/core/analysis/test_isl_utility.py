@@ -117,6 +117,63 @@ def test_dim_range_symbolic_divisor_unsupported():
         services.dim_range(services.simplify_dim("mod", (P, n)))
 
 
+@pytest.mark.parametrize("kind", ["floordiv", "mod"])
+@pytest.mark.parametrize(
+    "divisor",
+    [
+        3,
+        -3,
+        -4,
+        pytest.param(-(2**63), id="least-i64"),
+        pytest.param(-(2**63) + 1, id="least-i64-plus-one"),
+        pytest.param(2**63 - 1, id="greatest-i64"),
+    ],
+)
+def test_a_constant_divisor_of_either_sign_divides_as_python(kind, divisor):
+    """``//`` floors and ``%`` takes the divisor's sign, also when the divisor is negative.
+
+    Normalizing by the least ``i64`` would need ``2**63``, which no ``i64`` holds, so
+    that division keeps its written form and its value.
+    """
+    scalar = types.TensorType.from_umat_scalar()
+    for value in range(-7, 8):
+        n = expr.Var("n", type=scalar)
+        n.attach_metadata(expr.RangeMetadata(value, value + 1))
+        written = services.simplify_dim(kind, (n, divisor))
+        expected = value // divisor if kind == "floordiv" else value % divisor
+
+        assert services.dim_range(written) == (expected, expected + 1)
+        assert services.dim_range(services.normalize_dim(written)) == (expected, expected + 1)
+
+
+def _floordiv(dividend, divisor):
+    return services.simplify_dim("floordiv", (dividend, divisor))
+
+
+def _sub(a, b):
+    return services.simplify_dim("sub", (a, b))
+
+
+@pytest.mark.parametrize(
+    "build, low, high, expected",
+    [
+        pytest.param(lambda n: _floordiv(n, -1), -(2**63), 0, (1, 2**63 + 1), id="bound"),
+        pytest.param(lambda n: _floordiv(n, _sub(-(2**63), 1)), 1, 8, (-1, 0), id="divisor"),
+    ],
+)
+def test_an_integer_no_i64_holds_is_read_exactly(build, low, high, expected):
+    """A bound or a constant divisor past ``i64`` is read as it is, since isl computes exactly.
+
+    ``dim_range`` gives Python's bounds, and normalizing keeps them.
+    """
+    n = expr.Var("n", type=types.TensorType.from_umat_scalar())
+    n.attach_metadata(expr.RangeMetadata(low, high))
+    written = build(n)
+
+    assert services.dim_range(written) == expected
+    assert services.dim_range(services.normalize_dim(written)) == expected
+
+
 def test_dim_range_reads_a_constant_product_as_a_divisor():
     """HIR keeps ``GN * GROUP_M`` as a product of constants; it divides like its value."""
     scalar = types.TensorType.from_umat_scalar()
@@ -150,7 +207,9 @@ def test_shape_to_isl_set_encoding():
 
     Static extents inline; a bare DimVar is a parameter bounded by its envelope;
     a composite mints one opaque param bounded by ``dim_range``, shared across
-    axes holding the same object. Every parameter is named into ``values``.
+    axes holding the same object. A runtime value an extent normalizes to, as
+    ``1 * rows`` stores ``rows``, is one parameter bounded by the range it states.
+    Every parameter is named into ``values``.
     """
     values = {}
     dom = dim.shape_to_isl_set((8, 4), values)
@@ -171,6 +230,32 @@ def test_shape_to_isl_set_encoding():
     lo, hi = services.dim_range(d)
     assert f"{lo} <= {name} <= {hi - 1}" in str(dom)
     assert values == {name: d}
+
+    values = {}
+    rows = expr.Var("rows", type=types.TensorType.from_scalar(expr.DType.i64))
+    rows.attach_metadata(expr.RangeMetadata(1, 65))
+    stored = services.normalize_dim(services.simplify_dim("mul", (1, rows)))
+    assert stored is rows
+    dom = dim.shape_to_isl_set((stored, 4, stored), values)
+    name = dom.get_dim_name(isl.dim_type.PARAM, 0)
+    assert values == {name: rows}
+    assert dom.params().is_equal(isl.set(f"[{name}] -> {{ : 1 <= {name} <= 64 }}"))
+
+
+@pytest.mark.parametrize(
+    "value_type",
+    [
+        types.TensorType.from_scalar(expr.DType.f32),
+        types.TensorType.from_scalar(expr.DType.bool),
+        types.TensorType.from_umat_tensor((8,), expr.DType.i64),
+    ],
+    ids=["float", "boolean", "ranked"],
+)
+def test_shape_to_isl_set_takes_only_the_var_a_dimension_operator_takes(value_type):
+    """A ``Var`` extent is a parameter only when it is a rank-0 integer, as for the operators."""
+    value = expr.Var("v", type=value_type)
+    with pytest.raises(TypeError, match="unsupported ShapeDim Var"):
+        dim.shape_to_isl_set((value, 4), {})
 
 
 def test_shape_to_isl_set_names_each_value_once():

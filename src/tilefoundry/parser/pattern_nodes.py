@@ -73,6 +73,11 @@ from .ast_pattern import (
 )
 
 
+def integer_literal(node: ast.Constant, context) -> bool:
+    """Whether *node* is an integer constant; a ``bool`` is an ``int`` in Python, but not here."""
+    return isinstance(node.value, int) and not isinstance(node.value, bool)
+
+
 class DimExprPattern(ElementPattern):
     element_name = "dim_expr"
     syntax = LazyPattern(
@@ -83,15 +88,23 @@ class DimExprPattern(ElementPattern):
                     "dim_literal",
                     AstNodePattern(
                         ast.Constant,
-                        PredicatePattern(
-                            "integer-literal",
-                            lambda node, context: (
-                                isinstance(node.value, int) and not isinstance(node.value, bool)
-                            ),
-                        ),
+                        PredicatePattern("integer-literal", integer_literal),
                         CapturePattern("value", lambda node, context: node.value),
                     ),
                     pattern_id="dim.literal",
+                ),
+                BranchPattern(
+                    "dim_signed_literal",
+                    AstNodePattern(
+                        ast.UnaryOp,
+                        FieldPattern("op", AstNodePattern(ast.USub)),
+                        FieldPattern(
+                            "operand",
+                            AstNodePattern(ast.Constant, PredicatePattern("integer-literal", integer_literal)),
+                        ),
+                        CapturePattern("value", lambda node, context: -node.operand.value),
+                    ),
+                    pattern_id="dim.signed_literal",
                 ),
                 BranchPattern(
                     "dim_name",
@@ -172,7 +185,7 @@ class DimExprPattern(ElementPattern):
     )
 
     def construct(self, match, children, context):
-        if match.branch_id == "dim_literal":
+        if match.branch_id in ("dim_literal", "dim_signed_literal"):
             return match.captures["value"]
         if match.branch_id == "dim_name":
             return resolve_reference(match.node, context)

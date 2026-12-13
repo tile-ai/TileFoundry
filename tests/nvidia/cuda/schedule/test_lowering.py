@@ -17,9 +17,9 @@ from tests.nvidia.cuda.schedule._support import (
     _UnstatedInstruction,
     entry_function,
 )
-from tilefoundry import analysis, cli, inspection, verifier
+from tilefoundry import analysis, cli, inspection, services, verifier
 from tilefoundry.interfaces import access, schedule, typeinfer
-from tilefoundry.ir import core, expr, hir, types
+from tilefoundry.ir import core, dim, expr, hir, types
 from tilefoundry.ir.hir import tensor
 from tilefoundry.ir.tir import memory
 from tilefoundry.passes import transforms
@@ -317,6 +317,27 @@ class ModularWindow(LoweringCase):
         verifier.verify_module(reload(inspection.as_script(lowered), lowered.name))
 
 
+@case
+class WindowOverMeshCoordinate(LoweringCase):
+    path: Path = VARIANTS / "four_stage_gemm.py"
+
+    def guard(self, state, problems):
+        lowered = _finalized(state)
+        printed = inspection.as_script(lowered)
+        assert inspection.as_script(reload(printed, lowered.name)) == printed
+        visitor = _RetainedStatements()
+        visitor.visit(lowered.lookup("gemm").body)
+        offsets = [
+            value.type.layout.offset
+            for value in visitor.bindings.values()
+            if isinstance(value, expr.Call)
+            and isinstance(value.target, memory.TensorView)
+            and isinstance(value.type.layout, types.ComposedLayout)
+        ]
+        assert any(not isinstance(offset, int) for offset in offsets)
+        assert all(services.normalize_dim(offset) == offset for offset in offsets)
+
+
 @pytest.mark.parametrize("coordinate_division", [False, True])
 def test_view_strides_distinguish_divisions(coordinate_division):
     source = expr.Var("x", type=types.TensorType((64,), expr.DType.f32, types.Layout((64,), (1,)), expr.StorageKind.GMEM))
@@ -372,6 +393,46 @@ def test_lowered_storage_holds_its_layout_as_the_parser_does(fixture):
     assert bindings.found
     for held, stored, typed in bindings.found:
         assert held == stored == typed == types.normalize_layout(stored)
+
+
+_UNIT =expr.Var("unit", type=types.TensorType.from_scalar(expr.DType.i64))
+
+
+@pytest.mark.parametrize(
+    ("placed_at", "column", "reduced"),
+    [
+        pytest.param(services.simplify_dim("mul", (4096, _UNIT)), 16, 16, id="period-multiple"),
+        pytest.param(
+            services.simplify_dim("sub", (_UNIT, 16)),
+            16,
+            services.simplify_dim("mod", (_UNIT, 1024)),
+            id="moved-back-to-the-coordinate",
+        ),
+    ],
+)
+def test_swizzled_window_over_a_mesh_coordinate_stores_its_reduced_offset_normalized(
+    placed_at, column, reduced
+):
+    swizzled = types.ComposedLayout(types.Swizzle(3, 4, 3), placed_at, types.Layout((64, 64), (64, 1)))
+    written = types.TensorType((64, 64), expr.DType.f16, swizzled, expr.StorageKind.SMEM)
+    ring = expr.Var("ring", type=written)
+    desired = replace(written, shape=(64, 16), layout=types.Layout((64, 16), (64, 1)))
+    function = core.Function.from_parts(name="window", params=(ring,), body=ring, return_type=written)
+    (held,) = function.params
+    assert held.type.layout.offset == services.normalize_dim(placed_at)
+    starts = (dim.i64_const(0), dim.i64_const(column))
+    _, placed = transforms.StoragePlan(function).window(held, desired, starts)
+    assert placed.layout.offset == services.normalize_dim(reduced)
+    for stored in (held.type.layout.offset, placed.layout.offset):
+        assert all(leaf is _UNIT for leaf in _runtime_leaves(stored))
+
+
+def _runtime_leaves(value) -> list[expr.Var]:
+    if isinstance(value, expr.Var):
+        return [value]
+    if isinstance(value, expr.Call):
+        return [leaf for arg in value.args for leaf in _runtime_leaves(arg)]
+    return []
 
 
 def test_lowering_rejects_offsetless_result(
@@ -450,8 +511,9 @@ def test_projection_rejects_partial_atom_tiles() -> None:
         )
 
 
-@pytest.mark.parametrize("failure", ("leftmost", "factor"))
+@pytest.mark.parametrize("failure", ("leftmost", "runtime", "factor"))
 def test_projection_names_bad_repeat_mode(failure):
+    """A refused repeat names its mode, also beside a mode a stored runtime extent sizes."""
     source = Path(__file__).parents[1] / "fixtures/schedule/hir/wgmma_n16_within_warpgroup_share.py"
     module = cli.load_authored_ir(str(source))
     result = analysis.analyze(*analysis.check_program(module, module.entry_function()), analysis=("memory",))
@@ -469,6 +531,17 @@ def test_projection_names_bad_repeat_mode(failure):
         )
         operands = (replace(acc, layout=layout), lhs, rhs)
         reason = "acc axis 1: repeat is not leftmost at mode 4"
+    elif failure == "runtime":
+        rows = expr.Var("rows", type=types.TensorType.from_scalar(expr.DType.i64))
+        rows.attach_metadata(expr.RangeMetadata(2, 3))
+        extent = services.simplify_dim("mul", (1, rows))
+        modes = types.Layout((4, extent, 8, 2, 2, 4, 6), (16, 8, 1, 3072, 1024, 128, 64))
+        layout = replace(acc.layout, layout=modes)
+        shape = (services.simplify_dim("mul", (32, extent)), acc.shape[1])
+        stored = dim.canonicalize_dims(replace(acc, shape=shape, layout=layout))
+        assert stored.layout.layout.shape[1] is rows
+        operands = (stored, lhs, rhs)
+        reason = "acc axis 0: repeat is not leftmost at mode 0"
     else:
         layout = replace(
             rhs.layout,

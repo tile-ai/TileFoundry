@@ -464,7 +464,8 @@ class CudaLowering(transforms.Lowering):
 
         An operand is read physically: a topology where it is only Varying is omitted.
         One the first group's lanes hold is held by each group on an issue mesh of
-        several groups, ``over_groups``.
+        several groups, ``over_groups``. A local view's type, and the TensorView
+        that states it, keep every dimension in normal form.
         """
         plan, type_list = issue.plan, issue.types
         required = analysis.required_execution_mesh(op)
@@ -525,7 +526,7 @@ class CudaLowering(transforms.Lowering):
                     if source is not None and isinstance(local, types.ShardLayout)
                     else primitive
                 )
-                local_type = replace(base.type, shape=local_shape, layout=local)
+                local_type = dim.canonicalize_dims(replace(base.type, shape=local_shape, layout=local))
                 pointer_type = types.PointerType(base.type.dtype, base.type.storage)
                 pointer = ctx.builder.bind(
                     expr.Var(ctx.names.fresh(f"{role}_pointer"), type=pointer_type),
