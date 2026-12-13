@@ -13,7 +13,7 @@ class Program:
     def hir_memory(
         memory: Tensor[(1, 16), "f32", ((1, 16), (16, 1)), "gmem"],
         registers: Tensor[(1, 16), "f32", ((1, 16), (16, 1)), "rmem"],
-        interleaved: Tensor[(1, 16), "f32", Layout((1, (2, 8)), (0, (16, 1))), "rmem"],
+        interleaved: Tensor[(1, 16), "f32", Layout((1, (8, 2)), (0, (1, 16))), "rmem"],
         bad_stride: Tensor[(1, 16), "f32", ((1, 16), (0, 2)), "gmem"],
         extract_float: Tensor[(1, 32), "f32", Layout((1, (16, 2)), (1024, (1, 16))), "rmem"],
         extract_int: Tensor[(1, 32), "i32", Layout((1, (16, 2)), (1024, (1, 16))), "rmem"],
@@ -23,7 +23,7 @@ class Program:
     ):
         with Mesh(("thread",), layout=(2,), names=("worker",)) as _threads:
             load = tf.reshard(memory, ((1, 16), (16, 1)), "rmem")
-            load_interleaved = tf.reshard(memory, Layout((1, (2, 8)), (0, (16, 1))), "rmem")
+            load_interleaved = tf.reshard(memory, Layout((1, (8, 2)), (0, (1, 16))), "rmem")
             store = tf.reshard(registers, ((1, 16), (16, 1)), "gmem")
             store_interleaved = tf.reshard(interleaved, ((1, 16), (16, 1)), "gmem")
             bad_load = tf.reshard(bad_stride, ((1, 16), (0, 1)), "rmem")

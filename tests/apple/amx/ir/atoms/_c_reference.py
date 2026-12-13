@@ -177,12 +177,11 @@ def _coordinates(shape):
 
 
 def _layout_element_offset(shape, strides, coordinate):
-
-
+    """Read *coordinate* row-major, as ``crd2idx`` does: the last sub-mode varies fastest."""
     if isinstance(shape, int):
         return coordinate * strides
     total = 0
-    for extent, stride in zip(shape, strides):
+    for extent, stride in reversed(tuple(zip(shape, strides))):
         count = 1
 
         def leaves(x):

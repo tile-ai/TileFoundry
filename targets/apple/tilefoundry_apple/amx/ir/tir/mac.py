@@ -148,8 +148,8 @@ class Mac16(AmxOp):
                         {
                             expr.DType.i16: pattern.Layout((32, 32), (64, 1)),
                             expr.DType.u16: pattern.Layout((32, 32), (64, 1)),
-                            expr.DType.i32: pattern.Layout((32, (2, 16)), (32, (16, 1))),
-                            expr.DType.u32: pattern.Layout((32, (2, 16)), (32, (16, 1))),
+                            expr.DType.i32: pattern.Layout((32, (16, 2)), (32, (1, 16))),
+                            expr.DType.u32: pattern.Layout((32, (16, 2)), (32, (1, 16))),
                         },
                     ),
                     ProductMode.VECTOR: pattern.Layout((1, 32), (0, 1)),
