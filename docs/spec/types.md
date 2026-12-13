@@ -841,7 +841,10 @@ parameter name to IR value.
     `DimFloorDiv` or `DimMod` divisor MUST have one value. A conversion reads
     that value the way it reads a constant `DimMul` operand. This includes a
     product of constants. A divisor with more than one value raises `NotImplementedError`.
-    `isl_to_dimension` MUST decode an isl affine expression using `values`.
+    `isl_to_dimension` MUST decode an isl affine expression using `values`. An
+    integer in it that an `i64` does not hold, such as the `2**63` a negated least
+    `i64` divisor gives, is not decodable and raises `ValueError`, so
+    normalization keeps the written form ([§4](#4-dim--symbolic-shape-dimensions)).
     `shape_to_isl_set(shape, values)` MUST return one shape's coordinate set over
     dimensions `d0` to `d{rank-1}`. A `DimVar` or rank-0 integer `Var` extent is one
     parameter for that value, bounded by the range the value states, so a stored `1 * n`
