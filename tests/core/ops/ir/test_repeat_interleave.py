@@ -13,8 +13,8 @@ import pytest
 import torch
 
 from tests.core.ops.ir.op_case import ExpectedError, OpCase, make_call, op_case_test
-from tilefoundry import core
-from tilefoundry.interfaces import evaluator, typeinfer
+from tilefoundry import core, services
+from tilefoundry.interfaces import access, evaluator, typeinfer
 from tilefoundry.ir import core as ir_core
 from tilefoundry.ir import expr, types, utils
 from tilefoundry.ir.hir import tensor
@@ -107,3 +107,22 @@ def test_each_unit_repeats_its_own_elements(shape, attrs, axis):
     result = evaluator.evaluate(function, core.ShardTensor(source_type, tuple(pieces)))
     expected = torch.repeat_interleave(whole, 2, dim=axis)
     torch.testing.assert_close(result.to_global().tensor, expected, rtol=0, atol=0)
+
+
+def test_a_runtime_extent_repeats_to_twice_that_value():
+    """``x[0:rows]`` stores its extent as the runtime ``rows`` alone.
+
+    Repeating it gives ``2 * rows`` over that same ``rows``, in the type and as the extent of the
+    space the Op walks.
+    """
+    rows = expr.Var(type=types.TensorType.from_scalar(expr.DType.i64), name="rows")
+    source = types.TensorType((rows, 4), _F, types.Layout((rows, 4), (4, 1)), "gmem")
+    call = make_call(tensor.RepeatInterleave(repeats=2, axis=0), (source,))
+    ctx = typeinfer.TypeInferContext()
+    grown = typeinfer.TypeInferVisitor().visit(call, ctx).shape[0]
+    walked = [value for relation in access.relations_of(call, ctx) for value in relation.values.values()]
+
+    assert len(walked) == 2
+    for extent in (grown, *walked):
+        assert services.normalize_dim(extent) == services.normalize_dim(services.simplify_dim("mul", (2, rows)))
+        assert [arg is rows for arg in extent.args if isinstance(arg, expr.Var)] == [True]

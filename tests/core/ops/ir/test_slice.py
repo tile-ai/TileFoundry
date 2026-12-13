@@ -115,7 +115,13 @@ def test_slice_step_scales_symbolic_stride():
     assert evaluator.resolve_dim(stride, {"slice_stride": 3}) == 12
 
 
-def test_slice_split_axis_rejected():
+@pytest.mark.parametrize(
+    "size",
+    [8, expr.Var(type=TensorType.from_shape((), DType.i64), name="rows")],
+    ids=["static", "runtime"],
+)
+def test_slice_split_axis_rejected(size):
+    """A window on a split axis is refused, also when its size is the runtime ``rows``."""
     source = make_shard_tensor_type((16, 32), mesh=_M, attrs=(types.Split(0),))
 
     with pytest.raises(
@@ -125,7 +131,7 @@ def test_slice_split_axis_rejected():
             "Slice before placing, or reshard to a layout that leaves axis 0 whole"
         ),
     ):
-        _slice_type(source, (0, 0), (8, 32), (1, 1))
+        _slice_type(source, (0, 0), (size, 32), (1, 1))
 
 
 def test_runtime_window_keeps_distribution():

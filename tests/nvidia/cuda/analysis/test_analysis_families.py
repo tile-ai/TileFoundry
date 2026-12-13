@@ -17,7 +17,7 @@ import pytest
 
 from tests.core._corpus import Case, case, check_case, special
 from tilefoundry import analysis, cli, inspection, target
-from tilefoundry.interfaces import access, cost
+from tilefoundry.interfaces import access, cost, typeinfer
 from tilefoundry.ir import core, expr
 from tilefoundry.ir.hir import math, sharding, tensor
 from tilefoundry_nvidia import cuda
@@ -331,6 +331,43 @@ def test_matmul_work_ignores_split_axis() -> None:
     for name, (whole, unit, _predicted) in per_layout.items():
         assert whole == unit * _SPLIT_GRID, f"{name} did not divide by the grid"
     assert per_layout["last_axis"] == per_layout["strip_major"]
+
+
+@pytest.mark.parametrize(
+    "name", ["_RuntimeMatMul", "_RuntimeConv", "_RuntimeRMSNorm", "_RuntimeSoftMax", "_RuntimeLayerNorm"]
+)
+def test_work_over_a_runtime_reduction_is_refused_by_its_count(name, capfd) -> None:
+    """A reduction over ``x[:, 0:n]`` checks, and its work is refused where it is counted.
+
+    The work multiplies by the reduced extent ``n``; what refuses it is the element count of an
+    operand holding ``n``, which has no number to give. Every relation on the way is one isl reads.
+    """
+    owner = cli.load_authored_ir(f"{ANALYSIS / 'runtime_slice_size.py'}:{name}")
+    checked = analysis.check_program(owner, owner.entry_function())
+    with pytest.raises(analysis.Error, match="numel: tensor extent"):
+        analysis.analyze(*checked, analysis="compute-cost")
+    assert "syntax error" not in capfd.readouterr().err
+
+
+@pytest.mark.parametrize("name", ["_RuntimeRMSNorm", "_RuntimeSoftMax", "_RuntimeLayerNorm"])
+def test_a_runtime_row_is_bounded_by_the_extent_it_holds(name) -> None:
+    """A row of ``x[:, 0:n]`` normalised whole is bounded by the operand's own extent ``n``.
+
+    The row is free in every image, so its bound is a parameter of each relation, bound to the
+    extent object the operand holds rather than spelled into the relation's text.
+    """
+    owner = cli.load_authored_ir(f"{ANALYSIS / 'runtime_slice_size.py'}:{name}")
+    _, function = analysis.check_program(owner, owner.entry_function())
+    call = next(
+        node
+        for node in core.collect_exprs(function.body)
+        if isinstance(node, expr.Call) and type(node.target).__name__ in ("RMSNorm", "SoftMax", "LayerNorm")
+    )
+    ctx = typeinfer.TypeInferContext()
+    typeinfer.inference_type(call, ctx)
+    extent = ctx.type_of(call.args[0]).shape[1]
+    walked = [value for relation in access.relations_of(call, ctx) for value in relation.values.values()]
+    assert walked and all(value is extent for value in walked)
 
 
 def test_capacity_overflow_reports_error() -> None:
