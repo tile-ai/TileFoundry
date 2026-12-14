@@ -20,14 +20,13 @@ Importing TIR or running its Python Evaluator does not invoke this header.
 Authored programs own matrix multiplication, model routers, weight packing and
 model contexts. The instruction reference header does not own them.
 
-The Python Evaluator translates the original C emulation semantics. Test-only
-original C sources and an emulate-only wrapper provide its differential oracle.
-The oracle does not include the hardware test harness or native AMX header.
+The Evaluator calls the C emulator shipped with the package. First use builds
+the emulator with Ninja and a C/C++ toolchain. The build uses the emulator
+sources and the tvm-ffi binding.
 
 The Python TIR has 39 static Op classes for these 24 instruction families.
 Versioned names such as `T.amx.extrx_v2` select fixed semantics. The class's
-`generation` constant configures reference evaluation, including the test-only
-C simulator environment. The constant does not change the native opcode. The
-constant does not expose a public runtime version selector. The compilation
-Target controls which static capabilities it admits. Callers must choose a
-supported instruction.
+`generation` constant configures the C emulator during evaluation. The constant
+does not change the native opcode or expose a public runtime version selector.
+The compilation Target controls which static capabilities it admits. Callers
+must choose a supported instruction.

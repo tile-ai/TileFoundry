@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <string.h>
+#include "fp.h"
 
 typedef union amx_reg {
     uint8_t u8[64];
@@ -10,7 +11,7 @@ typedef union amx_reg {
     int8_t i8[64];
     int16_t i16[32];
     int32_t i32[16];
-    _Float16 f16[32];
+    amx_f16 f16[32];
     float f32[16];
     double f64[8];
 } amx_reg;

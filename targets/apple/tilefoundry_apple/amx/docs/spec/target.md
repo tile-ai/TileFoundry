@@ -180,8 +180,8 @@ These capability partitions come from the original C emulator and its
 The reference [README](https://github.com/corsix/amx/blob/main/README.md) records
 BF16 added with AppleM2, extra load/MATINT modes with AppleM3, and changed extraction/vector
 offset behavior with AppleM4. They are reverse-engineered source claims, not native
-measurements, Apple's official ISA numbering, or proof of loadability. CPU
-oracle comparisons do not discover or exercise native AMX capabilities.
+measurements, Apple's official ISA numbering, or proof of loadability. The CPU
+emulator does not discover or exercise native AMX capabilities.
 Existing measured performance entries remain unchanged; no new per-instruction
 rate is invented. The runtime header is for agent reference and no AMX codegen
 or automatic native dispatch is provided.
