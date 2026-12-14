@@ -69,6 +69,20 @@ def empty_without_default(value):
     return False
 
 
+def flat_layout_text(value) -> bool:
+    """Whether a plain layout prints as its shape tuple, and its strides when not default."""
+    return (
+        isinstance(value, types.Layout)
+        and isinstance(value.shape, tuple)
+        and not any(isinstance(entry, tuple) for entry in (*value.shape, *value.strides))
+    )
+
+
+def strideless(value) -> bool:
+    """Whether a layout prints as its shape alone, the form the parser gives default strides."""
+    return flat_layout_text(value) and value.strides == types.Layout(value.shape).strides
+
+
 def ceildiv_operands(value: expr.Call) -> tuple[object, object] | None:
     """Recover the public constructor from ceildiv's canonical arithmetic tree."""
     if not isinstance(value.target, expr.DimFloorDiv) or len(value.args) != 2:
@@ -438,11 +452,17 @@ class PythonPrinter(core.PrinterBase, expr.Functor[str], types.TypeFunctor[str])
     def shard_surface(self, value: types.ShardLayout, ctx=None, *, storage=None) -> str | None:
         """Render shard layout sugar only when every mesh axis has a scope binding.
 
-        The sugar states one extent per tensor axis, each a dimension
-        expression, so it declines a layout whose modes are grouped by tile
-        axis: writing the groups in would emit a line the parser refuses.
+        The sugar states one extent per tensor axis, each a dimension expression, so it declines
+        a layout whose modes are grouped by tile axis: writing the groups in would emit a line the
+        parser refuses. It declines a value the parser would read back as another value, see
+        [inspection §2.3](docs/spec/inspection.md#23-dsl-text-forms). A sliced binding names its
+        own mesh as the unit set, and so does a slice written out rather than bound. Inside a mesh
+        scope, all-Broadcast sugar must load back as the value before the topology filter, see
+        ``lays_back``.
         """
-        value = ir_utils.filter_topologies(value)
+        if strideless(value.layout) and ir_utils.canonical_layout(value) is not value:
+            return self.stated_broadcast(value, ctx)
+        original, value = value, ir_utils.filter_topologies(value)
         layout = value.layout
         operand = None
         if isinstance(layout, types.ComposedLayout) and isinstance(layout.outer, types.Layout):
@@ -455,16 +475,17 @@ class PythonPrinter(core.PrinterBase, expr.Functor[str], types.TypeFunctor[str])
                 current = ir_utils.filter_topologies(types.ShardLayout(layout, tuple(
                     types.Broadcast() for _ in range(len(current.shape))
                 ), current)).mesh
-                if current == value.mesh:
-                    return f"{operand} @ {ctx.mesh_bindings[-1][1]}"
+                innermost = ctx.mesh_bindings[-1]
+                if current == value.mesh and self.lays_back(original, ctx, innermost.mesh):
+                    return f"{operand} @ {innermost.name}"
         in_body = ctx is not None and ctx.mesh_scope is not None
-        unit = (
-            None
-            if ctx is None or operand is None
-            else ctx.mesh_alias(value.mesh, declared=not in_body)
-            or ctx.mesh_slice(value.mesh, declared=not in_body)
+        bound = None if ctx is None or operand is None else ctx.mesh_binding(value.mesh, declared=not in_body)
+        unit = (bound and bound.name) or (
+            None if ctx is None or operand is None else ctx.mesh_slice(value.mesh, declared=not in_body)
         )
         if unit is not None and all(isinstance(attr, types.Broadcast) for attr in value.attrs):
+            if in_body and not self.lays_back(original, ctx, value.mesh):
+                return None
             return f"{operand} @ {unit}"
         names = value.mesh.names
         if (
@@ -478,18 +499,28 @@ class PythonPrinter(core.PrinterBase, expr.Functor[str], types.TypeFunctor[str])
             isinstance(entry, tuple) for entry in (*layout.shape, *(layout.strides or ()))
         ):
             return None
-        scope = set(ir_utils.topology_names(ctx.mesh_scope)) if in_body else set()
-        refs = tuple(
-            (f"{unit}.{names[index]}" if unit is not None else None)
-            or ctx.mesh_axis_alias(value.mesh, index)
-            or (
-                ctx.mesh_axis_alias(value.mesh, index, declared=True)
-                if not in_body or (isinstance(attr, types.Varying) and topology not in scope)
-                else None
-            )
-            for index, (attr, (topology, _)) in enumerate(zip(value.attrs, ir_utils.axis_keys(value.mesh)))
+        bindings = tuple(
+            ((bound, f"{unit}.{names[index]}") if unit is not None else None)
+            or ctx.mesh_axis_binding(value.mesh, index)
+            or (ctx.mesh_axis_binding(value.mesh, index, declared=True) if not in_body else None)
+            for index in range(len(names))
         )
-        if any(ref is None for ref in refs):
+        if any(binding is None for binding in bindings):
+            return None
+        refs = tuple(ref for _, ref in bindings)
+        written = dict.fromkeys(
+            binding
+            for (binding, _), attr in zip(bindings, value.attrs)
+            if not isinstance(attr, types.Broadcast)
+        )
+        named = [
+            (value.mesh, value.mesh)
+            if binding is None
+            else (binding.mesh, binding.mesh if binding.sliced else None)
+            for binding in written
+        ]
+        unit_set = next((mesh for _, mesh in named if mesh is not None), None)
+        if unit_set is not None and any(mesh != unit_set for mesh, _ in named):
             return None
 
         splits: dict[int, list[str]] = {}
@@ -506,20 +537,37 @@ class PythonPrinter(core.PrinterBase, expr.Functor[str], types.TypeFunctor[str])
                 return None
         if not splits and not partials:
             return None
+        if in_body and not self.scope_reads_back(value, ctx, unit_set):
+            return None
         if isinstance(layout, types.ComposedLayout):
             return operand + " @ {" + ", ".join(partials) + "}"
         states = partials
 
         explicit = True
+        owners = None
         if storage is not None and ctx is not None and ctx.target is not None:
+            owners = ctx.target.storage_owners
             default = types.ShardLayout.from_modes(
                 value.layout.shape,
                 value.mesh,
                 value.attrs,
                 storage=storage,
-                owners=ctx.target.storage_owners,
+                owners=owners,
             )
             explicit = layout != default.layout
+        try:
+            built = types.ShardLayout.from_logical(
+                layout.shape,
+                value.mesh,
+                value.attrs,
+                storage=storage,
+                owners=owners,
+                strides=layout.strides if explicit else None,
+            )
+        except (TypeError, ValueError):
+            return None
+        if (built.layout, built.attrs) != (layout, value.attrs):
+            return None
         if explicit and any(
             axis in splits and self.dim_entry(dim_value, ctx, nested=True) != self.dim_entry(dim_value, ctx)
             for axis, dim_value in enumerate(layout.shape)
@@ -543,6 +591,60 @@ class PythonPrinter(core.PrinterBase, expr.Functor[str], types.TypeFunctor[str])
         if states:
             operand += " @ {" + ", ".join(states) + "}"
         return operand
+
+    def stated_broadcast(self, value: types.ShardLayout, ctx) -> str | None:
+        """All-Broadcast sugar with its strides written, when it loads back as *value* itself.
+
+        Written as its shape alone, sugar over every unit loads as the plain layout; with its
+        strides it keeps the ``ShardLayout`` the parser lays on the scope, see
+        [shard surface syntax sugar](docs/spec/shard.md#surface-syntax-sugar). So only a value
+        laid on the whole scope is written so, and any other is written in full.
+        """
+        if ctx is None or ctx.mesh_scope is None:
+            return None
+        innermost = ctx.mesh_bindings[-1]
+        if not self.lays_back(value, ctx, innermost.mesh):
+            return None
+        layout = value.layout
+        strides = self.shape_tuple(layout.strides, ctx)
+        return f"({self.shape_tuple(layout.shape, ctx)}, {strides}) @ {innermost.name}"
+
+    def scope_layout(
+        self, value: types.ShardLayout, ctx, unit_set: types.Mesh | None
+    ) -> types.ShardLayout | None:
+        """*value* laid as the parser lays sugar naming *unit_set*; None when the parser refuses it.
+
+        The parser lays sugar on the whole scope, or on the scope with the topologies of the unit
+        set it names replaced by the unit set's. Each mesh axis there that *value* does not name
+        holds Broadcast.
+        """
+        scope = ctx.mesh_scope
+        if unit_set is not None:
+            if not ir_utils.units_within(unit_set, scope):
+                return None
+            scope = ir_utils.unit_set_in_scope(unit_set, scope)
+        held = dict(zip(ir_utils.axis_keys(value.mesh), value.attrs))
+        attrs = tuple(held.get(key, types.Broadcast()) for key in ir_utils.axis_keys(scope))
+        return types.ShardLayout(value.layout, attrs, scope)
+
+    def lays_back(self, value: types.ShardLayout, ctx, unit_set: types.Mesh | None) -> bool:
+        """Whether all-Broadcast sugar naming *unit_set* loads back as *value* itself.
+
+        The parser keeps the layout it lays on the scope with no topology filter, so that layout
+        must hold every topology of *value* and no other. Sugar that states only the shape and
+        covers every unit is the exception: it loads as a plain layout, see
+        [shard surface syntax sugar](docs/spec/shard.md#surface-syntax-sugar), so
+        ``shard_surface`` writes such a value with its strides first.
+        """
+        return self.scope_layout(value, ctx, unit_set) == value
+
+    def scope_reads_back(self, value: types.ShardLayout, ctx, unit_set: types.Mesh | None) -> bool:
+        """Whether *value*, laid as ``scope_layout`` lays it, filters back to it.
+
+        A mesh axis of *value* outside the scope is lost, so the two differ.
+        """
+        laid = self.scope_layout(value, ctx, unit_set)
+        return laid is not None and ir_utils.filter_topologies(laid) == value
 
     def visit_TensorType(self, value: types.TensorType, ctx=None) -> str:
         result = (
@@ -633,13 +735,9 @@ class PythonPrinter(core.PrinterBase, expr.Functor[str], types.TypeFunctor[str])
         """Use composition operators only where the parser expects a layout."""
         if isinstance(value, types.ShardLayout):
             return self.shard_surface(value, ctx, storage=storage) or self.visit(value, ctx)
-        if (
-            isinstance(value, types.Layout)
-            and isinstance(value.shape, tuple)
-            and not any(isinstance(entry, tuple) for entry in (*value.shape, *value.strides))
-        ):
+        if flat_layout_text(value):
             shape = self.shape_tuple(value.shape, ctx)
-            if value.strides == types.Layout(value.shape).strides:
+            if strideless(value):
                 return shape
             return f"({shape}, {self.shape_tuple(value.strides, ctx)})"
         if not isinstance(value, types.ComposedLayout) or not isinstance(value.outer, types.Layout):

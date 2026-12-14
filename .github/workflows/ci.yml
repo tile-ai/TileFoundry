@@ -3,8 +3,7 @@ name: ci
 on:
   pull_request:
     branches: [main]
-  push:
-    branches: [main]
+  merge_group:
   workflow_dispatch:
 
 concurrency:
@@ -150,6 +149,7 @@ jobs:
           files: test_results/coverage-source.xml
           flags: source
           disable_search: true
+          override_branch: ${{ github.event_name == 'merge_group' && 'main' || '' }}
       - uses: codecov/codecov-action@v5
         if: always() && !github.event.pull_request.head.repo.fork && hashFiles('test_results/coverage-installed.xml') != ''
         with:
@@ -157,3 +157,4 @@ jobs:
           files: test_results/coverage-installed.xml
           flags: installed
           disable_search: true
+          override_branch: ${{ github.event_name == 'merge_group' && 'main' || '' }}

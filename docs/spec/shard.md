@@ -750,6 +750,7 @@ for the whole Reshard.
 | `(8 @ t.w, 16) @ {t.l @ P("sum")}` | Split shard attr with Partial values on `t.l` |
 | `(4, 8) @ m[0]` | All-Broadcast `ShardLayout` on the slice `m[0]` |
 | `(4, 8) @ s` | All-Broadcast `ShardLayout` on the mesh bound to `s`; plain when `s` covers every unit |
+| `((4, 8), (1, 4)) @ s` | All-Broadcast `ShardLayout` on `s` with the stated strides, kept also when `s` covers every unit, as a `Layout` or composed operand is |
 | `(4, 8) @ {m[0].pp @ V()}` | Varying on mesh axis `pp` of the slice `m[0]` |
 | `(8 @ m[1].cp, 16)` | Split over mesh axis `cp` of the slice `m[1]` |
 | `((8 @ t.w, 16), (16, 1)) @ {t.l @ P("sum")}` | Shard layout with explicit strides and Partial values |
@@ -837,7 +838,9 @@ Let `sl: ShardLayout`, `T: TensorType`, and `G = sl.layout.shape`.
   on every `Split`-bound layout dim. The parser canonicalizes surface sugar `N @ m.a` with
   `N > mesh_extent(a)` at parse time into a
   factorised form, `(mesh_extent(a) @ m.a, N // mesh_extent(a))`. The
-  factorised residual axis enters the IR as a non-`Split` layout dim. See
+  factorised residual axis enters the IR as a non-`Split` layout dim. A stated stride `s` of
+  the axis spreads row-major over the factors, `(N // mesh_extent(a) * s, s)` here, which keeps
+  the address of every coordinate. See
   [parser §2.1](./parser.md#21-syntax). A symbolic logical axis split across
   multiple mesh axes MUST be factored in mesh-axis order by exact successive
   quotients. Equal extents yield one. A `DimMul` containing the mesh extent
