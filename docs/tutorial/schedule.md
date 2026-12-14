@@ -466,7 +466,7 @@ class GEMM_8192X17408X5120_OPTIMAL:
                             mesh=Mesh((Topology("cta", 132), Topology("thread", 384)), layout=ComposedLayout(
                                 inner=None,
                                 offset=128,
-                                outer=Layout((132, 2, 4, 8, 4), (384, 128, 32, 4, 1)),
+                                outer=Layout(((132,), (2, 4, 8, 4)), ((384,), (128, 32, 4, 1))),
                             ), names=("persistent", "group", "warp", "lane8", "lane4")),
                         ),
                             "rmem",
