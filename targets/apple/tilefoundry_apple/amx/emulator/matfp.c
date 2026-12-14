@@ -5,7 +5,7 @@
 #define MATFP_INDEXED_LOAD_4BIT (1ull << 48)
 
 float bf16_to_f32(uint32_t x);
-_Float16 vecfp_alu16(_Float16 x, _Float16 y, _Float16 z, int alumode);
+amx_f16 vecfp_alu16(amx_f16 x, amx_f16 y, amx_f16 z, int alumode);
 uint16_t vecfp_alu_bf16(uint16_t x, uint16_t y, uint16_t z, int alumode);
 float vecfp_alu32(float x, float y, float z, int alumode);
 double vecfp_alu64(double x, double y, double z, int alumode);
@@ -85,8 +85,8 @@ void emulate_AMX_MATFP(amx_state* state, uint64_t operand) {
                 if (!((y_enable >> (j*xybytes)) & 1)) continue;
                 for (uint32_t i = 0; i < 32; i += 1) {
                     if (!((x_enable >> (i*xybytes)) & 1)) continue;
-                    _Float16* z = &state->z[bit_select(j*2, z_row, 1)].f16[i];
-                    *z = omask ? vecfp_alu16(x.f16[i], y.f16[j], *z, alumode) : 0;
+                    amx_f16* z = &state->z[bit_select(j*2, z_row, 1)].f16[i];
+                    *z = omask ? vecfp_alu16(x.f16[i], y.f16[j], *z, alumode) : FP16_ZERO;
                 }
             }
         }
@@ -96,8 +96,8 @@ void emulate_AMX_MATFP(amx_state* state, uint64_t operand) {
             for (uint32_t i = 0; i < 32; i += 1) {
                 if (!((x_enable >> (i*xybytes)) & 1)) continue;
                 float* z = &state->z[bit_select(j*2, i, 1)].f32[i >> 1];
-                float xf = bf16 ? bf16_to_f32(x.u16[i]) : x.f16[i];
-                float yf = bf16 ? bf16_to_f32(y.u16[j]) : y.f16[j];
+                float xf = bf16 ? bf16_to_f32(x.u16[i]) : fp_f16_to_f32(x.f16[i]);
+                float yf = bf16 ? bf16_to_f32(y.u16[j]) : fp_f16_to_f32(y.f16[j]);
                 *z = omask ? vecfp_alu32(xf, yf, *z, alumode) : 0;
             }
         }

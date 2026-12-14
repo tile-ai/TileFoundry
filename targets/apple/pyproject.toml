@@ -25,6 +25,10 @@ include = ["tilefoundry_apple", "tilefoundry_apple.*"]
 [tool.setuptools.package-data]
 "tilefoundry_apple.amx" = [
     "docs/spec/*.md",
+    "emulator/*.c",
+    "emulator/*.h",
+    "emulator/*.cpp",
+    "emulator/LICENSE",
     "include/tilefoundry/runtime/amx/*.h",
     "include/tilefoundry/runtime/amx/LICENSE",
 ]

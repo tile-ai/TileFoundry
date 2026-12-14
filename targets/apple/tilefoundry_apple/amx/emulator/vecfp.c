@@ -20,7 +20,7 @@ uint16_t bf16_fma(uint16_t x, uint16_t y, uint16_t z) { // Compute x * y + z
         int32_t var##_e = (var >> 7) & 255; /* (biased) exponent */ \
         uint32_t var##_m = (var & 127) ^ 128; /* mantissa (including implicit bit) */ \
         if (var##_e == 0) { /* convert denormal to something closer to normal */ \
-            var##_e = 25 - __builtin_clz(var##_m ^= 128); \
+            var##_e = 25 - fp_clz32(var##_m ^= 128); \
             var##_m <<= 1 - var##_e; \
         }
     bf16_unpack(x)
@@ -114,44 +114,44 @@ uint16_t vecfp_alu_bf16(uint16_t x, uint16_t y, uint16_t z, int alumode) {
     return z;
 }
 
-_Float16 vecfp_alu16(_Float16 x, _Float16 y, _Float16 z, int alumode) {
+amx_f16 vecfp_alu16(amx_f16 x, amx_f16 y, amx_f16 z, int alumode) {
     switch (alumode) {
-    case 0: __asm("fmadd %h0, %h1, %h2, %h3" : "=w"(z) : "w"(x), "w"(y), "w"(z)); break;
-    case 1: __asm("fmsub %h0, %h1, %h2, %h3" : "=w"(z) : "w"(x), "w"(y), "w"(z)); break;
-    case 4: z = (x <= (_Float16)0) ? (_Float16)0 : y; break;
-    case 5: __asm("fmin %h0, %h1, %h2" : "=w"(z) : "w"(x), "w"(z)); break;
-    case 7: __asm("fmax %h0, %h1, %h2" : "=w"(z) : "w"(x), "w"(z)); break;
-    case 10: z = x * y; break;
-    case 11: z = z + x; break;
-    case 12: z = z + y; break;
+    case 0: z = fp_fma16(x, y, z); break;
+    case 1: z = fp_fms16(x, y, z); break;
+    case 4: z = fp_le0_16(x) ? FP16_ZERO : y; break;
+    case 5: z = fp_min16(x, z); break;
+    case 7: z = fp_max16(x, z); break;
+    case 10: z = fp_mul16(x, y); break;
+    case 11: z = fp_add16(z, x); break;
+    case 12: z = fp_add16(z, y); break;
     }
     return z;
 }
 
 float vecfp_alu32(float x, float y, float z, int alumode) {
     switch (alumode) {
-    case 0: __asm("fmadd %s0, %s1, %s2, %s3" : "=w"(z) : "w"(x), "w"(y), "w"(z)); break;
-    case 1: __asm("fmsub %s0, %s1, %s2, %s3" : "=w"(z) : "w"(x), "w"(y), "w"(z)); break;
+    case 0: z = fp_fma32(x, y, z); break;
+    case 1: z = fp_fms32(x, y, z); break;
     case 4: z = (x <= 0.f) ? 0.f : y; break;
-    case 5: __asm("fmin %s0, %s1, %s2" : "=w"(z) : "w"(x), "w"(z)); break;
-    case 7: __asm("fmax %s0, %s1, %s2" : "=w"(z) : "w"(x), "w"(z)); break;
-    case 10: z = x * y; break;
-    case 11: z = z + x; break;
-    case 12: z = z + y; break;
+    case 5: z = fp_min32(x, z); break;
+    case 7: z = fp_max32(x, z); break;
+    case 10: z = fp_dn32(x * y); break;
+    case 11: z = fp_dn32(z + x); break;
+    case 12: z = fp_dn32(z + y); break;
     }
     return z;
 }
 
 double vecfp_alu64(double x, double y, double z, int alumode) {
     switch (alumode) {
-    case 0: __asm("fmadd %d0, %d1, %d2, %d3" : "=w"(z) : "w"(x), "w"(y), "w"(z)); break;
-    case 1: __asm("fmsub %d0, %d1, %d2, %d3" : "=w"(z) : "w"(x), "w"(y), "w"(z)); break;
+    case 0: z = fp_fma64(x, y, z); break;
+    case 1: z = fp_fms64(x, y, z); break;
     case 4: z = (x <= 0.) ? 0. : y; break;
-    case 5: __asm("fmin %d0, %d1, %d2" : "=w"(z) : "w"(x), "w"(z)); break;
-    case 7: __asm("fmax %d0, %d1, %d2" : "=w"(z) : "w"(x), "w"(z)); break;
-    case 10: z = x * y; break;
-    case 11: z = z + x; break;
-    case 12: z = z + y; break;
+    case 5: z = fp_min64(x, z); break;
+    case 7: z = fp_max64(x, z); break;
+    case 10: z = fp_dn64(x * y); break;
+    case 11: z = fp_dn64(z + x); break;
+    case 12: z = fp_dn64(z + y); break;
     }
     return z;
 }
@@ -284,8 +284,8 @@ void emulate_AMX_VECFP(amx_state* state, uint64_t operand) {
                 for (uint32_t i = 0; i < 32; i += 1) {
                     if (!((x_enable >> (i*xybytes)) & 1)) continue;
                     uint32_t j = broadcast_y ? ((operand >> 32) & 0x1f) : i;
-                    _Float16* z = &state->z[z_row].f16[i];
-                    *z = omask ? vecfp_alu16(x.f16[i & ximask], y.f16[j], *z, alumode) : 0;
+                    amx_f16* z = &state->z[z_row].f16[i];
+                    *z = omask ? vecfp_alu16(x.f16[i & ximask], y.f16[j], *z, alumode) : FP16_ZERO;
                 }
             }
         } else if (zbits == 32 && xybits == 16) {
@@ -293,8 +293,8 @@ void emulate_AMX_VECFP(amx_state* state, uint64_t operand) {
                 if (!((x_enable >> (i*xybytes)) & 1)) continue;
                 uint32_t j = broadcast_y ? ((operand >> 32) & 0x1f) : i;
                 float* z = &state->z[bit_select(z_row, i, 1)].f32[i >> 1];
-                float xf = bf16 ? bf16_to_f32(x.u16[i & ximask]) : x.f16[i & ximask];
-                float yf = bf16 ? bf16_to_f32(y.u16[j]) : y.f16[j];
+                float xf = bf16 ? bf16_to_f32(x.u16[i & ximask]) : fp_f16_to_f32(x.f16[i & ximask]);
+                float yf = bf16 ? bf16_to_f32(y.u16[j]) : fp_f16_to_f32(y.f16[j]);
                 *z = omask ? vecfp_alu32(xf, yf, *z, alumode) : 0;
             }
         } else if (zbits == 32 && xybits == 32) {
