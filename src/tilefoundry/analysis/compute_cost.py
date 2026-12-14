@@ -408,4 +408,5 @@ __all__ = [
     "inflight_bytes",
     "local_duration_ns",
     "with_dependencies",
+    "work_rate",
 ]
