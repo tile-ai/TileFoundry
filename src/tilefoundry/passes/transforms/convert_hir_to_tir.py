@@ -268,6 +268,11 @@ class TirBuilder:
 
     @contextmanager
     def region(self, *, owner=None, mesh=None, binding=None, loop=None):
+        """Enter a scope: a new one for a new *mesh* or a *loop*, else *owner*'s or the current one.
+
+        When a *loop* comes with its ``LoopRegion`` as *owner*, its index takes the values
+        of that region's index, so it carries the range type inference recorded there, if any.
+        """
         if mesh is not None and owner is None:
             current = self.blocks[-1].mesh
             if current is not None and current == mesh:
@@ -288,6 +293,10 @@ class TirBuilder:
         if loop is not None:
             region.bind_var(loop[0])
             self.loops.append(loop)
+            if isinstance(owner, core.LoopRegion):
+                stored = expr.get_metadata(owner.induction_var, expr.RangeMetadata)
+                if stored is not None:
+                    loop[0].attach_metadata(stored)
         try:
             yield region
         finally:

@@ -23,6 +23,8 @@
 #include <type_traits>
 #include <utility>
 
+#include <tilefoundry/runtime/cpu/integer.h>
+
 namespace tilefoundry {
 
 /// Hardware warp width.

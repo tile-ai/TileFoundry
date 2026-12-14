@@ -1,19 +1,15 @@
-"""Type inference, access, cost and Python evaluation shared by the AMX Ops.
-
-Logical AMX fragment adapters to the sole Python instruction semantics.
+"""Type inference, access, cost and evaluation shared by the AMX Ops.
 
 Physical register state is internal scratch. Public operands remain typed logical
-fragments; their operand addresses describe byte locations, not arithmetic
-conversions. This module never loads a C oracle or dispatches native AMX.
+fragments. Their operand addresses locate bytes in the C emulator's scratch state.
 """
 
 from tilefoundry import utils
 from tilefoundry.interfaces import access, cost, evaluator, schedule, typeinfer
 from tilefoundry.ir import expr
-from tilefoundry_apple.amx import evaluator as amx_evaluator
 
 from .common import access as common_access
-from .common import check_types, encode, infer, operand_addresses
+from .common import check_types, emulator, encode, infer, operand_addresses
 from .common import cost as common_cost
 
 
@@ -31,16 +27,6 @@ def byte_addresses(binding, count, nbytes):
             yield address % 512 if bank in ("x", "y") else address
 
 
-def buffers(state):
-    return {
-        "x": state.x,
-        "y": state.y,
-        "z": state.z,
-        "memory": state.memory,
-        "lifecycle": bytearray([int(state.enabled)]),
-    }
-
-
 def evaluate(ctx):
     op = ctx.op
     types = tuple(value.type for value in ctx.args)
@@ -51,8 +37,15 @@ def evaluate(ctx):
     values = dict(zip(roles, ctx.args, strict=True))
     if set(bindings) != set(roles):
         raise ValueError("AMX operand addresses must describe every logical operand")
-    state = amx_evaluator.AMXState(version=op.generation)
-    banks = buffers(state)
+    registers = bytearray(5120)
+    view = memoryview(registers)
+    banks = {
+        "x": view[:512],
+        "y": view[512:1024],
+        "z": view[1024:],
+        "memory": bytearray(4096),
+        "lifecycle": bytearray(1),
+    }
     assigned = {}
     addresses = {}
     read_roles = {p.name for p in params if p.effect & expr.MemoryEffect.READ}
@@ -81,9 +74,14 @@ def evaluate(ctx):
             assigned[key] = byte
             bank[address] = byte
         addresses[role] = locations
-    state.restore_enabled(bool(banks["lifecycle"][0]))
-    getattr(amx_evaluator, "emulate_amx_" + op.mnemonic.lower())(state, encode(op))
-    banks = buffers(state)
+    if op.mnemonic == "SET":
+        if banks["lifecycle"][0]:
+            raise RuntimeError("AMX is already enabled")
+        banks["lifecycle"][0] = 1
+    elif op.mnemonic == "CLR":
+        banks["lifecycle"][0] = 0
+    else:
+        emulator.emulate(op.mnemonic, op.generation, encode(op), registers, banks["memory"])
     writes = tuple(op.writes)
     for role in writes:
         value = values[role]

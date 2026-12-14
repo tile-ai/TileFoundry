@@ -6,4 +6,4 @@ from .context import TypeInferContext, TypeInferResults
 from .reachability import check_input_reachability
 from .registry import register, registry
 from .shard_propagate import derive_output_shard_layout, induction_type, unite_varying
-from .visitor import TypeInferVisitor, infer_function, inference_type
+from .visitor import TypeInferVisitor, infer_function, inference_type, loop_range
