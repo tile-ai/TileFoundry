@@ -366,7 +366,7 @@ def z_matrix_layout(lanes, xybytes, zbytes):
     ratio = zbytes // xybytes
     if ratio == 1:
         return pattern.Layout((lanes, lanes), (64 // xybytes * xybytes, 1))
-    return pattern.Layout((lanes, (ratio, lanes // ratio)), (64 // xybytes, (64 // zbytes, 1)))
+    return pattern.Layout((lanes, (lanes // ratio, ratio)), (64 // xybytes, (1, 64 // zbytes)))
 
 
 def layout_offsets(t):
@@ -659,7 +659,7 @@ def z_vector_layout(mode, repeat):
     rows = int(repeat)
     if ratio == 1:
         return pattern.Layout((rows, lanes), ((64 // rows) * 64 // zb, 1))
-    return pattern.Layout((rows, (ratio, lanes // ratio)), ((64 // rows) * 64 // zb, (64 // zb, 1)))
+    return pattern.Layout((rows, (lanes // ratio, ratio)), ((64 // rows) * 64 // zb, (1, 64 // zb)))
 
 
 def vector_input_layout(lanes, repeat, is_y):
@@ -693,7 +693,7 @@ def int_matrix_layout(xbytes, ybytes, zbytes):
     if ratio == 1:
         return pattern.Layout((64 // step, lanes), (step * 64 // zbytes, 1))
     return pattern.Layout(
-        (64 // step, (ratio, lanes // ratio)), (step * 64 // zbytes, (64 // zbytes, 1))
+        (64 // step, (lanes // ratio, ratio)), (step * 64 // zbytes, (1, 64 // zbytes))
     )
 
 
@@ -704,8 +704,8 @@ def int_vector_layout(xbytes, ybytes, zbytes, repeat):
     if ratio == 1:
         return pattern.Layout((int(repeat), lanes), ((64 // int(repeat)) * 64 // zbytes, 1))
     return pattern.Layout(
-        (int(repeat), (ratio, lanes // ratio)),
-        ((64 // int(repeat)) * 64 // zbytes, (64 // zbytes, 1)),
+        (int(repeat), (lanes // ratio, ratio)),
+        ((64 // int(repeat)) * 64 // zbytes, (1, 64 // zbytes)),
     )
 
 
