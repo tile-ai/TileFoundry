@@ -395,6 +395,63 @@ def test_lowered_storage_holds_its_layout_as_the_parser_does(fixture):
         assert held == stored == typed == types.normalize_layout(stored)
 
 
+def _signature(node, variables):
+    """*node* as its ops with their kinds and its leaves.
+
+    A constant dimension is its value, which may fold. A variable is the order in which
+    *variables* first met it, so a renamed one keeps its place and another one does not.
+    """
+    if expr.is_dim_op_call(node):
+        value = expr.static_dim_value(services.normalize_dim(node))
+        if value is not None:
+            return value
+    if isinstance(node, expr.Constant):
+        return repr(node.value) if isinstance(node.value, bool) else node.value
+    if isinstance(node, expr.Var):
+        return "Var", variables.setdefault(id(node), len(variables))
+    target = node.target if isinstance(node, expr.Call) else None
+    children = tuple(_signature(child, variables) for child in core.expr_children(node))
+    return type(node).__name__, type(target).__name__, getattr(target, "kind", None), children
+
+
+class _Signatures(core.StmtExprVisitor[None]):
+    def __init__(self):
+        self.found = []
+        self.variables = {}
+
+    def visit_expr(self, node, ctx=None):
+        self.found.append(_signature(node, self.variables))
+
+
+@pytest.mark.parametrize(
+    "selection",
+    (
+        "integration/tuple_selections.py:ScalarRuntimePick",
+        "passes/loop_scalars.py:CountDown",
+        "passes/sync_staged_ahead.py:FourSlices",
+    ),
+    ids=("bound", "argument", "condition"),
+)
+def test_lowered_scalar_arithmetic_loads_back_as_dimension_ops(selection):
+    """Integer arithmetic of a prim_func loads back as the dimension ops lowering wrote.
+
+    It appears in a binding, an op argument and an ``if`` condition. Every body expression
+    keeps its ops and their kinds, its variables, and a constant one its value.
+    """
+    lowered = _finalized(cli.load_authored_ir(str(FIXTURES / selection)))
+    signatures = []
+    for root in (lowered, reload(inspection.as_script(lowered), lowered.name)):
+        found = []
+        for module in core.module_definition_order(root):
+            for function in module.functions:
+                if isinstance(function, core.PrimFunction):
+                    visitor = _Signatures()
+                    visitor.visit(function.body)
+                    found.append((function.name, visitor.found))
+        signatures.append(sorted(found, key=lambda pair: pair[0]))
+    assert signatures[0] and signatures[1] == signatures[0]
+
+
 _UNIT =expr.Var("unit", type=types.TensorType.from_scalar(expr.DType.i64))
 
 

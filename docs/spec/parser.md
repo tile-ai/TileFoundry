@@ -128,6 +128,16 @@ parameters, and new names read by following statements. Bindings produced by
 nested loops or mesh scopes follow the same rule. The parser reads a TIR loop
 bound that is not a literal as the dimension arithmetic that the loop was
 lowered from. A bound that names a mesh coordinate reads back as it was printed.
+In a prim_func, `+`, `-`, `*`, `//` and `%` between two integer scalars build
+the dimension ops through `simplify_dim`, as lowering writes scalar arithmetic.
+The scalars may carry any integer dtype, and the result is an `i64` dimension
+([types §4](./types.md#4-dim--symbolic-shape-dimensions)). The rule that both
+operands of a `Binary` carry one dtype ([hir §1.3](./hir.md#13-op)) does not
+apply to this arithmetic. An `if` or `while` condition there is a bool constant,
+a bool scalar name, or one comparison. Each side of that comparison is a
+constant, a scalar name or that arithmetic. The arithmetic alone is an integer,
+not a condition, and a condition that nests another comparison takes that
+arithmetic in none of its comparisons.
 
 ## 2. Syntax and Rules
 

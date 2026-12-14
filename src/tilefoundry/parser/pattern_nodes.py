@@ -72,6 +72,14 @@ from .ast_pattern import (
     slice_size,
 )
 
+DIMENSION_OPERATORS: Mapping[type[ast.operator], str] = MappingProxyType({
+    ast.Add: "add",
+    ast.Sub: "sub",
+    ast.Mult: "mul",
+    ast.FloorDiv: "floordiv",
+    ast.Mod: "mod",
+})
+
 
 def integer_literal(node: ast.Constant, context) -> bool:
     """Whether *node* is an integer constant; a ``bool`` is an ``int`` in Python, but not here."""
@@ -195,13 +203,7 @@ class DimExprPattern(ElementPattern):
             try:
                 left, right = children["left"], children["right"]
                 if isinstance(left, runtime.Expr) or isinstance(right, runtime.Expr):
-                    dimension_op = {
-                        ast.Add: "add",
-                        ast.Sub: "sub",
-                        ast.Mult: "mul",
-                        ast.FloorDiv: "floordiv",
-                        ast.Mod: "mod",
-                    }.get(type(match.node.op))
+                    dimension_op = DIMENSION_OPERATORS.get(type(match.node.op))
                     if dimension_op is not None:
                         return runtime.simplify_dim(dimension_op, (left, right))
                 return match.captures["operator"](left, right)
@@ -3622,6 +3624,9 @@ class BinaryExpressionPattern(ElementPattern):
 
     def construct(self, match, children, context):
         args = (children["left"], children["right"])
+        dimension_op = DIMENSION_OPERATORS.get(type(getattr(match.node, "op", None)))
+        if dimension_op is not None and tir_dimensions(args, context):
+            return runtime.simplify_dim(dimension_op, args)
         placeholder_type = next(
             (arg.type for arg in args if getattr(arg, "type", None) is not None),
             runtime.TensorType.from_scalar(runtime.DType.f32),
@@ -3636,6 +3641,24 @@ class BinaryExpressionPattern(ElementPattern):
         CallBindingRule(),
         AuthoredCallScopeRule(),
         CallTypeInferenceRule(),
+    )
+
+
+def tir_dimensions(args, context) -> bool:
+    """Whether *args* are integer scalars inside a prim_func, where infix arithmetic is a dimension.
+
+    Lowering writes scalar arithmetic with the dimension ops, so the parser reads it back with
+    the same ``simplify_dim``.
+    """
+    return (
+        context.function is not None
+        and context.function.dialect == "tir"
+        and all(
+            isinstance(getattr(arg, "type", None), types.TensorType)
+            and arg.type.shape == ()
+            and isinstance(arg.type.dtype, expr.IntegerDType)
+            for arg in args
+        )
     )
 
 
@@ -5522,7 +5545,7 @@ class IfPattern(ElementPattern):
 
     def construct(self, match, children, context):
         return runtime.If(
-            tir_scalar_expr(match.captures["cond_node"], context),
+            tir_condition(match.captures["cond_node"], context),
             children["then"],
             children.get("else", runtime.Sequential(body=())),
         )
@@ -5549,13 +5572,30 @@ class WhilePattern(ElementPattern):
 
     def construct(self, match, children, context):
         return runtime.While(
-            tir_scalar_expr(match.captures["cond_node"], context), children["body"]
+            tir_condition(match.captures["cond_node"], context), children["body"]
         )
 
     RULES: ClassVar[tuple[AstRule[Any], ...]] = (TirOnlyStatementRule(),)
 
 
-def tir_scalar_expr(node: ast.expr, context):
+def tir_condition(node: ast.expr, context):
+    """An ``if`` or ``while`` condition of a prim_func.
+
+    When it is one comparison and holds no other, its sides may also be integer arithmetic. Any
+    other condition reads as it always has, so a nested comparison keeps the old reading.
+    """
+    comparisons = sum(isinstance(inner, ast.Compare) for inner in ast.walk(node))
+    single = isinstance(node, ast.Compare) and comparisons == 1
+    return tir_scalar_expr(node, context, tir_comparison_side if single else None)
+
+
+def tir_scalar_expr(node: ast.expr, context, read_side=None):
+    """A TIR condition, or one side of a comparison in it.
+
+    *read_side* reads the two sides when *node* is a comparison. Without it this function reads
+    them, so a comparison nested in a side reads as it always has.
+    """
+    read_side = read_side or tir_scalar_expr
     if isinstance(node, ast.Name):
         value = context.lexical_scope.lookup(node.id)
         if isinstance(value, runtime.Expr):
@@ -5565,8 +5605,8 @@ def tir_scalar_expr(node: ast.expr, context):
     if isinstance(node, ast.Compare) and len(node.ops) == 1 and len(node.comparators) == 1:
         kind = EXPR_BINARY_KINDS.get(type(node.ops[0]))
         if kind is not None:
-            lhs = tir_scalar_expr(node.left, context)
-            rhs = tir_scalar_expr(node.comparators[0], context)
+            lhs = read_side(node.left, context)
+            rhs = read_side(node.comparators[0], context)
             return runtime.Call(
                 type=runtime.TensorType.from_scalar(runtime.DType.bool),
                 target=runtime.Binary(kind=runtime.BinaryKind[kind]),
@@ -5577,6 +5617,18 @@ def tir_scalar_expr(node: ast.expr, context):
         context,
         "TIR if predicate must be an integer/bool constant, scalar variable, or supported comparison",
     )
+
+
+def tir_comparison_side(node: ast.expr, context):
+    """One side of a condition's only comparison: what ``tir_scalar_expr`` reads, or arithmetic.
+
+    The integer arithmetic is a dimension, as lowering writes a bound it compares.
+    """
+    if isinstance(node, ast.BinOp) and type(node.op) in DIMENSION_OPERATORS:
+        value = parse_node(ExpressionPattern(), node, context)
+        if expr.is_dim_op_call(value):
+            return value
+    return tir_scalar_expr(node, context)
 
 
 class TupleAssignmentPattern(ElementPattern):
