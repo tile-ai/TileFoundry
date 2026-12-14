@@ -1589,8 +1589,35 @@ CASES = cases(
     ROOT / "tir",
     case_type=ScheduleCase,
     expected=EXPECTED,
+) + (
+    ScheduleCase(
+        path=ROOT.parent / "ops/varying_tile_from_fragments.py",
+        smem_peak=61_440,
+        mbarriers=12,
+        rmem_peaks={
+            "thread@0:32#0": RmemPeak(8, "the row index for loading Q"),
+            "thread@128:256#0": RmemPeak(24_576, "64x96 f32 accumulator"),
+            "thread@128:256#1": RmemPeak(24_576, "accumulator read for staging"),
+            "thread@0:32#1": RmemPeak(8, "the row index for storing the output"),
+            "thread@0:384#0": RmemPeak(24_584, "the accumulator and row index"),
+            "cta@0:2#0": RmemPeak(8, "the row index"),
+        },
+    ),
+    ScheduleCase(
+        path=ROOT.parent / "placed/varying_ring_bitcast.py",
+        smem_peak=36_864,
+        mbarriers=12,
+        rmem_peaks={
+            "thread@0:32#0": RmemPeak(8, "the row index for loading Q and K"),
+            "thread@128:256#0": RmemPeak(8_192, "64x32 f32 accumulator"),
+            "thread@128:256#1": RmemPeak(8_192, "accumulator read for staging"),
+            "thread@0:32#1": RmemPeak(8, "the row index for storing the output"),
+            "thread@0:384#0": RmemPeak(8_200, "the accumulator and row index"),
+            "cta@0:2#0": RmemPeak(8, "the row index"),
+        },
+    ),
 )
-STAGES = {"hir": _hir, "plain": _plain, "tir": _tir, "dim": _dim}
+STAGES = {"hir": _hir, "plain": _plain, "tir": _tir, "dim": _dim, "ops": _hir, "placed": _hir}
 
 
 @pytest.mark.parametrize("case", CASES, ids=lambda case: case.id)
