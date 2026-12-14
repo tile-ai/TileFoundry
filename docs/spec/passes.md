@@ -428,12 +428,13 @@ Call boundaries MAY create matching views of
 existing buffers, but MUST NOT insert copies, scheduling, or storage transfers.
 The original destination remains the call's result after passing its view.
 
-A callee output MAY be in on-chip memory. An smem return MUST copy into the smem
-output buffer supplied by its caller. Other callee returns not bound to that
-output buffer MUST fail with `LoweringError`. The error names the callee and call path.
-It requires an explicit HIR `tf.schedule` copy. Lowering MUST NOT repair such an
-input or schedule logical HIR automatically. Existing root output copying is
-unchanged. Codegen does not support these retained TIR calls and MUST refuse them
+On-chip returns follow the same rules. A read-only view retains its input
+storage. A callee that writes a result MUST write through the caller's
+analyzed destination. Lowering MUST refuse incompatible placement. The
+program MUST schedule any required copy explicitly in HIR. Root output
+copying is unchanged.
+
+Codegen does not support these retained TIR calls and MUST refuse them
 with `no codegen handler for Op <type>` when emission reaches one.
 
 ### 7.2 Target pass points
