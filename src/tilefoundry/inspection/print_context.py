@@ -5,12 +5,25 @@ from __future__ import annotations
 import keyword
 import re
 from contextlib import contextmanager
+from dataclasses import dataclass
 
 from tilefoundry import utils
 from tilefoundry.ir import types
 from tilefoundry.ir import utils as ir_utils
 
 from .mesh_utils import selection_layout
+
+
+@dataclass(frozen=True)
+class MeshBinding:
+    """A name the class body or a ``with`` header binds to a mesh.
+
+    *sliced* holds when the ``with`` header loads back as a slice.
+    """
+
+    mesh: types.Mesh
+    name: str
+    sliced: bool = False
 
 
 def box_text(parent: types.Mesh, box: tuple[slice, ...], alias: str) -> str:
@@ -99,8 +112,8 @@ class PrintContext:
     def __init__(self, *, target=None, value_printer=None, dims: DimNames | None = None) -> None:
         self.imports: set[str] = set()
         self.dims = dims
-        self.mesh_bindings: list[tuple[types.Mesh, str]] = []
-        self.class_bindings: list[tuple[types.Mesh, str]] = []
+        self.mesh_bindings: list[MeshBinding] = []
+        self.class_bindings: list[MeshBinding] = []
         self.used_mesh_names: set[str] = set()
         self.topologies = ()
         self.target = target
@@ -152,30 +165,51 @@ class PrintContext:
         self.used_mesh_names.add(name)
         return name
 
-    def push_mesh(self, mesh: types.Mesh, name: str) -> None:
-        self.mesh_bindings.append((mesh, name))
+    def push_mesh(self, mesh: types.Mesh, name: str, *, sliced: bool = False) -> None:
+        """Bind *mesh* to *name*, *sliced* when its header loads back as a slice."""
+        self.mesh_bindings.append(MeshBinding(mesh, name, sliced))
         self.used_mesh_names.add(name)
+
+    def reads_as_slice(self, mesh: types.Mesh) -> bool:
+        """Whether a ``with`` header for *mesh* loads back as a slice, asked before it is bound."""
+        binding = self.mesh_binding(mesh)
+        return binding.sliced if binding is not None else self.mesh_slice(mesh) is not None
 
     def pop_mesh(self) -> None:
         self.mesh_bindings.pop()
 
     @property
     def mesh_scope(self) -> types.Mesh | None:
-        return ir_utils.from_meshes(*(mesh for mesh, _ in self.mesh_bindings)) if self.mesh_bindings else None
+        meshes = (binding.mesh for binding in self.mesh_bindings)
+        return ir_utils.from_meshes(*meshes) if self.mesh_bindings else None
 
-    def mesh_alias(self, mesh: types.Mesh, *, units: bool = False, declared: bool = True) -> str | None:
+    def mesh_binding(
+        self, mesh: types.Mesh, *, units: bool = False, declared: bool = True
+    ) -> MeshBinding | None:
         """The binding of *mesh*; with *units*, also one naming its axes over the same units.
 
         A ``with`` binding wins over a mesh the class body declares; *declared* False skips those.
         """
         bindings = (*self.class_bindings, *self.mesh_bindings) if declared else self.mesh_bindings
-        for bound, name in reversed(bindings):
-            if bound == mesh or (units and ir_utils.same_mesh(bound, mesh)):
-                return name
+        for binding in reversed(bindings):
+            if binding.mesh == mesh or (units and ir_utils.same_mesh(binding.mesh, mesh)):
+                return binding
         return None
+
+    def mesh_alias(self, mesh: types.Mesh, *, units: bool = False, declared: bool = True) -> str | None:
+        """The name of the binding ``mesh_binding`` finds for *mesh*."""
+        binding = self.mesh_binding(mesh, units=units, declared=declared)
+        return None if binding is None else binding.name
 
     def mesh_axis_alias(self, mesh: types.Mesh, mesh_axis: int, *, declared: bool = False) -> str | None:
         """Name one mesh axis through an active scope binding, or with *declared* a class mesh."""
+        found = self.mesh_axis_binding(mesh, mesh_axis, declared=declared)
+        return None if found is None else found[1]
+
+    def mesh_axis_binding(
+        self, mesh: types.Mesh, mesh_axis: int, *, declared: bool = False
+    ) -> tuple[MeshBinding, str] | None:
+        """The binding ``mesh_axis_alias`` names the axis through, and the name it writes."""
         names = mesh.names
         if mesh_axis >= len(names):
             return None
@@ -184,8 +218,8 @@ class PrintContext:
             (topology for topology in mesh.topologies if topology.name == target_topology_name), None
         )
         bindings = self.class_bindings if declared else self.mesh_bindings
-        for binding_index in range(len(bindings) - 1, -1, -1):
-            bound, alias = bindings[binding_index]
+        for binding in reversed(bindings):
+            bound, alias = binding.mesh, binding.name
             if not bound.names or target_name not in bound.names:
                 continue
             for bound_topology_name, bound_name in ir_utils.axis_keys(bound):
@@ -199,28 +233,29 @@ class PrintContext:
                     and ir_utils.topology_mesh(mesh, target_topology_name).layout
                     == ir_utils.topology_mesh(bound, target_topology_name).layout
                 ):
-                    return f"{alias}.{bound_name}"
+                    return binding, f"{alias}.{bound_name}"
         return None
 
     def mesh_slice(self, mesh: types.Mesh, *, declared: bool = True) -> str | None:
         """Recover ``binding[start:stop]`` for a sliced active mesh, through its parent if any."""
         bindings = (*self.class_bindings, *self.mesh_bindings) if declared else self.mesh_bindings
         if mesh.parent is not None:
-            for bound, alias in reversed(bindings):
-                box = ir_utils.sub_box(bound, mesh) if bound == mesh.parent else None
+            for binding in reversed(bindings):
+                box = ir_utils.sub_box(binding.mesh, mesh) if binding.mesh == mesh.parent else None
                 if box is not None:
-                    return box_text(bound, box, alias)
+                    return box_text(binding.mesh, box, binding.name)
         if not isinstance(mesh.layout, types.ComposedLayout):
             return None
-        for parent, alias in reversed(bindings):
-            text = slice_from_parent(parent, mesh, alias)
+        for binding in reversed(bindings):
+            text = slice_from_parent(binding.mesh, mesh, binding.name)
             if text is not None:
                 return text
         return None
 
     def mesh_selection(self, mesh: types.Mesh) -> tuple[str, types.Layout] | None:
         """Recover a lexical selection and its local composition layout."""
-        for parent, alias in reversed(self.mesh_bindings):
+        for binding in reversed(self.mesh_bindings):
+            parent, alias = binding.mesh, binding.name
             layout = selection_layout(mesh, parent)
             if layout is not None:
                 return alias, layout
@@ -292,6 +327,7 @@ class TirPrintContext(PrintContext):
 
 __all__ = [
     "DimNames",
+    "MeshBinding",
     "PrintContext",
     "HirPrintContext",
     "TirPrintContext",
