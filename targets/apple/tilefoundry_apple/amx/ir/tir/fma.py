@@ -154,7 +154,7 @@ class Fma16(AmxOp):
                         "acc_dtype",
                         {
                             expr.DType.f16: pattern.Layout((32, 32), (64, 1)),
-                            expr.DType.f32: pattern.Layout((32, (2, 16)), (32, (16, 1))),
+                            expr.DType.f32: pattern.Layout((32, (16, 2)), (32, (1, 16))),
                         },
                     ),
                     ProductMode.VECTOR: pattern.Layout((1, 32), (0, 1)),
@@ -657,7 +657,7 @@ class Fms16(AmxOp):
                         "acc_dtype",
                         {
                             expr.DType.f16: pattern.Layout((32, 32), (64, 1)),
-                            expr.DType.f32: pattern.Layout((32, (2, 16)), (32, (16, 1))),
+                            expr.DType.f32: pattern.Layout((32, (16, 2)), (32, (1, 16))),
                         },
                     ),
                     ProductMode.VECTOR: pattern.Layout((1, 32), (0, 1)),

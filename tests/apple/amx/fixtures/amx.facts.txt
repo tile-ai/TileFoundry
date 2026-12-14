@@ -182,7 +182,7 @@ T.amx.vecfp_v2
              storage=rmem
              layout=switch acc_wide:
                  acc_wide=0: Layout((acc_rows, acc_lanes), (acc_step, 1))
-                 acc_wide=1: Layout((acc_rows, (acc_ratio, acc_inner)), (acc_step, (z_step, 1)))
+                 acc_wide=1: Layout((acc_rows, (acc_inner, acc_ratio)), (acc_step, (1, z_step)))
     lhs    Tensor:
              shape=(rows, lhs_count)
              dtype=switch lhs_packed:
@@ -233,7 +233,7 @@ T.amx.vecint_v2
              storage=rmem
              layout=switch acc_wide:
                  acc_wide=0: Layout((acc_rows, acc_lanes), (acc_step, 1))
-                 acc_wide=1: Layout((acc_rows, (acc_ratio, acc_inner)), (acc_step, (z_step, 1)))
+                 acc_wide=1: Layout((acc_rows, (acc_inner, acc_ratio)), (acc_step, (1, z_step)))
     lhs    switch has_inputs: or None (default None)
              has_inputs=0: None
              has_inputs=1: Tensor:
@@ -537,7 +537,7 @@ T.amx.ldzi
     memory_offset   any value where 0 <= memory_offset <= 511; transfer_rows == (0, 1, 2, 0, 4)[count]; transfer_lanes == 512 // Bits('dtype'); transfer_stride == 512 // Bits('dtype') * (1 + (0, 1)[nonconsecutive] * ((0, 1, 4, 0, 2)[count] - 1)) (type int) (default 0)
   operands
     src  Tensor(shape=(transfer_rows, transfer_lanes), dtype=dtype, storage=gmem, layout=Layout((transfer_rows, transfer_lanes), (transfer_lanes, 1)))
-    dst  Tensor(shape=(transfer_rows, transfer_lanes), dtype=dtype, storage=rmem, layout=Layout((1, (2, 8)), (0, (16, 1))))
+    dst  Tensor(shape=(transfer_rows, transfer_lanes), dtype=dtype, storage=rmem, layout=Layout((1, (8, 2)), (0, (1, 16))))
 
 T.amx.stx
   target             apple.m2_pro
@@ -592,7 +592,7 @@ T.amx.stzi
     register        any value where 0 <= register <= 63 (type int) (default 0)
     memory_offset   any value where 0 <= memory_offset <= 511; transfer_rows == (0, 1, 2, 0, 4)[count]; transfer_lanes == 512 // Bits('dtype'); transfer_stride == 512 // Bits('dtype') * (1 + (0, 1)[nonconsecutive] * ((0, 1, 4, 0, 2)[count] - 1)) (type int) (default 0)
   operands
-    src  Tensor(shape=(transfer_rows, transfer_lanes), dtype=dtype, storage=rmem, layout=Layout((1, (2, 8)), (0, (16, 1))))
+    src  Tensor(shape=(transfer_rows, transfer_lanes), dtype=dtype, storage=rmem, layout=Layout((1, (8, 2)), (0, (1, 16))))
     dst  Tensor(shape=(transfer_rows, transfer_lanes), dtype=dtype, storage=gmem, layout=Layout((transfer_rows, transfer_lanes), (transfer_lanes, 1)))
 
 T.amx.fma16
@@ -631,7 +631,7 @@ T.amx.fma16
            layout=switch mode:
                mode=T.amx.ProductMode.MATRIX: switch acc_dtype:
                    acc_dtype=f16: Layout((32, 32), (64, 1))
-                   acc_dtype=f32: Layout((32, (2, 16)), (32, (16, 1)))
+                   acc_dtype=f32: Layout((32, (16, 2)), (32, (1, 16)))
                mode=T.amx.ProductMode.VECTOR: Layout((1, 32), (0, 1))
     lhs  Tensor:
            shape=(switch mode:
@@ -782,7 +782,7 @@ T.amx.fms16
            layout=switch mode:
                mode=T.amx.ProductMode.MATRIX: switch acc_dtype:
                    acc_dtype=f16: Layout((32, 32), (64, 1))
-                   acc_dtype=f32: Layout((32, (2, 16)), (32, (16, 1)))
+                   acc_dtype=f32: Layout((32, (16, 2)), (32, (1, 16)))
                mode=T.amx.ProductMode.VECTOR: Layout((1, 32), (0, 1))
     lhs  Tensor:
            shape=(switch mode:
@@ -934,8 +934,8 @@ T.amx.mac16
                mode=T.amx.ProductMode.MATRIX: switch acc_dtype:
                    acc_dtype=i16: Layout((32, 32), (64, 1))
                    acc_dtype=u16: Layout((32, 32), (64, 1))
-                   acc_dtype=i32: Layout((32, (2, 16)), (32, (16, 1)))
-                   acc_dtype=u32: Layout((32, (2, 16)), (32, (16, 1)))
+                   acc_dtype=i32: Layout((32, (16, 2)), (32, (1, 16)))
+                   acc_dtype=u32: Layout((32, (16, 2)), (32, (1, 16)))
                mode=T.amx.ProductMode.VECTOR: Layout((1, 32), (0, 1))
     lhs  Tensor:
            shape=(switch mode:
@@ -987,7 +987,7 @@ T.amx.matfp_v2
              storage=rmem
              layout=switch acc_wide:
                  acc_wide=0: Layout((acc_rows, acc_lanes), (acc_step, 1))
-                 acc_wide=1: Layout((acc_rows, (acc_ratio, acc_inner)), (acc_step, (z_step, 1)))
+                 acc_wide=1: Layout((acc_rows, (acc_inner, acc_ratio)), (acc_step, (1, z_step)))
     lhs    switch lhs_packed:
              lhs_packed=0: Tensor(shape=(y_lanes, 1), dtype=dtype, storage=rmem, layout=Layout((y_lanes, 1), (1, 0)))
              lhs_packed=1: Tensor(shape=(lhs_count,), dtype=u8, storage=rmem, layout=Layout((lhs_count,), (1,)))
@@ -1030,7 +1030,7 @@ T.amx.matint_v1
              storage=rmem
              layout=switch acc_wide:
                  acc_wide=0: Layout((acc_rows, acc_lanes), (acc_step, 1))
-                 acc_wide=1: Layout((acc_rows, (acc_ratio, acc_inner)), (acc_step, (z_step, 1)))
+                 acc_wide=1: Layout((acc_rows, (acc_inner, acc_ratio)), (acc_step, (1, z_step)))
     lhs    switch has_inputs: or None (default None)
              has_inputs=0: None
              has_inputs=1: switch lhs_packed:

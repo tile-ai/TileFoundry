@@ -292,9 +292,9 @@ class Vecfp(AmxOp):
                     1: pattern.Layout(
                         (
                             pattern.Wildcard("acc_rows"),
-                            (pattern.Wildcard("acc_ratio"), pattern.Wildcard("acc_inner")),
+                            (pattern.Wildcard("acc_inner"), pattern.Wildcard("acc_ratio")),
                         ),
-                        (pattern.Wildcard("acc_step"), (pattern.Wildcard("z_step"), 1)),
+                        (pattern.Wildcard("acc_step"), (1, pattern.Wildcard("z_step"))),
                     ),
                 },
             ),
