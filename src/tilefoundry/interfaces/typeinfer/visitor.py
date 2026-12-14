@@ -26,6 +26,24 @@ def require_axis_groups(node, type_, ctx):
                 ctx.error(node, str(error))
 
 
+def loop_range(start, stop, step) -> tuple[int, int] | None:
+    """The half-open range of an index from *start* by *step* while below *stop*, or None.
+
+    It is known for a constant step of at least 1: from the least start to one below
+    the greatest stop, as ``dim_range`` bounds them, when that range holds a value.
+    """
+    value = expr.static_dim_value(step)
+    if value is None or value <= 0:
+        return None
+    try:
+        first, last = services.dim_range(start), services.dim_range(stop)
+    except (NotImplementedError, ArithmeticError, TypeError, ValueError):
+        return None
+    if first is None or last is None or first[0] >= last[1] - 1:
+        return None
+    return first[0], last[1] - 1
+
+
 def record_range(node: expr.Expr, results: TypeInferResults) -> None:
     """Replace one expression's derived range with this inference result."""
     if results.value_range is None:
@@ -257,18 +275,11 @@ class TypeInferVisitor(valuation.Visitor[types.Type]):
         )
         memo[id(region.induction_var)] = (region.induction_var, index_type)
         if self.ranges:
-            step = expr.static_dim_value(region.step)
-            bounds = None
-            if step is not None and step > 0:
-                try:
-                    start, stop = services.dim_range(region.start), services.dim_range(region.extent)
-                    if start is not None and stop is not None and start[0] < stop[1] - 1:
-                        bounds = (start[0], stop[1] - 1)
-                except (NotImplementedError, ArithmeticError, TypeError, ValueError):
-                    bounds = None
             record_range(
                 region.induction_var,
-                TypeInferResults(index_type, value_range=bounds),
+                TypeInferResults(
+                    index_type, value_range=loop_range(region.start, region.extent, region.step)
+                ),
             )
         inner = TypeInferVisitor(
             memo=memo,
@@ -396,4 +407,4 @@ def inference_type(
     )
 
 
-__all__ = ["TypeInferVisitor", "infer_function", "inference_type"]
+__all__ = ["TypeInferVisitor", "infer_function", "inference_type", "loop_range"]

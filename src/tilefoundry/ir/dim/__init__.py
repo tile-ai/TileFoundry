@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from .isl_interop import (
     IslParamValues,
+    arithmetic_op,
     dimension_to_isl_pw_aff,
     isl_to_dimension,
     layout_to_isl_map,

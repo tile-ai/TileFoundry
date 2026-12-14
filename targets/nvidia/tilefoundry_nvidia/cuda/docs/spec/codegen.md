@@ -23,8 +23,8 @@ kernel ran. Before it launches, a launcher tests each parameter that a
 when the copy would start off the boundary `cp.async` reads it on
 ([runtime §2.6](runtime.md#26-cudaops)). A copy counts as run on every launch when
 every launch enters each block of the kernel around it and no statement written
-before it can leave the kernel. The blocks every launch enters are the kernel's
-body, a mesh scope, a `for` whose `int` index holds its constant bounds, with at
+before it can leave the kernel. The blocks a launch enters whenever it reaches
+their head are the kernel's body, a mesh scope, a `for` over constant bounds with at
 least one round, and the guard of a slice that holds unit 0 of its topologies --
 CTA 0, or thread 0 of each CTA. No other unit is known to be launched, since the
 launcher holds neither the grid nor the block it is handed against the mesh. An
@@ -32,9 +32,9 @@ launcher holds neither the grid nor the block it is handed against the mesh. An
 launch may skip. A writer of a condition or loop in a kernel MUST open its body
 through the context's `indent`
 ([codegen §2.3](../../../../../../docs/spec/codegen.md#23-emitcontext)),
-stating whether every launch enters it, and a writer of a statement that can leave
-the kernel MUST say so through `leaves`; codegen sees no block opened otherwise.
-Codegen traces where the copy
+stating whether a launch that reaches its head enters it, and a writer of a
+statement that can leave the kernel MUST say so through `leaves`; codegen sees
+no block opened otherwise. Codegen traces where the copy
 starts in the parameter, through views and slices, as a constant and a step only
 the device knows. A loop index counts as its start plus a multiple of its step. A
 copy whose source it cannot trace to a parameter, or whose operand types are not

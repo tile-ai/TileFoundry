@@ -26,6 +26,7 @@ from .simplify import i64_const
 
 __all__ = [
     "IslParamValues",
+    "arithmetic_op",
     "isl_to_dimension",
     "layout_to_isl_map",
     "normalize",
@@ -161,7 +162,8 @@ def interval_mul(
     return min(corners), max(corners) + 1
 
 
-def dim_op_type(dim: expr.Call) -> type | None:
+def arithmetic_op(dim: expr.Call) -> type | None:
+    """The dimension Op that *dim* computes, a rank-0 integer ``Binary`` included; else None."""
     op = type(dim.target)
     if op in expr.DIM_OP_TYPES:
         return op
@@ -209,7 +211,7 @@ class Renderer:
         if isinstance(dim, (expr.DimVar, expr.Var)):
             return self.bind(dim)
         if isinstance(dim, expr.Call):
-            op = dim_op_type(dim)
+            op = arithmetic_op(dim)
             if op is None:
                 return self.bind(dim)
             return getattr(self, f"visit_{op.__name__}")(dim)
@@ -477,7 +479,7 @@ def normalize_entries(value):
             and isinstance(value.value, int)
             and not isinstance(value.value, bool)
         )
-        or (isinstance(value, expr.Call) and dim_op_type(value) is not None)
+        or (isinstance(value, expr.Call) and arithmetic_op(value) is not None)
     ):
         return normalize(value)
     return value

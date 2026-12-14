@@ -10,18 +10,36 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from tilefoundry import services
 from tilefoundry.ir import expr, types
 
 
 @dataclass(unsafe_hash=True)
 class ShapeOf(expr.Expr):
-    """Runtime shape value of a parameter's tensor at a given axis."""
+    """Runtime shape value of a parameter's tensor at a given axis.
+
+    It carries the range of the extent its parameter's type states at that axis, so
+    ``dim_range`` bounds it as that extent.
+    """
 
     type: types.TensorType = field(
         default_factory=lambda: types.TensorType.from_scalar(expr.DType.i32), kw_only=True
     )
     param: expr.Var
     axis: int
+
+    def __post_init__(self) -> None:
+        """Check the metadata, then record the range of the stated extent where it has one."""
+        super().__post_init__()
+        shape = getattr(self.param.type, "shape", None)
+        if not isinstance(shape, tuple) or not 0 <= self.axis < len(shape):
+            return
+        try:
+            bounds = services.dim_range(shape[self.axis])
+        except NotImplementedError:
+            return
+        if bounds is not None:
+            self.attach_metadata(expr.RangeMetadata(*bounds))
 
 
 def shape_of(param: expr.Var, *, axis: int) -> ShapeOf:

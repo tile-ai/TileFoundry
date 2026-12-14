@@ -390,8 +390,8 @@ class Visitor(core.StmtExprVisitor[None]):
             verify_rank0_int(ctx, stmt, bound, f"For.{field}")
         for field, bound in bounds:
             verify_bound_coordinates(field, bound, ctx)
-        if isinstance(stmt.step, expr.Constant) and stmt.step.value == 0:
-            raise expr.VerifyError("For.step must not be 0")
+        if isinstance(stmt.step, expr.Constant) and stmt.step.value < 1:
+            raise expr.VerifyError(f"For.step must be at least 1, got {stmt.step.value}")
         iv_ty = stmt.induction_var.type
         if not (
             isinstance(iv_ty, types.TensorType)

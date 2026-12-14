@@ -5467,6 +5467,9 @@ class ForPattern(ElementPattern):
         if context.function is not None and context.function.dialect == "tir":
             context.lexical_scope.pop_frame()
             induction_var, start, stop, step = frame
+            bounds = runtime.loop_range(start, stop, step)
+            if bounds is not None:
+                induction_var.attach_metadata(expr.RangeMetadata(*bounds))
             return runtime.For(induction_var, start, stop, step, body)
         yield_values = tuple(context.lexical_scope.lookup(name) for name in frame.carry_names)
         context.lexical_scope.pop_frame()

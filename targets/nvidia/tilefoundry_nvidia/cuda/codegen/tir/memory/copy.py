@@ -36,9 +36,9 @@ def run_time_value(value, ctx: context.Context) -> str | None:
     such entries, a stride of a row-major tile for one, is written out.
     """
     if isinstance(value, int) and not isinstance(value, bool):
-        return str(value)
+        return codegen.integer_literal(value)
     if isinstance(value, expr.Constant) and isinstance(value.value, int):
-        return str(value.value)
+        return codegen.integer_literal(value.value)
     if isinstance(value, expr.DimVar):
         return ctx.dynamic_extents.get(value.name)
     if isinstance(value, expr.Call):

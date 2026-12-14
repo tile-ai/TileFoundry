@@ -230,6 +230,7 @@ runtime = SimpleNamespace(
     TypeInferContext=typeinfer.TypeInferContext,
     TypeInferVisitor=typeinfer.TypeInferVisitor,
     induction_type=typeinfer.induction_type,
+    loop_range=typeinfer.loop_range,
     bind_annotation=types.bind_annotation,
     TupleGetItem=tensor.TupleGetItem,
     Unary=math.Unary,

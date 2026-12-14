@@ -704,7 +704,7 @@ class Visitor(StmtExprVisitor[None]):
 
 **Unregistered semantics.** The built-in control-flow / binding Stmts and
 `Evaluate` have dedicated methods. [tir](./tir.md) owns their constraints.
-Examples are `For.step != 0`, `If.cond` of type `bool`, and `LetStmt`
+Examples are a constant `For.step` of at least 1, `If.cond` of type `bool`, and `LetStmt`
 binding rules. Any other Stmt subclass without a `verify.register` entry is
 rejected with `no verify_stmt registered for <Stmt>`.
 
