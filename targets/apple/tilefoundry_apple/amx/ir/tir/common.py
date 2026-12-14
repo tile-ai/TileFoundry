@@ -10,12 +10,13 @@ from math import prod
 
 import isl
 
-from tilefoundry import target
+from tilefoundry import target, utils
 from tilefoundry.interfaces import access as interfaces_access
 from tilefoundry.interfaces import cost as interfaces_cost
 from tilefoundry.interfaces import schedule
 from tilefoundry.ir import expr, pattern, types
-from tilefoundry_apple.amx import evaluator
+
+emulator = utils.LazyModule("tilefoundry_apple.amx.emulator")
 
 
 @expr.register_type(dialect="T", namespace="amx")
@@ -789,8 +790,8 @@ def cost(call, ctx):
         width = int(n[3:])
         size = width // 8
         lanes = 64 // size
-        xm = evaluator.parse_writemask(op.x_mask, size, 7)
-        ym = evaluator.parse_writemask(op.y_mask, size, 7)
+        xm = emulator.parse_writemask(op.x_mask, size, 7)
+        ym = emulator.parse_writemask(op.y_mask, size, 7)
         nx = sum((xm >> (i * size)) & 1 for i in range(lanes))
         ny = (
             1
@@ -842,6 +843,7 @@ __all__ = [
     "check_types",
     "cost",
     "covered_relation",
+    "emulator",
     "encode",
     "encode_operand",
     "extract_source_layout",

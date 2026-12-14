@@ -52,7 +52,7 @@ OP_NAMES = (
 def build_oracle(output_dir):
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
-    sources = [ROOT / "oracle.c", *sorted(EMULATOR.glob("*.c"))]
+    sources = [ROOT / "oracle.c", *sorted(p for p in EMULATOR.glob("*.c") if p.name != "entry.c")]
     output = output_dir / "libamx_reference.dylib"
     command = [
         "clang",
