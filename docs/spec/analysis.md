@@ -1426,6 +1426,11 @@ does not model.
     `[start_ns + t*stride_ns, end_ns + t*stride_ns)`, for `0 <= t < trips`.
     The loop spans `trips * stride_ns`. A consumer of its yield MUST wait for
     that full span. Loop-invariant values remain single occurrences outside the loop.
+    In a loop nest the interval describes the first run of equally spaced
+    repetitions. If the outer body consists entirely of that run, its trip
+    count multiplies the run length. If other work separates runs, the inner
+    interval describes only the first run. The outer body and the Function
+    summary still include every run.
   - An ordering MUST NOT be inferred from an allocation. Which values share
     bytes is a plan's decision. No plan has been made.
   - Occurrences MUST be laid out in definition-relative order. Reordering
