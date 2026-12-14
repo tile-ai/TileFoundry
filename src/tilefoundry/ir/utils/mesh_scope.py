@@ -18,7 +18,7 @@ from tilefoundry.ir.types import int_tuple, layout_algebra
 
 
 def flat_layout(mesh: types.Mesh) -> types.Layout | types.ComposedLayout:
-    """The whole mesh as one layout, offset included: the form a mesh is written and printed in.
+    """The mesh axes end to end in one layout, offset included.
 
     The index runs across all topologies of the mesh. The reverse of ``nested_layout``.
     A sliced mesh keeps its ``ComposedLayout``, a zero offset included.
