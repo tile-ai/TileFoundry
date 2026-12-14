@@ -1175,7 +1175,7 @@ def _differentiated(stem: str, root: str, wrt: tuple[str, ...], half: int):
 class TensorParallelBlock(AnalysisCase):
     """Megatron TP: each row-split matmul ends in an all-reduce of a (8, 16) f32 partial.
 
-    A GPU sends half its 512-byte partial. The block has a function mesh, so
+    A GPU sends 256 bytes in each of two phases. The block has a function mesh, so
     both GPUs execute it and the total is twice that share.
     """
 
@@ -1185,7 +1185,7 @@ class TensorParallelBlock(AnalysisCase):
 
     def guard(self, state, problems):
         for value in ("o", "d"):
-            assert _moved(state.report, value, "communication") == {"gpu": (256, 512, 256)}
+            assert _moved(state.report, value, "communication") == {"gpu": (512, 1024, 512)}
 
 
 @case
@@ -1350,7 +1350,7 @@ class ReshardUnitSets(AnalysisCase):
         for module, communication, storage in (
             ("SameUnits", {}, {}),
             ("AllToOne", {}, {}),
-            ("SplitToBroadcast", {"gpu": (24, 96, 96)}, {"gmem": (32, 128, 128)}),
+            ("SplitToBroadcast", {"gpu": (96, 384, 96)}, {"gmem": (32, 128, 128)}),
             ("OneToAll", {"gpu": (128, 384, 384)}, {"gmem": (128, 384, 128)}),
             ("ShiftedPair", {"gpu": (128, 128, 128)}, {"gmem": (128, 128, 128)}),
             ("SplitToDisjointPair", {"gpu": (64, 128, 128)}, {"gmem": (64, 128, 128)}),
