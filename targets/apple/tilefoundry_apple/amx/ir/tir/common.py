@@ -353,23 +353,6 @@ def operand_types(op):
     return tuple(out)
 
 
-def vector_layout(lanes, step=1):
-    return pattern.Layout((lanes,), (step,))
-
-
-def xy_matrix_layout(lanes, vertical, step=1):
-    return pattern.Layout(
-        (lanes, 1) if vertical else (1, lanes), (step, 0) if vertical else (0, step)
-    )
-
-
-def z_matrix_layout(lanes, xybytes, zbytes):
-    ratio = zbytes // xybytes
-    if ratio == 1:
-        return pattern.Layout((lanes, lanes), (64 // xybytes * xybytes, 1))
-    return pattern.Layout((lanes, (lanes // ratio, ratio)), (64 // xybytes, (1, 64 // zbytes)))
-
-
 def layout_offsets(t):
     """The byte address of each element of *t*, in row-major order of its logical shape."""
     layout = t.layout
@@ -645,103 +628,6 @@ def encode_operand(op):
     raise NotImplementedError(n)
 
 
-def z_vector_layout(mode, repeat):
-    bits = {
-        FPMode.F16: 16,
-        FPMode.BF16: 16,
-        FPMode.F16_F32: 16,
-        FPMode.BF16_F32: 16,
-        FPMode.F32: 32,
-        FPMode.F64: 64,
-    }[mode]
-    zb = 4 if mode in (FPMode.F16_F32, FPMode.BF16_F32) else bits // 8
-    ratio = zb // (bits // 8)
-    lanes = 512 // bits
-    rows = int(repeat)
-    if ratio == 1:
-        return pattern.Layout((rows, lanes), ((64 // rows) * 64 // zb, 1))
-    return pattern.Layout((rows, (lanes // ratio, ratio)), ((64 // rows) * 64 // zb, (1, 64 // zb)))
-
-
-def vector_input_layout(lanes, repeat, is_y):
-    return pattern.Switch(
-        "broadcast_mode",
-        {
-            b: pattern.Layout(
-                (int(repeat), lanes), (0 if b in ((3, 7) if is_y else (2, 6)) else lanes, 1)
-            )
-            for b in range(8)
-        },
-    )
-
-
-def packed_input_layout(count, repeat, is_y):
-    return pattern.Switch(
-        "broadcast_mode",
-        {
-            b: pattern.Layout(
-                (int(repeat), count), (0 if b in ((3, 7) if is_y else (2, 6)) else count, 1)
-            )
-            for b in range(8)
-        },
-    )
-
-
-def int_matrix_layout(xbytes, ybytes, zbytes):
-    step = zbytes if xbytes == 1 else xbytes
-    ratio = max(1, zbytes // xbytes)
-    lanes = 64 // xbytes
-    if ratio == 1:
-        return pattern.Layout((64 // step, lanes), (step * 64 // zbytes, 1))
-    return pattern.Layout(
-        (64 // step, (lanes // ratio, ratio)), (step * 64 // zbytes, (1, 64 // zbytes))
-    )
-
-
-def int_vector_layout(xbytes, ybytes, zbytes, repeat):
-    step = min(xbytes, ybytes)
-    ratio = max(1, zbytes // step)
-    lanes = 64 // step
-    if ratio == 1:
-        return pattern.Layout((int(repeat), lanes), ((64 // int(repeat)) * 64 // zbytes, 1))
-    return pattern.Layout(
-        (int(repeat), (lanes // ratio, ratio)),
-        ((64 // int(repeat)) * 64 // zbytes, (1, 64 // zbytes)),
-    )
-
-
-def extract_source_shape(vertical, mode, src, dst, repeat):
-    b = src.bit_width // 8
-    if mode == ExtractMode.COPY:
-        return (1, 64 // b)
-    if mode == ExtractMode.LEGACY:
-        return (int(repeat), 64) if vertical else (1, 1, 64 // b)
-    return (int(repeat), 64 // (dst.bit_width // 8))
-
-
-def extract_source_layout(vertical, mode, src, dst, repeat, alternating=False):
-    b = src.bit_width // 8
-    r = int(repeat)
-    step = 64 // r
-    shape = extract_source_shape(vertical, mode, src, dst, repeat)
-    if mode == ExtractMode.COPY:
-        return pattern.Layout(shape, (0, 1))
-    if mode == ExtractMode.LEGACY:
-        return pattern.Layout(
-            shape, (step // b, 64 // b) if vertical else (step * 64 // b, 64 // b, 1)
-        )
-    db = dst.bit_width // 8
-    ratio = max(1, b // db)
-    lanes = 64 // db
-    row = step // b if vertical else step * 64 // b
-    stride = 2 if alternating and b == 4 and db == 2 else 1
-    if ratio == 1:
-        return pattern.Layout(shape, (row, 64 if vertical else 1))
-    return pattern.Layout(
-        (r, (lanes // ratio, ratio)), (row, (64 if vertical else 1, stride * 64 // b))
-    )
-
-
 def covered_relation(t):
     names = tuple("d" + str(i) for i in range(len(t.shape)))
     bounds = (
@@ -846,20 +732,10 @@ __all__ = [
     "emulator",
     "encode",
     "encode_operand",
-    "extract_source_layout",
-    "extract_source_shape",
     "infer",
     "instruction_versions",
-    "int_matrix_layout",
-    "int_vector_layout",
     "layout_offsets",
     "operand_addresses",
     "operand_types",
-    "packed_input_layout",
     "validate",
-    "vector_input_layout",
-    "vector_layout",
-    "xy_matrix_layout",
-    "z_matrix_layout",
-    "z_vector_layout",
 ]
