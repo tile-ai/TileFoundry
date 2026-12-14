@@ -414,7 +414,7 @@ class Ldzi(AmxOp):
             shape=(pattern.Wildcard("transfer_rows"), pattern.Wildcard("transfer_lanes")),
             dtype=pattern.Wildcard("dtype"),
             storage=expr.StorageKind.RMEM,
-            layout=pattern.Layout((1, (2, 8)), (0, (16, 1))),
+            layout=pattern.Layout((1, (8, 2)), (0, (1, 16))),
         ),
     )
 
@@ -728,7 +728,7 @@ class Stzi(AmxOp):
             shape=(pattern.Wildcard("transfer_rows"), pattern.Wildcard("transfer_lanes")),
             dtype=pattern.Wildcard("dtype"),
             storage=expr.StorageKind.RMEM,
-            layout=pattern.Layout((1, (2, 8)), (0, (16, 1))),
+            layout=pattern.Layout((1, (8, 2)), (0, (1, 16))),
         ),
     )
     dst = expr.ParamDef(

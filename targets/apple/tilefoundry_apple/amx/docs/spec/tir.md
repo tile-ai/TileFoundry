@@ -112,7 +112,7 @@ class Transfer(Op):  # common signature of the classes in this section
     is `4*n` for count 2 and `2*n` for count 4.
   - LDZI/STZI have logical shape `(1,16)`. Memory layout is
     `Layout((1,16),(16,1))`; Z layout is
-    `Layout((1,(2,8)),(0,(16,1)))`. The nested lane mode selects the
+    `Layout((1,(8,2)),(0,(1,16)))`. The nested lane mode selects the
     interleaved physical Z words.
 - semantics:
   - Copy the selected 64-byte register fragments without numeric conversion.
@@ -157,7 +157,7 @@ class FloatingProduct(Op):
     stride 2 to select the low half of each 32-bit input slot.
   - Equal-width matrix accumulators use `Layout((n,n),(64,1))`.
     Widening FMA16/FMS16 use
-    `Layout((32,(2,16)),(32,(16,1)))`; VECTOR accumulators are contiguous.
+    `Layout((32,(16,2)),(32,(1,16)))`; VECTOR accumulators are contiguous.
 - semantics:
   - MATRIX applies an outer product; VECTOR applies a lane-wise product.
     FMA adds the product to Z, FMS subtracts the product from Z, with fused
@@ -188,7 +188,7 @@ class FloatingProduct(Op):
     VECTOR admits `i16` or `u16`.
   - MATRIX shapes are `[32,32]`, `[32,1]`, `[1,32]`; VECTOR shapes are
     `[1,32]`. Equal-width accumulator layout is `(64,1)` in MATRIX mode;
-    widened layout is `Layout((32,(2,16)),(32,(16,1)))`.
+    widened layout is `Layout((32,(16,2)),(32,(1,16)))`.
   - Offset, row, mask and skip domains match [tir §4](./tir.md#4-fma163264-and-fms163264).
   - `shift` is an `int` attribute in `[0,31]`, default 0.
 - semantics:
@@ -245,11 +245,11 @@ class FloatingALU(Op):
   - Let `n=lanes(dtype)`, `q=bits(acc_dtype)/bits(dtype)`.
     MATFP shapes are `acc[n,n]`, `lhs[n,1]`, `rhs[1,n]`. Equal-width Z
     layout is `Layout((n,n),(64,1))`; widened Z layout is
-    `Layout((n,(q,n/q)),(n,(lanes(acc_dtype),1)))`.
+    `Layout((n,(n/q,q)),(n,(1,lanes(acc_dtype))))`.
   - VECFP shapes are `acc[r,n]`, `lhs[r,n]`, `rhs[r,n]`, where
     `r=int(repeat)`. Equal-width Z row stride is
-    `(64/r)*lanes(acc_dtype)`; widening splits the lane mode as `(q,n/q)`
-    with strides `(lanes(acc_dtype),1)`.
+    `(64/r)*lanes(acc_dtype)`; widening splits the lane mode as `(n/q,q)`
+    with strides `(1,lanes(acc_dtype))`.
   - Indexed X or Y is a packed `u8` operand with byte count
     `ceil(n*index_bits/8)` per row; the other input retains `dtype`.
     `table` is absent for NONE and contiguous `dtype[n]` otherwise.
@@ -326,8 +326,8 @@ class IntegerALU(Op):
     broadcast in `[0,7]`, zero for repeat 1.
   - Matrix and vector fragments use the declared nested Z lane decomposition.
     The widening ratio `q=max(1,bits(acc_dtype)/bits(input_lane_dtype))` splits
-    the lane axis into `(q,lanes/q)`. The inner stride is 1.
-    The outer stride is `lanes(acc_dtype)`. For matrix arithmetic let `xb=bytes(x_dtype)`,
+    the lane axis into `(lanes/q,q)` with strides `(1,lanes(acc_dtype))`.
+    For matrix arithmetic let `xb=bytes(x_dtype)`,
     `zb=bytes(acc_dtype)` and `step=zb` when `xb=1`, otherwise `step=xb`:
     accumulator shape is `(64/step,64/xb)` and row stride is `step*64/zb`.
     Vector lane count is `64/min(bytes(x_dtype),bytes(y_dtype))`, row count
