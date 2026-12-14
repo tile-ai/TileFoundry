@@ -607,7 +607,9 @@ class PythonPrinter(core.PrinterBase, expr.Functor[str], types.TypeFunctor[str])
             for topology in value.topologies
         )
         topologies = f"({topologies}{',' if len(value.topologies) == 1 else ''})"
-        written = ir_utils.flat_layout(value)
+        written = value.layout
+        if len(value.topologies) == 1 or not isinstance(written, types.ComposedLayout):
+            written = ir_utils.flat_layout(value)
         if isinstance(written, types.Layout) and written.strides == types.compact_row_major(written.shape):
             rendered = self.shape_tuple(written.shape, ctx)
         else:

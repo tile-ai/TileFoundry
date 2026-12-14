@@ -414,8 +414,10 @@ compact local numbering. The two differ on a slice or a gapped mode: thread
 `flatten(mesh.layout)` is every topology's mesh axes end to end.
 `int_tuple.repeat_like` against `mesh.layout.shape` states per mesh axis whatever is
 stated per topology. `utils.flat_layout(mesh)` is those mesh axes as one layout,
-offset included. It is the form a mesh is written and printed in. A sliced mesh
-keeps its `ComposedLayout`, its inner transform and a zero offset included. A
+offset included. A slice of a mesh naming several topologies MUST print one
+mode per topology. The selected extents need not multiply to the topology
+sizes, so the parser cannot always recover these groups from a flat layout.
+A sliced mesh keeps its `ComposedLayout`, its inner transform and a zero offset included. A
 slice's `ComposedLayout.offset` is where the whole mesh starts in that index.
 For a slice with no inner transform, the unit's index is
 `mesh.layout.offset + mesh.layout.outer(coord)`. `mesh.layout(coord)` already
