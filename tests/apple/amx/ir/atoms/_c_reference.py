@@ -21,6 +21,8 @@ from tilefoundry.interfaces import evaluator
 from tilefoundry.ir import expr
 
 ROOT = Path(__file__).resolve().parent
+REPO = ROOT.parents[4]
+EMULATOR = REPO / "targets/apple/tilefoundry_apple/amx/emulator"
 OP_NAMES = (
     "LDX",
     "LDY",
@@ -50,7 +52,7 @@ OP_NAMES = (
 def build_oracle(output_dir):
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
-    sources = [ROOT / "oracle.c", *sorted((ROOT / "c").glob("*.c"))]
+    sources = [ROOT / "oracle.c", *sorted(EMULATOR.glob("*.c"))]
     output = output_dir / "libamx_reference.dylib"
     command = [
         "clang",
@@ -59,6 +61,8 @@ def build_oracle(output_dir):
         "-std=gnu11",
         "-ffp-contract=off",
         "-fno-fast-math",
+        "-I",
+        str(EMULATOR),
         "-o",
         str(output),
         *[str(p) for p in sources],
@@ -67,8 +71,8 @@ def build_oracle(output_dir):
     manifest = {
         "command": command,
         "source_sha256": {
-            str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest()
-            for p in [*sources, ROOT / "c/emulate.h", ROOT / "c/LICENSE"]
+            str(p.relative_to(REPO)): hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in [*sources, EMULATOR / "emulate.h", EMULATOR / "fp.h", EMULATOR / "LICENSE"]
         },
         "fpcr": "RNE, DN=1, FZ=0, FZ16=0, AH=0, FIZ=0; FPCR/FPSR restored per call",
         "execution": "original emulate_* C CPU arithmetic only; no test.c, AMX instruction or hardware probe",

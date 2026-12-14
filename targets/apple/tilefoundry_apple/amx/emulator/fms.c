@@ -1,65 +1,66 @@
 #include "emulate.h"
 
-#define FMA32_X_FP16 (1ull << 61)
-#define FMA32_Y_FP16 (1ull << 60)
+#define FMS32_X_FP16 (1ull << 61)
+#define FMS32_Y_FP16 (1ull << 60)
 
-static double fma64_alu(double x, double y, double z, uint64_t operand) {
+static double fms64_alu(double x, double y, double z, uint64_t operand) {
     switch ((operand >> 27) & 7) {
-    case 1: return x * y;
-    case 2: return z + x;
-    case 3: return x;
-    case 4: return z + y;
-    case 5: return y;
+    case 1: z = -0.; break;
+    case 2: return fp_dn64(z - x);
+    case 3: return -x;
+    case 4: return fp_dn64(z - y);
+    case 5: return -y;
     case 6: return z;
-    case 7: return 0.;
+    case 7: return -0.;
     }
-    double result;
-    __asm("fmadd %d0, %d1, %d2, %d3" : "=w"(result) : "w"(x), "w"(y), "w"(z));
-    return result;
+    double out;
+    out = fp_fms64(x, y, z);
+    return out;
 }
 
-static float fma32_alu(float x, float y, float z, uint64_t operand) {
+static float fms32_alu(float x, float y, float z, uint64_t operand) {
     switch ((operand >> 27) & 7) {
-    case 1: return x * y;
-    case 2: return z + x;
-    case 3: return x;
-    case 4: return z + y;
-    case 5: return y;
+    case 1: z = -0.; break;
+    case 2: return fp_dn32(z - x);
+    case 3: return -x;
+    case 4: return fp_dn32(z - y);
+    case 5: return -y;
     case 6: return z;
-    case 7: return 0.f;
+    case 7: return -0.;
     }
     float result;
-    __asm("fmadd %s0, %s1, %s2, %s3" : "=w"(result) : "w"(x), "w"(y), "w"(z));
+    result = fp_fms32(x, y, z);
     return result;
 }
 
-static _Float16 fma16_alu(_Float16 x, _Float16 y, _Float16 z, uint64_t operand) {
+static amx_f16 fms16_alu(amx_f16 x, amx_f16 y, amx_f16 z, uint64_t operand) {
     switch ((operand >> 27) & 7) {
-    case 1: return x * y;
-    case 2: return z + x;
-    case 3: return x;
-    case 4: return z + y;
-    case 5: return y;
+    case 1: z = FP16_MINUS_ZERO; break;
+    case 2: return fp_sub16(z, x);
+    case 3: return fp_neg16(x);
+    case 4: return fp_sub16(z, y);
+    case 5: return fp_neg16(y);
     case 6: return z;
-    case 7: return 0.f;
+    case 7: return FP16_MINUS_ZERO;
     }
-    _Float16 result;
-    __asm("fmadd %h0, %h1, %h2, %h3" : "=w"(result) : "w"(x), "w"(y), "w"(z));
+    amx_f16 result;
+    result = fp_fms16(x, y, z);
     return result;
 }
 
-static void load_xy_reg_fma32(float* dst, const void* src, uint64_t offset, uint64_t fp16) {
+static void load_xy_reg_fms32(float* dst, const void* src, uint64_t offset, uint64_t fp16) {
     load_xy_reg(dst, src, offset);
     if (fp16) {
         for (uint32_t i = 0; i < 16; ++i) {
             float val = dst[i];
-            __asm("fcvt %s0, %h0" : "=w"(val) : "0"(val));
+            val = fp_cvt_s_h(val);
+            if (val != val) val = -val;
             dst[i] = val;
         }
     }
 }
 
-void emulate_AMX_FMA64(amx_state* state, uint64_t operand) {
+void emulate_AMX_FMS64(amx_state* state, uint64_t operand) {
     uint64_t y_offset = operand & 0x1FF;
     uint64_t x_offset = (operand >> 10) & 0x1FF;
     uint64_t z_row = (operand >> 20) & 63;
@@ -75,18 +76,18 @@ void emulate_AMX_FMA64(amx_state* state, uint64_t operand) {
         if (!((x_enable >> (i * 8)) & 1)) continue;
         if (operand & FMA_VECTOR_PRODUCT) {
             double* z = &state->z[z_row].f64[i];
-            *z = fma64_alu(x[i], y[i], *z, operand);
+            *z = fms64_alu(x[i], y[i], *z, operand);
         } else {
             for (int j = 0; j < 8; j++) {
                 if (!((y_enable >> (j * 8)) & 1)) continue;
                 double* z = &state->z[(j * 8) + (z_row & 7)].f64[i];
-                *z = fma64_alu(x[i], y[j], *z, operand);
+                *z = fms64_alu(x[i], y[j], *z, operand);
             }
         }
     }
 }
 
-void emulate_AMX_FMA32(amx_state* state, uint64_t operand) {
+void emulate_AMX_FMS32(amx_state* state, uint64_t operand) {
     uint64_t y_offset = operand & 0x1FF;
     uint64_t x_offset = (operand >> 10) & 0x1FF;
     uint64_t z_row = (operand >> 20) & 63;
@@ -95,50 +96,52 @@ void emulate_AMX_FMA32(amx_state* state, uint64_t operand) {
 
     float x[16];
     float y[16];
-    load_xy_reg_fma32(x, state->x, x_offset, operand & FMA32_X_FP16);
-    load_xy_reg_fma32(y, state->y, y_offset, operand & FMA32_Y_FP16);
+    load_xy_reg_fms32(x, state->x, x_offset, operand & FMS32_X_FP16);
+    load_xy_reg_fms32(y, state->y, y_offset, operand & FMS32_Y_FP16);
 
     for (int i = 0; i < 16; i++) {
         if (!((x_enable >> (i * 4)) & 1)) continue;
         if (operand & FMA_VECTOR_PRODUCT) {
             float* z = &state->z[z_row].f32[i];
-            *z = fma32_alu(x[i], y[i], *z, operand);
+            *z = fms32_alu(x[i], y[i], *z, operand);
         } else {
             for (int j = 0; j < 16; j++) {
                 if (!((y_enable >> (j * 4)) & 1)) continue;
                 float* z = &state->z[(j * 4) + (z_row & 3)].f32[i];
-                *z = fma32_alu(x[i], y[j], *z, operand);
+                *z = fms32_alu(x[i], y[j], *z, operand);
             }
         }
     }
 }
 
-void emulate_AMX_FMA16(amx_state* state, uint64_t operand) {
+void emulate_AMX_FMS16(amx_state* state, uint64_t operand) {
     uint64_t y_offset = operand & 0x1FF;
     uint64_t x_offset = (operand >> 10) & 0x1FF;
     uint64_t z_row = (operand >> 20) & 63;
     uint64_t x_enable = parse_writemask(operand >> 41, 2, 7);
     uint64_t y_enable = parse_writemask(operand >> 32, 2, 7);
 
-    _Float16 x[32];
-    _Float16 y[32];
+    amx_f16 x[32];
+    amx_f16 y[32];
     load_xy_reg(x, state->x, x_offset);
     load_xy_reg(y, state->y, y_offset);
 
     for (int i = 0; i < 32; i++) {
         if (!((x_enable >> (i * 2)) & 1)) continue;
         if (operand & FMA_VECTOR_PRODUCT) {
-            _Float16* z = &state->z[z_row].f16[i];
-            *z = fma16_alu(x[i], y[i], *z, operand);
+            amx_f16* z = &state->z[z_row].f16[i];
+            *z = fms16_alu(x[i], y[i], *z, operand);
         } else {
             for (int j = 0; j < 32; j++) {
                 if (!((y_enable >> (j * 2)) & 1)) continue;
                 if (operand & FMA_WIDEN_16_32) {
                     float* z = &state->z[(j * 2) + (i & 1)].f32[i >> 1];
-                    *z = fma32_alu(x[i], y[j], *z, operand);
+                    float xv = fp_f16_to_f32(x[i]); if (xv != xv) xv = -xv;
+                    float yv = fp_f16_to_f32(y[j]); if (yv != yv) yv = -yv;
+                    *z = fms32_alu(xv, yv, *z, operand);
                 } else {
-                    _Float16* z = &state->z[(j * 2) + (z_row & 1)].f16[i];
-                    *z = fma16_alu(x[i], y[j], *z, operand);
+                    amx_f16* z = &state->z[(j * 2) + (z_row & 1)].f16[i];
+                    *z = fms16_alu(x[i], y[j], *z, operand);
                 }
             }
         }

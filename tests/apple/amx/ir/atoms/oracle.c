@@ -1,5 +1,5 @@
-/* Differential wrapper only. Original MIT reference is unchanged in c/. */
-#include "c/emulate.h"
+/* Differential wrapper for the AMX C emulator. */
+#include "emulate.h"
 #include <stddef.h>
 uint32_t AMX_VER;
 #define OPS(X) X(LDX) X(LDY) X(LDZ) X(LDZI) X(STX) X(STY) X(STZ) X(STZI) X(EXTRX) X(EXTRY) X(FMA16) X(FMA32) X(FMA64) X(FMS16) X(FMS32) X(FMS64) X(MAC16) X(MATFP) X(MATINT) X(VECFP) X(VECINT) X(GENLUT)

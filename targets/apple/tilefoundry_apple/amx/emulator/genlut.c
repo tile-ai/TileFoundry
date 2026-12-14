@@ -17,7 +17,7 @@ static void find_first_greater_than(uint8_t* vs, uint32_t mode, const amx_reg* x
             vs[i] = v - 1; \
         }
     case 0: SCAN_TABLE(f, 32, ) break;
-    case 1: if ((AMX_VER >= AMX_VER_M2) && (operand & GENLUT_BF16)) SCAN_TABLE(u, 16, bf16_to_f32) else SCAN_TABLE(f, 16, ) break;
+    case 1: if ((AMX_VER >= AMX_VER_M2) && (operand & GENLUT_BF16)) SCAN_TABLE(u, 16, bf16_to_f32) else SCAN_TABLE(f, 16, fp_f16_to_f32) break;
     case 2: SCAN_TABLE(f, 64, ) break;
     case 3: SCAN_TABLE(i, 32, ) break;
     case 4: SCAN_TABLE(i, 16, ) break;

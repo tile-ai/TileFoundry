@@ -21,7 +21,7 @@ static int64_t extr_alu(int64_t val, uint64_t operand, uint32_t outbits) {
         if (shift >= 16) {
             val = bf16_from_f32((uint32_t)val);
         } else {
-            __asm("fcvt %h0, %s0" : "=w"(val) : "0"(val));
+            val = fp_cvt_h_s(val);
         }
         return val;
     }
