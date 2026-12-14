@@ -144,13 +144,16 @@ def analyze_performance(function: core.Function, context: AnalyzeContext) -> Non
     if context.topology is None:
         raise Error("performance requires a resolved topology")
     topologies = context.target.get_facts(target.TopologyFacts)
+    selected = topologies.topology(context.topology)
     topology = topologies.parallel()
-    if topology is None or topology.max_physical_units is None:
-        raise target.UnsupportedCapabilityError(
-            f"{type(context.target).__name__}: no default parallel topology"
-        )
+    if (
+        topology is None
+        or topology.max_physical_units is None
+        or all(level.name != topology.name for level in context.topologies)
+    ):
+        topology = selected
     units = context.scope.active_units(context.topology)
-    physical = topologies.topology(context.topology).max_physical_units
+    physical = selected.max_physical_units
     active = min(units, physical)
     performance_context = PerformanceContext(
         **vars(context),
