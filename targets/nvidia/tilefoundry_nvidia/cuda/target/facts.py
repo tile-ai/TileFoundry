@@ -164,10 +164,18 @@ def throughput(tgt: "Target", query: object = None) -> target.ThroughputFacts:
     Asked about no topology, the whole deployment; the bound reads global traffic.
     """
     whole = rates(tgt, *asked(tgt, query))
+    cards = card_count(tgt)
+    link = None
+    if cards > 1:
+        try:
+            link = tgt.get_facts(target.PerformanceServiceFacts, "gpu").bandwidth("gpu")
+        except target.UnsupportedCapabilityError:
+            pass
     return target.ThroughputFacts(
         peak_flops_per_second=whole.unit_flops,
         memory_bandwidth_bytes_per_second=whole.bandwidth("gmem"),
         bandwidth_level="gmem",
+        link_bandwidth_bytes_per_second=() if link is None else (("gpu", cards * link),),
     )
 
 
