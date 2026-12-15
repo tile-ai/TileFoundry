@@ -83,6 +83,8 @@ class Target(target.Target):
     keeps in flight for the access being priced. `ThroughputFacts` is `rates`
     itself. It covers the whole deployment when asked about no topology.
     `PerformanceServiceFacts` is `rates` divided by `active`, rounding down.
+    When the deployment publishes a per-GPU link rate, `ThroughputFacts`
+    scales it by the number of cards for aggregate communication traffic.
     CUDA MUST name its default unit `cta`. `TopologyLimits.max_physical_units`
     MUST NOT enter this derivation.
   - `rates` MUST scale each deployment dense-FLOP rate by `active` over the

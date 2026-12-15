@@ -254,6 +254,7 @@ class ThroughputFacts:
     peak_flops_per_second: tuple[tuple[expr.DType, int], ...]
     memory_bandwidth_bytes_per_second: int | None
     bandwidth_level: str
+    link_bandwidth_bytes_per_second: tuple[tuple[str, int], ...] = ()
 
     def peak_for(self, dtype: expr.DType) -> int | None:
         """The published rate for *dtype*, or ``None`` when there is none."""

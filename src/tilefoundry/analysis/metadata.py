@@ -163,16 +163,10 @@ class RegionMemoryMetadata(expr.IRMetadata):
 
 @dataclass(frozen=True)
 class RooflineMetadata(expr.IRMetadata):
-    """A lower bound on time, and which side of the machine sets it.
+    """The slowest of the compute, memory and communication bounds.
 
-    ``bound_by`` names the resource the bound came from, so a caller reads a
-    conclusion rather than re-deriving which of two numbers was larger.
-
-    On a Call this is that call's bound. On a Function it is the whole
-    function's, which is not the sum of the calls' bounds: the compute and
-    memory times are summed across the function first and only then compared,
-    because a call bound by memory and a call bound by compute overlap rather
-    than each stalling the machine for its own bound.
+    A Function prices its accumulated work once per resource before taking
+    the maximum. A Call prices only its own work.
     """
 
     family: ClassVar[str] = "roofline"
@@ -181,6 +175,7 @@ class RooflineMetadata(expr.IRMetadata):
     memory_ns: int = 0
     ideal_ns: int = 0
     bound_by: str = "none"
+    link_ns: int = 0
 
 
 @dataclass(frozen=True)
