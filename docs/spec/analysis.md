@@ -135,9 +135,9 @@ name:
     metadata-free traversal of the derived program answers all of them.
     Performance readiness requires a selected topology whose
     `TopologyLimits.max_physical_units` is a positive integer and one-unit
-    `PerformanceServiceFacts` stated for that same topology. The program
-    states where an occurrence runs, so that checker visits no occurrence. Where
-    the buffers go is not a readiness question. Failing performance readiness
+    `PerformanceServiceFacts` stated for that same topology. Every nonzero
+    compute dtype and service in the program MUST have a positive one-unit
+    rate before any analysis writes Metadata. Failing performance readiness
     MUST NOT make the program invalid for `compute-cost`, `memory`, or `roofline`.
   - Global logical work, per-unit work, and lifetime order MUST remain
     target-independent. Physical capacity, hierarchy relationships, and
@@ -1337,7 +1337,7 @@ Function summary fields are:
 
 | Field | How it is computed | Reads the target |
 |---|---|---|
-| `timeline` | `[0, local makespan * waves)`. The local makespan is the end of the CTA-local timeline, or zero with no work. On the entry Function, roofline raises it to the roofline `ideal_ns` when roofline ran. `waves` is `ceil(N / P)`. `N` is the most units the Function's meshes run at the topology selected by `TopologyFacts.parallel_topology`. `P` is the `max_physical_units` of that topology. The duration of the interval is the prediction. `waves` is not a field. | `TopologyFacts` |
+| `timeline` | `[0, local makespan * waves)`. The local makespan is the end of the CTA-local timeline, or zero with no work. On the entry Function, roofline raises it to the roofline `ideal_ns` when roofline ran. `waves` is `ceil(N / P)`. `N` is the most units the Function's meshes run at the topology selected by `TopologyFacts.parallel_topology`. If the program omits that level or it lacks a physical count, use the selected topology. `P` is the `max_physical_units` of that topology. The duration of the interval is the prediction. `waves` is not a field. | `TopologyFacts` |
 
 Occurrence intervals remain CTA-local. They are not copied once per wave. The
 capacity `P` is the machine-side unit count. The mapping of one CTA to one
