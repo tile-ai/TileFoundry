@@ -72,6 +72,14 @@ from .ast_pattern import (
     slice_size,
 )
 
+DIMENSION_OPERATORS: Mapping[type[ast.operator], str] = MappingProxyType({
+    ast.Add: "add",
+    ast.Sub: "sub",
+    ast.Mult: "mul",
+    ast.FloorDiv: "floordiv",
+    ast.Mod: "mod",
+})
+
 
 def integer_literal(node: ast.Constant, context) -> bool:
     """Whether *node* is an integer constant; a ``bool`` is an ``int`` in Python, but not here."""
@@ -195,13 +203,7 @@ class DimExprPattern(ElementPattern):
             try:
                 left, right = children["left"], children["right"]
                 if isinstance(left, runtime.Expr) or isinstance(right, runtime.Expr):
-                    dimension_op = {
-                        ast.Add: "add",
-                        ast.Sub: "sub",
-                        ast.Mult: "mul",
-                        ast.FloorDiv: "floordiv",
-                        ast.Mod: "mod",
-                    }.get(type(match.node.op))
+                    dimension_op = DIMENSION_OPERATORS.get(type(match.node.op))
                     if dimension_op is not None:
                         return runtime.simplify_dim(dimension_op, (left, right))
                 return match.captures["operator"](left, right)
@@ -3622,6 +3624,9 @@ class BinaryExpressionPattern(ElementPattern):
 
     def construct(self, match, children, context):
         args = (children["left"], children["right"])
+        dimension_op = DIMENSION_OPERATORS.get(type(getattr(match.node, "op", None)))
+        if dimension_op is not None and tir_dimensions(args, context):
+            return runtime.simplify_dim(dimension_op, args)
         placeholder_type = next(
             (arg.type for arg in args if getattr(arg, "type", None) is not None),
             runtime.TensorType.from_scalar(runtime.DType.f32),
@@ -3636,6 +3641,24 @@ class BinaryExpressionPattern(ElementPattern):
         CallBindingRule(),
         AuthoredCallScopeRule(),
         CallTypeInferenceRule(),
+    )
+
+
+def tir_dimensions(args, context) -> bool:
+    """Whether *args* are integer scalars inside a prim_func, where infix arithmetic is a dimension.
+
+    Lowering writes scalar arithmetic with the dimension ops, so the parser reads it back with
+    the same ``simplify_dim``.
+    """
+    return (
+        context.function is not None
+        and context.function.dialect == "tir"
+        and all(
+            isinstance(getattr(arg, "type", None), types.TensorType)
+            and arg.type.shape == ()
+            and isinstance(arg.type.dtype, expr.IntegerDType)
+            for arg in args
+        )
     )
 
 
@@ -5504,7 +5527,7 @@ class IfPattern(ElementPattern):
             "if",
             AstNodePattern(
                 ast.If,
-                CapturePattern("cond_node", lambda node, context: node.test),
+                FieldPattern("test", ChildPattern("cond", ExpressionPattern(), "expression")),
                 FieldPattern(
                     "body",
                     ChildPattern("then", BlockPattern(), "block", transform=body_as_ast_module),
@@ -5522,7 +5545,7 @@ class IfPattern(ElementPattern):
 
     def construct(self, match, children, context):
         return runtime.If(
-            tir_scalar_expr(match.captures["cond_node"], context),
+            children["cond"],
             children["then"],
             children.get("else", runtime.Sequential(body=())),
         )
@@ -5537,7 +5560,7 @@ class WhilePattern(ElementPattern):
             "while",
             AstNodePattern(
                 ast.While,
-                CapturePattern("cond_node", lambda node, context: node.test),
+                FieldPattern("test", ChildPattern("cond", ExpressionPattern(), "expression")),
                 FieldPattern(
                     "body",
                     ChildPattern("body", BlockPattern(), "block", transform=body_as_ast_module),
@@ -5548,35 +5571,9 @@ class WhilePattern(ElementPattern):
     )
 
     def construct(self, match, children, context):
-        return runtime.While(
-            tir_scalar_expr(match.captures["cond_node"], context), children["body"]
-        )
+        return runtime.While(children["cond"], children["body"])
 
     RULES: ClassVar[tuple[AstRule[Any], ...]] = (TirOnlyStatementRule(),)
-
-
-def tir_scalar_expr(node: ast.expr, context):
-    if isinstance(node, ast.Name):
-        value = context.lexical_scope.lookup(node.id)
-        if isinstance(value, runtime.Expr):
-            return value
-    if isinstance(node, ast.Constant) and isinstance(node.value, (bool, int)):
-        return constant(node.value)
-    if isinstance(node, ast.Compare) and len(node.ops) == 1 and len(node.comparators) == 1:
-        kind = EXPR_BINARY_KINDS.get(type(node.ops[0]))
-        if kind is not None:
-            lhs = tir_scalar_expr(node.left, context)
-            rhs = tir_scalar_expr(node.comparators[0], context)
-            return runtime.Call(
-                type=runtime.TensorType.from_scalar(runtime.DType.bool),
-                target=runtime.Binary(kind=runtime.BinaryKind[kind]),
-                args=(lhs, rhs),
-            )
-    raise ParseError.from_node(
-        node,
-        context,
-        "TIR if predicate must be an integer/bool constant, scalar variable, or supported comparison",
-    )
 
 
 class TupleAssignmentPattern(ElementPattern):

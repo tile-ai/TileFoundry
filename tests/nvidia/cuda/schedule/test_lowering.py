@@ -395,6 +395,31 @@ def test_lowered_storage_holds_its_layout_as_the_parser_does(fixture):
         assert held == stored == typed == types.normalize_layout(stored)
 
 
+@pytest.mark.parametrize(
+    "selection",
+    (
+        "integration/tuple_selections.py:ScalarRuntimePick",
+        "passes/loop_scalars.py:CountDown",
+        "passes/sync_staged_ahead.py:FourSlices",
+    ),
+    ids=("bound", "argument", "condition"),
+)
+def test_lowered_scalar_arithmetic_loads_back_as_dimension_ops(selection):
+    """Lowered dimension arithmetic survives printing and loading a prim_func.
+
+    FourSlices folds a constant stage index during the first load, and its condition
+    retains the printed integer arithmetic.
+    """
+    lowered = _finalized(cli.load_authored_ir(str(FIXTURES / selection)))
+    printed = inspection.as_script(lowered)
+    again = inspection.as_script(reload(printed, lowered.name))
+    assert inspection.as_script(reload(again, lowered.name)) == again
+    if selection.endswith(":FourSlices"):
+        assert "if k + 64 < 128:" in again
+    else:
+        assert again == printed
+
+
 _UNIT =expr.Var("unit", type=types.TensorType.from_scalar(expr.DType.i64))
 
 
