@@ -113,7 +113,21 @@ class TirPrinter(PythonPrinter, core.StmtVisitor[list[str]], core.ExprVisitor[st
         }
         kind = getattr(target, "kind", None)
         if kind in scalar_binary and len(node.args) == 2 and node.type.dtype is expr.DType.bool:
-            return f"{self.visit(node.args[0])} {scalar_binary[kind]} {self.visit(node.args[1])}"
+            args = []
+            for arg in node.args:
+                text = self.visit(arg)
+                if (
+                    isinstance(arg, expr.Call)
+                    and len(arg.args) == 2
+                    and getattr(arg.type, "dtype", None) is expr.DType.bool
+                ):
+                    arg_kind = getattr(arg.target, "kind", None)
+                    if arg_kind in scalar_binary and (
+                        kind is not expr.BinaryKind.AND or arg_kind is expr.BinaryKind.AND
+                    ):
+                        text = f"({text})"
+                args.append(text)
+            return f" {scalar_binary[kind]} ".join(args)
         name = expr.get_registered_name(target)
         dialect, *path, leaf = name.split(".")
         selected = op_registry.lookup(dialect, tuple(path), leaf)

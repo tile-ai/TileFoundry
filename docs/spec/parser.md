@@ -133,11 +133,8 @@ the dimension ops through `simplify_dim`, as lowering writes scalar arithmetic.
 The scalars may carry any integer dtype, and the result is an `i64` dimension
 ([types §4](./types.md#4-dim--symbolic-shape-dimensions)). The rule that both
 operands of a `Binary` carry one dtype ([hir §1.3](./hir.md#13-op)) does not
-apply to this arithmetic. An `if` or `while` condition there is a bool constant,
-a bool scalar name, or one comparison. Each side of that comparison is a
-constant, a scalar name or that arithmetic. The arithmetic alone is an integer,
-not a condition, and a condition that nests another comparison takes that
-arithmetic in none of its comparisons.
+apply to this arithmetic. The parser reads `if` and `while` conditions as
+ordinary expressions in TIR mode, and verification requires a rank-0 `bool`.
 
 ## 2. Syntax and Rules
 
@@ -264,24 +261,6 @@ type-annotation       ::= tensor
                           | scalar-type
 signature             ::= (name ':' type-annotation (',' name ':' type-annotation)*)?
 return-type           ::= type-annotation
-if                    ::= if cond-node block (block)?
-while                 ::= while cond-node block
-loop-iterator         ::= 'tf' '.' 'tile' '(' (expression ',' expression | expression ',' expression
-                            ',' expression) ')'
-                          | 'range' '(' (expression | expression ',' expression | expression ','
-                            expression ',' expression) ')'
-loop-carry-statement  ::= expression '=' expression
-                          | 'for' name 'in' expression ':' loop-carry
-                          | statement
-loop-carry            ::= (loop-carry-statement (newline loop-carry-statement)*)?
-loop-header           ::= 'for' identifier 'in' loop-iterator ':' loop-carry
-loop-body             ::= (statement (newline statement)*)?
-for                   ::= 'for' name 'in' expression ':' (block | loop-body)
-mesh-context          ::= ('Mesh' | primary '.' 'Mesh') '(' (expression | ('layout' | 'names') '='
-                            expression) (',' (expression | ('layout' | 'names') '=' expression))*
-                            ')'
-                          | expression
-with                  ::= 'with' mesh-context ('as' (identifier | None))? ':' block
 slice-endpoint-binary ::= index-endpoint dim-op index-endpoint
 mesh-coordinate       ::= identifier '.' string-literal
 index-endpoint        ::= literal
@@ -332,6 +311,24 @@ runtime-expression    ::= ceildiv-expression
                           | tuple-expression
                           | tensor
                           | primary '.' identifier
+if                    ::= if runtime-expression block (block)?
+while                 ::= while runtime-expression block
+loop-iterator         ::= 'tf' '.' 'tile' '(' (expression ',' expression | expression ',' expression
+                            ',' expression) ')'
+                          | 'range' '(' (expression | expression ',' expression | expression ','
+                            expression ',' expression) ')'
+loop-carry-statement  ::= expression '=' expression
+                          | 'for' name 'in' expression ':' loop-carry
+                          | statement
+loop-carry            ::= (loop-carry-statement (newline loop-carry-statement)*)?
+loop-header           ::= 'for' identifier 'in' loop-iterator ':' loop-carry
+loop-body             ::= (statement (newline statement)*)?
+for                   ::= 'for' name 'in' expression ':' (block | loop-body)
+mesh-context          ::= ('Mesh' | primary '.' 'Mesh') '(' (expression | ('layout' | 'names') '='
+                            expression) (',' (expression | ('layout' | 'names') '=' expression))*
+                            ')'
+                          | expression
+with                  ::= 'with' mesh-context ('as' (identifier | None))? ':' block
 tuple-assignment      ::= '(' identifier (',' identifier)* ')' '=' runtime-expression
 where-annotation      ::= 'where' '(' ')'
 statement             ::= if

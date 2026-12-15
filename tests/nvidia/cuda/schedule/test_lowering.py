@@ -417,10 +417,17 @@ def _signature(node, variables):
 class _Signatures(core.StmtExprVisitor[None]):
     def __init__(self):
         self.found = []
+        self.condition_types = []
         self.variables = {}
 
     def visit_expr(self, node, ctx=None):
         self.found.append(_signature(node, self.variables))
+
+    def visit_If(self, stmt, ctx=None):
+        self.condition_types.append(tuple(node.type for node in core.collect_exprs(stmt.cond)))
+        self.generic_visit(stmt, ctx)
+
+    visit_While = visit_If
 
 
 @pytest.mark.parametrize(
@@ -436,7 +443,8 @@ def test_lowered_scalar_arithmetic_loads_back_as_dimension_ops(selection):
     """Integer arithmetic of a prim_func loads back as the dimension ops lowering wrote.
 
     It appears in a binding, an op argument and an ``if`` condition. Every body expression
-    keeps its ops and their kinds, its variables, and a constant one its value.
+    keeps its ops and their kinds, its variables, and a constant one its value. Conditions
+    also keep the types of their expression nodes.
     """
     lowered = _finalized(cli.load_authored_ir(str(FIXTURES / selection)))
     signatures = []
@@ -447,9 +455,11 @@ def test_lowered_scalar_arithmetic_loads_back_as_dimension_ops(selection):
                 if isinstance(function, core.PrimFunction):
                     visitor = _Signatures()
                     visitor.visit(function.body)
-                    found.append((function.name, visitor.found))
+                    found.append((function.name, visitor.found, visitor.condition_types))
         signatures.append(sorted(found, key=lambda pair: pair[0]))
     assert signatures[0] and signatures[1] == signatures[0]
+    if selection.endswith(":FourSlices"):
+        assert any(condition_types for _, _, condition_types in signatures[0])
 
 
 _UNIT =expr.Var("unit", type=types.TensorType.from_scalar(expr.DType.i64))

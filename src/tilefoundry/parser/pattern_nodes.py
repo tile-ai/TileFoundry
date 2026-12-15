@@ -5527,7 +5527,7 @@ class IfPattern(ElementPattern):
             "if",
             AstNodePattern(
                 ast.If,
-                CapturePattern("cond_node", lambda node, context: node.test),
+                FieldPattern("test", ChildPattern("cond", ExpressionPattern(), "expression")),
                 FieldPattern(
                     "body",
                     ChildPattern("then", BlockPattern(), "block", transform=body_as_ast_module),
@@ -5545,7 +5545,7 @@ class IfPattern(ElementPattern):
 
     def construct(self, match, children, context):
         return runtime.If(
-            tir_condition(match.captures["cond_node"], context),
+            children["cond"],
             children["then"],
             children.get("else", runtime.Sequential(body=())),
         )
@@ -5560,7 +5560,7 @@ class WhilePattern(ElementPattern):
             "while",
             AstNodePattern(
                 ast.While,
-                CapturePattern("cond_node", lambda node, context: node.test),
+                FieldPattern("test", ChildPattern("cond", ExpressionPattern(), "expression")),
                 FieldPattern(
                     "body",
                     ChildPattern("body", BlockPattern(), "block", transform=body_as_ast_module),
@@ -5571,64 +5571,9 @@ class WhilePattern(ElementPattern):
     )
 
     def construct(self, match, children, context):
-        return runtime.While(
-            tir_condition(match.captures["cond_node"], context), children["body"]
-        )
+        return runtime.While(children["cond"], children["body"])
 
     RULES: ClassVar[tuple[AstRule[Any], ...]] = (TirOnlyStatementRule(),)
-
-
-def tir_condition(node: ast.expr, context):
-    """An ``if`` or ``while`` condition of a prim_func.
-
-    When it is one comparison and holds no other, its sides may also be integer arithmetic. Any
-    other condition reads as it always has, so a nested comparison keeps the old reading.
-    """
-    comparisons = sum(isinstance(inner, ast.Compare) for inner in ast.walk(node))
-    single = isinstance(node, ast.Compare) and comparisons == 1
-    return tir_scalar_expr(node, context, tir_comparison_side if single else None)
-
-
-def tir_scalar_expr(node: ast.expr, context, read_side=None):
-    """A TIR condition, or one side of a comparison in it.
-
-    *read_side* reads the two sides when *node* is a comparison. Without it this function reads
-    them, so a comparison nested in a side reads as it always has.
-    """
-    read_side = read_side or tir_scalar_expr
-    if isinstance(node, ast.Name):
-        value = context.lexical_scope.lookup(node.id)
-        if isinstance(value, runtime.Expr):
-            return value
-    if isinstance(node, ast.Constant) and isinstance(node.value, (bool, int)):
-        return constant(node.value)
-    if isinstance(node, ast.Compare) and len(node.ops) == 1 and len(node.comparators) == 1:
-        kind = EXPR_BINARY_KINDS.get(type(node.ops[0]))
-        if kind is not None:
-            lhs = read_side(node.left, context)
-            rhs = read_side(node.comparators[0], context)
-            return runtime.Call(
-                type=runtime.TensorType.from_scalar(runtime.DType.bool),
-                target=runtime.Binary(kind=runtime.BinaryKind[kind]),
-                args=(lhs, rhs),
-            )
-    raise ParseError.from_node(
-        node,
-        context,
-        "TIR if predicate must be an integer/bool constant, scalar variable, or supported comparison",
-    )
-
-
-def tir_comparison_side(node: ast.expr, context):
-    """One side of a condition's only comparison: what ``tir_scalar_expr`` reads, or arithmetic.
-
-    The integer arithmetic is a dimension, as lowering writes a bound it compares.
-    """
-    if isinstance(node, ast.BinOp) and type(node.op) in DIMENSION_OPERATORS:
-        value = parse_node(ExpressionPattern(), node, context)
-        if expr.is_dim_op_call(value):
-            return value
-    return tir_scalar_expr(node, context)
 
 
 class TupleAssignmentPattern(ElementPattern):
