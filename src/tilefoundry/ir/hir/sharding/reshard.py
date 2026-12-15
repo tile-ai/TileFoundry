@@ -282,12 +282,10 @@ def sent_traffic(
 ) -> tuple[tuple[str, cost.TrafficBytes], ...]:
     """Count boundary movement for split changes and completed partial reductions.
 
-    Whole logical layouts select communicating mesh axes; projected types
-    supply each unit's source bytes. At each boundary, retain one uniform
-    share across the selected mesh axes and charge the remaining bytes. A
-    destination holding units the source does not instead charges one added
-    unit's received bytes at the coarsest topology whose units differ; the
-    *whole* view counts every added unit's copy.
+    Projected source bytes pay for redistribution or reduce-scatter.
+    Projected result bytes pay for gathering replicas. An all-reduce
+    performs both phases. A change in participants charges each added
+    unit once at the coarsest boundary where the sets differ.
     """
     logical_source = source if logical_source is None else logical_source
     logical_destination = destination if logical_destination is None else logical_destination
@@ -316,17 +314,21 @@ def sent_traffic(
     mesh = types.shard_layout_of(source.layout).mesh
     extents = mesh.shape
     axis_topologies = tuple(topology for topology, _ in utils.axis_keys(mesh))
-    held = utils.tensor_bytes(source)
+    read, written = utils.tensor_bytes(source), utils.tensor_bytes(destination)
     moved: dict[str, int] = {}
     for topology in mesh.topologies:
-        units = 1
-        for mesh_axis, axis_topology in enumerate(axis_topologies):
-            if axis_topology != topology.name:
+        scatter = gather = 1
+        for axis, name in enumerate(axis_topologies):
+            if name != topology.name:
                 continue
-            if before.get(mesh_axis) != after.get(mesh_axis) or mesh_axis in completed:
-                units *= extents[mesh_axis]
-        if units > 1:
-            moved[topology.name] = held - held // units
+            if axis not in completed and before.get(axis) == after.get(axis):
+                continue
+            if axis in completed or (axis in before and axis in after):
+                scatter *= extents[axis]
+            if axis not in after:
+                gather *= extents[axis]
+        if scatter > 1 or gather > 1:
+            moved[topology.name] = (read - read // scatter) + (written - written // gather)
     return tuple(
         (name, cost.TrafficBytes(read=value, write=value)) for name, value in sorted(moved.items())
     )

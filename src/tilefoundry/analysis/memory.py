@@ -140,11 +140,21 @@ def movement(
                 f"{expr.describe_value(call)}: states no access relations, so nothing here "
                 "says what it moves"
             )
-        local_relations = (
-            scope.access.projected_relations(call, ctx)
-            if scope is not None
-            else access.projected(access.relations_of(call, ctx), call, ctx)
-        )
+        if (
+            ctx.topology is not None
+            and isinstance(call.target, sharding.Reshard)
+            and any(
+                ctx.target.storage_owners.private(call.type.storage, name)
+                for name, _ in cost_value.sent
+            )
+        ):
+            local_relations = access.projected(
+                access.relations_of(call, ctx), call, ctx, independent=True
+            )
+        elif scope is not None:
+            local_relations = scope.access.projected_relations(call, ctx)
+        else:
+            local_relations = access.projected(access.relations_of(call, ctx), call, ctx)
         result = ctx.local_type_of(call)
         fields = ir_utils.result_fields(result)
         outputs = local_relations[len(call.args) :]
