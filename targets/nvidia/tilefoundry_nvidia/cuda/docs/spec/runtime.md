@@ -583,7 +583,7 @@ __device__ inline void copy_async_bulk(Src const &src, Dst &dst,
 
 - constraints:
   - Take tensors, not addresses or byte counts. Shape, strides and element types come from operand layouts ([§2.6](#26-cudaops)).
-  - One elected thread executes nonblocking `cp.async.bulk`. Off-grain byte counts hand off at runtime to an element path executed by every block thread. Both paths complete the same barrier. Both paths are safe to call from every thread. Consumers only wait on phase.
+  - The thread at the first unit of `ExecutionMesh` issues nonblocking `cp.async.bulk`. Every CTA of the mesh holds one such thread, so a mesh that leaves out the first warp of a CTA still issues the copy. Off-grain byte counts hand off at runtime to an element path executed by every thread of `ExecutionMesh`, after which that same first thread arrives. The element path syncs `ExecutionMesh` with `ops::sync` and passes no resource, so a mesh that sync reaches only with one, such as the middle two of the four warps in a block, is refused at compile time ([§2.6.7](#267-opssynccuh)). A layout that is not static instantiates the element path too. Both paths complete the same barrier. Only the threads of `ExecutionMesh` call the entry. Consumers only wait on phase.
   - Both paths MUST enforce these `static_assert`s. Mesh axes MUST leave both tiles whole. The destination MUST be a `ShardTensor`. Projections MUST be contiguous. Element types and slice sizes MUST match. The element path needs destination mesh participation. It cannot correctly address noncontiguous layouts. A layout that fails these checks MUST be refused, not routed to that path.
   - `bar` is a 64-bit shared-memory resource, not a sharded tensor. Individual arming, phase-test and release instructions are not ops. They have no runtime entries. Callers place them where they build the ring. For stage `t` of an `n`-stage ring, wait on phase `(t / n) & 1` so barriers can be reused.
   - Bulk arrival declares bytes on the copy instruction. The caller MUST NOT arrive separately. This keeps declared and delivered counts identical.
@@ -619,7 +619,6 @@ not tensors or meshes, so they have no layout-selected tiers:
 | entry | input |
 | --- | --- |
 | `shuffle_xor` | one lane's value, exchange bits and the lanes that execute |
-| `shuffle_elect` | calling thread's id |
 | `warp_reduce` | one lane's value, combine functor and lanes per fold |
 
 A candidate that takes a tensor or mesh belongs in the closed op list
@@ -640,15 +639,9 @@ template <class T> struct ShuffleXor {
     unsigned member_mask) const;
 };
 
-struct Elect {
-    __device__ bool operator()() const;
-};
-
 template <class T>
 __device__ inline T shuffle_xor(T value, int lane_mask,
                                 unsigned member_mask = 0xFFFFFFFFu);
-
-inline bool shuffle_elect();
 
 template <class Combine, int Width = 32, class T>
 __device__ inline T warp_reduce(T value);
@@ -661,14 +654,6 @@ __device__ inline T warp_reduce(T value);
   - The exchange is warp-scoped: a lane's result is defined only where the lane
     it pairs with is in `member_mask`.
   - A `T` that the shuffle intrinsic does not take directly is exchanged word-wise. Such a type MUST fail to compile when its size is not a whole number of 4-byte words. Which types the intrinsic takes is a code-level fact. It lives in code comments, not this entry.
-
-**`shuffle_elect`.**
-
-- constraints:
-  - It elects one thread of the **CTA**, not one lane of each warp. An mbarrier
-    armed for a single arrival is correct only under that reading.
-  - **It takes no width and no count of the threads that execute.** The elected thread is always in the first warp. A leading run wider than a warp elects what 32 threads would elect. Electing among fewer threads is a different instruction, not a parameter of this one.
-  - The election asks the linearised thread id ([§2.2.1](#221-cudaruntimecuh)), not `threadIdx.x`. Ids `0..31` are therefore the first warp, whatever shape the block has. A thread outside that run answers `false` without reaching the warp-scoped election. That election defines its result only for the lanes in its member mask.
 
 **`warp_reduce`.**
 

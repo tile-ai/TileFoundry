@@ -46,8 +46,17 @@ CUTE_HOST_DEVICE constexpr void check_operands() {
                   "elements");
 }
 
+/// Whether the calling thread is the thread of ``ExecutionMesh``'s first unit.
+/// Every CTA of the mesh holds one, so the copy is issued and ``bar`` is
+/// arrived on once per CTA, by a thread that runs this op.
+template <class ExecutionMesh> __device__ inline bool first_thread() {
+    return int(tilefoundry::unit_id<tilefoundry::TopologyLevel::thread>()) ==
+           tilefoundry::detail::first_id<tilefoundry::TopologyLevel::thread>(
+               ExecutionMesh{});
+}
+
 /// Each thread of ``ExecutionMesh`` copies every ``units``-th element, then
-/// the mesh syncs and one thread arrives on ``bar``.
+/// the mesh syncs and its first thread arrives on ``bar``.
 template <class ExecutionMesh> struct Strided {
     template <class Src, class Dst>
     __device__ void operator()(Src const &src, Dst &dst, uint64_t *bar) const {
@@ -65,7 +74,7 @@ template <class ExecutionMesh> struct Strided {
             d(i) = static_cast<cute::remove_cvref_t<decltype(d(0))>>(s(i));
         __threadfence_block();
         ops::sync(ExecutionMesh{});
-        if (tilefoundry::shuffle_elect())
+        if (first_thread<ExecutionMesh>())
             asm volatile("{\n"
                          "  .reg .b64 state;\n"
                          "  mbarrier.arrive.shared::cta.b64 state, [%0];\n"
@@ -98,7 +107,7 @@ template <class ExecutionMesh> struct Bulk {
                 return;
             }
         }
-        if (tilefoundry::shuffle_elect()) {
+        if (first_thread<ExecutionMesh>()) {
             asm volatile(
                 "{\n"
                 "  .reg .b64 state;\n"
