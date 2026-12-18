@@ -172,7 +172,7 @@ registers them. The work an operation asks for follows from its own semantics
 and operand types on every backend.
 
 **Rule 4 — what a target codegen file contains:** the `codegen.register`
-declaration naming that target, `Role.EMIT`, and that op / stmt class
+declaration naming that target, `Role.EMIT` or `Role.VALUE`, and that op / stmt class
 ([visitor-registry §6](./visitor-registry.md#6-instance-3--codegen)), and
 nothing else. A target's calling convention lives in that target's `abi.py`, not in a
 per-node file. The convention states how the target declares a parameter and

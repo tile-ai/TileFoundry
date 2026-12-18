@@ -51,8 +51,8 @@ types.
 CUDA registers the host writer for shared `Launch` at
 `(cuda.Target, Role.LAUNCH, Launch)`; the CPU host entry reaches it through
 the callee's Target. It selects CUDA's CALLEE and CALLER writers
-through the registry using the host's local names. `MeshScope` statement
-emission and `MeshCoord` scalar emission use the same per-target registry.
+through the registry using the host's local names. `MeshScope` is written at
+`Role.EMIT` and `MeshCoord` at `Role.VALUE` of the same per-target registry.
 
 ## 2. Context and value emission
 

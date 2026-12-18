@@ -192,8 +192,21 @@ class Context(EmitContext):  # codegen.cpu.Context
   - Core statement traversal MUST use one `CppEmitter`. A registered
     `(target, Role.EMIT, statement type)` writer overrides core traversal;
     otherwise core uses its own statement visitor or reports a missing handler
-    naming the node type and Target. Target-specific scalar calls use the same
-    registry.
+    naming the node type and Target. A target-specific scalar call is answered at
+    `(target, Role.VALUE, op)` of the same registry, which returns its expression
+    ([visitor-registry §6](./visitor-registry.md#6-instance-3--codegen)).
+  - A `LetStmt` whose value is a `Tuple`, or a `Call` whose Op has an `EMIT`
+    writer, is written by that writer. Any other `LetStmt` whose `Var` has the
+    rank-0 unmaterialized type ([types §10](./types.md#10-unmaterialized-values))
+    binds a scalar, unless its value is a `Var` with storage. Core declares one
+    C++ variable for it, `auto <name> = <value>;`, and hands the value to the
+    scalar renderer above, which reports a value it cannot write. The renderer
+    already picks the width, so the declaration does not pick another.
+  - Every remaining `LetStmt` binds a tensor. A `Call` there needs an `EMIT`
+    writer, and a missing one is reported as such. Any other value would give a
+    tensor a second name, and codegen MUST refuse it: a C++ copy of a tensor
+    that holds its own storage is a second tensor. A rank-0 `Var` with storage
+    is a tensor of one element.
   - `exported` is set while codegen writes a parameter list that another
     translation unit reads. While it is set, a target with its own types MUST
     answer with what plain C states. The reading unit can spell only plain C.

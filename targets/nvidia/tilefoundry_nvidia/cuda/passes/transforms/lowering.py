@@ -465,7 +465,9 @@ class CudaLowering(transforms.Lowering):
         An operand is read physically: a topology where it is only Varying is omitted.
         One the first group's lanes hold is held by each group on an issue mesh of
         several groups, ``over_groups``. A local view's type, and the TensorView
-        that states it, keep every dimension in normal form.
+        that states it, keep every dimension in normal form. The unit's coordinate
+        such a view starts from is a dimension, so it is bound in the rank-0
+        unmaterialized type ([types §10](docs/spec/types.md#10-unmaterialized-values)).
         """
         plan, type_list = issue.plan, issue.types
         required = analysis.required_execution_mesh(op)
@@ -496,11 +498,11 @@ class CudaLowering(transforms.Lowering):
                 ):
                     key = id(binding_mesh), mesh_axis
                     if key not in unit_coordinates:
-                        coord = expr.Call(
-                            dim.MeshCoord(mesh=binding_mesh), (dim.i64_const(mesh_axis),), type=transforms.BINDING
-                        )
+                        index = types.TensorType.from_umat_scalar()
+                        axis = (dim.i64_const(mesh_axis),)
+                        coord = expr.Call(dim.MeshCoord(mesh=binding_mesh), axis, type=index)
                         unit_coordinates[key] = ctx.builder.bind(
-                            expr.Var(ctx.names.fresh("unit"), type=transforms.BINDING), coord
+                            expr.Var(ctx.names.fresh("unit"), type=index), coord
                         )
                     coordinate = unit_coordinates[key]
                 coords[mesh_axis] = coordinate

@@ -420,6 +420,32 @@ def test_lowered_scalar_arithmetic_loads_back_as_dimension_ops(selection):
         assert again == printed
 
 
+class _Coordinates(core.StmtVisitor[None]):
+    def __init__(self):
+        self.found = []
+
+    def visit_LetStmt(self, stmt, ctx=None):
+        if isinstance(stmt.value, expr.Call) and isinstance(stmt.value.target, dim.MeshCoord):
+            self.found.append((stmt.var.type, stmt.value.type))
+
+
+def test_lowering_binds_a_unit_coordinate_as_a_dimension():
+    """A local view starts at its unit's coordinate, a dimension, which is bound unmaterialized.
+
+    Codegen declares that form as a scalar, the form in which the view reads it. See
+    [types §10](docs/spec/types.md#10-unmaterialized-values).
+    """
+    fixture = FIXTURES / "ops" / "varying_tile_from_fragments.py"
+    lowered = _finalized(cli.load_authored_ir(str(fixture)))
+    coordinates = _Coordinates()
+    for function in lowered.functions:
+        if isinstance(function, core.PrimFunction):
+            coordinates.visit(function)
+    index = types.TensorType.from_umat_scalar()
+    assert coordinates.found
+    assert all(bound == typed == index for bound, typed in coordinates.found)
+
+
 _UNIT =expr.Var("unit", type=types.TensorType.from_scalar(expr.DType.i64))
 
 

@@ -19,15 +19,16 @@ __all__ = ["Role", "register", "registry"]
 class Role(Enum):
     """Which position of a call a code-generation handler answers for.
 
-    A node is emitted where it stands. A callee declares the parameters it
-    takes; a caller supplies the arguments for them. Those two read the same
-    signature from opposite sides, which is why they are one key apart rather
-    than two registries apart. A launch is written where the callee's target
-    states it: the caller's own target forwards to that target's ``LAUNCH``
-    handler.
+    A node is emitted where it stands, and a scalar call returns the expression
+    that stands for it. A callee declares the parameters it takes; a caller
+    supplies the arguments for them. Those two read the same signature from
+    opposite sides, which is why they are one key apart rather than two
+    registries apart. A launch is written where the callee's target states it:
+    the caller's own target forwards to that target's ``LAUNCH`` handler.
     """
 
     EMIT = "emit"
+    VALUE = "value"
     CALLEE = "callee"
     CALLER = "caller"
     LAUNCH = "launch"

@@ -1,8 +1,7 @@
 """Tuple elements selected where lowering cannot resolve them, finalized for an sm_89 card.
 
 Lowering binds each such selection, so the TIR verifies and each kernel reads the element it
-picks. CUDA codegen writes neither a computed scalar a ``LetStmt`` binds nor a tuple parameter,
-so only the TIR of ScalarRuntimePick and ParameterPicks is checked. See
+picks. CUDA codegen writes no tuple parameter, so only the TIR of ParameterPicks is checked. See
 [passes §7.1](docs/spec/passes.md#71-converthirtotir).
 """
 
@@ -23,6 +22,7 @@ KERNELS = {
     "RuntimePickOfWindows": lambda x, y: torch.stack((x[:16], y[16:])),
     "WindowOfRuntimePick": lambda x, y: torch.stack((x[16:], y[16:])),
     "NestedRuntimePick": lambda x, y: torch.stack((y, x)),
+    "ScalarRuntimePick": lambda x, y: torch.stack((y, x)),
 }
 
 
@@ -32,7 +32,7 @@ def _lowered(name):
     return finalize(analysis.analyze(*checked, analysis=("memory", "sync")))
 
 
-@pytest.mark.parametrize("name", [*KERNELS, "ScalarRuntimePick", "ParameterPicks"])
+@pytest.mark.parametrize("name", [*KERNELS, "ParameterPicks"])
 def test_selections_lower_to_bound_values(name):
     verifier.verify_module(_lowered(name))
 
