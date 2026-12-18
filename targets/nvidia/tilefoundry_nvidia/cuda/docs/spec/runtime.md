@@ -344,7 +344,7 @@ An op derives its geometry from `ShardTensor` or `Mesh` operands. An op is one i
 | `dot` | operand meshes' contraction axes |
 | `mma` | one atom's per-lane fragments |
 | `sync` | mesh scope, base and count |
-| `copy_async_bulk` | contiguous whole tiles with matching element types |
+| `copy_async_bulk` | contiguous whole tiles with matching element types and element order |
 | `ldmatrix` | declared shared-memory tile layout and destination fragment |
 
 - constraints:
@@ -584,7 +584,7 @@ __device__ inline void copy_async_bulk(Src const &src, Dst &dst,
 - constraints:
   - Take tensors, not addresses or byte counts. Shape, strides and element types come from operand layouts ([§2.6](#26-cudaops)).
   - One elected thread executes nonblocking `cp.async.bulk`. Off-grain byte counts hand off at runtime to an element path executed by every block thread. Both paths complete the same barrier. Both paths are safe to call from every thread. Consumers only wait on phase.
-  - Both paths MUST enforce these `static_assert`s. Mesh axes MUST leave both tiles whole. The destination MUST be a `ShardTensor`. Projections MUST be contiguous. Element types and slice sizes MUST match. The element path needs destination mesh participation. It cannot correctly address noncontiguous layouts. A layout that fails these checks MUST be refused, not routed to that path.
+  - Both paths MUST enforce these `static_assert`s. Mesh axes MUST leave both tiles whole. The destination MUST be a `ShardTensor`. Projections MUST be contiguous. Element types and slice sizes MUST match. Both projections MUST put each coordinate at the same offset: the bulk instruction copies bytes in memory order and the element path pairs coordinates, so only then do the two paths agree. The element path needs destination mesh participation. It cannot correctly address noncontiguous layouts. A layout that fails these checks MUST be refused, not routed to that path.
   - `bar` is a 64-bit shared-memory resource, not a sharded tensor. Individual arming, phase-test and release instructions are not ops. They have no runtime entries. Callers place them where they build the ring. For stage `t` of an `n`-stage ring, wait on phase `(t / n) & 1` so barriers can be reused.
   - Bulk arrival declares bytes on the copy instruction. The caller MUST NOT arrive separately. This keeps declared and delivered counts identical.
   - The instruction requires whole 16-byte grains. Projected extent is a runtime value. Off-grain transfers therefore use the element path behind the same entry, barrier and result. A compile-time tier choice does not select that path.

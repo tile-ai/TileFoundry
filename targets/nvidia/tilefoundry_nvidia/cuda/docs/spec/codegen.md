@@ -85,10 +85,11 @@ class Context(EmitContext):
     in memory order. A parameter with a static shape and a plain `Layout`
     reaches `Copy`, the unindexed `CopyAsync` and `CopyAsyncBulk` through that
     layout. `Copy` and the unindexed `CopyAsync` pair two operands of one shape
-    by coordinate. `CopyAsyncBulk` does so only on its element path, as the
-    bulk instruction copies bytes in memory order. `Dot` pairs its operands by
-    register index, which for a parameter is memory order, and takes the flat
-    wrap.
+    by coordinate. `CopyAsyncBulk` does too. Its bulk instruction copies bytes in
+    memory order, so the runtime refuses two operands that put a coordinate at
+    different offsets ([runtime §2.6.8](./runtime.md#268-opscopy_async_bulkcuh)).
+    `Dot` pairs its operands by register index, which for a parameter is memory
+    order, and takes the flat wrap.
   - Codegen writes every tensor value, parameters included, in the physical
     projection of its layout
     ([shard §6.1](../../../../../../docs/spec/shard.md#61-shard-attr-semantics)),
