@@ -269,7 +269,9 @@ consumer can wait for a tile it did not fetch.
 
 The runtime chooses the instruction from the operand shard
 layouts. This op does not name it. A contiguous run takes `cp.async.bulk`.
-Anything else takes an element path ([runtime §2.6](./runtime.md#26-cudaops)).
+A run whose byte count is off the 16 byte grain takes an element path. Operands
+that are not one run each, or that put a coordinate at different offsets, are
+refused ([runtime §2.6.8](./runtime.md#268-opscopy_async_bulkcuh)).
 Carrying that on the op would be codegen selecting a tier, which
 [§2.3](../../../../../../docs/spec/tir.md#23-tir-ops) forbids.
 
