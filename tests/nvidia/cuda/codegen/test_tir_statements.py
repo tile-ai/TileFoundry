@@ -11,6 +11,7 @@ import pytest
 from tilefoundry import analysis, cli, inspection, verifier
 from tilefoundry import codegen as core_codegen
 from tilefoundry.ir import core, expr, types
+from tilefoundry.ir import dim as ir_dim
 from tilefoundry.ir.hir import math, tensor
 from tilefoundry.ir.tir import memory
 from tilefoundry.schedule import finalize
@@ -186,7 +187,8 @@ def test_a_loop_to_a_run_time_extent_counts_in_int() -> None:
     assert header.startswith(f"for (int {i} = 0; {i} < ") and header.endswith(f"; {i} += 128) {{")
 
 
-HOST_INCLUDE = Path(__file__).resolve().parents[4] / "src/tilefoundry/runtime/include"
+ROOT = Path(__file__).resolve().parents[4]
+HOST_INCLUDE = ROOT / "src/tilefoundry/runtime/include"
 HOST_TYPES = {expr.DType.i32: "int", expr.DType.i64: "long long", expr.DType.u32: "unsigned int"}
 
 
@@ -393,6 +395,100 @@ def test_tuple_binding_emits_one_variable(homogeneous, dynamic):
         assert declaration == f"auto {name} = cute::make_tuple(1, 2.5);"
     chosen = f"{name}[{context.name_for(index)}]" if dynamic else f"cute::get<0>({name})"
     assert selection == f"auto {context.name_for(selected)} = {chosen};"
+
+
+@pytest.mark.parametrize("shape,storage", [((4,), "gmem"), ((), "rmem")])
+def test_a_second_name_for_a_tensor_is_refused(shape, storage) -> None:
+    """An allocation holds its own storage, so a C++ copy of it would be a second tensor.
+
+    A rank-0 allocation is a tensor of one element, which a scalar declaration would copy too.
+    """
+    tile = types.TensorType.from_shape(shape, expr.DType.f32, storage=storage)
+    held, alias = expr.Var(name="held", type=tile), expr.Var(name="alias", type=tile)
+    context = codegen.Context(target=cuda.Target("nvidia.h200_sxm"))
+    with pytest.raises(RuntimeError, match="LetStmt alias: codegen binds a tensor only through"):
+        context.emit_node(core.Sequential((
+            core.LetStmt(held, expr.Call(memory.AllocTensor(tensor_type=tile), (), type=tile)),
+            core.LetStmt(alias, held),
+        )))
+
+
+def bind_coordinate(index, *reads) -> tuple[str, codegen.Context, expr.Var]:
+    """Write a unit's coordinate bound in *index*'s type, then *reads*: the source, context, Var."""
+    mesh = types.Mesh((types.Topology("thread", 32),), layout=types.Layout((32,), (1,)))
+    register = types.TensorType.from_scalar(expr.DType.i64, storage=expr.StorageKind.RMEM)
+    binding, unit = expr.Var(name="thread", type=register), expr.Var(name="unit", type=index)
+    coordinate = expr.Call(ir_dim.MeshCoord(mesh=mesh), (ir_dim.i64_const(0),), type=index)
+    context = codegen.Context(target=cuda.Target("nvidia.h200_sxm"))
+    body = core.Sequential((core.LetStmt(unit, coordinate), *(read(unit) for read in reads)))
+    context.emit_node(core.MeshScope(mesh, binding, body))
+    return context.source(), context, unit
+
+
+def builds_on_device(tmp_path, body: str) -> None:
+    """*body* compiles as a kernel of one block of 32 threads for the sm_89 card."""
+    if shutil.which("nvcc") is None:
+        pytest.skip("the check is a CUDA compile")
+    source = tmp_path / "kernel.cu"
+    source.write_text(
+        "#include <tilefoundry/runtime/cuda/runtime.cuh>\n"
+        "namespace tilefoundry {\n"
+        "template <>\n"
+        "CUTE_HOST_DEVICE constexpr auto topology_size<TopologyLevel::thread>() noexcept {\n"
+        "    return cute::Int<32>{};\n"
+        "}\n"
+        "}\n"
+        f"__global__ void kernel() {{\n{body}}}\n"
+    )
+    proc = subprocess.run(
+        [
+            "nvcc",
+            "-std=c++20",
+            f"-arch={cuda.Target('nvidia.rtx_6000_ada').arch}",
+            f"-I{ROOT / 'targets/nvidia/tilefoundry_nvidia/cuda/codegen/include'}",
+            f"-I{HOST_INCLUDE}",
+            f"-I{ROOT / 'third_party/cutlass/include'}",
+            "-c",
+            "-o",
+            str(tmp_path / "kernel.o"),
+            str(source),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    assert proc.returncode == 0, source.read_text() + proc.stderr
+
+
+def test_a_mesh_coordinate_binds_a_scalar_its_reader_reads(tmp_path) -> None:
+    """Lowering binds a unit's coordinate as a dimension, and a run-time tuple index reads its name.
+
+    The scalar declaration and the read agree, so the kernel compiles. The tuple holds one element
+    for each of the 32 threads, so every coordinate is an index in range.
+    """
+    index = types.TensorType.from_umat_scalar()
+    elements = tuple(expr.Constant(i + 1, type=index) for i in range(32))
+    values = expr.Tuple(elements, type=types.TupleType((index,) * len(elements)))
+    held, selected = expr.Var("choices", type=values.type), expr.Var("selected", type=index)
+
+    def select(unit):
+        return core.LetStmt(selected, expr.Call(tensor.TupleGetItem(), (held, unit), type=index))
+
+    source, context, unit = bind_coordinate(index, lambda _: core.LetStmt(held, values), select)
+    name = context.name_for(unit)
+    assert f"auto {name} = cute::get<0>(cute::flatten(tilefoundry::mesh_coords(" in source
+    assert f"auto {context.name_for(selected)} = {context.name_for(held)}[{name}];" in source
+    builds_on_device(tmp_path, source)
+
+
+def test_a_mesh_coordinate_in_a_register_is_a_tensor_no_op_writes() -> None:
+    """A rank-0 register type is a tensor of one element, which its readers read at element zero.
+
+    No op writes a coordinate into one, so codegen reports the missing writer.
+    """
+    register = types.TensorType.from_scalar(expr.DType.i64, storage=expr.StorageKind.RMEM)
+    with pytest.raises(RuntimeError, match="no codegen handler for MeshCoord"):
+        bind_coordinate(register)
 
 
 LEAST_I64 = "(-9223372036854775807LL - 1)"

@@ -84,7 +84,7 @@ def scope_mesh_value(mesh, ctx) -> "str | None":
     return alias[: -len("_mesh_t")] + "_mesh" if alias.endswith("_mesh_t") else None
 
 
-@codegen.register(target.Target, codegen.Role.EMIT, dim.MeshCoord)
+@codegen.register(target.Target, codegen.Role.VALUE, dim.MeshCoord)
 def mesh_coord_value(call: expr.Call, ctx) -> str:
     """This unit's coordinate along one static mesh axis of its enclosing mesh."""
     mesh_axis = expr.static_dim_value(call.args[0])

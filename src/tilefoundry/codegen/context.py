@@ -167,6 +167,15 @@ class EmitContext:
             )
         return handler
 
+    def value_handler(self, node_type: type) -> Callable:
+        """The renderer that returns the expression of a *node_type* call here."""
+        handler = self.registry.get((self.target_kind, Role.VALUE, node_type), None)
+        if handler is None:
+            raise RuntimeError(
+                f"no codegen value for {node_type.__name__} on {tilefoundry_target.summary(self.target)}"
+            )
+        return handler
+
     def declare(
         self,
         signature: Signature,

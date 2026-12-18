@@ -724,12 +724,14 @@ class Role(Enum):
 
     Attributes:
         EMIT: attribute; the node is written where it stands.
+        VALUE: attribute; the expression a scalar call stands for.
         CALLEE: attribute; the parameters a function declares.
         CALLER: attribute; the arguments a scope supplies for them.
         LAUNCH: attribute; how a host entry launches a function of this target.
     """
 
     EMIT = "emit"
+    VALUE = "value"
     CALLEE = "callee"
     CALLER = "caller"
     LAUNCH = "launch"
@@ -756,7 +758,8 @@ def register(
     for `Launch` forwards to the `LAUNCH` handler of the callee's target. That
     handler states how its function is launched ([codegen](./codegen.md)).
   - `EMIT` keys on a node class: `type[Op]` for an Op reached through its
-    `Call`, or `type[Stmt]`. `CALLEE` and `CALLER` key on a signature class
+    `Call`, or `type[Stmt]`. `VALUE` keys on `type[Op]` for an Op whose `Call`
+    is a scalar inside an expression. `CALLEE` and `CALLER` key on a signature class
     ([codegen §4.4](./codegen.md#44-signatures)). They read one signature from
     opposite ends. So they are one key apart, not two registries apart.
   - A miss is an error naming the whole key. Codegen has no fallback
@@ -773,6 +776,8 @@ Handler signatures:
   handler it forwards to take `(entry, stmt, ctx)`. These arguments are the host
   entry and the `Evaluate` statement. Both handlers return the launch's text and
   do not write it.
+- `VALUE`: `(call: Call, ctx: EmitContext) -> str` — the C++ expression the
+  scalar call stands for. It writes no line.
 - `CALLEE`: `(signature: Signature, ctx: EmitContext) -> tuple[str, ...]` —
   the C++ parameters this one logical parameter declares. Any derived name it
   invents there is its own and is never parsed back.

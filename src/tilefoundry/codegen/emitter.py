@@ -88,15 +88,29 @@ class CppEmitter(core.StmtVisitor[None]):
         self.statement("__trap()")
 
     def visit_LetStmt(self, node: core.LetStmt, ctx=None) -> None:
-        """Emit a call result or let the target materialize a tuple binding."""
+        """Bind a tuple or an op through the target, and a rank-0 unmaterialized value as a scalar.
+
+        A rank-0 variable with storage is a tensor of one element and is read as one, so only
+        a rank-0 unmaterialized variable is a scalar. Any other value is a tensor, which only
+        the op that writes it names: a C++ copy of one that holds its own storage would be a
+        second tensor. A tensor op with no writer here is reported as missing one.
+        """
         if isinstance(node.value, expr.Tuple):
             self.context.handler_for(expr.Tuple)(node, self.context)
             return
-        if not isinstance(node.value, expr.Call):
+        scalar = unmaterialized_scalar(node.var.type)
+        call = node.value if isinstance(node.value, expr.Call) else None
+        written = call is not None and self.context.stmt_handler(type(call.target)) is not None
+        if written or (call is not None and not scalar):
+            self.emit_let_op(call, node)
+            return
+        stored = isinstance(node.value, expr.Var) and not unmaterialized_scalar(node.value.type)
+        if not scalar or stored:
             raise RuntimeError(
-                f"LetStmt.value must be a Call (TIR-owned Expr Op), got {type(node.value).__name__}"
+                f"LetStmt {node.var.name}: codegen binds a tensor only through the op that "
+                f"writes it, got {type(node.value).__name__}"
             )
-        self.emit_let_op(node.value, node)
+        self.emit(f"auto {self.context.name_for(node.var)} = {self.render_scalar(node.value)};")
 
     def visit_Evaluate(self, node: core.Evaluate, ctx=None) -> None:
         op = node.callable
@@ -114,6 +128,18 @@ class CppEmitter(core.StmtVisitor[None]):
 
     def render_scalar(self, node) -> str:
         return render_scalar_expr(node, self.context)
+
+
+def unmaterialized_scalar(type_) -> bool:
+    """Whether *type_* is the rank-0 unmaterialized form, a value with no storage of its own.
+
+    See [types §10](docs/spec/types.md#10-unmaterialized-values).
+    """
+    return (
+        isinstance(type_, types.TensorType)
+        and type_.shape == ()
+        and type_.storage is expr.StorageKind.UMAT
+    )
 
 
 def index_type(loop: core.For) -> tuple[str, bool]:

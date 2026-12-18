@@ -142,7 +142,7 @@ class PredicateVisitor(core.ExprVisitor[str]):
             return rendered
         kind = getattr(node.target, "kind", None)
         if not isinstance(kind, expr.BinaryKind):
-            return ctx.handler_for(type(node.target))(node, ctx)
+            return ctx.value_handler(type(node.target))(node, ctx)
         if kind not in SCALAR_BINARY_OP:
             raise NotImplementedError(
                 f"render_scalar_expr: Call target {type(node.target).__name__} "
