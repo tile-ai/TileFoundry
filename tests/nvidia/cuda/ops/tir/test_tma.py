@@ -148,7 +148,7 @@ def test_tma_tiers_stage_input_unchanged() -> None:
         "cosize == size on the projected view, and a broadcast operand's "
         "projection is the allocation's own layout, so bulk_eligible_v is true "
         "at compile time. 256 floats is 1024 bytes, a whole number of grains, so "
-        "the elected lane issues the instruction and the block waits on the phase"
+        "the first thread of the mesh issues the instruction and the block waits on the phase"
     )
     assert torch.equal(odd_b, odd_a), (
         "strided tier (a byte count the bulk instruction refuses): five floats "
@@ -158,3 +158,21 @@ def test_tma_tiers_stage_input_unchanged() -> None:
         "destination mesh strides the run, then one arrival says the tile is "
         "readable. Same entry, same barrier, same answer"
     )
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
+def test_tiers_stage_from_a_warp_after_the_first() -> None:
+    """Both tiers complete their barrier when the first warp of the block does not run the copy.
+
+    The thread that issues the copy and arrives is the first thread of the executing mesh.
+    """
+    module = cli.load_authored_ir(f"{OPS / 'tma_tiers.py'}:SecondWarpTiers")
+    rm = tilefoundry.compile(module, target=cuda.Target("nvidia.h200_sxm"))
+    bulk_a = torch.arange(8, dtype=torch.float32, device="cuda")
+    bulk_b = torch.zeros_like(bulk_a)
+    odd_a = torch.arange(5, dtype=torch.float32, device="cuda")
+    odd_b = torch.zeros_like(odd_a)
+    rm(bulk_a, bulk_b, odd_a, odd_b)
+    torch.cuda.synchronize()
+    assert torch.equal(bulk_b, bulk_a), "bulk tier: 32 bytes, one cp.async.bulk"
+    assert torch.equal(odd_b, odd_a), "strided tier: 20 bytes, element by element"
