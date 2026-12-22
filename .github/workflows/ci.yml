@@ -19,7 +19,34 @@ defaults:
     shell: bash
 
 jobs:
+  # A queue commit whose tree equals the pull request head was already tested.
+  tested:
+    if: github.event_name == 'merge_group'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      same_tree: ${{ steps.compare.outputs.same_tree }}
+    steps:
+      - id: compare
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_REF: ${{ github.event.merge_group.head_ref }}
+          QUEUE_TREE: ${{ github.event.merge_group.head_commit.tree_id }}
+        run: |
+          [[ "$HEAD_REF" =~ /pr-([0-9]+)-[0-9a-f]+$ ]]
+          pr_tree=$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/pull/${BASH_REMATCH[1]}/head" \
+            --jq .commit.tree.sha)
+          echo "queue tree $QUEUE_TREE, pull request tree $pr_tree"
+          if [[ "$pr_tree" == "$QUEUE_TREE" ]]; then
+            echo "same_tree=true" >> "$GITHUB_OUTPUT"
+          fi
+
   ci:
+    needs: tested
+    # Without !cancelled(), a failed or skipped `tested` skips this required
+    # check, and GitHub counts a skipped check as passed.
+    if: ${{ !cancelled() && needs.tested.outputs.same_tree != 'true' }}
     runs-on: [self-hosted, tilefoundry]
     container: tilefoundry-ci-runner:local
     env:

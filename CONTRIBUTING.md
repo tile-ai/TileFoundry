@@ -53,8 +53,9 @@ gh pr checks --watch --interval 300
 
 Do not merge your own pull request. Keep working the CI and the review, and
 resolve each comment you have addressed. A maintainer adds the pull request to
-the merge queue, which tests it on the latest `main` before it lands. Rebase,
-re-verify, and `--force-with-lease` only when your branch conflicts with `main`.
+the merge queue, which tests it on the latest `main` before it lands, unless
+the pull request head already has the same tree. Rebase, re-verify, and
+`--force-with-lease` only when your branch conflicts with `main`.
 
 ## Issues
 
