@@ -11,7 +11,7 @@ from tilefoundry_nvidia.cuda.codegen import context
 from .memory import tensor_view
 
 
-@codegen.register(target.Target, codegen.Role.EMIT, tensor.Slice)
+@codegen.register(target.Target, tensor.Slice)
 def emit(window: expr.Call, ctx: context.Context) -> str:
     """Write a window of registers as the view its own type states over its first register.
 

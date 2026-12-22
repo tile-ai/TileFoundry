@@ -1,31 +1,16 @@
-"""What an IR ``Type`` is once its function has been compiled to C++.
-
-An IR function returns a value; in C++ the outputs are trailing parameters and
-the call carries ids the IR never declared, so the two layers need separate
-vocabulary. One class per IR ``Type``, and one per parameter a convention adds
-of its own -- a kind is what a caller dispatches on, so nothing has to read a
-name and guess what it stands for.
-"""
+"""Parameter and callable metadata used by the runtime."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-from tilefoundry import dispatch
 from tilefoundry import target as tilefoundry_target
-from tilefoundry.ir import core, expr, types
-
-from .registry import Role, registry
+from tilefoundry.ir import core, types
 
 
 @dataclass(frozen=True)
-class Signature:
-    """One parameter, or one whole call, as C++ spells it."""
-
-
-@dataclass(frozen=True)
-class TensorSignature(Signature):
-    """A declared tensor: its pointer, and the extents its type leaves open.
+class TensorSignature:
+    """A tensor parameter of a runtime entry.
 
     Dtype, shape, storage and layout are reached through ``type`` rather than
     restated here.
@@ -34,26 +19,9 @@ class TensorSignature(Signature):
     name: str
     type: types.TensorType
 
-    @property
-    def dynamic_axes(self) -> tuple[int, ...]:
-        """The axes the type states as a ``DimVar``, whose extents travel with the pointer.
-
-        A static extent is a compile-time constant on both sides of the call,
-        so only these axes cost the convention anything.
-        """
-        return tuple(axis for axis, dim in enumerate(self.type.shape) if isinstance(dim, expr.DimVar))
-
-    def extent_name(self, axis: int) -> str:
-        """What a declaration calls this tensor's extent along *axis*.
-
-        Invented here and read nowhere else: a caller writes whatever its own
-        scope calls that extent, so nothing ever parses this name back.
-        """
-        return f"{self.name}_shape_{axis}"
-
 
 @dataclass(frozen=True)
-class UnitIdSignature(Signature):
+class UnitIdSignature:
     """The unit id of one topology, told to a program that cannot read it."""
 
     name: str
@@ -61,77 +29,29 @@ class UnitIdSignature(Signature):
 
 
 @dataclass(frozen=True)
-class PlacementSignature(Signature):
-    """The block of ids a kernel hands to the runtime it was compiled against."""
+class CallableSignature:
+    """Runtime entry metadata: the leading unit ids and tensors, with outputs last."""
 
     name: str
-
-
-@dataclass(frozen=True)
-class LaunchSignature(Signature):
-    """One of the geometry arguments a launch is told beyond the kernel's own."""
-
-    name: str
-    ctype: str
-
-
-@dataclass(frozen=True)
-class TupleSignature(Signature):
-    """The C++ side of a ``TupleType``: its fields, in order."""
-
-    fields: tuple[Signature, ...] = ()
-
-
-@dataclass(frozen=True)
-class CallableSignature(Signature):
-    """One calling convention of one IR function.
-
-    ``params`` are the parameters the IR declares, outputs last; ``leading``
-    and ``trailing`` are what the convention adds around them. That data is
-    the whole difference between a host entry, a launcher and a kernel, so
-    a fourth convention is a fourth instance, not a fourth subclass. It is a
-    list of signatures and nothing more: how many C++ parameters one of them
-    becomes is answered where that one is written out.
-    """
-
-    name: str
-    params: tuple[Signature, ...] = ()
+    params: tuple[TensorSignature, ...] = ()
     output_count: int = 0
-    leading: tuple[Signature, ...] = ()
-    trailing: tuple[Signature, ...] = ()
+    leading: tuple[UnitIdSignature, ...] = ()
 
     @property
     def input_count(self) -> int:
         return len(self.params) - self.output_count
 
     @property
-    def input_params(self) -> tuple[Signature, ...]:
+    def input_params(self) -> tuple[TensorSignature, ...]:
         return self.params[: self.input_count]
 
     @property
-    def output_params(self) -> tuple[Signature, ...]:
+    def output_params(self) -> tuple[TensorSignature, ...]:
         return self.params[self.input_count :]
-
-    @property
-    def all_params(self) -> tuple[Signature, ...]:
-        """Everything the C++ declaration lists, in call order."""
-        return (*self.leading, *self.params, *self.trailing)
-
-
-LAUNCH_ABI = (
-    LaunchSignature("grid_x", "int"),
-    LaunchSignature("block_x", "int"),
-    LaunchSignature("dynamic_smem", "int"),
-)
-"""Actual cross-translation-unit scalars on a CPU-to-device Launch edge.
-
-The topology is one-dimensional, so only grid_x and block_x are stated.
-Dynamic shared memory remains because its per-Launch value crosses the launcher ABI.
-"""
 
 
 def tensor_signature_of(var) -> TensorSignature:
-    """The C++ side of one declared parameter ``Var``."""
+    """The runtime metadata for one declared parameter ``Var``."""
     ty = var.type
     assert isinstance(ty, types.TensorType), (
         f"param {var.name!r} must be TensorType, got {type(ty).__name__}"
@@ -161,43 +81,10 @@ def unit_id_params(module: core.Module, target: tilefoundry_target.Target) -> tu
     )
 
 
-def called_as(
-    fn,
-    symbol: str,
-    unit_ids: tuple[UnitIdSignature, ...] = (),
-    *,
-    target: tilefoundry_target.Target,
-    params=None,
-) -> CallableSignature:
-    """How *fn* is called, as *fn*'s own target states it.
-
-    What a symbol is named and what is added around its parameters is the
-    target's convention, so the answer comes from the target's handlers and
-    a caller of another target reaches it without naming them. An HIR function
-    declares no output parameters; *params* are the arguments its Launch binds.
-    """
-    key = (type(target), Role.CALLEE, type(fn))
-    convention = registry.get(key, None)
-    if convention is None:
-        raise RuntimeError(
-            f"codegen: nothing registered for {dispatch.spelled(key)}, so nothing states "
-            f"how {fn.name!r} is called"
-        )
-    if params is None:
-        return convention(fn, symbol, unit_ids)
-    return convention(fn, symbol, unit_ids, params)
-
-
 __all__ = [
-    "LAUNCH_ABI",
     "CallableSignature",
-    "LaunchSignature",
-    "PlacementSignature",
-    "Signature",
     "TensorSignature",
-    "TupleSignature",
     "UnitIdSignature",
-    "called_as",
     "tensor_signature_of",
     "unit_id_params",
 ]

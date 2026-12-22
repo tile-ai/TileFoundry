@@ -1,8 +1,6 @@
-"""CUDA target codegen: the device translation unit and CUDA's side of a call."""
+"""CUDA code generation, including the target emitter and Op registrations."""
 
-from __future__ import annotations
-
-from . import abi, context, hir, host_launch, module, tir
-from .abi import launcher_symbol
+from . import abi, context, hir, tir
 from .context import Context
+from .emitter import CudaEmitter
 from .module import CudaLinkableModule

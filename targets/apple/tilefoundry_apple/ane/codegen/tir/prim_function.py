@@ -147,7 +147,7 @@ class Walker(core.StmtVisitor[None]):
         self.calls.append(call)
 
 
-@codegen.register(target.Target, codegen.Role.EMIT, core.PrimFunction)
+@codegen.register(target.Target, core.PrimFunction)
 def emit(fn: core.PrimFunction, ctx: context.Context) -> None:
     label = f"{tilefoundry_target.summary(fn.target)} {fn.name}"
     if not isinstance(fn.target, target.Target) or fn.target.architecture.name != "apple_h14":

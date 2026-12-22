@@ -143,7 +143,8 @@ class Return(Stmt):
 - constraints:
   - the structural (control-flow / binding) Stmt family; bodies are `Sequential`.
   - `MeshScope.mesh` carries the `Mesh` object; the `binding` `Var` scopes it
-    inside `body`.
+    inside `body`. When the function's target supplies topology facts, every
+    topology in the mesh MUST be named in those facts.
   - `For` runs its body for each index from `start` by `step` while the index is
     below `stop`. `step` MUST be at least 1. The verifier refuses a step that is an
     integer literal below 1, also in a loop that runs no round. Any other step
@@ -836,7 +837,7 @@ block_y, block_z, *forwarded_args)`:
   segment, even without a Module context.
   The host-entry pass writes and checks a HIR callee's forwarded args
   ([passes §7.3](./passes.md#73-inserthostentrypass)). Verification
-  resolves the selector and checks only that each forwarded arg is a tensor.
+  resolves the selector and checks each forwarded argument's form and storage.
 - **grid / block**: `args[1:7]` are the grid then block extents in the fixed
   order `grid_x, grid_y, grid_z, block_x, block_y, block_z`. Each is an `Expr`
   — a `Constant` for a static extent, a `ShapeOf` ([§2.2](#22-shapeof)) for a
@@ -845,7 +846,8 @@ block_y, block_z, *forwarded_args)`:
   through the codegen `topology_size` / `topology_shape` accessors, never as
   arguments.
 - **forwarded args**: the remaining `args` bind the callee's parameters, one
-  each, in declaration order. Each MUST be a tensor. For a `PrimFunction`
+  each, in declaration order. Each MUST be a tensor `Var` in global or host
+  memory. For a `PrimFunction`
   callee, the count MUST equal the parameter count. For that callee, each type
   MUST equal its parameter's type. An extent that the callee's types leave open is not
   among them. It travels with the pointer that the convention expands that

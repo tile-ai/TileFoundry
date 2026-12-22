@@ -8,7 +8,7 @@ from tilefoundry_apple.ane.ir import tir
 from tilefoundry_apple.ane.isa import intrinsic
 
 
-@codegen.register(target.Target, codegen.Role.EMIT, tir.Unary)
+@codegen.register(target.Target, tir.Unary)
 def emit(call: expr.Call, ctx: context.Context) -> None:
     op = call.target
     if op.abs and op.square and op.clamp is not None:

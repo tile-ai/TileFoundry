@@ -12,12 +12,12 @@ from tilefoundry.ir import expr, types
 from tilefoundry.ir.hir import tensor
 from tilefoundry.ir.tir import memory
 from tilefoundry_nvidia.cuda import target
-from tilefoundry_nvidia.cuda.codegen import context
+from tilefoundry_nvidia.cuda.codegen import abi, context
 
 from . import tensor_view
 
 
-@codegen.register(target.Target, codegen.Role.EMIT, memory.PtrOf)
+@codegen.register(target.Target, memory.PtrOf)
 def emit(node: expr.Call, ctx: context.Context) -> str:
     tensor_view.require_register_window(node, (), ctx)
     source = node.args[0]
@@ -25,7 +25,7 @@ def emit(node: expr.Call, ctx: context.Context) -> str:
         base = source.args[0]
         offset = tensor_view.register_start(source)
         if offset is None:
-            layout = context.materialised_layout(base.type.layout)
+            layout = abi.materialised_layout(base.type.layout)
             if not isinstance(layout, types.Layout):
                 raise NotImplementedError(
                     "CUDA pointer slices require a plain source layout or a register shard"

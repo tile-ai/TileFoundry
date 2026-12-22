@@ -11,7 +11,7 @@ from tilefoundry_apple.ane.ir import tir
 from tilefoundry_apple.ane.isa import intrinsic
 
 
-@codegen.register(target.Target, codegen.Role.EMIT, tir.Load)
+@codegen.register(target.Target, tir.Load)
 def emit(call: expr.Call, ctx: context.Context) -> None:
     source, destination = call.args
     src = context.tensor_desc_of(source.type, "src", strided=True, view=destination.type.shape)

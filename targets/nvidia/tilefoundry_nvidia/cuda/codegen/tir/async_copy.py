@@ -11,12 +11,12 @@ import math
 from tilefoundry import codegen
 from tilefoundry.ir import tir
 from tilefoundry_nvidia.cuda import target
-from tilefoundry_nvidia.cuda.codegen import context
+from tilefoundry_nvidia.cuda.codegen import abi, context
 
 from .memory import emit_paired
 
 
-@codegen.register(target.Target, codegen.Role.EMIT, tir.async_copy.CopyAsync)
+@codegen.register(target.Target, tir.async_copy.CopyAsync)
 def emit_copy_async(stmt, ctx: context.Context) -> None:
     if tir.async_copy.is_indexed_copy(stmt.args):
         src = ctx.expr(stmt.args[0])
@@ -32,7 +32,7 @@ def emit_copy_async(stmt, ctx: context.Context) -> None:
             elif math.isnan(fill):
                 literal = "__int_as_float(0x7fc00000)"
             else:
-                literal = context.float_literal(fill)
+                literal = abi.float_literal(fill)
             suffix = f", {literal}"
         ctx.emit(
             f"tilefoundry::ops::copy_async<{mesh_type}, {width}>({src}, {dst}, {index}{suffix});"
@@ -41,12 +41,12 @@ def emit_copy_async(stmt, ctx: context.Context) -> None:
     emit_paired("tilefoundry::ops::copy_async", stmt.args[:2], ctx)
 
 
-@codegen.register(target.Target, codegen.Role.EMIT, tir.async_copy.CpAsyncCommit)
+@codegen.register(target.Target, tir.async_copy.CpAsyncCommit)
 def emit_commit(stmt, ctx: context.Context) -> None:
     ctx.emit('asm volatile("cp.async.commit_group;\\n" ::: "memory");')
 
 
-@codegen.register(target.Target, codegen.Role.EMIT, tir.async_copy.CpAsyncWait)
+@codegen.register(target.Target, tir.async_copy.CpAsyncWait)
 def emit_wait(stmt, ctx: context.Context) -> None:
     n = stmt.callable.n
     ctx.emit(f'asm volatile("cp.async.wait_group %0;\\n" :: "n"({n}) : "memory");')

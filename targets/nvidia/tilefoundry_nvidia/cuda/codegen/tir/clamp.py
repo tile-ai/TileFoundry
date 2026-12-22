@@ -8,7 +8,7 @@ from tilefoundry_nvidia.cuda import target
 from tilefoundry_nvidia.cuda.codegen import context
 
 
-@codegen.register(target.Target, codegen.Role.EMIT, tir.clamp.Clamp)
+@codegen.register(target.Target, tir.clamp.Clamp)
 def emit(stmt, ctx: context.Context) -> None:
     src, dst = stmt.args
     op = stmt.callable

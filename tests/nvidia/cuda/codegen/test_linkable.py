@@ -31,10 +31,9 @@ def _host_unit(square) -> codegen.LinkableModule:
     entry = square.entry_function()
     root = codegen.build_context(square)
     group = next(group for group in root.groups if entry in group.functions)
-    view = root.for_group(group)
-    return entry.target.resolve(
-        codegen.LinkableModule, square, (entry,), entry.target.resolve(codegen.EmitContext, view)
-    )
+    emitter = entry.target.resolve(codegen.CppEmitter, root, group)
+    emitter.visit(entry)
+    return emitter.finish()
 
 
 def test_unit_orders_declarations_before_definitions() -> None:

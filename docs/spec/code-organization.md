@@ -171,12 +171,13 @@ The file of an Op registers its per-instance flops and bytes. No target package
 registers them. The work an operation asks for follows from its own semantics
 and operand types on every backend.
 
-**Rule 4 — what a target codegen file contains:** the `codegen.register`
-declaration naming that target, `Role.EMIT`, and that op / stmt class
-([visitor-registry §6](./visitor-registry.md#6-instance-3--codegen)), and
-nothing else. A target's calling convention lives in that target's `abi.py`, not in a
-per-node file. The convention states how the target declares a parameter and
-how a caller passes one.
+**Rule 4 — target codegen files.** An Op emitter registers with
+`codegen.register(Target, Op)`
+([visitor-registry §6](./visitor-registry.md#6-instance-3--codegen)).
+Emitter classes own traversal, function headers, and argument passing.
+`codegen/context.py` owns `EmitContext` for writing source text. A target's
+`codegen/context.py` holds any additional emission state. Each completed
+function is represented by a `LinkableFunction` in its `LinkableModule`.
 
 **Rule 5 — `<category>/__init__.py` re-export rules:** real Op submodules are
 re-exported; user imports go through [parser §2](./parser.md#2-syntax-and-rules).

@@ -118,7 +118,7 @@ class alongside the other two things the answer depends on
 |---|---|---|---|
 | **typeinfer** | `(Call, TypeInferContext) -> Type` | — | Call result typing, including `TupleType.Void` for effect Ops |
 | **verify** | — | `(Stmt, verify.Context) -> None` | Effect-side constraints; for `Evaluate(op, args)`, dispatch keys on the Op class — see [§5](#5-instance-2--verify) |
-| **codegen** | `(Call, EmitContext) -> str` | `(Stmt, EmitContext) -> None` | Both sides are emitted; the key also carries the target and the position — see [§6](#6-instance-3--codegen) |
+| **codegen** | `(Call, EmitContext) -> str` | `(Evaluate, EmitContext) -> None` | The key pairs a Target class with an Op class ([§6](#6-instance-3--codegen)) |
 | **cost** | `(Call, cost.Context) -> Cost` | `(Stmt, cost.Context) -> Cost` (optional) | Recursive-local logical work |
 
 The visitor base's `generic_visit` recurses the generic control-flow / binding
@@ -183,7 +183,7 @@ registry lives in a package that depends on the Ops it dispatches.
 | `access.relation_registry` | `type[Op]` | `(Call, ctx) -> tuple[access.Relation, ...]` | `interfaces/access` |
 | `verify.registry` | `type` (Stmt or Op) | `(node, verify.Context) -> None` | `interfaces/verify` |
 | `access.alias_registry` | `type[Op]` | `(Call) -> int \| None` | `interfaces/access` |
-| `codegen.registry` | `(type[Target], Role, type)` | by role ([§6](#6-instance-3--codegen)) | `codegen` |
+| `codegen.registry` | `(type[Target], type[Op])` | `(node, emitter) -> str \| None` ([§6](#6-instance-3--codegen)) | `codegen` |
 | `passes.registry` | a pass class | its registered entry | `passes` |
 | `inspection.tir_printer.registry` | `type` | the TIR printer's entry for that class | `inspection` |
 | `target.bindings` | `(type[Target], type)` | the bound implementation class (`target.bind`) | `target` |
@@ -709,104 +709,39 @@ rejected with `no verify_stmt registered for <Stmt>`.
 
 ## 6. Instance 3 — `codegen`
 
-The concrete `EmitContext` interface is owned by
-[codegen §2.3](./codegen.md#23-emitcontext). This section owns only the
-registry-dispatch contract that consumes that context.
+[codegen §2.2](./codegen.md#22-emitcontext) defines the context passed to
+each handler. The shared registry lives in `tilefoundry.codegen.registry`.
 
-One registry, shared by every target, in the module `tilefoundry.codegen.registry`.
-A generated line depends on three things. The first is the language it is
-written in. The second is the position of a call it is written at. The third is
-the class being asked about. All three are the key:
 ```python
-class Role(Enum):
-    """Which position of a call a code-generation handler answers for.
+registry: Registry[tuple[type[Target], type[Op]], Callable]
 
-    Attributes:
-        EMIT: attribute; the node is written where it stands.
-        CALLEE: attribute; the parameters a function declares.
-        CALLER: attribute; the arguments a scope supplies for them.
-        LAUNCH: attribute; how a host entry launches a function of this target.
-    """
-
-    EMIT = "emit"
-    CALLEE = "callee"
-    CALLER = "caller"
-    LAUNCH = "launch"
-
-
-registry: Registry[tuple[type[Target], Role, type], Callable]
-
-
-def register(
-    target: type[Target], role: Role, cls: type
-) -> Callable[[Callable], Callable]: ...
+def register(target: type[Target], op: type[Op]) -> Callable[[Callable], Callable]: ...
 ```
 
-- constraints:
-  - There is one code-generation registry. A target is a dimension of its key,
-    never a registry of its own. A translation unit that writes a call to
-    another target's function MUST reach that target's answer. It MUST NOT
-    import that target's code generator.
-  - The target a key names is the one whose language the answer is written in.
-    For a call, that target is the **callee's**. The callee's own convention
-    spells a call to it. The calling scope fills in only the names it already
-    holds.
-  - `LAUNCH` keys on `tir.launch.Launch`. The CPU host target's `EMIT` handler
-    for `Launch` forwards to the `LAUNCH` handler of the callee's target. That
-    handler states how its function is launched ([codegen](./codegen.md)).
-  - `EMIT` keys on a node class: `type[Op]` for an Op reached through its
-    `Call`, or `type[Stmt]`. `CALLEE` and `CALLER` key on a signature class
-    ([codegen §4.4](./codegen.md#44-signatures)). They read one signature from
-    opposite ends. So they are one key apart, not two registries apart.
-  - A miss is an error naming the whole key. Codegen has no fallback
-    emission. A node or signature nothing answers for MUST NOT be written. The
-    registry is partial by design. An Op has an entry only for the targets that
-    emit it ([§3.1](#31-registry-instances)).
-
-Handler signatures:
-
-- `EMIT`: `(node, ctx: EmitContext)`. In the C++ emitter, statement
-  handlers receive the statement, write through `ctx.emit` and return
-  `None`. For `Evaluate`, the registry key uses its callable's class.
-  Value handlers receive the expression, render operands through `ctx.expr`
-  or `ctx.scalar` and return a string. A `Call` uses its target's class in the
-  key. The emitter checks the result type and reports the class on a mismatch.
-  CPU `Launch` uses `(entry, stmt, ctx)` for both its `EMIT` handler and the
-  `LAUNCH` handler it forwards to. Both return launch text.
-- `CALLEE`: `(signature: Signature, ctx: EmitContext) -> tuple[str, ...]` —
-  the C++ parameters this one logical parameter declares. Any derived name it
-  invents there is its own and is never parsed back.
-- `CALLER`: `(signature: Signature, ctx: EmitContext) -> tuple[str, ...]` —
-  the arguments the writing scope passes for it, in the order and count the
-  callee declared.
+- The key uses the concrete Target class of the translation unit and the Op
+  class from `Call.target` or `Evaluate.callable`. A missing key raises an
+  error naming the Op and Target. ANE also registers its `PrimFunction`
+  handler to build ANE descriptors.
+- A handler takes the node and its emission context. It uses `ctx.expr(arg)`
+  or `ctx.scalar(arg)` for operand text. Value handlers return source text.
+  Effect handlers write through `ctx.emit` and return `None`. The emitter
+  checks the result type.
+- Structural nodes such as `For`, `MeshScope`, and `Allocate` are written by
+  emitter methods. Each emitter also owns its function headers and calls.
+- `Launch` is an effect Op registered on `cpu.Target`. The CPU handler uses
+  the callee resolved by the compile-wide context and writes the C ABI call.
 
 ```python
-# example
-# one handler per (target, position, class):
-@codegen.register(Target, Role.EMIT, ReLU)
+@codegen.register(Target, ReLU)
 def _(stmt: Evaluate, ctx: EmitContext) -> None: ...
-@codegen.register(Target, Role.EMIT, For)
-def _(node: For, ctx: EmitContext) -> None: ...
-@codegen.register(Target, Role.EMIT, PtrOf)
+
+@codegen.register(Target, PtrOf)
 def _(node: Call, ctx: EmitContext) -> str: ...
-@codegen.register(Target, Role.CALLEE, TensorSignature)
-def _(sig: TensorSignature, ctx: EmitContext) -> tuple[str, ...]: ...
 ```
 
-`codegen.CppEmitter` visits statements through `visit` and renders expressions
-through `visit_expr`. Target registration takes precedence over built-in
-statement traversal. Unsupported expressions raise before a declaration is written.
-
-User extension path — adding a new Stmt `MyIntrinsic`:
-
-1. `ir/tir/<cat>/my_intrinsic.py`: define `MyIntrinsic(Stmt)` and
-   `@verify.register(MyIntrinsic)`.
-2. In a target package, add `codegen/tir/<cat>/my_intrinsic.py` and register
-   `@codegen.register(MyTarget, Role.EMIT, MyIntrinsic)`.
-3. For another target, register the same class against its concrete Target
-   subclass in that target package.
-
-The visitor / pass pipeline / parser do not change.
+To add a TIR Op, define it and its verification rule in its IR module.
+A backend adds an emitter in its `codegen/tir` package and registers the
+handler with its concrete Target class.
 
 ## 7. Instance 4 — `cost`
 

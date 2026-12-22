@@ -22,7 +22,7 @@ from .memory import tensor_view
 SYNC = "tilefoundry::ops::sync"
 
 
-@codegen.register(target.Target, codegen.Role.EMIT, tir.sync.Sync)
+@codegen.register(target.Target, tir.sync.Sync)
 def emit(stmt, ctx: context.Context) -> None:
     """Emit the barrier as the mesh it covers, plus whatever that tier needs."""
     mesh = stmt.callable.mesh

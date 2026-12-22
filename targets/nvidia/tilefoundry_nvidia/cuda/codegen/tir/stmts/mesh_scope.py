@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-from tilefoundry import codegen, target
 from tilefoundry.ir import core, tir, types, utils
-from tilefoundry_nvidia.cuda import target as cuda_target
-from tilefoundry_nvidia.cuda.codegen import context
+from tilefoundry_nvidia.cuda.codegen import abi, context
 from tilefoundry_nvidia.cuda.codegen.tir import cute_layout
 
 
@@ -21,17 +19,6 @@ def resolved(topology: types.Topology | str) -> types.Topology:
 
 def program_topologies(mesh: types.Mesh) -> tuple[types.Topology, ...]:
     return tuple(resolved(t) for t in mesh.topologies)
-
-
-def validate_topology(mesh: types.Mesh, tgt) -> None:
-    """Validate that the target supports every program topology.
-
-    Each program topology a mesh binds must be one this target
-    supports; finer groupings (e.g. warp) belong in the mesh layout, not as a
-    program topology. Defense-in-depth alongside the declared-topology
-    check at lowering entry.
-    """
-    validate_cuda_topology_levels(tgt, (resolved(t).name for t in mesh.topologies))
 
 
 def raw_groups(mesh: types.Mesh) -> tuple[tuple, tuple]:
@@ -123,7 +110,7 @@ def mesh_type(mesh: types.Mesh) -> str:
         layout = grouped_layout(mesh)
     if base:
         layout = f"cute::ComposedLayout<cute::identity, cute::Int<{base}>, {layout}>"
-    return f"tilefoundry::Mesh<{layout}, {', '.join(context.topology_enumerator(t.name) for t in topos)}>"
+    return f"tilefoundry::Mesh<{layout}, {', '.join(abi.topology_enumerator(t.name) for t in topos)}>"
 
 
 def is_dynamic_mesh(mesh: types.Mesh) -> bool:
@@ -137,47 +124,28 @@ def is_dynamic_mesh(mesh: types.Mesh) -> bool:
     return any(s is None for s in mesh.shape)
 
 
-def validate_cuda_topology_levels(tgt: target.Target, names) -> None:
-    """Validate names at the CUDA lowering boundary.
-
-    See docs/spec/target.md § Topology levels.
-    """
-    supported = tuple(
-        topology.name for topology in tgt.get_facts(target.TopologyFacts).topologies
-    )
-    for name in names:
-        if name not in supported:
-            raise ValueError(
-                f"cuda target supports {{{', '.join(supported)}}} "
-                f"topologies; got {name!r}"
-            )
-
-
-@codegen.register(cuda_target.Target, codegen.Role.EMIT, core.MeshScope)
-def emit_mesh_scope(node: core.MeshScope, ctx: context.Context) -> None:
-    if ctx.target is None:
-        raise RuntimeError("CUDA MeshScope emission requires its Target")
-    validate_topology(node.mesh, ctx.target)
+def emit_mesh_scope(node: core.MeshScope, ctx: context.Context, visit) -> None:
     name = ctx.name_for(node.binding)
     ctx.emit(f"// mesh scope: {program_topologies(node.mesh)[0].name}")
 
     is_slice = isinstance(node.mesh.layout, types.ComposedLayout)
     ctx.emit("{")
     ctx.indent()
-    with ctx.nested_mesh_aliases():
-        if not is_dynamic_mesh(node.mesh):
-            alias = f"{name}_mesh_t"
-            mesh_type_str = mesh_type(node.mesh)
-            ctx.alias_mesh(node.mesh, alias, mesh_type_str)
-            ctx.emit(f"using {alias} = {mesh_type_str};")
-            ctx.emit(f"constexpr {alias} {name}_mesh{{}};")
-        if is_slice:
-            ctx.emit(f"if (tilefoundry::contains({name}_mesh, tilefoundry::unit_ids())) {{")
-            ctx.indent()
-        ctx.emit_node(node.body)
-        if is_slice:
-            ctx.dedent()
-            ctx.emit("}")
+    if is_dynamic_mesh(node.mesh):
+        inner = ctx.frame()
+    else:
+        alias = f"{name}_mesh_t"
+        mesh_type_str = mesh_type(node.mesh)
+        inner = ctx.frame(mesh_aliases={id(node.mesh): (alias, mesh_type_str)})
+        inner.emit(f"using {alias} = {mesh_type_str};")
+        inner.emit(f"constexpr {alias} {name}_mesh{{}};")
+    if is_slice:
+        inner.emit(f"if (tilefoundry::contains({name}_mesh, tilefoundry::unit_ids())) {{")
+        inner.indent()
+    visit(node.body, inner)
+    if is_slice:
+        inner.dedent()
+        inner.emit("}")
     ctx.dedent()
     ctx.emit("}")
 
@@ -188,5 +156,4 @@ __all__ = [
     "mesh_type",
     "program_topologies",
     "raw_groups",
-    "validate_cuda_topology_levels",
 ]

@@ -8,12 +8,11 @@ import pytest
 import torch
 
 import tilefoundry
-from tilefoundry import cli, codegen
+from tilefoundry import cli, codegen, verifier
 from tilefoundry.dsl import *
 from tilefoundry.ir import core, expr, tir
 from tilefoundry.target import cpu
 from tilefoundry_nvidia import cuda
-from tilefoundry_nvidia.cuda import codegen as cuda_codegen
 
 CODEGEN = Path(__file__).parents[1] / "fixtures" / "codegen"
 
@@ -24,7 +23,7 @@ def _tensor(name: str, shape=(8,)) -> expr.Var:
         type=TensorType(
             shape=shape,
             dtype=DType.f32,
-            layout=None,
+            layout=Layout(shape),
             storage=StorageKind.GMEM,
         ),
     )
@@ -64,8 +63,9 @@ def _source(devices, launches, params) -> str:
     mod, host = _module(devices, launches, params)
     root = codegen.build_context(mod)
     group = next(group for group in root.groups if host in group.functions)
-    view = root.for_group(group)
-    return host.target.resolve(codegen.LinkableModule, mod, (host,), host.target.resolve(codegen.EmitContext, view)).source
+    emitter = host.target.resolve(codegen.CppEmitter, root, group)
+    emitter.visit(host)
+    return emitter.finish().source
 
 
 def test_launches_keep_order_and_blocks() -> None:
@@ -77,9 +77,9 @@ def test_launches_keep_order_and_blocks() -> None:
         (a, b),
     )
     mod, _ = _module((first, second), (), ())
-    assert source.index(cuda_codegen.launcher_symbol(codegen.mangle(mod, first))) < source.index(
-        cuda_codegen.launcher_symbol(codegen.mangle(mod, second))
-    )
+    first_symbol = f"{codegen.mangle(mod, first)}_launch"
+    second_symbol = f"{codegen.mangle(mod, second)}_launch"
+    assert source.index(first_symbol) < source.index(second_symbol)
     assert "1, 32, 0" in source
     assert "1, 64, 0" in source
 
@@ -116,8 +116,9 @@ def test_entry_parameter_feeds_two_launches() -> None:
 def test_undeclared_launch_arg_rejected() -> None:
     device = _device("device")
     outside = _tensor("outside")
-    with pytest.raises(ValueError, match="is not a parameter of entry"):
-        _source((device,), (_launch(device, outside),), (_tensor("a"),))
+    _, host = _module((device,), (_launch(device, outside),), (_tensor("a"),))
+    with pytest.raises(expr.VerifyError, match="outside is used outside the scope that binds it"):
+        verifier.verify_prim_function(host)
 
 
 def test_device_function_launches_twice() -> None:
@@ -125,7 +126,7 @@ def test_device_function_launches_twice() -> None:
     device = _device("device")
     source = _source((device,), (_launch(device, a, block=32), _launch(device, a, block=64)), (a,))
     mod, _ = _module((device,), (), ())
-    symbol = cuda_codegen.launcher_symbol(codegen.mangle(mod, device))
+    symbol = f"{codegen.mangle(mod, device)}_launch"
     assert source.count(f'extern "C" const char* {symbol}') == 1
     assert source.count(f"{symbol}(a.data_ptr()") == 2
 
@@ -142,12 +143,5 @@ def test_extent_like_name_stays_parameter() -> None:
     source = _source((device,), (_launch(device, a, looks_hidden),), (a, looks_hidden))
     assert "tvm::ffi::Tensor a_shape_0" in source
     mod, _ = _module((device,), (), ())
-    symbol = cuda_codegen.launcher_symbol(codegen.mangle(mod, device))
+    symbol = f"{codegen.mangle(mod, device)}_launch"
     assert f"{symbol}(a.data_ptr(), a_shape_0.data_ptr()" in source
-
-
-def test_single_launch_path_remains_available() -> None:
-    a = _tensor("a")
-    device = _device("device")
-    source = _source((device,), (_launch(device, a),), (a,))
-    assert cuda_codegen.launcher_symbol(codegen.mangle(_module((device,), (), ())[0], device)) in source

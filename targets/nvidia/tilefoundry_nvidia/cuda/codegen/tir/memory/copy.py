@@ -10,17 +10,19 @@ layouts are their own at the run-time extents. That is what the retired
 
 from __future__ import annotations
 
+from functools import partial
+
 from tilefoundry import codegen
 from tilefoundry.ir import expr, types, utils
 from tilefoundry.ir.tir import memory
 from tilefoundry_nvidia.cuda import target
-from tilefoundry_nvidia.cuda.codegen import context
+from tilefoundry_nvidia.cuda.codegen import abi, context
 
-from .tensor_view import alignment, emit_paired, render_layout_value
+from .tensor_view import alignment, emit_paired, layout_entry, render_layout_value
 
 
 def is_shard(var) -> bool:
-    layout = context.materialised_layout(getattr(var.type, "layout", None))
+    layout = abi.materialised_layout(getattr(var.type, "layout", None))
     return isinstance(layout, types.ShardLayout)
 
 
@@ -29,57 +31,25 @@ def has_dyn_shape(var) -> bool:
     return expr.shape_has_dim_var(shape)
 
 
-def run_time_value(value, ctx: context.Context) -> str | None:
-    """*value*, a layout entry, as a C++ integer at run time; None when it cannot be stated.
-
-    A bound dimension variable reads its extent, and dimension arithmetic over
-    such entries, a stride of a row-major tile for one, is written out.
-    """
-    if isinstance(value, int) and not isinstance(value, bool):
-        return codegen.integer_literal(value)
-    if isinstance(value, expr.Constant) and isinstance(value.value, int):
-        return codegen.integer_literal(value.value)
-    if isinstance(value, expr.DimVar):
-        return ctx.dynamic_extents.get(value.name)
-    if isinstance(value, expr.Call):
-        operands = [run_time_value(arg, ctx) for arg in value.args]
-        if None in operands:
-            return None
-        written = iter(operands)
-        return codegen.render_dim_call(value, lambda _: next(written))
-    return None
-
-
 def run_time_layout(var, n, ctx: context.Context) -> str:
     """The layout *var* is copied through: its own layout at the run-time extents.
 
     A strided or swizzled window then copies the elements it names. A value with
-    no stated layout is read as *n* contiguous elements. A layout whose affine
-    part has an entry ``run_time_value`` cannot state fails.
+    no stated layout is read as *n* contiguous elements.
     """
-    layout = context.materialised_layout(getattr(var.type, "layout", None))
+    layout = abi.materialised_layout(getattr(var.type, "layout", None))
     if layout is None:
         return f"cute::make_layout({n})"
     affine = types.get_nonswizzle_portion(layout)
 
-    def known(value) -> bool:
-        if isinstance(value, tuple):
-            return all(known(entry) for entry in value)
-        return run_time_value(value, ctx) is not None
-
-    stated = isinstance(affine, types.Layout) and known(affine.shape) and known(affine.strides)
-    if not stated or (affine is not layout and not isinstance(layout.offset, int)):
+    if not isinstance(affine, types.Layout) or (affine is not layout and not isinstance(layout.offset, int)):
         raise NotImplementedError(f"dynamic copy: no run-time layout for {layout!r}")
 
-    def entry(value) -> str:
-        if isinstance(value, int):
-            return f"cute::Int<{value}>{{}}"
-        return run_time_value(value, ctx)
-
+    entry = partial(layout_entry, dynamic_extents=ctx.dynamic_extents)
     return render_layout_value(layout, entry, entry)
 
 
-@codegen.register(target.Target, codegen.Role.EMIT, memory.Copy)
+@codegen.register(target.Target, memory.Copy)
 def emit(stmt, ctx: context.Context) -> None:
     """Emit ``ops::copy`` with the bytes each operand's first element is proved to sit on.
 

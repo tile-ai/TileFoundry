@@ -7,7 +7,7 @@ from tilefoundry_apple.ane.codegen import context
 from tilefoundry_apple.ane.ir import tir
 
 
-@codegen.register(target.Target, codegen.Role.EMIT, tir.Store)
+@codegen.register(target.Target, tir.Store)
 def emit(call: expr.Call, ctx: context.Context) -> None:
     """Emit nothing: ``Context.plan`` hands the destination to the task that produces the source."""
 

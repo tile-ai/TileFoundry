@@ -5,8 +5,8 @@ products, signatures and linking. This spec owns the CUDA implementations.
 
 ## 1. Emission and launch boundary
 
-`cuda.Target` binds `EmitContext` to `codegen.Context` and `LinkableModule`
-to `CudaLinkableModule`. Both full and skeleton emission are supported;
+`cuda.Target` binds `CppEmitter` to `CudaEmitter`. Its `finish()` returns a
+`CudaLinkableModule`. Both full and skeleton emission are supported;
 skeleton emission rejects targets with `device_count`, because its editable
 body does not implement multi-device execution. Skeletons retain signatures,
 parameter views, specialization dispatch and launchers, replacing statements
@@ -24,39 +24,33 @@ address has undefined behavior and the launcher performs no alignment check.
 A host unit MUST NOT reference CUDA or CuTe
 types.
 
-CUDA registers the host writer for shared `Launch` at
-`(cuda.Target, Role.LAUNCH, Launch)`; the CPU host entry reaches it through
-the callee's Target. It selects CUDA's CALLEE and CALLER writers
-through the registry using the host's local names. `MeshScope` statement
-emission and `MeshCoord` scalar emission use the same per-target registry.
+`CudaLauncherEmitter` writes the launcher definition using the C ABI
+parameter list that `LauncherEmitter` uses to write the host declaration.
+`CudaEmitter` visits structural nodes such as `MeshScope`.
+`MeshCoord` uses the CUDA Op registry.
 
 ## 2. Context and value emission
 
 ```python
 class Context(EmitContext):
-    """A compile writing CUDA: the shared context plus what only CUDA states."""
-
-    launches: Mapping[int, Geometry]
     dynamic_extents: dict[str, str]
 
     def bind_extents(self, params) -> None: ...
-    def reset_barrier_ids(self) -> None: ...
     def alloc_barrier_id(self) -> int: ...
-    def declare_smem_base(self, write: Callable[[Context], None]) -> None: ...
-    def smem_base(self) -> str: ...
-    def dtype_to_cpp(self, dtype_name: str) -> str: ...
 ```
 
 - constraints:
-  - `dynamic_extents` is derived from parameter types by `bind_extents`.
-    `launches` records settled launch geometry keyed by `id(fn)`.
-  - Each kernel declares one byte-addressed dynamic shared-memory base, ahead
-    of its first statement, when its body names the base through `smem_base`.
-    `declare_smem_base` writes the body first so every scope in the kernel
-    reaches that one declaration. Numeric `TensorView` addresses add byte
-    offsets before conversion to CuTe shared-memory pointers.
-  - Handlers obtain target type spellings and hardware counters through the
-    context. `Copy` derives its alignment arguments and `TensorView` derives
+  - `bind_extents` records the generated names of the dynamic extents in
+    parameter types. Each kernel has its own context. A `MeshScope` or variant
+    branch derives a frame with a fresh expression memo and a copy of the
+    enclosing mesh aliases. The output, bindings, dynamic extents, named
+    barrier counter, and grid-barrier flag are shared by the kernel's frames.
+  - Each CUDA source file includes one declaration of the byte-addressed
+    dynamic shared-memory base `tilefoundry_smem_base` in its preamble. Numeric
+    `TensorView` addresses add byte offsets to this base before conversion to
+    CuTe shared-memory pointers.
+  - Handlers obtain type spellings from `abi.py` and hardware counters
+    from the context. `Copy` derives its alignment arguments and `TensorView` derives
     its register windows from the recorded variable bindings when they are used.
   - A kernel parameter is wrapped as one flat mode over its envelope, numbered
     in memory order. A parameter with a static shape and a plain `Layout`

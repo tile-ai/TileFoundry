@@ -15,7 +15,7 @@ from tilefoundry.ir import core, dim, expr, types, utils
 from tilefoundry.ir.hir import tensor
 from tilefoundry.ir.tir import memory
 from tilefoundry_nvidia.cuda import target
-from tilefoundry_nvidia.cuda.codegen import context
+from tilefoundry_nvidia.cuda.codegen import abi, context
 from tilefoundry_nvidia.cuda.codegen.tir import cute_layout, stmts
 from tilefoundry_nvidia.cuda.codegen.tir import reduce as tir_reduce
 
@@ -69,9 +69,26 @@ def render_layout_value(layout: types.LayoutBase, dim_value, stride) -> str:
     raise NotImplementedError(f"tensor_view: no CuTe layout value for {type(layout).__name__}")
 
 
-def scope_mesh_value(mesh, ctx) -> "str | None":
+def layout_entry(value, dynamic_extents, *, operand=False) -> str:
+    """Render a static CuTe integer, a mapped extent, or dimension arithmetic."""
+    if isinstance(value, int) and not isinstance(value, bool):
+        return codegen.integer_literal(value) if operand else f"cute::Int<{value}>{{}}"
+    if isinstance(value, expr.Constant) and isinstance(value.value, int):
+        return codegen.integer_literal(value.value)
+    if isinstance(value, expr.DimVar) and dynamic_extents is not None:
+        extent = dynamic_extents.get(value.name)
+        if extent is not None:
+            return extent
+    if isinstance(value, expr.Call):
+        text = codegen.render_dim_call(value, lambda arg: layout_entry(arg, dynamic_extents, operand=True))
+        if text is not None:
+            return text
+    raise NotImplementedError(f"cannot render layout entry {value!r}")
+
+
+def scope_mesh_value(mesh, ctx: context.Context | None) -> str | None:
     """The name of the enclosing scope's mesh object, when it is this mesh."""
-    if ctx is None or not hasattr(ctx, "mesh_aliases"):
+    if ctx is None:
         return None
     entry = ctx.mesh_aliases.get(id(mesh))
     if entry is None:
@@ -83,8 +100,8 @@ def scope_mesh_value(mesh, ctx) -> "str | None":
     return alias[: -len("_mesh_t")] + "_mesh" if alias.endswith("_mesh_t") else None
 
 
-@codegen.register(target.Target, codegen.Role.EMIT, dim.MeshCoord)
-def mesh_coord_value(call: expr.Call, ctx) -> str:
+@codegen.register(target.Target, dim.MeshCoord)
+def mesh_coord_value(call: expr.Call, ctx: context.Context) -> str:
     """This unit's coordinate along one static mesh axis of its enclosing mesh."""
     mesh_axis = expr.static_dim_value(call.args[0])
     if mesh_axis is None:
@@ -95,10 +112,10 @@ def mesh_coord_value(call: expr.Call, ctx) -> str:
     return f"cute::get<{mesh_axis}>(cute::flatten(tilefoundry::mesh_coords({mesh}, tilefoundry::unit_ids())))"
 
 
-def render_mesh_type(mesh, ctx=None) -> str:
+def render_mesh_type(mesh, ctx: context.Context | None = None) -> str:
     """tilefoundry::Mesh<...> — uses scope alias if registered in ctx."""
     inline = stmts.mesh_type(mesh)
-    if ctx and hasattr(ctx, "mesh_aliases"):
+    if ctx is not None:
         entry = ctx.mesh_aliases.get(id(mesh))
         if entry:
             return entry[0]
@@ -183,7 +200,9 @@ def mesh_stride(s):
     return static_dim(s, "mesh layout stride")
 
 
-def render_shard_layout_value(sl: types.ShardLayout, dynamic_extents=None, storage=None, ctx=None) -> str:
+def render_shard_layout_value(
+    sl: types.ShardLayout, dynamic_extents=None, storage=None, ctx: context.Context | None = None,
+) -> str:
     """Render a shard layout as one C++ value expression.
 
     Static values retain the type produced by the type renderer. Runtime
@@ -211,24 +230,6 @@ def render_shard_layout_value(sl: types.ShardLayout, dynamic_extents=None, stora
     mesh_axes = types.flatten(types.plain_layout(stated))
     topo = topos[0]
 
-    def global_dim(d):
-        if isinstance(d, int):
-            return f"cute::Int<{d}>{{}}"
-        if isinstance(d, expr.DimVar):
-            if not dynamic_extents:
-                raise NotImplementedError(
-                    f"render_shard_layout_value: dynamic layout dim {d.name!r} "
-                    f"requires a runtime shape mapping"
-                )
-            scalar = dynamic_extents.get(d.name)
-            if scalar is None:
-                raise ValueError(
-                    f"render_shard_layout_value: dynamic layout dim {d.name!r} "
-                    f"has no runtime shape scalar"
-                )
-            return scalar
-        raise NotImplementedError(f"render_shard_layout_value: unsupported layout dim {d!r}")
-
     n_dynamic = sum(1 for d in mesh_axes.shape if d is None)
     if n_dynamic > 1:
         raise NotImplementedError(
@@ -247,7 +248,7 @@ def render_shard_layout_value(sl: types.ShardLayout, dynamic_extents=None, stora
 
     attrs = ", ".join(render_attr(a) for a in sl.attrs)
     sl_layout = render_layout_value(
-        sll, global_dim, lambda s: static_dim(s, "shard layout stride")
+        sll, lambda d: layout_entry(d, dynamic_extents), lambda s: static_dim(s, "shard layout stride")
     )
     mesh = scope_mesh_value(sl.mesh, ctx)
     if mesh is None:
@@ -255,7 +256,7 @@ def render_shard_layout_value(sl: types.ShardLayout, dynamic_extents=None, stora
             mesh_shape, mesh_strides = mesh_axes.shape, mesh_axes.strides
         else:
             mesh_shape, mesh_strides = stmts.raw_groups(sl.mesh)
-        scope = ", ".join(context.topology_enumerator(t.name) for t in topos)
+        scope = ", ".join(abi.topology_enumerator(t.name) for t in topos)
         raw_layout = cute_layout.render_layout_value(mesh_shape, mesh_strides, mesh_dim, mesh_stride)
         layout = composed_mesh_layout(raw_layout, ml_base)
         mesh = f"tilefoundry::make_mesh_from_layout<{scope}>({layout})"
@@ -276,7 +277,7 @@ def emit_paired(
     """
     names, views = [], []
     for index, var in enumerate(operands):
-        layout = context.materialised_layout(getattr(var.type, "layout", None))
+        layout = abi.materialised_layout(getattr(var.type, "layout", None))
         reference = ctx.expr(var)
         if (
             not ctx.is_kernel_param(var)
@@ -326,7 +327,7 @@ def register_start(window) -> int | None:
     A register is named at compile time, so the starts MUST be static.
     """
     base = window.args[0]
-    held = context.materialised_layout(base.type.layout)
+    held = abi.materialised_layout(base.type.layout)
     if not isinstance(held, types.ShardLayout) or base.type.storage is not expr.StorageKind.RMEM:
         return None
     starts = tuple(expr.static_dim_value(start) for start in window_starts(window))
@@ -398,13 +399,13 @@ def require_register_window(pointer, views, ctx: context.Context) -> None:
     points_at = isinstance(pointer, expr.Call) and isinstance(pointer.target, memory.PtrOf)
     inline = pointer.args[0] if points_at else None
     if isinstance(inline, expr.Call) and isinstance(inline.target, memory.TensorView):
-        layout = context.materialised_layout(inline.target.layout)
+        layout = abi.materialised_layout(inline.target.layout)
         require_register_window(inline.args[0], ((layout, inline.type.shape), *views), ctx)
         return
     if isinstance(inline, expr.Call) and isinstance(inline.target, tensor.Slice):
         base = inline.args[0]
         below = expr.Call(memory.PtrOf(), (base,), type=pointer.type)
-        held = context.materialised_layout(base.type.layout)
+        held = abi.materialised_layout(base.type.layout)
         require_register_window(below, ((held, base.type.shape),), ctx)
     for window in register_windows(pointer, ctx):
         require_views(window, views)
@@ -419,7 +420,7 @@ def require_views(window, views) -> None:
     Lanes are not compared.
     """
     base = window.args[0]
-    held = context.materialised_layout(base.type.layout)
+    held = abi.materialised_layout(base.type.layout)
     first = register_start(window)
     starts = tuple(expr.static_dim_value(start) for start in window_starts(window))
     steps = tuple(expr.static_dim_value(step) for step in window.target.strides)
@@ -493,7 +494,7 @@ def alignment(value, ctx: context.Context) -> int:
             return alignment(alias, ctx)
         case core.Allocate(var=var):
             return (
-                context.ALLOCATION_BYTES
+                abi.ALLOCATION_BYTES
                 if var.type.storage in (expr.StorageKind.SMEM, expr.StorageKind.RMEM)
                 else 0
             )
@@ -511,7 +512,7 @@ def pointer_alignment(pointer, ctx: context.Context) -> int:
     """The bytes a TensorView *pointer* is proved to sit on a multiple of; 0 when unproved.
 
     A byte offset into dynamic shared memory keeps what it shares with
-    ``context.ALLOCATION_BYTES``, a slice keeps
+    ``abi.ALLOCATION_BYTES``, a slice keeps
     what its base and its offset share, and a bound tensor uses its definition.
     An unproved base stays unproved whatever the offset.
     """
@@ -523,7 +524,7 @@ def pointer_alignment(pointer, ctx: context.Context) -> int:
             size = -(-base.type.dtype.bit_width // 8)
             offset = register_start(source)
             if offset is None:
-                layout = context.materialised_layout(base.type.layout)
+                layout = abi.materialised_layout(base.type.layout)
                 offset = offset_multiple(layout, window_starts(source))
             return placed and math.gcd(placed, size * offset)
         if isinstance(source, expr.Call) and isinstance(source.target, memory.TensorView):
@@ -532,7 +533,7 @@ def pointer_alignment(pointer, ctx: context.Context) -> int:
             return pointer_alignment(source, ctx)
         return alignment(source, ctx)
     if isinstance(pointer, expr.Constant):
-        return math.gcd(context.ALLOCATION_BYTES, pointer.value)
+        return math.gcd(abi.ALLOCATION_BYTES, pointer.value)
     return alignment(pointer, ctx)
 
 
@@ -550,14 +551,14 @@ def plain_layout_value(layout: types.LayoutBase) -> str:
     return render_layout_value(layout, envelope_dim, static_value)
 
 
-@codegen.register(target.Target, codegen.Role.EMIT, memory.TensorView)
+@codegen.register(target.Target, memory.TensorView)
 def emit(node: expr.Call, ctx: context.Context) -> str:
     return render_tensor_view(node.args[0], node.type, node.target.layout, ctx)
 
 
 def render_tensor_view(pointer: expr.Expr, type_: types.TensorType, layout, ctx: context.Context) -> str:
     """Render a typed tensor view over a checked pointer."""
-    layout = context.materialised_layout(layout)
+    layout = abi.materialised_layout(layout)
     require_register_window(pointer, ((layout, type_.shape),), ctx)
     pointer_ref = ctx.expr(pointer)
     if isinstance(layout, types.ShardLayout):
@@ -575,6 +576,7 @@ def render_tensor_view(pointer: expr.Expr, type_: types.TensorType, layout, ctx:
 __all__ = [
     "alignment",
     "emit_paired",
+    "layout_entry",
     "plain_layout_value",
     "register_start",
     "require_register_window",

@@ -27,7 +27,7 @@ def patch_for(rows: int) -> tuple[int, int]:
     return PATCH_EDGE, rules.ceil_log2(rows)
 
 
-@codegen.register(target.Target, codegen.Role.EMIT, tir.Pool)
+@codegen.register(target.Target, tir.Pool)
 def emit(call: expr.Call, ctx: context.Context) -> None:
     op = call.target
     if op.width_code is not None:

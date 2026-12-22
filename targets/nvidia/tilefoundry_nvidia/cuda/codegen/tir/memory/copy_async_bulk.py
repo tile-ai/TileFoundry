@@ -11,7 +11,7 @@ from tilefoundry_nvidia.cuda.ir.tir import memory
 from .tensor_view import emit_paired
 
 
-@codegen.register(target.Target, codegen.Role.EMIT, memory.CopyAsyncBulk)
+@codegen.register(target.Target, memory.CopyAsyncBulk)
 def emit(stmt, ctx: context.Context) -> None:
     bar = f"reinterpret_cast<uint64_t *>({mbarrier.barrier_word(stmt.args[2], ctx)})"
     mesh_type = next(reversed(ctx.mesh_aliases.values()))[0]

@@ -126,9 +126,8 @@ def test_barrier_broadcast_over_a_slice_stages_the_tile() -> None:
 
 def test_split_barrier_is_refused() -> None:
     """The copy arrives once per CTA, so a barrier split over the warps is refused."""
-    module = cli.load_authored_ir(f"{OPS / 'barrier_layouts.py'}:SplitBarrierStage")
-    with pytest.raises(NotImplementedError, match="one word every unit of the mesh shares"):
-        tilefoundry.compile(module, target=cuda.Target("nvidia.h200_sxm"))
+    with pytest.raises(expr.VerifyError, match="one word every unit of the mesh shares"):
+        cli.load_authored_ir(f"{OPS / 'barrier_layouts.py'}:SplitBarrierStage")
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")

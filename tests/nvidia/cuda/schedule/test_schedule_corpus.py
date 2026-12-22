@@ -760,10 +760,11 @@ class ModuleInstances(ScheduleCase):
         dynamic = [call for call in indexed if call.callable.path == ("layers", None)]
         assert len(dynamic) == 1 and isinstance(dynamic[0].args[0], expr.Var)
         assert any(call.callable.path == ("layers", 0) for call in indexed)
+        emitter = cuda_codegen.CudaEmitter(target=lowered.target)
         for call in visitor.calls:
             assert len(call.callable.arguments(call.args)) == (2 if call.callable.name is None else 3)
             with pytest.raises(RuntimeError, match="no codegen handler for Op"):
-                cuda_codegen.Context(target=lowered.target).emit_node(call)
+                emitter.visit(call, emitter.context())
 
 
 @case

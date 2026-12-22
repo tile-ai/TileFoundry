@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-from tilefoundry import codegen
 from tilefoundry.ir import core, expr, types, utils
-from tilefoundry_nvidia.cuda import target
-from tilefoundry_nvidia.cuda.codegen import context
+from tilefoundry_nvidia.cuda.codegen import abi, context
 
 from .tensor_view import render_layout_value, render_shard_layout_value, shard_engine_layout
 
@@ -32,19 +30,18 @@ def emit_plain_alloc(
     total = int(utils.upper_bound(types.cosize(engine_layout)))
 
     layout = render_layout_value(engine_layout, literal, literal)
-    cpp_type = ctx.dtype_to_cpp(dtype.name)
+    cpp_type = abi.dtype_to_cpp(dtype.name)
     if storage == expr.StorageKind.SMEM:
-        ctx.emit(f"__shared__ __align__({context.ALLOCATION_BYTES}) {cpp_type} {name}_buf[{total}];")
+        ctx.emit(f"__shared__ __align__({abi.ALLOCATION_BYTES}) {cpp_type} {name}_buf[{total}];")
         ctx.emit(f"auto {name} = cute::make_tensor(cute::make_smem_ptr({name}_buf), {layout});")
     elif storage == expr.StorageKind.RMEM:
-        ctx.emit(f"__align__({context.ALLOCATION_BYTES}) {cpp_type} {name}_buf[{total}];")
+        ctx.emit(f"__align__({abi.ALLOCATION_BYTES}) {cpp_type} {name}_buf[{total}];")
         ctx.emit(f"auto {name} = cute::make_tensor(cute::make_rmem_ptr({name}_buf), {layout});")
     else:
         ctx.emit(f"auto {name} = cute::make_tensor<{cpp_type}>({layout});")
 
 
-@codegen.register(target.Target, codegen.Role.EMIT, core.Allocate)
-def emit(stmt: core.Allocate, ctx: context.Context) -> None:
+def emit_allocate(stmt: core.Allocate, ctx: context.Context) -> None:
     """Materialize plain or sharded storage for one allocation.
 
     Shard layout shapes are global and backing storage uses their derived local
@@ -58,7 +55,7 @@ def emit(stmt: core.Allocate, ctx: context.Context) -> None:
     var = stmt.var
     name = ctx.name_for(var)
     storage = var.type.storage
-    layout_obj = context.materialised_layout(var.type.layout)
+    layout_obj = abi.materialised_layout(var.type.layout)
 
     if isinstance(layout_obj, types.ShardLayout):
         engine_layout = shard_engine_layout(layout_obj, storage)
@@ -77,4 +74,4 @@ def emit(stmt: core.Allocate, ctx: context.Context) -> None:
     ctx.bind(var, stmt)
 
 
-__all__: list[str] = []
+__all__ = ["emit_allocate"]
