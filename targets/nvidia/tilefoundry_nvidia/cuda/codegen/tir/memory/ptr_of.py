@@ -12,13 +12,13 @@ from tilefoundry.ir import expr, types
 from tilefoundry.ir.hir import tensor
 from tilefoundry.ir.tir import memory
 from tilefoundry_nvidia.cuda import target
-from tilefoundry_nvidia.cuda.codegen import abi
+from tilefoundry_nvidia.cuda.codegen import abi, context
 
 from . import tensor_view
 
 
 @codegen.register(target.Target, memory.PtrOf)
-def emit(node: expr.Call, ctx: "CudaEmitter") -> str:
+def emit(node: expr.Call, ctx: context.Context) -> str:
     tensor_view.require_register_window(node, (), ctx)
     source = node.args[0]
     if isinstance(source, expr.Call) and isinstance(source.target, tensor.Slice):

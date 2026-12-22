@@ -5,7 +5,7 @@ from tilefoundry import codegen
 from tilefoundry.ir import expr
 from tilefoundry.ir.tir import memory
 from tilefoundry_nvidia.cuda import target
-from tilefoundry_nvidia.cuda.codegen import abi
+from tilefoundry_nvidia.cuda.codegen import abi, context
 
 
 def literal(value, dtype) -> str:
@@ -16,7 +16,7 @@ def literal(value, dtype) -> str:
 
 
 @codegen.register(target.Target, memory.Fill)
-def emit(stmt, ctx: "CudaEmitter") -> None:
+def emit(stmt, ctx: context.Context) -> None:
     tensor, value = stmt.args[0], stmt.args[1]
     dst_n = ctx.expr(tensor)
     if isinstance(value, expr.Constant):

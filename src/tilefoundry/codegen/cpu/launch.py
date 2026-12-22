@@ -5,8 +5,10 @@ from tilefoundry.codegen import emitter, registry, scalar_expr
 from tilefoundry.ir import core, expr, tir
 from tilefoundry.target import cpu
 
+from .context import Context
 
-def extent(node, ctx) -> str:
+
+def extent(node, ctx: Context) -> str:
     value = expr.static_dim_value(node)
     if value is not None:
         return scalar_expr.integer_literal(value)
@@ -56,7 +58,7 @@ def storage_check_line(name: str, storage, callee_target) -> str:
 
 
 @registry.register(cpu.Target, tir.launch.Launch)
-def emit_launch(node: core.Evaluate, ctx) -> None:
+def emit_launch(node: core.Evaluate, ctx: Context) -> None:
     callee = ctx.launches.get(id(node))
     if callee is None:
         raise KeyError("codegen: Launch was not resolved by the root context")

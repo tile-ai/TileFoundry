@@ -50,8 +50,9 @@ def _scope_line(mesh: types.Mesh) -> str:
         output_count=0,
     )
     verifier.verify_module(core.Module(name="Scope", functions=(function,)))
-    context = cuda_codegen.CudaEmitter(target=function.target)
-    context.visit(function.body)
+    emitter = cuda_codegen.CudaEmitter(target=function.target)
+    context = emitter.context()
+    emitter.visit(function.body, context)
     (line,) = [entry for entry in context.source().splitlines() if "using " in entry]
     return line
 

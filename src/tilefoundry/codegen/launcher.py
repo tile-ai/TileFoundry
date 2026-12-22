@@ -2,6 +2,7 @@
 
 from tilefoundry.ir import core
 
+from .context import EmitContext
 from .emitter import CppEmitter, dynamic_axes, extent_name
 
 
@@ -19,8 +20,8 @@ class LauncherEmitter(CppEmitter):
         declared.extend(("int grid_x", "int block_x", "int dynamic_smem"))
         return ", ".join(declared)
 
-    def visit_PrimFunction(self, node: core.PrimFunction, ctx=None) -> None:
-        self.emit(f'extern "C" const char* {self.symbol(node)}({self.parameters(node)});')
+    def visit_PrimFunction(self, node: core.PrimFunction, ctx: EmitContext) -> None:
+        ctx.emit(f'extern "C" const char* {self.symbol(node)}({self.parameters(node)});')
 
     visit_Function = visit_PrimFunction
 

@@ -10,12 +10,12 @@ kernel in a translation unit runs at the geometry that unit states once.
 from __future__ import annotations
 
 from tilefoundry.ir import expr, types, utils
-from tilefoundry_nvidia.cuda.codegen import abi
+from tilefoundry_nvidia.cuda.codegen import abi, context
 
 from .memory import render_shard_layout_value
 
 
-def wrap_buffer(param: expr.Var, ctx: "CudaEmitter") -> None:
+def wrap_buffer(param: expr.Var, ctx: context.Context) -> None:
     """Wrap one parameter's pointer in the tensor the body indexes it through.
 
     The layout is the envelope the whole dispatch range fits in, so one kernel
@@ -34,7 +34,7 @@ def wrap_buffer(param: expr.Var, ctx: "CudaEmitter") -> None:
     ctx.emit(f"auto {name}_tensor = tilefoundry::make_shard_tensor({pointer}, {layout}, {value});")
 
 
-def emit_range_dispatch(fn, ctx: "CudaEmitter", emit_branch) -> None:
+def emit_range_dispatch(fn, ctx: context.Context, emit_branch) -> None:
     """Emit the common range selection, delegating each selected variant body."""
     for index, variant in enumerate(fn.variants):
         declared = variant.specializations[0]
@@ -42,7 +42,7 @@ def emit_range_dispatch(fn, ctx: "CudaEmitter", emit_branch) -> None:
         opening = "if" if index == 0 else "} else if"
         ctx.emit(f"{opening} (({declared.lo} <= {subject}) && ({subject} <= {declared.hi})) {{")
         ctx.indent()
-        emit_branch(variant)
+        emit_branch(variant, ctx.frame())
         ctx.dedent()
     ctx.emit("} else {")
     ctx.indent()

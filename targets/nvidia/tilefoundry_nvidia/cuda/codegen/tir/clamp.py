@@ -5,10 +5,11 @@ from __future__ import annotations
 from tilefoundry import codegen
 from tilefoundry.ir import tir
 from tilefoundry_nvidia.cuda import target
+from tilefoundry_nvidia.cuda.codegen import context
 
 
 @codegen.register(target.Target, tir.clamp.Clamp)
-def emit(stmt, ctx: "CudaEmitter") -> None:
+def emit(stmt, ctx: context.Context) -> None:
     src, dst = stmt.args
     op = stmt.callable
     src_n = ctx.expr(src)

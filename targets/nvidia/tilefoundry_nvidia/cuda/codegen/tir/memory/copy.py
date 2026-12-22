@@ -16,7 +16,7 @@ from tilefoundry import codegen
 from tilefoundry.ir import expr, types, utils
 from tilefoundry.ir.tir import memory
 from tilefoundry_nvidia.cuda import target
-from tilefoundry_nvidia.cuda.codegen import abi
+from tilefoundry_nvidia.cuda.codegen import abi, context
 
 from .tensor_view import alignment, emit_paired, layout_entry, render_layout_value
 
@@ -31,7 +31,7 @@ def has_dyn_shape(var) -> bool:
     return expr.shape_has_dim_var(shape)
 
 
-def run_time_layout(var, n, ctx: "CudaEmitter") -> str:
+def run_time_layout(var, n, ctx: context.Context) -> str:
     """The layout *var* is copied through: its own layout at the run-time extents.
 
     A strided or swizzled window then copies the elements it names. A value with
@@ -50,7 +50,7 @@ def run_time_layout(var, n, ctx: "CudaEmitter") -> str:
 
 
 @codegen.register(target.Target, memory.Copy)
-def emit(stmt, ctx: "CudaEmitter") -> None:
+def emit(stmt, ctx: context.Context) -> None:
     """Emit ``ops::copy`` with the bytes each operand's first element is proved to sit on.
 
     0 says unproved, and the op then asks the address before a wide move.

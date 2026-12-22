@@ -7,7 +7,7 @@ from types import MappingProxyType
 from tilefoundry import codegen
 from tilefoundry.ir import expr, tir, types, utils
 from tilefoundry_nvidia.cuda import target
-from tilefoundry_nvidia.cuda.codegen import abi
+from tilefoundry_nvidia.cuda.codegen import abi, context
 
 from .cute_layout import render_layout_value
 
@@ -57,7 +57,7 @@ def materialised_shape_dyn(ty) -> tuple:
     return tuple(ty.shape)
 
 
-def runtime_total(ty, ctx: "CudaEmitter") -> object:
+def runtime_total(ty, ctx: context.Context) -> object:
     """Runtime element count for *ty* — int or C++ expression string.
 
     Uses the kernel's DimVar runtime scalars registered by the
@@ -108,7 +108,7 @@ def broadcast_modes(dst_shape, rhs_shape, n_dst_runtime) -> tuple | None:
     return None
 
 
-def broadcast_view(rhs_n: str, modes, ctx: "CudaEmitter") -> str:
+def broadcast_view(rhs_n: str, modes, ctx: context.Context) -> str:
     """Bind *rhs_n* read through a stride-0 layout, and name the binding."""
     shape, stride = modes
     name = f"bcast_{ctx.next_id()}"
@@ -119,7 +119,7 @@ def broadcast_view(rhs_n: str, modes, ctx: "CudaEmitter") -> str:
     return name
 
 
-def dyn_clip(dst, operands, ctx: "CudaEmitter") -> str | None:
+def dyn_clip(dst, operands, ctx: context.Context) -> str | None:
     """The run-time count a plain dynamic operand set has to be clipped to."""
     held = (getattr(v.type, "layout", None) for v in (dst, *operands))
     if any(isinstance(abi.materialised_layout(layout), types.ShardLayout) for layout in held):
@@ -143,7 +143,7 @@ def cpp_dtype(ty) -> str:
 
 
 @codegen.register(target.Target, tir.arith.Binary)
-def emit_binary(stmt, ctx: "CudaEmitter") -> None:
+def emit_binary(stmt, ctx: context.Context) -> None:
     lhs, rhs, dst = stmt.args
     lhs_n = ctx.expr(lhs)
     rhs_n = ctx.expr(rhs)
@@ -186,7 +186,7 @@ def emit_binary(stmt, ctx: "CudaEmitter") -> None:
 
 @codegen.register(target.Target, tir.arith.Unary)
 @codegen.register(target.Target, tir.cast.Cast)
-def emit_unary(stmt, ctx: "CudaEmitter") -> None:
+def emit_unary(stmt, ctx: context.Context) -> None:
     """One source, always the bare tag -- a unary needs no lambda.
 
     An effect-form ``Cast`` is ``UnaryKind.CAST``: the store into the

@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
-from contextlib import contextmanager
+from collections.abc import Callable
 
 from tilefoundry import codegen
 from tilefoundry import target as tilefoundry_target
@@ -12,6 +11,7 @@ from tilefoundry.ir import core, expr, types
 from tilefoundry_nvidia.cuda import target as cuda_target
 
 from .abi import check_parameter_names, dtype_to_cpp, materialised_layout
+from .context import Context
 from .hir import device_function
 from .launcher import PLACEMENT, PLACEMENT_CTYPE, CudaLauncherEmitter, kernel_symbol
 from .module import CudaLinkableModule, preamble
@@ -54,12 +54,8 @@ class CudaEmitter(codegen.CppEmitter):
 
     def __init__(self, target, program=None, group=None) -> None:
         super().__init__(target, program, group)
-        self.mesh_aliases: dict[int, tuple[str, str]] = {}
-        self.dynamic_extents: dict[str, str] = {}
-        self.next_barrier_id = 1
         self.needs_grid_barrier_state = False
-        self.declarations: list[str] = []
-        self.device_definitions: list[str] = []
+        self.device_functions: list[codegen.LinkableFunction] = []
         if program is None:
             return
         emit = program.options.emit
@@ -80,46 +76,49 @@ class CudaEmitter(codegen.CppEmitter):
         if not group.functions:
             raise ValueError(f"emit_cuda_module: module {group.owner.name!r} has no CUDA device kernels")
 
-    def visit_PrimFunction(self, node: core.PrimFunction, ctx=None) -> None:
+    def context(self) -> Context:
+        return Context(self, self.program)
+
+    def visit_PrimFunction(self, node: core.PrimFunction, ctx: Context | None = None) -> None:
         self.write_kernel(node, self.write_prim_body)
 
-    def write_prim_body(self, fn: core.PrimFunction) -> None:
-        self.bind_extents(fn.params)
+    def write_prim_body(self, fn: core.PrimFunction, ctx: Context) -> None:
+        ctx.bind_extents(fn.params)
         if fn.variants:
-            emit_range_dispatch(fn, self, self.write_prim_body)
+            emit_range_dispatch(fn, ctx, self.write_prim_body)
             return
         for param in fn.params:
-            self.register_kernel_param(param)
+            ctx.register_kernel_param(param)
         for param in fn.params:
-            wrap_buffer(param, self)
+            wrap_buffer(param, ctx)
         if self.program.options.emit == "skeleton":
-            self.emit(f"// TODO: {fn.name}")
+            ctx.emit(f"// TODO: {fn.name}")
         else:
-            self.visit(fn.body)
+            self.visit(fn.body, ctx)
 
-    def visit_Function(self, node: core.Function, ctx=None) -> None:
-        self.device_definitions.extend(device_function(fn, self) for fn in (node, *node.variants))
+    def visit_Function(self, node: core.Function, ctx: Context | None = None) -> None:
+        for fn in (node, *node.variants):
+            definition = self.context()
+            device_function(fn, definition)
+            self.device_functions.append(codegen.LinkableFunction(fn.name, "", definition.source()))
         self.write_kernel(node, self.write_hir_body)
 
-    def write_hir_body(self, fn: core.Function) -> None:
+    def write_hir_body(self, fn: core.Function, ctx: Context) -> None:
         symbols = self.program.symbols.by_function
         params = symbols[id(fn)].params
-        self.bind_extents(params)
+        ctx.bind_extents(params)
         for param in params:
-            wrap_buffer(param, self)
+            wrap_buffer(param, ctx)
         arguments = ", ".join(f"{param.name}_tensor" for param in params)
         if fn.variants:
             emit_range_dispatch(
-                fn, self, lambda variant: self.emit(f"{symbols[id(variant)].symbol}({arguments});")
+                fn, ctx, lambda variant, inner: inner.emit(f"{symbols[id(variant)].symbol}({arguments});")
             )
         else:
-            self.emit(f"{symbols[id(fn)].symbol}({arguments});")
+            ctx.emit(f"{symbols[id(fn)].symbol}({arguments});")
 
     def write_kernel(self, fn: core.ModuleFunction, write_body: Callable) -> None:
-        self.reset_function()
-        self.mesh_aliases.clear()
-        self.dynamic_extents.clear()
-        self.next_barrier_id = 1
+        ctx = self.context()
         symbol = self.program.symbols.by_function[id(fn)]
         declared = [f"{PLACEMENT_CTYPE} {PLACEMENT}"] if self.program.unit_ids else []
         for param in symbol.params:
@@ -128,33 +127,33 @@ class CudaEmitter(codegen.CppEmitter):
             layout = materialised_layout(param.type.layout)
             if isinstance(layout, types.ShardLayout):
                 declared.append(f"{stmts.mesh_type(layout.mesh)} {param.name}_mesh")
-        self.emit(f"__global__ void {kernel_symbol(symbol.symbol)}({', '.join(declared)}) {{")
-        self.indent()
+        ctx.emit(f"__global__ void {kernel_symbol(symbol.symbol)}({', '.join(declared)}) {{")
+        ctx.indent()
         if self.program.unit_ids:
-            self.emit(f"tilefoundry::placement({PLACEMENT});")
-        write_body(fn)
-        self.dedent()
-        self.emit("}")
-        self.blank()
+            ctx.emit(f"tilefoundry::placement({PLACEMENT});")
+        write_body(fn, ctx)
+        ctx.dedent()
+        ctx.emit("}")
+        ctx.blank()
 
         declaration = codegen.LauncherEmitter(self.target, self.program)
-        declaration.visit(fn)
-        self.declarations.extend(declaration.lines)
+        declaration_ctx = declaration.context()
+        declaration.visit(fn, declaration_ctx)
         launcher = CudaLauncherEmitter(self.target, self.program)
-        launcher.visit(fn)
-        self.lines.extend(launcher.lines)
-        self.blank()
+        launcher.visit(fn, ctx)
+        self.functions.append(codegen.LinkableFunction(fn.name, declaration_ctx.source(), ctx.source()))
+        self.needs_grid_barrier_state |= bool(ctx.grid_barrier_requests)
 
-    def visit_MeshScope(self, node: core.MeshScope, ctx=None) -> None:
-        stmts.mesh_scope.emit_mesh_scope(node, self)
+    def visit_MeshScope(self, node: core.MeshScope, ctx: Context) -> None:
+        stmts.mesh_scope.emit_mesh_scope(node, ctx, self.visit)
 
-    def visit_Allocate(self, node: core.Allocate, ctx=None) -> None:
-        memory.alloc_tensor.emit_allocate(node, self)
+    def visit_Allocate(self, node: core.Allocate, ctx: Context) -> None:
+        memory.alloc_tensor.emit_allocate(node, ctx)
 
-    def visit_Tuple(self, node: expr.Tuple, ctx=None) -> str:
+    def visit_Tuple(self, node: expr.Tuple, ctx: Context) -> str:
         """Render a homogeneous array or a heterogeneous tuple value."""
         elements = node.elements
-        rendered = tuple(self.expr(element) for element in elements)
+        rendered = tuple(ctx.expr(element) for element in elements)
         values = ", ".join(rendered)
         if elements and all(element.type == elements[0].type for element in elements[1:]):
             return f"cute::array<decltype({rendered[0]}), {len(elements)}>{{{values}}}"
@@ -168,78 +167,26 @@ class CudaEmitter(codegen.CppEmitter):
         header = preamble(
             self.group.functions, launches, self.program.topology_domains, self.needs_grid_barrier_state,
         )
-        text = "\n\n".join((
-            header.rstrip("\n"), *self.declarations, *self.device_definitions, self.source().rstrip("\n"),
-        ))
         return CudaLinkableModule(
             target="cuda",
             language="cu",
-            source=text + "\n",
+            preamble=header,
+            functions=(*self.device_functions, *self.functions),
             gpu_architecture=self.target.architecture.gpu_architecture,
             gpu_code=self.target.architecture.gpu_code,
         )
 
-    def visit_Var(self, var: expr.Var, ctx=None) -> str:
-        name = self.name_for(var)
-        return f"{name}_tensor" if self.is_kernel_param(var) else name
+    def visit_Var(self, var: expr.Var, ctx: Context) -> str:
+        name = ctx.name_for(var)
+        return f"{name}_tensor" if ctx.is_kernel_param(var) else name
 
-    def visit_Constant(self, node: expr.Constant, ctx=None) -> str:
+    def visit_Constant(self, node: expr.Constant, ctx: Context) -> str:
         if isinstance(node.type, types.PointerType):
             cpp_type = dtype_to_cpp(node.type.dtype.name)
             return f"cute::make_smem_ptr(reinterpret_cast<{cpp_type} *>(tilefoundry_smem_base + {node.value}))"
         if isinstance(node.value, float):
             return str(node.value)
         return super().visit_Constant(node, ctx)
-
-    def bind_extents(self, params: Iterable[expr.Var]) -> None:
-        """Say where the kernel reads the extent of every dimension its types leave open.
-
-        The type is the only record of an open dimension, so the extent beside
-        the pointer is where a body reads it; the first parameter naming a
-        dimension is the one it is read from.
-        """
-        for param in params:
-            for axis in codegen.dynamic_axes(param):
-                dim = param.type.shape[axis]
-                self.dynamic_extents.setdefault(dim.name, codegen.extent_name(param, axis))
-
-    def require_grid_barrier_state(self) -> None:
-        """Say the module must declare the state a grid barrier waits on."""
-        self.needs_grid_barrier_state = True
-
-    @contextmanager
-    def nested_mesh_aliases(self):
-        """Mesh aliases bound inside the ``with`` end with it."""
-        outer = self.mesh_aliases
-        self.mesh_aliases = dict(outer)
-        try:
-            yield
-        finally:
-            self.mesh_aliases = outer
-
-    def alias_mesh(self, mesh, alias: str, mesh_type: str) -> None:
-        """Name *mesh* by *alias*, an alias of its C++ type, for the scope being written."""
-        self.mesh_aliases[id(mesh)] = (alias, mesh_type)
-
-    def alloc_barrier_id(self) -> int:
-        """Allocate the next named-barrier id for a sub-CTA sync in this kernel.
-
-        Hardware exposes ids 0..15; id 0 is reserved for the whole-CTA barrier,
-        so 1..15 are available. Each emitted ``bar.sync`` draws a fresh id; a
-        sync op node emits once, so a loop body reuses its id. Raises when a
-        single kernel needs more distinct named barriers than the hardware has:
-        wrapping would hand two live runs one id, and ``bar.sync`` counts
-        arrivals per id, so the first to fill its own count would release the
-        other's threads early.
-        """
-        bid = self.next_barrier_id
-        if bid > 15:
-            raise ValueError(
-                "T.sync: too many distinct named barriers in one kernel "
-                "(hardware supports ids 1..15 for sub-CTA sync)"
-            )
-        self.next_barrier_id = bid + 1
-        return bid
 
 
 __all__ = ["CudaEmitter"]

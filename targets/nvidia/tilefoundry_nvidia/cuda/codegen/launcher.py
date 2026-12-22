@@ -18,7 +18,7 @@ def kernel_symbol(symbol: str) -> str:
 class CudaLauncherEmitter(codegen.LauncherEmitter):
     """Write the host function that launches one kernel."""
 
-    def visit_PrimFunction(self, node: core.PrimFunction, ctx=None) -> None:
+    def visit_PrimFunction(self, node: core.PrimFunction, ctx: codegen.EmitContext) -> None:
         """The ``extern "C"`` entry: the geometry it was handed, spent on one launch.
 
         CUDA grants a kernel 48 KiB of dynamic shared memory unless it opts in to more,
@@ -27,36 +27,36 @@ class CudaLauncherEmitter(codegen.LauncherEmitter):
         otherwise, so the host raises without an exception crossing the C ABI.
         """
         kernel = kernel_symbol(self.program.symbols.by_function[id(node)].symbol)
-        self.emit(f'extern "C" const char* {self.symbol(node)}({self.parameters(node)}) {{')
-        self.indent()
-        self.tell_the_block()
-        self.emit("dim3 grid(grid_x, 1, 1);")
-        self.emit("dim3 block(block_x, 1, 1);")
-        self.emit(f"if (dynamic_smem > {DEFAULT_DYNAMIC_SMEM}) {{")
-        self.indent()
-        self.emit(
+        ctx.emit(f'extern "C" const char* {self.symbol(node)}({self.parameters(node)}) {{')
+        ctx.indent()
+        self.tell_the_block(ctx)
+        ctx.emit("dim3 grid(grid_x, 1, 1);")
+        ctx.emit("dim3 block(block_x, 1, 1);")
+        ctx.emit(f"if (dynamic_smem > {DEFAULT_DYNAMIC_SMEM}) {{")
+        ctx.indent()
+        ctx.emit(
             f"cudaError_t raised = cudaFuncSetAttribute({kernel}, "
             f"cudaFuncAttributeMaxDynamicSharedMemorySize, dynamic_smem);"
         )
-        self.emit("if (raised != cudaSuccess) return cudaGetErrorString(raised);")
-        self.dedent()
-        self.emit("}")
+        ctx.emit("if (raised != cudaSuccess) return cudaGetErrorString(raised);")
+        ctx.dedent()
+        ctx.emit("}")
         arguments = self.kernel_arguments(node)
-        self.emit(f"{kernel}<<<grid, block, dynamic_smem, nullptr>>>({arguments});")
-        self.emit("cudaError_t status = cudaGetLastError();")
-        self.emit("return status == cudaSuccess ? nullptr : cudaGetErrorString(status);")
-        self.dedent()
-        self.emit("}")
+        ctx.emit(f"{kernel}<<<grid, block, dynamic_smem, nullptr>>>({arguments});")
+        ctx.emit("cudaError_t status = cudaGetLastError();")
+        ctx.emit("return status == cudaSuccess ? nullptr : cudaGetErrorString(status);")
+        ctx.dedent()
+        ctx.emit("}")
 
     visit_Function = visit_PrimFunction
 
-    def tell_the_block(self) -> None:
+    def tell_the_block(self, ctx: codegen.EmitContext) -> None:
         if not self.program.unit_ids:
             return
-        self.emit(f"{PLACEMENT_CTYPE} {PLACEMENT}{{}};")
+        ctx.emit(f"{PLACEMENT_CTYPE} {PLACEMENT}{{}};")
         for unit_id in self.program.unit_ids:
             enumerator = topology_enumerator(unit_id.topology)
-            self.emit(f"{PLACEMENT}.unit_id[int({enumerator})] = static_cast<int>({unit_id.name});")
+            ctx.emit(f"{PLACEMENT}.unit_id[int({enumerator})] = static_cast<int>({unit_id.name});")
 
     def kernel_arguments(self, fn: core.ModuleFunction) -> str:
         args = [PLACEMENT] if self.program.unit_ids else []

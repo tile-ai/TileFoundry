@@ -18,6 +18,7 @@ def test_a_relabelled_head_is_guarded() -> None:
         analysis.analyze(*analysis.check_program(module, module.entry_function()), analysis=("memory", "sync"))
     )
     (kernel,) = [function for function in lowered.functions if isinstance(function.target, cuda.Target)]
-    context = codegen.CudaEmitter(target=kernel.target)
-    context.visit(kernel.body)
+    emitter = codegen.CudaEmitter(target=kernel.target)
+    context = emitter.context()
+    emitter.visit(kernel.body, context)
     assert context.source().count("if (tilefoundry::contains(") == 1

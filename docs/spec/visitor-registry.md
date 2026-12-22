@@ -41,7 +41,7 @@ flowchart LR
         CostVis["<b>cost.Visitor</b>"]
         TICtx["<b>TypeInferContext</b>"]
         VCtx["<b>verify.Context</b>"]
-        CCtx["<b>CppEmitter</b>"]
+        CCtx["<b>EmitContext</b>"]
     end
 
     ExprVis --> TypeVis
@@ -118,7 +118,7 @@ class alongside the other two things the answer depends on
 |---|---|---|---|
 | **typeinfer** | `(Call, TypeInferContext) -> Type` | — | Call result typing, including `TupleType.Void` for effect Ops |
 | **verify** | — | `(Stmt, verify.Context) -> None` | Effect-side constraints; for `Evaluate(op, args)`, dispatch keys on the Op class — see [§5](#5-instance-2--verify) |
-| **codegen** | `(Call, CppEmitter) -> str` | `(Evaluate, CppEmitter) -> None` | The key pairs a Target class with an Op class ([§6](#6-instance-3--codegen)) |
+| **codegen** | `(Call, EmitContext) -> str` | `(Evaluate, EmitContext) -> None` | The key pairs a Target class with an Op class ([§6](#6-instance-3--codegen)) |
 | **cost** | `(Call, cost.Context) -> Cost` | `(Stmt, cost.Context) -> Cost` (optional) | Recursive-local logical work |
 
 The visitor base's `generic_visit` recurses the generic control-flow / binding
@@ -709,7 +709,7 @@ rejected with `no verify_stmt registered for <Stmt>`.
 
 ## 6. Instance 3 — `codegen`
 
-[codegen §2.3](./codegen.md#23-cppemitter) defines the emitter passed to
+[codegen §2.2](./codegen.md#22-emitcontext) defines the context passed to
 each handler. The shared registry lives in `tilefoundry.codegen.registry`.
 
 ```python
@@ -722,8 +722,10 @@ def register(target: type[Target], op: type[Op]) -> Callable[[Callable], Callabl
   class from `Call.target` or `Evaluate.callable`. A missing key raises an
   error naming the Op and Target. ANE also registers its `PrimFunction`
   handler to build ANE descriptors.
-- Value handlers return source text. Effect handlers write through `ctx.emit`
-  and return `None`. The emitter checks the result type.
+- A handler takes the node and its emission context. It uses `ctx.expr(arg)`
+  or `ctx.scalar(arg)` for operand text. Value handlers return source text.
+  Effect handlers write through `ctx.emit` and return `None`. The emitter
+  checks the result type.
 - Structural nodes such as `For`, `MeshScope`, and `Allocate` are written by
   emitter methods. Each emitter also owns its function headers and calls.
 - `Launch` is an effect Op registered on `cpu.Target`. The CPU handler uses
@@ -731,10 +733,10 @@ def register(target: type[Target], op: type[Op]) -> Callable[[Callable], Callabl
 
 ```python
 @codegen.register(Target, ReLU)
-def _(stmt: Evaluate, ctx: CppEmitter) -> None: ...
+def _(stmt: Evaluate, ctx: EmitContext) -> None: ...
 
 @codegen.register(Target, PtrOf)
-def _(node: Call, ctx: CppEmitter) -> str: ...
+def _(node: Call, ctx: EmitContext) -> str: ...
 ```
 
 To add a TIR Op, define it and its verification rule in its IR module.

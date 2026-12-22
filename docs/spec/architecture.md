@@ -151,13 +151,14 @@ layer. HIR Ops do not reach codegen — any HIR Op participating in
 final emission must first be lowered into TIR-owned forms.
 
 Codegen groups device functions by target and topology. A target-resolved
-emitter writes each group into a `LinkableModule`. All CPU entries share
-one source file. Linking produces one `LinkedModule`.
+emitter visits each function with an `EmitContext` and records its source in
+a `LinkableFunction`. The group's preamble and functions form a `LinkableModule`.
+All CPU entries share one source file. Linking produces one `LinkedModule`.
 The runtime then loads the `LinkedModule` into a `runtime.Module`:
 
     verified TIR → codegen emit (per-target LinkableModule) → link → LinkedModule → runtime load → runtime.Module
 
-The emit / link pipeline and its products (`LinkableModule` and `LinkedModule`) are owned by [codegen](./codegen.md).
+The emit / link pipeline and its products (`LinkableFunction`, `LinkableModule`, and `LinkedModule`) are owned by [codegen](./codegen.md).
 Target capability (the `Target` descriptors and the admitted program
 topology levels) is owned by [target](./target.md). The hardware numbers those
 descriptors stand on are not written in Python. They come from installed,
@@ -204,7 +205,7 @@ first.
 | **[visitor-mutator](./visitor-mutator.md)** | IR traversal / rewrite infrastructure: expr / stmt visitors, mutators, identity-preserving rewrite invariants, mixed stmt-expr traversal |
 | **[passes](./passes.md)** | Pass framework + implemented passes: `Pass` / `PassManager`, three pass granularities, per-pass subsections |
 | **[target](./target.md)** | Target capability descriptors, architecture/device facts, Facts projection, and admitted program topology levels |
-| **[codegen](./codegen.md)** | Target-resolved emission classes, emit / link products (`LinkableModule`, `LinkedFunction`, and `LinkedModule`), C++ calling conventions, runtime signature metadata, program-shape / dynamic-CTA source contract, ShardLayout emission |
+| **[codegen](./codegen.md)** | Target-resolved emission classes, emit / link products (`LinkableFunction`, `LinkableModule`, `LinkedFunction`, and `LinkedModule`), C++ calling conventions, runtime signature metadata, program-shape / dynamic-CTA source contract, ShardLayout emission |
 | **[runtime](./runtime.md)** | `runtime.Module` / launcher ABI, C++ runtime surface in target-owned headers, runtime op free-function contract |
 | **[cli](./cli.md)** | Command-line grammar and behavior for models, spec, tutorial, check, analyze, target, schedule, and scaffold |
 | **[code-organization](./code-organization.md)** | Implementation guide (not architectural): Python source tree layout |

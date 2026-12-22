@@ -108,7 +108,7 @@ def tensor_row(desc: isa.TensorDesc, host_shape: tuple[int, ...], binding_index:
 
 def emit_function(
     fn: core.PrimFunction, sig: codegen.CallableSignature, exported: str,
-) -> tuple[str, str]:
+) -> codegen.LinkableFunction:
     """Export the immutable image prefix and the SDK's data tables."""
     ctx = tir.build_context(fn, defer_sparse=True)
     image = assemble_image(fn, ctx)
@@ -152,7 +152,7 @@ def emit_function(
         f'  ane_register("{exported}", &{symbol}_entry,\n'
         f'    tvm::ffi::Function::FromTyped({symbol}, "{exported}"));\n}}\n'
     )
-    return declaration + ";", definition
+    return codegen.LinkableFunction(fn.name, declaration + ";", definition)
 
 
 class AneLinkableModule(codegen.LinkableModule):
@@ -181,9 +181,8 @@ class AneLinkableModule(codegen.LinkableModule):
 
 def emit_module(owner: core.Module, fn: core.PrimFunction, sig: codegen.CallableSignature) -> AneLinkableModule:
     """Assemble the ANE entry source directly from the lowered entry."""
-    declaration, definition = emit_function(fn, sig, entry_name(owner, fn))
-    source = "\n\n".join((PREAMBLE, declaration, definition.rstrip("\n"))) + "\n"
-    return AneLinkableModule(target="ane", language="cpp", source=source)
+    function = emit_function(fn, sig, entry_name(owner, fn))
+    return AneLinkableModule(target="ane", language="cpp", preamble=PREAMBLE, functions=(function,))
 
 
 @target.bind(ane_target.Target, codegen.LinkedModule)

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from tilefoundry.ir import core, expr, types, utils
-from tilefoundry_nvidia.cuda.codegen import abi
+from tilefoundry_nvidia.cuda.codegen import abi, context
 
 from .tensor_view import render_layout_value, render_shard_layout_value, shard_engine_layout
 
@@ -13,7 +13,7 @@ def literal(value):
 
 
 def emit_plain_alloc(
-    ctx: "CudaEmitter",
+    ctx: context.Context,
     dtype: expr.DType,
     name: str,
     storage: expr.StorageKind,
@@ -41,7 +41,7 @@ def emit_plain_alloc(
         ctx.emit(f"auto {name} = cute::make_tensor<{cpp_type}>({layout});")
 
 
-def emit_allocate(stmt: core.Allocate, ctx: "CudaEmitter") -> None:
+def emit_allocate(stmt: core.Allocate, ctx: context.Context) -> None:
     """Materialize plain or sharded storage for one allocation.
 
     Shard layout shapes are global and backing storage uses their derived local

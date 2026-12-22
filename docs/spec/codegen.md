@@ -70,48 +70,47 @@ class CppEmitter(core.StmtExprVisitor[str | None]):
 - The compile-wide context resolves the symbols, ownership, and Launch edges
   once. Unequal device Targets MUST be rejected before any emitter writes source.
 
-### 2.2 Per-Op handler registry
+### 2.2 `EmitContext`
 
 ```python
-def handler(stmt: Evaluate, ctx: CppEmitter) -> None: ...
-def handler(node: Call, ctx: CppEmitter) -> str: ...
-```
-
-The handler receives the emitter as `ctx`. The registry key is the emitter's
-concrete Target class and the Op class. Effect handlers write through `ctx.emit`.
-Value handlers render operands through `ctx.expr` or `ctx.scalar` and return text.
-[visitor-registry §6](./visitor-registry.md#6-instance-3--codegen) owns dispatch.
-
-### 2.3 `CppEmitter`
-
-```python
-class CppEmitter(core.StmtExprVisitor[str | None]):
-    target: Target
-
-    def expr(self, node: Expr) -> str: ...
-    def scalar(self, node: Expr) -> str: ...
-    def bind(self, var: Var, value: Expr | Allocate) -> None: ...
-    def bound(self, var: Var) -> Expr | Allocate | None: ...
+class EmitContext:
     def emit(self, line: str) -> None: ...
     def blank(self) -> None: ...
     def indent(self) -> None: ...
     def dedent(self) -> None: ...
-    def name_for(self, var: Var) -> str: ...
     def source(self) -> str: ...
+    def expr(self, node: Expr) -> str: ...
+    def scalar(self, node: Expr) -> str: ...
+    def name_for(self, var: Var) -> str: ...
+    def bind(self, var: Var, value: Expr | Allocate) -> None: ...
+    def bound(self, var: Var) -> Expr | Allocate | None: ...
+    def frame(self) -> EmitContext: ...
 ```
 
-- Each emitter holds the output and traversal state of one translation unit.
-  Target-specific methods own structural emission and write functions from
-  their resolved names and parameter variables. `LauncherEmitter` writes the
-  C ABI declaration. The device launcher emitter uses the same parameter list
-  when writing the definition, including the unit ids and launch geometry.
-- `visit` writes statements and function definitions. `expr` renders an
-  expression and `scalar` renders a scalar use. A scalar use reads element zero
-  of a stored rank-0 tensor or a tensor of shape `(1,)`. A rank-0 unmaterialized
-  variable uses its reference directly. Other tensor shapes are refused.
-- Each function starts with fresh variable bindings and parameter state.
-  The emitter keeps the suffix counter across functions, and records each
+- A context writes and indents a function's output lines. It assigns names,
+  starting the generated suffixes at 1 in each function, and records each
   `LetStmt` value and `Allocate` by variable identity for `bound` queries.
+- `expr` asks the emitter for text on first use of a node in the current
+  frame. The frame keeps both the node and its text, keyed by node identity.
+  Failed visits leave no memo entry. Operand text is generated on demand.
+- `scalar` reads element zero of a stored rank-0 tensor or a tensor of
+  shape `(1,)`. A rank-0 unmaterialized variable uses its reference directly.
+  Other tensor shapes are refused.
+- Mesh scopes and variant branches use a fresh frame with an empty expression
+  memo and a copy of the enclosing indentation depth. All frames in a function
+  share the output, name and binding state, and kernel parameters.
+  Target-specific contexts may also carry scoped state such as CUDA mesh aliases.
+
+### 2.3 `CppEmitter`
+
+- An emitter visits each function with a fresh context obtained from
+  `context()` and collects its completed `LinkableFunction`. `finish()`
+  returns the group's `LinkableModule`.
+- Target-specific methods own structural emission. `LauncherEmitter` writes
+  the C ABI declaration. The device launcher emitter uses the same parameter
+  list for the definition, including the unit ids and launch geometry.
+- The emitter looks up Op handlers using the concrete Target and Op classes.
+  [visitor-registry §6](./visitor-registry.md#6-instance-3--codegen) owns dispatch.
 - `CppEmitter` writes a `For` index as an
   `int` when an `int` holds the start, the stop and the step its bounds allow,
   and every value the index can take: every value from the least start to one
@@ -172,21 +171,33 @@ The preamble carries includes, macros, and template specializations. It defines
 device state only where a function uses it. External declarations that reserve
 no storage may appear in every source file.
 
-### 4.2 `LinkableModule`
+### 4.2 `LinkableFunction` and `LinkableModule`
 
-Defined in `codegen/linkable_module.py`.
+Defined in `codegen/linkable_function.py` and `codegen/linkable_module.py`.
 
 ```python
+class LinkableFunction:
+    name: str
+    declaration: str
+    definition: str
+
 class LinkableModule:
     target: str
     language: str
-    source: str
+    preamble: str
+    functions: tuple[LinkableFunction, ...]
+
+    @property
+    def source(self) -> str: ...
 
     def link(self, project: CMakeProject) -> None: ...
 ```
 
+- A `LinkableFunction` records the IR name and the declaration and definition
+  text. A function with no separate declaration uses an empty string.
 - `target` is the generator/linker backend label, and `language` is its source
-  extension. `source` contains the complete translation unit.
+  extension. `source` joins the preamble, nonempty declarations, and nonempty
+  definitions in that order, preserving function order within each part.
 - The default `link(project)` adds the source as `<target>_<index>.<language>`.
   The CPU implementation uses `host.cpp`. A backend may override `link` to
   supply its compiler options, language support, and runtime include paths.

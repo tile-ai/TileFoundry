@@ -7,6 +7,7 @@ from types import MappingProxyType
 from tilefoundry import codegen
 from tilefoundry.ir import expr, tir
 from tilefoundry_nvidia.cuda import target
+from tilefoundry_nvidia.cuda.codegen import context
 
 REDUCE_TAG = MappingProxyType({
     expr.ReduceKind.MEAN: "tilefoundry::ops::mean_op",
@@ -30,7 +31,7 @@ def axes_pack_typename(axes: tuple) -> str:
 
 
 @codegen.register(target.Target, tir.reduce.Reduce)
-def emit(stmt, ctx: "CudaEmitter") -> None:
+def emit(stmt, ctx: context.Context) -> None:
     src, dst = stmt.args[0], stmt.args[1]
     src_n = ctx.expr(src)
     dst_n = ctx.expr(dst)

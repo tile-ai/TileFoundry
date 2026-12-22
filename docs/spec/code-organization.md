@@ -174,7 +174,10 @@ and operand types on every backend.
 **Rule 4 — target codegen files.** An Op emitter registers with
 `codegen.register(Target, Op)`
 ([visitor-registry §6](./visitor-registry.md#6-instance-3--codegen)).
-The emitter classes own function headers and argument passing.
+Emitter classes own traversal, function headers, and argument passing.
+`codegen/context.py` owns `EmitContext` for writing source text. A target's
+`codegen/context.py` holds any additional emission state. Each completed
+function is represented by a `LinkableFunction` in its `LinkableModule`.
 
 **Rule 5 — `<category>/__init__.py` re-export rules:** real Op submodules are
 re-exported; user imports go through [parser §2](./parser.md#2-syntax-and-rules).

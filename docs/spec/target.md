@@ -220,6 +220,10 @@ def load() -> Mapping[str, type[Target]]: ...
     `LinkableModule.link(project)` MUST contribute source and build settings to
     the shared `CMakeProject`; core MUST build the combined project once.
     Emitters receive the whole-program `codegen.Context` from core orchestration.
+    The emitter creates an `EmitContext` for source emission in each function.
+    A `LinkableFunction` carries the function's declaration and definition into
+    its `LinkableModule`. The target binding for source emission selects a
+    `CppEmitter`.
 
 ## 5. `cpu.Target`
 

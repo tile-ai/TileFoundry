@@ -5,11 +5,11 @@ from __future__ import annotations
 from tilefoundry import codegen
 from tilefoundry.ir import types
 from tilefoundry_nvidia.cuda import target
-from tilefoundry_nvidia.cuda.codegen import abi
+from tilefoundry_nvidia.cuda.codegen import abi, context
 from tilefoundry_nvidia.cuda.ir.tir import sync
 
 
-def barrier_word(var, ctx: "CudaEmitter") -> str:
+def barrier_word(var, ctx: context.Context) -> str:
     """The address of the shared barrier word, as a generic pointer."""
     base = ctx.expr(var)
     layout = abi.materialised_layout(getattr(getattr(var, "type", None), "layout", None))
@@ -18,13 +18,13 @@ def barrier_word(var, ctx: "CudaEmitter") -> str:
     return f"&{base}(0)"
 
 
-def smem_addr(var, ctx: "CudaEmitter") -> str:
+def smem_addr(var, ctx: context.Context) -> str:
     """The barrier's shared-window address, which every ``mbarrier.*`` takes."""
     return f"static_cast<unsigned>(__cvta_generic_to_shared({barrier_word(var, ctx)}))"
 
 
 @codegen.register(target.Target, sync.MBarrierInit)
-def emit_init(stmt, ctx: "CudaEmitter") -> None:
+def emit_init(stmt, ctx: context.Context) -> None:
     addr = smem_addr(stmt.args[0], ctx)
     count = int(stmt.callable.arrive_count)
     ctx.emit(
@@ -34,7 +34,7 @@ def emit_init(stmt, ctx: "CudaEmitter") -> None:
 
 
 @codegen.register(target.Target, sync.MBarrierArriveExpectTx)
-def emit_arrive_expect_tx(stmt, ctx: "CudaEmitter") -> None:
+def emit_arrive_expect_tx(stmt, ctx: context.Context) -> None:
     addr = smem_addr(stmt.args[0], ctx)
     tx = int(stmt.callable.tx_bytes)
     body = (
@@ -45,7 +45,7 @@ def emit_arrive_expect_tx(stmt, ctx: "CudaEmitter") -> None:
 
 
 @codegen.register(target.Target, sync.MBarrierWaitParity)
-def emit_wait_parity(stmt, ctx: "CudaEmitter") -> None:
+def emit_wait_parity(stmt, ctx: context.Context) -> None:
     addr = smem_addr(stmt.args[0], ctx)
     phase = ctx.scalar(stmt.args[1])
     ctx.emit("{")
@@ -69,7 +69,7 @@ def emit_wait_parity(stmt, ctx: "CudaEmitter") -> None:
 
 
 @codegen.register(target.Target, sync.MBarrierInvalidate)
-def emit_invalidate(stmt, ctx: "CudaEmitter") -> None:
+def emit_invalidate(stmt, ctx: context.Context) -> None:
     addr = smem_addr(stmt.args[0], ctx)
     ctx.emit(f'asm volatile("mbarrier.inval.shared::cta.b64 [%0];\\n" :: "r"({addr}));')
 

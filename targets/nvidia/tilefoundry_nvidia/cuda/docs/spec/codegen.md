@@ -26,13 +26,13 @@ types.
 
 `CudaLauncherEmitter` writes the launcher definition using the C ABI
 parameter list that `LauncherEmitter` uses to write the host declaration.
-`CudaEmitter` writes structural nodes such as `MeshScope`.
+`CudaEmitter` visits structural nodes such as `MeshScope`.
 `MeshCoord` uses the CUDA Op registry.
 
-## 2. Emitter state and value emission
+## 2. Context and value emission
 
 ```python
-class CudaEmitter(CppEmitter):
+class Context(EmitContext):
     dynamic_extents: dict[str, str]
 
     def bind_extents(self, params) -> None: ...
@@ -41,14 +41,16 @@ class CudaEmitter(CppEmitter):
 
 - constraints:
   - `bind_extents` records the generated names of the dynamic extents in
-    parameter types. The emitter clears those names and the named barrier
-    counter when it starts a kernel. Variants share their kernel's counter.
+    parameter types. Each kernel has its own context. A `MeshScope` or variant
+    branch derives a frame with a fresh expression memo and a copy of the
+    enclosing mesh aliases. The output, bindings, dynamic extents, named
+    barrier counter, and grid-barrier flag are shared by the kernel's frames.
   - Each CUDA source file includes one declaration of the byte-addressed
     dynamic shared-memory base `tilefoundry_smem_base` in its preamble. Numeric
     `TensorView` addresses add byte offsets to this base before conversion to
     CuTe shared-memory pointers.
   - Handlers obtain type spellings from `abi.py` and hardware counters
-    from the emitter. `Copy` derives its alignment arguments and `TensorView` derives
+    from the context. `Copy` derives its alignment arguments and `TensorView` derives
     its register windows from the recorded variable bindings when they are used.
   - A kernel parameter is wrapped as one flat mode over its envelope, numbered
     in memory order. A parameter with a static shape and a plain `Layout`
