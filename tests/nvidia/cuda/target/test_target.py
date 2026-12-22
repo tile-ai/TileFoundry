@@ -184,9 +184,9 @@ def test_build_rejects_mixed_device_targets() -> None:
     class SecondDeviceTarget(cuda.Target):
         name = "tests.core.target.second_device"
 
-    @target.bind(FirstDeviceTarget, codegen.LinkableModule)
-    @target.bind(SecondDeviceTarget, codegen.LinkableModule)
-    class UnexpectedModule(codegen.LinkableModule):
+    @target.bind(FirstDeviceTarget, codegen.CppEmitter)
+    @target.bind(SecondDeviceTarget, codegen.CppEmitter)
+    class UnexpectedEmitter(codegen.CppEmitter):
         @classmethod
         def create(cls, *args):
             return unexpected_emit(*args)

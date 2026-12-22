@@ -8,7 +8,7 @@ It links the units into one host-callable shared library.
 ```mermaid
 flowchart LR
     TIR["verified <b>core.PrimFunction</b>s"]
-    Emit["Target-resolved <b>LinkableModule</b>"]
+    Emit["Target-resolved <b>CppEmitter</b>"]
     LM["<b>LinkableModule</b><br/>(per target)"]
     Link["<b>link</b>"]
     Linked["<b>LinkedModule</b><br/>artifact + metadata"]
@@ -26,12 +26,12 @@ flowchart LR
   or prior lowering.
 - `codegen.Options.emit` is `"full"` (default) or `"skeleton"` and lives in the
   compile-wide `codegen.Context`. Emitters read it through
-  `ctx.codegen_context.options`; a missing compile context is an error.
-  Skeleton emission retains callable signatures and replaces body statements
+  `emitter.program.options`.
+  Skeleton emission retains function headers and replaces body statements
   with editable placeholders; target packages own their wrapper conventions.
-- A module's functions are grouped by equal Target values in source order. Each
-  group is emitted by the exact Target's resolved implementation into one
-  `LinkableModule`.
+- A module's device functions are grouped by effective topology and Target in
+  source order. Each group uses the exact Target's emitter and produces one
+  `LinkableModule`. All CPU entries share a group and a source file.
 - The link step compiles every `LinkableModule` with its own toolchain and
   links them into one `LinkedModule` ([§4.3](#43-linkedmodule)).
 - Codegen does not run passes. Codegen does not load or launch device code.
@@ -52,164 +52,102 @@ bind their implementations through [target §1](./target.md#1-target).
 ### 2.1 Target resolution
 
 ```python
-class EmitContext:
+class CppEmitter(core.StmtExprVisitor[str | None]):
     @classmethod
-    def create(cls, target: Target, view) -> EmitContext: ...
+    def create(cls, target: Target, program: Context, group: EmissionGroup) -> CppEmitter: ...
 
-
-class LinkableModule:
-    emits: ClassVar[frozenset[EmitGranularity]] = frozenset({"full"})
-
-    @classmethod
-    def create(cls, target: Target, owner: core.Module, functions, ctx) -> LinkableModule: ...
+    def finish(self) -> LinkableModule: ...
 ```
 
-- constraints:
-  - `link_program` MUST obtain each group's emission context through
-    `target.resolve(EmitContext, view)`, then its translation unit through
-    `target.resolve(LinkableModule, owner, functions, ctx)`. Factories MUST NOT
-    independently settle the compile-wide symbols, ownership, or launch geometry.
-  - `LinkableModule.create` MUST report `<target summary>: no code generator`
-    when a Target has no bound implementation. Concrete factories MUST check
-    their class's `emits` before emission and raise `UnsupportedCapabilityError`
-    naming the Target and requested granularity when unsupported. The CPU
-    factory supports `"full"` and `"skeleton"`; device factories declare their
-    supported granularities.
-  - CPU MUST bind `EmitContext` to `cpu.Context` and `LinkableModule` to
-    `HostLinkableModule`. Device packages bind their own implementations.
-    Bindings select classes, never strings.
-  - A factory writes each function twice: once as the declaration a caller sees,
-    without entering the body, and once as the definition, by walking it.
-  - A second unequal device Target group MUST fail before any factory emits.
-    One linked artifact supports one device architecture only.
-  - EmitContext and Linkable/Linked products MAY be subclassed through bindings.
-    The compile-wide `codegen.Context` and `LinkableFunction` have no resolution
-    hook in this interface.
+- `link_program` MUST obtain a group's emitter through
+  `group.target.resolve(CppEmitter, program, group)`, visit each function in
+  group order, and call `finish()` to assemble its source.
+- `CppEmitter.create` MUST raise `UnsupportedCapabilityError` with
+  `<target summary>: no code generator` when the Target has no bound emitter.
+  Each emitter checks its supported emission modes before writing functions.
+- CPU binds `HostEmitter` and CUDA binds `CudaEmitter`. Both support
+  `"full"` and `"skeleton"`. ANE assembles its own C++ source directly.
+- The compile-wide context resolves the symbols, ownership, and Launch edges
+  once. Unequal device Targets MUST be rejected before any emitter writes source.
 
 ### 2.2 Per-Op handler registry
 
 ```python
-def handler(call: Call, ctx: EmitContext) -> None: ...
+def handler(stmt: Evaluate, ctx: CppEmitter) -> None: ...
+def handler(node: Call, ctx: CppEmitter) -> str: ...
 ```
 
-A handler is registered inside a concrete generator against its own target;
-dispatch is owned by
-[visitor-registry §6](./visitor-registry.md#6-instance-3--codegen). A handler
-receives the `Call` (the wrapped Op inside `Evaluate`) and an `EmitContext`.
-A handler MUST emit through `ctx.emit(...)`. Raw `print` and direct file writes
-are prohibited.
+The handler receives the emitter as `ctx`. The registry key is the emitter's
+concrete Target class and the Op class. Effect handlers write through `ctx.emit`.
+Value handlers render operands through `ctx.expr` or `ctx.scalar` and return text.
+[visitor-registry §6](./visitor-registry.md#6-instance-3--codegen) owns dispatch.
 
-### 2.3 `EmitContext`
+### 2.3 `CppEmitter`
 
 ```python
-class EmitContext:
-    """The context one compile writes through, whatever targets it writes for."""
+class CppEmitter(core.StmtExprVisitor[str | None]):
+    target: Target
 
-    symbols: Mapping[int, CallableSignature]
-    exported: bool
-
-    def signature_of(self, fn) -> CallableSignature: ...
-    def register_kernel_param(self, var) -> None: ...
-    def is_kernel_param(self, var) -> bool: ...
     def expr(self, node: Expr) -> str: ...
     def scalar(self, node: Expr) -> str: ...
-    def reference(self, var: Var) -> str: ...
-    def constant(self, node: Constant) -> str: ...
-    def clear_bindings(self) -> None: ...
     def bind(self, var: Var, value: Expr | Allocate) -> None: ...
     def bound(self, var: Var) -> Expr | Allocate | None: ...
     def emit(self, line: str) -> None: ...
     def blank(self) -> None: ...
     def indent(self) -> None: ...
     def dedent(self) -> None: ...
-    def name_for(self, var) -> str: ...
+    def name_for(self, var: Var) -> str: ...
     def source(self) -> str: ...
-    def link(self, project: CMakeProject) -> None: ...
-    def capture(self, fn) -> str: ...
-    def emit_node(self, node) -> None: ...
-    def declare(
-        self, signature, *, exported: bool = False
-    ) -> tuple[str, ...]: ...
-    def parameters(
-        self, signature, *, exported: bool = False
-    ) -> str: ...
-    def local_value(self, signature) -> str: ...
-    def local_extent(self, signature, axis: int) -> str: ...
-
-
-class Context(EmitContext):  # codegen.cpu.Context
-    """A compile writing the host unit: the shared context plus what a tensor is here."""
 ```
 
-- constraints:
-  - One context spans one whole compile, not one translation unit. Every
-    emitter reads the symbol table of the context. `capture` draws the boundary
-    of the unit being written. There MUST NOT be a second per-unit context
-    object.
-  - `signature_of` answers from `symbols` ([§4.4](#44-signatures)) and from
-    nowhere else; it MUST raise when the function has no row there.
-  - `emit_node` writes a statement or function definition. `expr` renders an
-    expression and `scalar` renders an expression at a scalar use. A scalar use
-    reads element zero of a stored rank-0 tensor or a tensor of shape `(1,)`
-    through its reference. A rank-0 unmaterialized variable uses its reference
-    directly. Other tensor shapes are refused at a scalar use.
-  - `source` returns accumulated source text, and `capture` temporarily isolates
-    only the output buffer while preserving indentation and symbol bindings.
-  - The statement writer records each `LetStmt` value and each `Allocate`
-    under its variable's identity. Each function definition starts with empty
-    bindings. Emission queries operand facts through `bound` at each use.
-  - `CppEmitter` writes a `For` index as an
-    `int` when an `int` holds the start, the stop and the step its bounds allow,
-    and every value the index can take: every value from the least start to one
-    below the greatest stop, and that value plus the greatest step after the last
-    round. Otherwise the index is an `int64_t`. When that last increment may pass
-    an `int64_t` or the bounds are not known, the loop steps by `next_index`
-    ([runtime §2.1.2](./runtime.md#212-cpuintegerh)), which ends it at the stop
-    instead, so it runs the rounds the IR's loop runs. A step below 1 at run
-    time is an error ([tir §1.2](./tir.md#12-structural-stmts-ircore)) that the
-    loop does not check, as a zero divisor is not checked, so the index values
-    above count only the steps of at least 1 that its bounds allow.
-    An unsigned start, stop or step is cast to the index type.
-  - Dimension arithmetic computes what the IR computes, in one renderer that
-    every emitter of a scalar dimension shares. It is each call `dim_range`
-    reads as dimension arithmetic: a `Dim*` call, or a rank-0 integer `Binary`
-    of the same kind. A step is written in `int` only
-    when the bounds of its operands and its result fit one, and in `int64_t`
-    otherwise. `DimFloorDiv` and `DimMod` are the truncating `/` and `%` only
-    when the dividend is bounded below by 0 and the divisor by 1; otherwise they
-    call `floor_div` and `floor_mod` ([runtime §2.1.2](./runtime.md#212-cpuintegerh)).
-    An operand of an unsigned dtype is cast to the step's type, so no step is
-    computed unsigned. A scalar comparison of two integers compares their values:
-    an unsigned operand is cast to `int` when both operands are bounded within one,
-    else to `int64_t`. Each of those emitters writes an integer constant through
-    `integer_literal`, as a literal of a signed type that holds it. The least
-    `i64` has no such literal and is written `(-9223372036854775807LL - 1)`. A
-    constant past an `i64` is refused.
-    Every bound is the range `dim_range` gives
-    ([types §11](./types.md#11-isl-interoperability)). A value it gives none,
-    such as a quotient by a divisor that is not one constant, is not bounded. The
-    code computes the IR's value wherever each step's value fits an `i64`. A
-    step whose value does not, such as the least `i64` divided by -1, is past
-    the `i64` a dimension is ([types §4](./types.md#4-dim--symbolic-shape-dimensions)),
-    and the code does not check for it.
-  - `declare` and `parameters` MUST use this context's own Target. Cross-target
-    ABI selection MUST NOT occur in core: device packages register writers
-    for cross-target calls using the caller's local names.
-  - Core C++ traversal uses `CppEmitter` for statements and expressions.
-    Statement handlers write lines. Expression handlers return text, which
-    `LetStmt` uses in one `auto` declaration. `Allocate` writes the storage
-    declaration. Both entries use the same target registry
-    ([visitor-registry §6](./visitor-registry.md#6-instance-3--codegen)).
-  - `exported` is set while codegen writes a parameter list that another
-    translation unit reads. While it is set, a target with its own types MUST
-    answer with what plain C states. The reading unit can spell only plain C.
-  - `local_value` and `local_extent` name the value and the extent that the
-    writing scope passes. A scope that holds more than a plain parameter
-    overrides them. A host entry that holds a runtime tensor is an example. They
-    are the only place where a caller's own vocabulary enters a call.
-  - A target subclass owns the type strings and hardware counters that only it
-    can state. A handler MUST reach them through the context. A handler MUST NOT
-    read the IR for them. Other helpers MAY be added per target.
+- Each emitter holds the output and traversal state of one translation unit.
+  Target-specific methods own structural emission and write functions from
+  their resolved names and parameter variables. `LauncherEmitter` writes the
+  C ABI declaration. The device launcher emitter uses the same parameter list
+  when writing the definition, including the unit ids and launch geometry.
+- `visit` writes statements and function definitions. `expr` renders an
+  expression and `scalar` renders a scalar use. A scalar use reads element zero
+  of a stored rank-0 tensor or a tensor of shape `(1,)`. A rank-0 unmaterialized
+  variable uses its reference directly. Other tensor shapes are refused.
+- Each function starts with fresh variable bindings and parameter state.
+  The emitter keeps the suffix counter across functions, and records each
+  `LetStmt` value and `Allocate` by variable identity for `bound` queries.
+- `CppEmitter` writes a `For` index as an
+  `int` when an `int` holds the start, the stop and the step its bounds allow,
+  and every value the index can take: every value from the least start to one
+  below the greatest stop, and that value plus the greatest step after the last
+  round. Otherwise the index is an `int64_t`. When that last increment may pass
+  an `int64_t` or the bounds are not known, the loop steps by `next_index`
+  ([runtime §2.1.2](./runtime.md#212-cpuintegerh)), which ends it at the stop
+  instead, so it runs the rounds the IR's loop runs. A step below 1 at run
+  time is an error ([tir §1.2](./tir.md#12-structural-stmts-ircore)) that the
+  loop does not check, as a zero divisor is not checked, so the index values
+  above count only the steps of at least 1 that its bounds allow.
+  An unsigned start, stop or step is cast to the index type.
+- Dimension arithmetic computes what the IR computes, in one renderer that
+  every emitter of a scalar dimension shares. It is each call `dim_range`
+  reads as dimension arithmetic: a `Dim*` call, or a rank-0 integer `Binary`
+  of the same kind. A step is written in `int` only
+  when the bounds of its operands and its result fit one, and in `int64_t`
+  otherwise. `DimFloorDiv` and `DimMod` are the truncating `/` and `%` only
+  when the dividend is bounded below by 0 and the divisor by 1; otherwise they
+  call `floor_div` and `floor_mod` ([runtime §2.1.2](./runtime.md#212-cpuintegerh)).
+  An operand of an unsigned dtype is cast to the step's type, so no step is
+  computed unsigned. A scalar comparison of two integers compares their values:
+  an unsigned operand is cast to `int` when both operands are bounded within one,
+  else to `int64_t`. Each of those emitters writes an integer constant through
+  `integer_literal`, as a literal of a signed type that holds it. The least
+  `i64` has no such literal and is written `(-9223372036854775807LL - 1)`. A
+  constant past an `i64` is refused.
+  Every bound is the range `dim_range` gives
+  ([types §11](./types.md#11-isl-interoperability)). A value it gives none,
+  such as a quotient by a divisor that is not one constant, is not bounded. The
+  code computes the IR's value wherever each step's value fits an `i64`. A
+  step whose value does not, such as the least `i64` divided by -1, is past
+  the `i64` a dimension is ([types §4](./types.md#4-dim--symbolic-shape-dimensions)),
+  and the code does not check for it.
+- `LetStmt` renders the value and writes one `auto` declaration.
+  Target-specific structural methods own allocation and mesh scope emission.
 
 ### 2.4 Effect Op dispatch
 
@@ -225,29 +163,13 @@ it MUST NOT select a target's runtime implementation tier.
 
 ## 4. Codegen products
 
-### 4.1 `LinkableFunction`
+### 4.1 Source assembly
 
-Defined in `codegen/linkable_function.py`.
-
-```python
-class LinkableFunction:
-    """One lowered function's pre-link source, in both of its positions.
-
-    Attributes:
-        name: attribute; function or kernel symbol.
-        declaration: attribute; what a caller of this function must see.
-        definition: attribute; the function's own implementation.
-    """
-
-    name: str
-    declaration: str
-    definition: str
-```
-
-- constraints:
-  - `declaration` and `definition` MUST both come from the one
-    `CallableSignature` ([§4.4](#44-signatures)) of this function. The compile
-    settles that signature. Thus the two cannot state different parameters.
+An emitter writes the functions in its group. `finish()` assembles the file
+preamble, declarations, and definitions in that order. For a CUDA skeleton,
+the device body definitions precede the kernel and launcher definitions.
+The preamble carries includes, macros, and template specializations, and
+includes device state only where a function uses it.
 
 ### 4.2 `LinkableModule`
 
@@ -255,47 +177,18 @@ Defined in `codegen/linkable_module.py`.
 
 ```python
 class LinkableModule:
-    """One target's pre-link translation unit, assembled from its functions.
-
-    Attributes:
-        target: attribute; generator/linker backend label.
-        language: attribute; source language.
-        preamble: attribute; the part of the unit that is not a function.
-        functions: attribute; constituent linkable functions in emission order.
-    """
-
     target: str
     language: str
-    preamble: str
-    functions: tuple[LinkableFunction, ...] = field(default_factory=tuple)
+    source: str
 
-    @property
-    def source(self) -> str: ...
+    def link(self, project: CMakeProject) -> None: ...
 ```
 
-- constraints:
-  - `target` MUST be the generator/linker backend label, never an external
-    Target registration name.
-  - `language` MUST be the source-language extension; host units use `cpp`.
-  - `functions` MUST list the module's constituent `LinkableFunction`s, in
-    emission order.
-  - `LinkableModule` MAY be subclassed to override `link(project)`. The default
-    implementation MUST add its source to the shared project as
-    `<target>_<index>.<language>`. `HostLinkableModule.link` MUST name its output
-    `host.cpp`. Backend subclasses
-    MUST own their language, compiler options, and runtime include paths.
-  - `preamble` MUST carry what the unit states outside any function. This is
-    includes, macros, unit-level template specializations, and device state.
-    It MUST carry device state only where a function uses it. It is a
-    field because codegen settles it only after it walks every function of the
-    unit.
-  - `source` is a read-only property. It MUST be the only place that
-    assembles a translation unit. It assembles the preamble, then every
-    declaration, then every definition. A generator MUST NOT emit the unit a second time alongside
-    `functions`.
-
-A `LinkableModule` is a build artifact, not a runtime object and not a
-user-callable.
+- `target` is the generator/linker backend label, and `language` is its source
+  extension. `source` contains the complete translation unit.
+- The default `link(project)` adds the source as `<target>_<index>.<language>`.
+  The CPU implementation uses `host.cpp`. A backend may override `link` to
+  supply its compiler options, language support, and runtime include paths.
 
 ### 4.3 `LinkedModule`
 
@@ -393,75 +286,31 @@ output directory ([cli](./cli.md#scaffold)).
 
 ### 4.4 Signatures
 
-A signature is what one IR `Type` becomes once its function is compiled to
-C++. The two layers differ. An IR function returns a value, but a C++ entry
-writes into trailing parameters. A call may carry ids that the IR never
-declares. So codegen states the C++ side as its own family, which mirrors
-`Type` ([types §7](./types.md#7-callabletype)).
+The runtime uses signatures to describe compiled entries and their arguments.
 
 ```python
-class Signature:
-    """One parameter, or one whole call, as C++ spells it."""
-
-class TensorSignature(Signature):
-    """A declared tensor: its pointer, and the extents its type leaves open."""
-
+class TensorSignature:
     name: str
-    type: TensorType                # dtype / shape / storage / layout come from here
+    type: TensorType
 
-    @property
-    def dynamic_axes(self) -> tuple[int, ...]: ...
-
-class UnitIdSignature(Signature):
-    """The unit id of one topology, told to a program that cannot read it."""
-
+class UnitIdSignature:
     name: str
     topology: str
 
-class PlacementSignature(Signature):
-    """The block of ids a kernel hands to the runtime it was compiled against."""
-
+class CallableSignature:
     name: str
-
-class LaunchSignature(Signature):
-    """One of the geometry arguments a launch is told beyond the kernel's own."""
-
-    name: str
-    ctype: str
-
-class TupleSignature(Signature):
-    """The C++ side of a `TupleType`."""
-
-    fields: tuple[Signature, ...] = ()
-
-class CallableSignature(Signature):
-    """One calling convention of one IR function."""
-
-    name: str
-    params: tuple[Signature, ...] = ()      # what the IR declares, outputs last
-    output_count: int = 0                   # trailing count of output parameters
-    leading: tuple[Signature, ...] = ()     # hidden parameters ahead of `params`
-    trailing: tuple[Signature, ...] = ()    # hidden parameters after `params`
+    params: tuple[TensorSignature, ...] = ()
+    output_count: int = 0
+    leading: tuple[UnitIdSignature, ...] = ()
 ```
 
 - constraints:
-  - `params` lists ALL declared parameters (inputs + outputs) in declaration
-    order; `output_count` is the trailing count of outputs. `input_count` is
-    `len(params) - output_count`; `input_params` / `output_params` are the
-    corresponding slices; `all_params` is `leading + params + trailing`, the
-    order the C++ declaration lists.
-  - A `TensorSignature` reuses the IR type system. A dynamic dim is whatever
-    `type.shape` carries (e.g. a `DimVar`). There is no separate dynamic-dim
-    sentinel. `dynamic_axes` are the axes it carries
-    as a `DimVar`, and only those extents travel with the pointer.
-  - a unit id, a placement block and a launch argument have no IR
-    counterpart: they are hidden parameters. Each is its own class, so whoever
-    writes one out dispatches on the type instead of reading the name.
-  - one compiled function has three C++ conventions — the host entry, the
-    launcher and the device kernel — and they differ only in `leading` and
-    `trailing`. They MUST be three `CallableSignature` values; the class MUST
-    NOT be subclassed. Only the first two are reachable by name; the kernel's
-    is derived inside the unit that defines it and is not in the table.
+  - `params` lists tensors in declaration order. `output_count` counts the
+    trailing outputs. `input_count` is `len(params) - output_count`;
+    `input_params` and `output_params` are the corresponding slices.
+  - A `TensorSignature` retains its IR `TensorType`. Source emitters read
+    the `DimVar` axes directly from each parameter's type and pass those
+    extents beside the pointer in the launcher ABI.
   - `function_path(root, fn)` MUST return the root Module name followed by the
     segments of the first DFS call path for each definition. Child
     segments are slot keys and, for indexed slots, decimal indices. Variant paths add
@@ -494,13 +343,10 @@ class CallableSignature(Signature):
     view name (`<name>_tensor`, each dynamic `<name>_shape_<axis>`, or a sharded
     parameter's `<name>_mesh`). Errors name
     the function path and parameter.
-  - The entry that the loader receives ([§4.3](#43-linkedmodule)) is a fourth
-    value of the same shape. Its `name` is the TVM FFI registration name. The
-    loader combines it with the `signature` of the `LinkedFunction` to obtain
-    the entry. Each `leading` entry is a `UnitIdSignature`. Its `topology`
-    names the topology whose unit id the host supplies. That caller reads the id
-    out of a `Placement` ([shard §5](./shard.md#5-mesh)). It does not write a
-    C++ declaration.
+  - The loader combines the TVM FFI registration name with the
+    `LinkedFunction.signature` to obtain the runtime entry. Each leading
+    argument names the topology whose unit id the host reads from a
+    `Placement` ([shard §5](./shard.md#5-mesh)).
 
 ```python
 def unit_id_params(
@@ -514,16 +360,12 @@ class FunctionSymbolTable:
     """Separate IR and generated-name namespaces shared by every emitter."""
 
     by_function: Mapping[int, FunctionSymbol]
-
-    @property
-    def callables(self) -> Mapping[int, CallableSignature]:
-        """What every function in the tree is called by, before anything is emitted."""
-        ...
 ```
 
 `build_context(module, options)` in `codegen/context_builder.py` builds the table once
 per compile and holds it as `codegen.Context.symbols`. A `FunctionSymbol` pairs one
-function with its `symbol`, `export_name`, `owner`, `target` and `callable`.
+function with its `symbol`, `export_name`, `owner`, `target`, and resolved
+`params`. CPU entries also carry their runtime `callable`.
 
 - constraints:
   - `unit_id_params` is the one place that asks which topology levels supply
@@ -532,20 +374,13 @@ function with its `symbol`, `export_name`, `owner`, `target` and `callable`.
     only the topology levels that the module's program names. A topology level
     stated that way has no register that the device can read. Its id arrives
     with the call.
-  - `FunctionSymbolTable.by_function` holds one `FunctionSymbol` per function
-    in the tree, CPU and device, variants included. `callables` holds the
-    `CallableSignature` of each function. Both are keyed by `id(fn)`. Thus a
-    call site holds its callee and never asks which module the callee lives in. A symbol's
-    `callable` comes from `called_as` with the Target's callee convention.
-    A prototype's variants are selected inside its kernel
+  - `FunctionSymbolTable.by_function` keys CPU and device functions, including
+    variants, by `id(fn)`. For HIR callees, the resolved parameters are the
+    variables forwarded by `Launch`. The emitter reads the symbol and
+    parameters when it writes the function header and launcher.
+  - Launch edges retain the caller, callee, and resolved geometry. The
+    CUDA kernel selects its prototype's variants
     ([§5](#5-specialization-dispatch)).
-  - A row is what a caller must write. A row holds nothing about what an emitter
-    produced. The `symbols` that an emitter reads through `EmitContext`
-    (`Context.for_group`) hold launcher conventions. A launcher convention
-    (`trailing=LAUNCH_ABI`) exists for each function that a Launch names and
-    whose caller or callee is in the group. It replaces the callee convention. The kernel's own
-    convention is not in the table. `Context.launch_callables` also keeps the
-    launcher signature of each Launch statement.
 
 ## 5. Specialization dispatch
 

@@ -15,15 +15,14 @@ from __future__ import annotations
 from tilefoundry import codegen
 from tilefoundry.ir import tir
 from tilefoundry_nvidia.cuda import target
-from tilefoundry_nvidia.cuda.codegen import context
 
 from .memory import tensor_view
 
 SYNC = "tilefoundry::ops::sync"
 
 
-@codegen.register(target.Target, codegen.Role.EMIT, tir.sync.Sync)
-def emit(stmt, ctx: context.Context) -> None:
+@codegen.register(target.Target, tir.sync.Sync)
+def emit(stmt, ctx: "CudaEmitter") -> None:
     """Emit the barrier as the mesh it covers, plus whatever that tier needs."""
     mesh = stmt.callable.mesh
     barrier = tir.sync.classify(mesh)

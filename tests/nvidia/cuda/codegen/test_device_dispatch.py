@@ -15,31 +15,18 @@ import pytest
 from tests.core._corpus import Case, case, check_case, special
 from tilefoundry import codegen
 from tilefoundry_nvidia import cuda
-from tilefoundry_nvidia.cuda import codegen as cuda_codegen
 
 _CUDA = cuda.Target("nvidia.h200_sxm")
 SQUARE = Path(__file__).parents[1] / "fixtures" / "tir" / "square.py"
 
 
-def _view(square, target):
+def _source(square, target) -> str:
     root = codegen.build_context(square)
     group = next(group for group in root.groups if group.target == target)
-    return root, group, root.for_group(group)
-
-
-def _device_source(square) -> str:
-    _root, group, view = _view(square, _CUDA)
-    return _CUDA.resolve(
-        codegen.LinkableModule, square, group.functions, _CUDA.resolve(codegen.EmitContext, view)
-    ).source
-
-
-def _host_source(square) -> str:
-    entry = square.entry_function()
-    _root, group, view = _view(square, entry.target)
-    return entry.target.resolve(
-        codegen.LinkableModule, square, (entry,), entry.target.resolve(codegen.EmitContext, view)
-    ).source
+    emitter = target.resolve(codegen.CppEmitter, root, group)
+    for fn in group.functions:
+        emitter.visit(fn)
+    return emitter.finish().source
 
 
 class DeviceDispatchCase(Case):
@@ -51,11 +38,11 @@ class SquareDispatch(DeviceDispatchCase):
     path: Path = SQUARE
 
     def guard(self, state, problems):
-        device = _device_source(state)
-        launcher = cuda_codegen.launcher_symbol(codegen.mangle(state, state.square_device))
+        device = _source(state, _CUDA)
+        launcher = f"{codegen.mangle(state, state.square_device)}_launch"
         problems.run("one kernel and one shim", self.one_kernel_one_shim, device, launcher)
         problems.run("kernel branches on the extent", self.kernel_branches_on_extent, device)
-        problems.run("host makes one call", self.host_makes_one_call, _host_source(state), launcher)
+        problems.run("host makes one call", self.host_makes_one_call, _source(state, state.entry_function().target), launcher)
 
     @staticmethod
     def one_kernel_one_shim(source, launcher):

@@ -4,16 +4,16 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from types import MappingProxyType
 
 from tilefoundry import target
 from tilefoundry.interfaces import valuation
-from tilefoundry.ir import core, tir
+from tilefoundry.ir import core, expr, tir
 from tilefoundry.target import cpu
 
 from .options import Options
-from .signature import LAUNCH_ABI, CallableSignature, called_as, unit_id_params
+from .signature import CallableSignature, UnitIdSignature, tensor_signature_of, unit_id_params
 
 
 def function_paths(module: core.Module, prefix: tuple[str, ...] = ()):
@@ -62,7 +62,8 @@ class FunctionSymbol:
     export_name: str
     owner: core.Module
     target: target.Target
-    callable: CallableSignature
+    params: tuple[expr.Var, ...]
+    callable: CallableSignature | None
 
 
 @dataclass(frozen=True)
@@ -71,22 +72,14 @@ class FunctionSymbolTable:
 
     by_function: Mapping[int, FunctionSymbol]
 
-    @property
-    def callables(self) -> Mapping[int, CallableSignature]:
-        return MappingProxyType(
-            {identity: symbol.callable for identity, symbol in self.by_function.items()}
-        )
-
 
 @dataclass(frozen=True)
 class LaunchEdge:
-    """A resolved host-to-device Launch and its domain-owned callable ABI."""
+    """A resolved host-to-device Launch and its launch geometry."""
 
     launch: core.Evaluate
     caller: core.PrimFunction
     callee: core.PrimFunction | core.Function
-    symbol: FunctionSymbol
-    callable: CallableSignature
     grid_x: object
     block_x: object
 
@@ -96,19 +89,6 @@ class EmissionGroup:
     owner: core.Module
     target: target.Target
     functions: tuple[core.PrimFunction | core.Function, ...]
-
-
-@dataclass(frozen=True)
-class EmitContext:
-    """The compile facts required by one target/topology emission group."""
-
-    codegen: Context
-    owner: core.Module
-    target: target.Target
-    functions: tuple[core.PrimFunction | core.Function, ...]
-    symbols: Mapping[int, CallableSignature]
-    launches: Mapping[int, tuple[tuple[object, object, object], tuple[object, object, object]]]
-    resolved_launches: Mapping[int, core.PrimFunction | core.Function]
 
 
 @dataclass(frozen=True)
@@ -123,38 +103,8 @@ class Context:
     symbols: FunctionSymbolTable
     launch_edges: tuple[LaunchEdge, ...]
     topology_domains: Mapping[int, valuation.Context]
-    launch_callables: Mapping[int, CallableSignature]
+    unit_ids: tuple[UnitIdSignature, ...]
     groups: tuple[EmissionGroup, ...]
-
-    def for_group(self, group: EmissionGroup) -> EmitContext:
-        identities = {id(fn) for fn in group.functions}
-        symbols = {
-            identity: symbol.callable
-            for identity, symbol in self.symbols.by_function.items()
-            if identity in identities or symbol.target != group.target
-        }
-        launches = {
-            id(edge.callee): ((edge.grid_x, 1, 1), (edge.block_x, 1, 1))
-            for edge in self.launch_edges
-            if id(edge.callee) in identities
-        }
-        for edge in self.launch_edges:
-            if id(edge.callee) in identities or edge.caller in group.functions:
-                symbols[id(edge.callee)] = edge.callable
-        resolved_launches = {
-            id(edge.launch): edge.callee
-            for edge in self.launch_edges
-            if edge.caller in group.functions
-        }
-        return EmitContext(
-            codegen=self,
-            owner=group.owner,
-            target=group.target,
-            functions=group.functions,
-            symbols=MappingProxyType(symbols),
-            launches=MappingProxyType(launches),
-            resolved_launches=MappingProxyType(resolved_launches),
-        )
 
 
 def domains(root: core.Module):
@@ -301,19 +251,22 @@ def build_context(
         else:
             mangled = mangle(module, function)
             registered_name = export_name(module, function)
-        signature = called_as(
-            function,
-            mangled,
-            unit_ids,
-            target=targets[id(function)],
-            params=launch_args.get(id(function)),
-        )
+        params = launch_args[id(function)] if isinstance(function, core.Function) else function.params
+        signature = None
+        if isinstance(function, core.PrimFunction) and isinstance(targets[id(function)], cpu.Target):
+            signature = CallableSignature(
+                name=mangled,
+                params=tuple(tensor_signature_of(param) for param in params),
+                output_count=function.output_count,
+                leading=unit_ids,
+            )
         symbol = FunctionSymbol(
             function=function,
             symbol=mangled,
             export_name=registered_name,
             owner=ownership[id(function)],
             target=targets[id(function)],
+            params=params,
             callable=signature,
         )
         by_function[id(function)] = symbol
@@ -322,21 +275,15 @@ def build_context(
         MappingProxyType(by_function),
     )
     edges: list[LaunchEdge] = []
-    launch_callables: dict[int, CallableSignature] = {}
     for caller in functions:
         for stmt in launch_statements(caller):
             callee = core.resolve(contexts[id(caller)][1].module, stmt.args[0])[1]
-            symbol = by_function[id(callee)]
             grid_x, block_x = launch_extents(contexts[id(callee)][1])
-            callable_signature = replace(symbol.callable, trailing=LAUNCH_ABI)
-            launch_callables[id(stmt)] = callable_signature
             edges.append(
                 LaunchEdge(
                     stmt,
                     caller,
-                    symbol.function,
-                    symbol,
-                    callable_signature,
+                    callee,
                     grid_x,
                     block_x,
                 )
@@ -373,7 +320,7 @@ def build_context(
         symbols=table,
         launch_edges=tuple(edges),
         topology_domains=MappingProxyType(topology_domains),
-        launch_callables=MappingProxyType(launch_callables),
+        unit_ids=unit_ids,
         groups=tuple(groups),
     )
 
@@ -381,7 +328,6 @@ def build_context(
 __all__ = [
     "Context",
     "EmissionGroup",
-    "EmitContext",
     "FunctionSymbol",
     "FunctionSymbolTable",
     "LaunchEdge",

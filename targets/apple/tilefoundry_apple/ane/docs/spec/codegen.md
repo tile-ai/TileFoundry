@@ -32,7 +32,7 @@ assembly. The byte layer provides encoding; it has no descriptor decoding API.
 
 ```mermaid
 flowchart TD
-    TIR["Lowered TIR"] --> Emit["codegen.register · Role.EMIT"]
+    TIR["Lowered TIR"] --> Emit["codegen.register(Target, Op)"]
     Emit --> Context["context.Context · plan + ordered tasks + bound view addresses"]
     Context --> Intrinsic["isa.intrinsic · register maps"]
     Intrinsic --> Field["BitField.put · range validation"]
@@ -417,7 +417,7 @@ Runtime image ownership, loading and provisioning are specified in
 [runtime §1](./runtime.md#1-load-forward-close).
 
 - constraints:
-  - `called_as` MUST omit const weights and describe ordinary host tensors with the same shapes and dtypes.
+  - `entry_signature` MUST omit const weights and describe ordinary host tensors with the same shapes and dtypes.
     Device padding MUST remain in the internal I/O descriptors.
   - The generated entry MUST accept an integer token before flattened tensor parameters.
     Load MUST bind the token; the public tensor signature MUST omit it.

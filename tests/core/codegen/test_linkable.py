@@ -1,10 +1,14 @@
-"""A translation unit is assembled from its functions, in one place."""
+"""A linkable module contributes its complete source to the project."""
 
-from __future__ import annotations
+from types import SimpleNamespace
 
 from tilefoundry import codegen
 
 
-def test_a_unit_with_no_function_is_its_preamble() -> None:
-    unit = codegen.LinkableModule(target="cpu", language="cpp", preamble="#include <one.h>")
-    assert unit.source == "#include <one.h>\n"
+def test_module_links_source() -> None:
+    source = "#include <one.h>\n"
+    module = codegen.LinkableModule(target="cpu", language="cpp", source=source)
+    written = {}
+    project = SimpleNamespace(sources=written, add_source=written.__setitem__)
+    module.link(project)
+    assert written == {"cpu_0.cpp": source}

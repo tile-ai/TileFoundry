@@ -15,7 +15,7 @@ from tilefoundry.ir import core, dim, expr, types, utils
 from tilefoundry.ir.hir import tensor
 from tilefoundry.ir.tir import memory
 from tilefoundry_nvidia.cuda import target
-from tilefoundry_nvidia.cuda.codegen import context
+from tilefoundry_nvidia.cuda.codegen import abi
 from tilefoundry_nvidia.cuda.codegen.tir import cute_layout, stmts
 from tilefoundry_nvidia.cuda.codegen.tir import reduce as tir_reduce
 
@@ -83,7 +83,7 @@ def scope_mesh_value(mesh, ctx) -> "str | None":
     return alias[: -len("_mesh_t")] + "_mesh" if alias.endswith("_mesh_t") else None
 
 
-@codegen.register(target.Target, codegen.Role.EMIT, dim.MeshCoord)
+@codegen.register(target.Target, dim.MeshCoord)
 def mesh_coord_value(call: expr.Call, ctx) -> str:
     """This unit's coordinate along one static mesh axis of its enclosing mesh."""
     mesh_axis = expr.static_dim_value(call.args[0])
@@ -255,7 +255,7 @@ def render_shard_layout_value(sl: types.ShardLayout, dynamic_extents=None, stora
             mesh_shape, mesh_strides = mesh_axes.shape, mesh_axes.strides
         else:
             mesh_shape, mesh_strides = stmts.raw_groups(sl.mesh)
-        scope = ", ".join(context.topology_enumerator(t.name) for t in topos)
+        scope = ", ".join(abi.topology_enumerator(t.name) for t in topos)
         raw_layout = cute_layout.render_layout_value(mesh_shape, mesh_strides, mesh_dim, mesh_stride)
         layout = composed_mesh_layout(raw_layout, ml_base)
         mesh = f"tilefoundry::make_mesh_from_layout<{scope}>({layout})"
@@ -265,7 +265,7 @@ def render_shard_layout_value(sl: types.ShardLayout, dynamic_extents=None, stora
 def emit_paired(
     op: str,
     operands,
-    ctx: context.Context,
+    ctx: "CudaEmitter",
     rest: tuple[str, ...] = (),
 ) -> None:
     """Emit ``op(operands, *rest)`` for an op whose operands share one shape.
@@ -276,7 +276,7 @@ def emit_paired(
     """
     names, views = [], []
     for index, var in enumerate(operands):
-        layout = context.materialised_layout(getattr(var.type, "layout", None))
+        layout = abi.materialised_layout(getattr(var.type, "layout", None))
         reference = ctx.expr(var)
         if (
             not ctx.is_kernel_param(var)
@@ -326,7 +326,7 @@ def register_start(window) -> int | None:
     A register is named at compile time, so the starts MUST be static.
     """
     base = window.args[0]
-    held = context.materialised_layout(base.type.layout)
+    held = abi.materialised_layout(base.type.layout)
     if not isinstance(held, types.ShardLayout) or base.type.storage is not expr.StorageKind.RMEM:
         return None
     starts = tuple(expr.static_dim_value(start) for start in window_starts(window))
@@ -346,7 +346,7 @@ def view_pointer(value: expr.Expr | core.Allocate | None) -> expr.Expr | None:
     return None
 
 
-def windows(value, ctx: context.Context) -> tuple:
+def windows(value, ctx: "CudaEmitter") -> tuple:
     """The register windows or tuple contents associated with a bound value."""
     if not isinstance(value, expr.Var):
         return ()
@@ -370,7 +370,7 @@ def windows(value, ctx: context.Context) -> tuple:
             return () if pointer is None else register_windows(pointer, ctx)
 
 
-def register_windows(pointer, ctx: context.Context) -> tuple:
+def register_windows(pointer, ctx: "CudaEmitter") -> tuple:
     """The windows of registers a view over *pointer* starts at.
 
     A view over another view, inline or bound, starts where that view does.
@@ -388,7 +388,7 @@ def register_windows(pointer, ctx: context.Context) -> tuple:
     return ()
 
 
-def require_register_window(pointer, views, ctx: context.Context) -> None:
+def require_register_window(pointer, views, ctx: "CudaEmitter") -> None:
     """Refuse each of *views*, a layout and a shape, that would read other registers from *pointer*.
 
     Each view is checked at each window it starts at. Each window and view inline in *pointer* is
@@ -398,13 +398,13 @@ def require_register_window(pointer, views, ctx: context.Context) -> None:
     points_at = isinstance(pointer, expr.Call) and isinstance(pointer.target, memory.PtrOf)
     inline = pointer.args[0] if points_at else None
     if isinstance(inline, expr.Call) and isinstance(inline.target, memory.TensorView):
-        layout = context.materialised_layout(inline.target.layout)
+        layout = abi.materialised_layout(inline.target.layout)
         require_register_window(inline.args[0], ((layout, inline.type.shape), *views), ctx)
         return
     if isinstance(inline, expr.Call) and isinstance(inline.target, tensor.Slice):
         base = inline.args[0]
         below = expr.Call(memory.PtrOf(), (base,), type=pointer.type)
-        held = context.materialised_layout(base.type.layout)
+        held = abi.materialised_layout(base.type.layout)
         require_register_window(below, ((held, base.type.shape),), ctx)
     for window in register_windows(pointer, ctx):
         require_views(window, views)
@@ -419,7 +419,7 @@ def require_views(window, views) -> None:
     Lanes are not compared.
     """
     base = window.args[0]
-    held = context.materialised_layout(base.type.layout)
+    held = abi.materialised_layout(base.type.layout)
     first = register_start(window)
     starts = tuple(expr.static_dim_value(start) for start in window_starts(window))
     steps = tuple(expr.static_dim_value(step) for step in window.target.strides)
@@ -484,7 +484,7 @@ def offset_multiple(layout: types.Layout, starts) -> int:
     return total
 
 
-def alignment(value, ctx: context.Context) -> int:
+def alignment(value, ctx: "CudaEmitter") -> int:
     """The byte alignment of a bound value's first element, or 0 when unproved."""
     if not isinstance(value, expr.Var):
         return 0
@@ -493,7 +493,7 @@ def alignment(value, ctx: context.Context) -> int:
             return alignment(alias, ctx)
         case core.Allocate(var=var):
             return (
-                context.ALLOCATION_BYTES
+                abi.ALLOCATION_BYTES
                 if var.type.storage in (expr.StorageKind.SMEM, expr.StorageKind.RMEM)
                 else 0
             )
@@ -507,11 +507,11 @@ def alignment(value, ctx: context.Context) -> int:
             return 0 if pointer is None else pointer_alignment(pointer, ctx)
 
 
-def pointer_alignment(pointer, ctx: context.Context) -> int:
+def pointer_alignment(pointer, ctx: "CudaEmitter") -> int:
     """The bytes a TensorView *pointer* is proved to sit on a multiple of; 0 when unproved.
 
     A byte offset into dynamic shared memory keeps what it shares with
-    ``context.ALLOCATION_BYTES``, a slice keeps
+    ``abi.ALLOCATION_BYTES``, a slice keeps
     what its base and its offset share, and a bound tensor uses its definition.
     An unproved base stays unproved whatever the offset.
     """
@@ -523,7 +523,7 @@ def pointer_alignment(pointer, ctx: context.Context) -> int:
             size = -(-base.type.dtype.bit_width // 8)
             offset = register_start(source)
             if offset is None:
-                layout = context.materialised_layout(base.type.layout)
+                layout = abi.materialised_layout(base.type.layout)
                 offset = offset_multiple(layout, window_starts(source))
             return placed and math.gcd(placed, size * offset)
         if isinstance(source, expr.Call) and isinstance(source.target, memory.TensorView):
@@ -532,7 +532,7 @@ def pointer_alignment(pointer, ctx: context.Context) -> int:
             return pointer_alignment(source, ctx)
         return alignment(source, ctx)
     if isinstance(pointer, expr.Constant):
-        return math.gcd(context.ALLOCATION_BYTES, pointer.value)
+        return math.gcd(abi.ALLOCATION_BYTES, pointer.value)
     return alignment(pointer, ctx)
 
 
@@ -550,14 +550,14 @@ def plain_layout_value(layout: types.LayoutBase) -> str:
     return render_layout_value(layout, envelope_dim, static_value)
 
 
-@codegen.register(target.Target, codegen.Role.EMIT, memory.TensorView)
-def emit(node: expr.Call, ctx: context.Context) -> str:
+@codegen.register(target.Target, memory.TensorView)
+def emit(node: expr.Call, ctx: "CudaEmitter") -> str:
     return render_tensor_view(node.args[0], node.type, node.target.layout, ctx)
 
 
-def render_tensor_view(pointer: expr.Expr, type_: types.TensorType, layout, ctx: context.Context) -> str:
+def render_tensor_view(pointer: expr.Expr, type_: types.TensorType, layout, ctx: "CudaEmitter") -> str:
     """Render a typed tensor view over a checked pointer."""
-    layout = context.materialised_layout(layout)
+    layout = abi.materialised_layout(layout)
     require_register_window(pointer, ((layout, type_.shape),), ctx)
     pointer_ref = ctx.expr(pointer)
     if isinstance(layout, types.ShardLayout):

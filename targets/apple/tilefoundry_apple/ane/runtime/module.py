@@ -11,6 +11,7 @@ from tilefoundry import codegen, runtime, target, utils
 from tilefoundry.ir import core, types
 from tilefoundry_apple.ane import abi
 from tilefoundry_apple.ane import target as ane_target
+from tilefoundry_apple.ane.codegen import module as ane_codegen_module
 
 tvm_ffi = utils.LazyModule("tvm_ffi")
 entry_name = abi.entry_name
@@ -81,12 +82,10 @@ class AneCompiledModule(runtime.CompiledModule):
         fn = mod.entry_function()
         if not isinstance(fn, core.PrimFunction) or fn.target != tgt:
             raise ValueError(f"tilefoundry.build: Module.entry {mod.entry!r} is not a lowered ANE entry")
-        signature = codegen.signature.called_as(fn, codegen.mangle(mod, fn), target=tgt)
-        ctx = codegen.EmitContext(codegen.registry, symbols={id(fn): signature}, target=tgt)
-
-        unit = tgt.resolve(codegen.LinkableModule, mod, (fn,), ctx)
+        signature = ane_codegen_module.entry_signature(fn, codegen.mangle(mod, fn))
+        module = ane_codegen_module.emit_module(mod, fn, signature)
         linked = codegen.link_modules(
-            (unit,),
+            (module,),
             workdir=tempfile.mkdtemp(prefix=f"tilefoundry_build_{mod.entry}_"),
             lib_name=mod.name,
             functions=(),

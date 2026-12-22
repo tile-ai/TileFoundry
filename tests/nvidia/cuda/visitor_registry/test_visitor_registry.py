@@ -25,7 +25,7 @@ def test_visitors_fail_closed_when_unregistered() -> None:
         pass
 
     call = expr.Call(type=_t(), target=_UnknownOp(), args=())
-    context = cuda_codegen.Context(target=cuda.Target("nvidia.h200_sxm"))
+    context = cuda_codegen.CudaEmitter(target=cuda.Target("nvidia.h200_sxm"))
     with pytest.raises(RuntimeError, match="no codegen handler for _UnknownOp"):
         context.expr(call)
     with pytest.raises(expr.VerifyError, match="no cost evaluator registered for _UnknownOp"):
@@ -36,17 +36,17 @@ def test_evaluate_rejects_expression_text(monkeypatch) -> None:
     class ValueOp(expr.Op):
         pass
 
-    key = (cuda.Target, codegen.Role.EMIT, ValueOp)
+    key = (cuda.Target, ValueOp)
     monkeypatch.setitem(codegen.registry.entries, key, lambda node, ctx: "42")
     with pytest.raises(RuntimeError, match="ValueOp .*Evaluate"):
-        cuda_codegen.Context().emit_node(core.Evaluate(ValueOp(), ()))
+        cuda_codegen.CudaEmitter(target=cuda.Target("nvidia.h200_sxm")).visit(core.Evaluate(ValueOp(), ()))
 
 
 def test_expression_requires_text(monkeypatch) -> None:
     class EffectOp(expr.Op):
         pass
 
-    key = (cuda.Target, codegen.Role.EMIT, EffectOp)
+    key = (cuda.Target, EffectOp)
     monkeypatch.setitem(codegen.registry.entries, key, lambda node, ctx: None)
     with pytest.raises(RuntimeError, match="EffectOp must return expression text"):
-        cuda_codegen.Context().expr(expr.Call(EffectOp(), (), type=_t()))
+        cuda_codegen.CudaEmitter(target=cuda.Target("nvidia.h200_sxm")).expr(expr.Call(EffectOp(), (), type=_t()))

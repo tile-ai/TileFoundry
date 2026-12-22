@@ -18,13 +18,8 @@ tvm_ffi = utils.LazyModule("tvm_ffi")
 entry_name = abi.entry_name
 
 
-@codegen.register(ane_target.Target, codegen.Role.CALLEE, core.PrimFunction)
-def called_as(
-    fn: core.PrimFunction, symbol: str, unit_ids: tuple[codegen.UnitIdSignature, ...]
-) -> codegen.CallableSignature:
+def entry_signature(fn: core.PrimFunction, symbol: str) -> codegen.CallableSignature:
     """Name the ANE entry and retain the logical input and output lists."""
-    if unit_ids:
-        raise ValueError(f"{fn.name}: ANE unit ids is not decoded yet")
     return codegen.CallableSignature(
         name=symbol,
         params=tuple(
@@ -113,7 +108,7 @@ def tensor_row(desc: isa.TensorDesc, host_shape: tuple[int, ...], binding_index:
 
 def emit_function(
     fn: core.PrimFunction, sig: codegen.CallableSignature, exported: str,
-) -> codegen.LinkableFunction:
+) -> tuple[str, str]:
     """Export the immutable image prefix and the SDK's data tables."""
     ctx = tir.build_context(fn, defer_sparse=True)
     image = assemble_image(fn, ctx)
@@ -157,33 +152,11 @@ def emit_function(
         f'  ane_register("{exported}", &{symbol}_entry,\n'
         f'    tvm::ffi::Function::FromTyped({symbol}, "{exported}"));\n}}\n'
     )
-    return codegen.LinkableFunction(fn.name, declaration + ";", definition)
+    return declaration + ";", definition
 
 
-@target.bind(ane_target.Target, codegen.LinkableModule)
 class AneLinkableModule(codegen.LinkableModule):
     """The C++ translation unit for an ANE target group."""
-
-    @classmethod
-    def create(cls, tgt, owner, functions, ctx) -> "AneLinkableModule":
-        """Emit all function images and launcher entry points in group order."""
-        if ctx.codegen_context is not None and ctx.codegen_context.options.emit != "full":
-            raise ValueError("ANE codegen requires full emission of lowered TIR")
-        entries = []
-        for fn in functions:
-            if not isinstance(fn, core.PrimFunction) or fn.target != tgt:
-                raise ValueError(f"{fn.name}: expected a lowered ANE function")
-            sig = ctx.signature_of(fn)
-            if sig.leading or sig.trailing:
-                raise ValueError(f"{fn.name}: ANE launch geometry is not decoded yet")
-            if ctx.codegen_context is not None:
-                exported = ctx.codegen_context.symbols.by_function[id(fn)].export_name
-            else:
-                exported = entry_name(owner, fn)
-            entries.append(emit_function(fn, sig, exported))
-        if not entries:
-            raise ValueError("ANE codegen requires at least one function")
-        return cls(target="ane", language="cpp", preamble=PREAMBLE, functions=tuple(entries))
 
     def link(self, project: "CMakeProject") -> None:
         """Add the source, launcher headers, and Darwin link options."""
@@ -206,6 +179,13 @@ class AneLinkableModule(codegen.LinkableModule):
         )
 
 
+def emit_module(owner: core.Module, fn: core.PrimFunction, sig: codegen.CallableSignature) -> AneLinkableModule:
+    """Assemble the ANE entry source directly from the lowered entry."""
+    declaration, definition = emit_function(fn, sig, entry_name(owner, fn))
+    source = "\n\n".join((PREAMBLE, declaration, definition.rstrip("\n"))) + "\n"
+    return AneLinkableModule(target="ane", language="cpp", source=source)
+
+
 @target.bind(ane_target.Target, codegen.LinkedModule)
 class AneLinkedModule(codegen.LinkedModule):
     """A linked ANE artifact produced by the shared CMake project."""
@@ -217,4 +197,4 @@ class AneLinkedModule(codegen.LinkedModule):
         return cls(linked.library_path, linked.source, linked.functions)
 
 
-__all__ = ["AneLinkableModule", "AneLinkedModule", "PREAMBLE", "assemble_image", "emit_function", "entry_name", "function_image"]
+__all__ = ["AneLinkableModule", "AneLinkedModule", "PREAMBLE", "assemble_image", "emit_function", "emit_module", "entry_name", "entry_signature", "function_image"]

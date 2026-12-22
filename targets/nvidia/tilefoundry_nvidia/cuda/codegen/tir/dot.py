@@ -5,13 +5,12 @@ from __future__ import annotations
 from tilefoundry import codegen
 from tilefoundry.ir import tir
 from tilefoundry_nvidia.cuda import target
-from tilefoundry_nvidia.cuda.codegen import context
 
 DOT = "tilefoundry::ops::dot"
 
 
-@codegen.register(target.Target, codegen.Role.EMIT, tir.dot.Dot)
-def emit(stmt, ctx: context.Context) -> None:
+@codegen.register(target.Target, tir.dot.Dot)
+def emit(stmt, ctx: "CudaEmitter") -> None:
     if not 3 <= len(stmt.args) <= 4:
         raise ValueError(
             f"tir.tensor.Dot: three operands plus an optional workspace, "

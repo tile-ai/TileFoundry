@@ -6,13 +6,12 @@ from tilefoundry import codegen
 from tilefoundry.ir import expr
 from tilefoundry.ir.hir import tensor
 from tilefoundry_nvidia.cuda import target
-from tilefoundry_nvidia.cuda.codegen import context
 
 from .memory import tensor_view
 
 
-@codegen.register(target.Target, codegen.Role.EMIT, tensor.Slice)
-def emit(window: expr.Call, ctx: context.Context) -> str:
+@codegen.register(target.Target, tensor.Slice)
+def emit(window: expr.Call, ctx: "CudaEmitter") -> str:
     """Write a window of registers as the view its own type states over its first register.
 
     Lowering issues a window as it is when it has the type the instruction takes

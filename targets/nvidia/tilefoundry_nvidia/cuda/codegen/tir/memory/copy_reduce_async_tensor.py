@@ -4,12 +4,11 @@ from __future__ import annotations
 
 from tilefoundry import codegen
 from tilefoundry_nvidia.cuda import target
-from tilefoundry_nvidia.cuda.codegen import context
 from tilefoundry_nvidia.cuda.ir.tir import memory
 
 
-@codegen.register(target.Target, codegen.Role.EMIT, memory.CopyReduceAsyncTensor)
-def emit(stmt, ctx: context.Context) -> None:
+@codegen.register(target.Target, memory.CopyReduceAsyncTensor)
+def emit(stmt, ctx: "CudaEmitter") -> None:
     raise RuntimeError(
         "tir.cuda.memory.CopyReduceAsyncTensor: no emitter without host-encoded tensor maps"
     )

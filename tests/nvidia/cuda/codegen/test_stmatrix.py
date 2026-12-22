@@ -16,6 +16,6 @@ from tilefoundry_nvidia.cuda.ir.tir import memory
     ),
 )
 def test_declared_transfer_requires_runtime_support(op, reason):
-    context = cuda_codegen.Context(target=cuda.Target("nvidia.h200_sxm"))
+    context = cuda_codegen.CudaEmitter(target=cuda.Target("nvidia.h200_sxm"))
     with pytest.raises(RuntimeError, match="no emitter without " + reason):
-        context.emit_node(core.Evaluate(op, ()))
+        context.visit(core.Evaluate(op, ()))

@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
-from tilefoundry import target
+from collections.abc import Callable
+
+from tilefoundry import target as tilefoundry_target
 from tilefoundry.ir import core, expr, tir, types
 
+from .context_builder import Context, EmissionGroup
+from .linkable_module import LinkableModule
+from .registry import registry
 from .scalar_expr import (
     INT64_BOUNDS,
     compare,
@@ -14,21 +19,122 @@ from .scalar_expr import (
     signed,
     within_int,
 )
-from .signature import tensor_signature_of
 
 
 class CppEmitter(core.StmtExprVisitor[str | None]):
     """Write C++ statements and return C++ expression text."""
 
-    def __init__(self, *, context) -> None:
-        self.context = context
+    def __init__(
+        self,
+        target: tilefoundry_target.Target,
+        program: Context | None = None,
+        group: EmissionGroup | None = None,
+    ) -> None:
+        self.target = target
+        self.program = program
+        self.group = group
+        self.lines: list[str] = []
+        self.depth = 0
+        self.var_names: dict[int, str] = {}
+        self.bindings: dict[int, tuple[expr.Var, expr.Expr | core.Allocate]] = {}
+        self.counter = 0
+        self.kernel_param_ids: set[int] = set()
 
-    def visit(self, node, ctx=None):
-        handler = self.context.stmt_handler(type(node))
-        return handler(node, self.context) if handler is not None else super().visit(node, ctx)
+    @classmethod
+    def create(cls, target, program: Context, group: EmissionGroup) -> CppEmitter:
+        if cls is CppEmitter:
+            raise tilefoundry_target.UnsupportedCapabilityError(
+                f"{tilefoundry_target.summary(target)}: no code generator"
+            )
+        return cls(target, program, group)
+
+    def finish(self) -> LinkableModule:
+        """Assemble the source written for this group."""
+        raise NotImplementedError
+
+    def handler(self, op: type[expr.Op]) -> Callable:
+        handler = registry.get((type(self.target), op), None)
+        if handler is None:
+            raise RuntimeError(
+                f"no codegen handler for {op.__name__} on {tilefoundry_target.summary(self.target)}"
+            )
+        return handler
 
     def generic_visit(self, node, ctx=None) -> None:
-        raise RuntimeError(f"no codegen handler for {type(node).__name__} on {target.summary(self.context.target)}")
+        raise RuntimeError(
+            f"no codegen handler for {type(node).__name__} on {tilefoundry_target.summary(self.target)}"
+        )
+
+    def register_kernel_param(self, var) -> None:
+        """Bind a declared parameter to its own name, which no counter suffixes."""
+        key = id(var)
+        self.var_names[key] = var.name
+        self.kernel_param_ids.add(key)
+
+    def is_kernel_param(self, var) -> bool:
+        return id(var) in self.kernel_param_ids
+
+    def emit(self, line: str) -> None:
+        self.lines.append("  " * self.depth + line)
+
+    def blank(self) -> None:
+        self.lines.append("")
+
+    def indent(self) -> None:
+        self.depth += 1
+
+    def dedent(self) -> None:
+        self.depth -= 1
+
+    def reset_function(self) -> None:
+        """Discard function-local state while keeping the name counter."""
+        self.var_names.clear()
+        self.bindings.clear()
+        self.kernel_param_ids.clear()
+
+    def bind(self, var: expr.Var, value: expr.Expr | core.Allocate) -> None:
+        """Record a let value or storage declaration by binding identity."""
+        self.bindings[id(var)] = (var, value)
+
+    def bound(self, var: expr.Var) -> expr.Expr | core.Allocate | None:
+        """The value or storage declaration that binds *var*, if recorded."""
+        binding = self.bindings.get(id(var))
+        return None if binding is None else binding[1]
+
+    def next_id(self) -> int:
+        """The next number of the counter that suffixes every invented name."""
+        self.counter += 1
+        return self.counter
+
+    def name_for(self, var) -> str:
+        """The C++ name of *var*, invented once and kept within the current function."""
+        key = id(var)
+        if key in self.var_names:
+            return self.var_names[key]
+        name = f"{var.name}_{self.next_id()}"
+        self.var_names[key] = name
+        return name
+
+    def source(self) -> str:
+        return "\n".join(self.lines) + "\n"
+
+    def capture(self, fn) -> str:
+        """Run ``fn(ctx)`` against a fresh line buffer and return what it wrote.
+
+        Indentation and names carry across the swap; only the buffer is
+        isolated, which is how a sub-sequence becomes a string a template can
+        splice in.
+        """
+        saved_lines = self.lines
+        self.lines = []
+        try:
+            fn(self)
+            return "\n".join(self.lines)
+        finally:
+            self.lines = saved_lines
+
+    def expr(self, node: expr.Expr) -> str:
+        return self.visit_expr(node)
 
     def visit_Sequential(self, node: core.Sequential, ctx=None) -> None:
         for stmt in node.body:
@@ -36,19 +142,19 @@ class CppEmitter(core.StmtExprVisitor[str | None]):
 
     def visit_If(self, node: core.If, ctx=None) -> None:
         cond = self.scalar(node.cond)
-        self.context.emit(f"if ({cond}) {{")
-        self.context.indent()
+        self.emit(f"if ({cond}) {{")
+        self.indent()
         self.visit(node.then_body, ctx)
-        self.context.dedent()
+        self.dedent()
         if getattr(node.else_body, "body", None):
-            self.context.emit("} else {")
-            self.context.indent()
+            self.emit("} else {")
+            self.indent()
             self.visit(node.else_body, ctx)
-            self.context.dedent()
-        self.context.emit("}")
+            self.dedent()
+        self.emit("}")
 
     def visit_For(self, node: core.For, ctx=None) -> None:
-        name = self.context.name_for(node.induction_var)
+        name = self.name_for(node.induction_var)
         index, stops = index_type(node)
         start, stop, step = (
             signed(bound, self.scalar(bound), index)
@@ -59,55 +165,54 @@ class CppEmitter(core.StmtExprVisitor[str | None]):
             if stops
             else f"{name} += {step}"
         )
-        self.context.emit(f"for ({index} {name} = {start}; {name} < {stop}; {advance}) {{")
-        self.context.indent()
+        self.emit(f"for ({index} {name} = {start}; {name} < {stop}; {advance}) {{")
+        self.indent()
         self.visit(node.body, ctx)
-        self.context.dedent()
-        self.context.emit("}")
+        self.dedent()
+        self.emit("}")
 
     def visit_While(self, node: core.While, ctx=None) -> None:
-        self.context.emit(f"while ({self.scalar(node.cond)}) {{")
-        self.context.indent()
+        self.emit(f"while ({self.scalar(node.cond)}) {{")
+        self.indent()
         self.visit(node.body, ctx)
-        self.context.dedent()
-        self.context.emit("}")
+        self.dedent()
+        self.emit("}")
 
     def visit_Return(self, node: core.Return, ctx=None) -> None:
-        self.context.emit("return;")
+        self.emit("return;")
 
     def visit_Abort(self, node: tir.abort.Abort, ctx=None) -> None:
-        self.context.emit("__trap();")
+        self.emit("__trap();")
 
     def visit_LetStmt(self, node: core.LetStmt, ctx=None) -> None:
         value = self.visit_expr(node.value)
-        self.context.emit(f"auto {self.context.name_for(node.var)} = {value};")
-        self.context.bind(node.var, node.value)
+        self.emit(f"auto {self.name_for(node.var)} = {value};")
+        self.bind(node.var, node.value)
 
     def visit_Evaluate(self, node: core.Evaluate, ctx=None) -> None:
         key = type(node.callable)
         if isinstance(node.callable, core.FunctionRef):
-            raise RuntimeError(f"no codegen handler for Op {key.__name__} on {target.summary(self.context.target)}")
-        if self.context.handler_for(key)(node, self.context) is not None:
+            raise RuntimeError(f"no codegen handler for Op {key.__name__} on {tilefoundry_target.summary(self.target)}")
+        if self.handler(key)(node, self) is not None:
             raise RuntimeError(f"{key.__name__} returns expression text and cannot be emitted in Evaluate")
 
     def visit_Constant(self, node: expr.Constant, ctx=None) -> str:
         if isinstance(node.type, types.PointerType) or not isinstance(node.value, (bool, int)):
-            return self.context.constant(node)
+            raise NotImplementedError(
+                f"Constant value of type {type(node.value).__name__!r} is not supported (only int / bool)."
+            )
         if isinstance(node.value, bool):
             return "true" if node.value else "false"
         return integer_literal(node.value)
 
     def visit_Var(self, node: expr.Var, ctx=None) -> str:
-        return self.context.reference(node)
+        return self.name_for(node)
 
     def visit_ShapeOf(self, node: core.ShapeOf, ctx=None) -> str:
         extent = node.param.type.shape[node.axis]
         if isinstance(extent, int):
             return integer_literal(extent)
-        return self.context.local_extent(tensor_signature_of(node.param), node.axis)
-
-    def visit_Tuple(self, node: expr.Tuple, ctx=None) -> str:
-        return self.value(node, expr.Tuple)
+        return extent_name(node.param, node.axis)
 
     def visit_Call(self, node: expr.Call, ctx=None) -> str:
         rendered = render_dim_call(node, self.scalar)
@@ -116,7 +221,7 @@ class CppEmitter(core.StmtExprVisitor[str | None]):
         return self.value(node, type(node.target)) if rendered is None else rendered
 
     def value(self, node, key: type) -> str:
-        rendered = self.context.handler_for(key)(node, self.context)
+        rendered = self.handler(key)(node, self)
         if not isinstance(rendered, str):
             raise RuntimeError(f"{key.__name__} must return expression text when emitted as a value")
         return rendered
@@ -134,6 +239,18 @@ class CppEmitter(core.StmtExprVisitor[str | None]):
                     f"scalar read from a rank-{len(shape)} tensor of shape {shape} is not supported"
                 )
         return self.visit_expr(node)
+
+
+def extent_name(param: expr.Var, axis: int) -> str:
+    return f"{param.name}_shape_{axis}"
+
+
+def dynamic_axes(param: expr.Var) -> tuple[int, ...]:
+    ty = param.type
+    assert isinstance(ty, types.TensorType), (
+        f"param {param.name!r} must be TensorType, got {type(ty).__name__}"
+    )
+    return tuple(axis for axis, dim in enumerate(ty.shape) if isinstance(dim, expr.DimVar))
 
 
 def index_type(loop: core.For) -> tuple[str, bool]:
@@ -155,4 +272,4 @@ def index_type(loop: core.For) -> tuple[str, bool]:
     return "int64_t", last > INT64_BOUNDS[1]
 
 
-__all__ = ["CppEmitter"]
+__all__ = ["CppEmitter", "dynamic_axes", "extent_name"]

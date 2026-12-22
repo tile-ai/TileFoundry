@@ -664,8 +664,8 @@ def verify_launch(stmt: core.Evaluate, fn, ctx):
     The launch is ``Evaluate(Launch(...), (FunctionRef(callee), grid_x, grid_y,
     grid_z, block_x, block_y, block_z, *forwarded))``. An HIR callee's arguments
     were written and checked by the host-entry pass that built the Launch
-    ([passes §7.3](docs/spec/passes.md#73-inserthostentrypass)), so only
-    its selector is resolved here.
+    ([passes §7.3](docs/spec/passes.md#73-inserthostentrypass)). Here
+    forwarded arguments must be tensor variables before resolving the callee.
     """
     if not isinstance(fn.target, cpu.Target):
         raise expr.VerifyError(f"Launch in {fn.name!r}: a launch must be in a CPU function")
@@ -682,9 +682,10 @@ def verify_launch(stmt: core.Evaluate, fn, ctx):
     forwarded = stmt.args[7:]
 
     extent_params = {id(p): p for p in fn.params}
-    for a in forwarded:
-        if isinstance(a, expr.Var):
-            extent_params.setdefault(id(a), a)
+    for i, arg in enumerate(forwarded):
+        if not isinstance(arg, expr.Var):
+            raise expr.VerifyError(f"Launch of {ref.name!r}: forwarded arg[{i}] must be a Var")
+        extent_params.setdefault(id(arg), arg)
     for extent in stmt.args[1:7]:
         verify_launch_extent(extent, extent_params, ref.name)
     for i, arg in enumerate(forwarded):

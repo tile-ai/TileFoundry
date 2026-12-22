@@ -14,8 +14,8 @@ from tilefoundry.interfaces import valuation
 from tilefoundry.ir import core
 from tilefoundry.target import cpu
 
-from .context import EmitContext
 from .context_builder import EmissionGroup, build_context
+from .emitter import CppEmitter
 from .linkable_module import LinkableModule
 from .linked_function import LinkedFunction
 from .linked_module import LinkedModule
@@ -140,8 +140,10 @@ def link_program(
     )
     modules = []
     for group in groups:
-        ctx = group.target.resolve(EmitContext, codegen.for_group(group))
-        modules.append(group.target.resolve(LinkableModule, group.owner, group.functions, ctx))
+        emitter = group.target.resolve(CppEmitter, codegen, group)
+        for fn in group.functions:
+            emitter.visit(fn)
+        modules.append(emitter.finish())
     functions = tuple(
         entry.target.resolve(LinkedFunction, codegen.symbols.by_function[id(entry)]) for entry in entries
     )

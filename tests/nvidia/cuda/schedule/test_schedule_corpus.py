@@ -763,7 +763,7 @@ class ModuleInstances(ScheduleCase):
         for call in visitor.calls:
             assert len(call.callable.arguments(call.args)) == (2 if call.callable.name is None else 3)
             with pytest.raises(RuntimeError, match="no codegen handler for Op"):
-                cuda_codegen.Context(target=lowered.target).emit_node(call)
+                cuda_codegen.CudaEmitter(target=lowered.target).visit(call)
 
 
 @case

@@ -1,45 +1,15 @@
-"""One source translation unit assembled from its linkable functions."""
+"""C++ source ready to add to a link project."""
 
-from dataclasses import dataclass, field
-from typing import ClassVar
-
-from tilefoundry import target
-
-from .linkable_function import LinkableFunction
-from .options import EmitGranularity
+from dataclasses import dataclass
 
 
 @dataclass(frozen=True)
 class LinkableModule:
-    """One target's pre-link translation unit, assembled from its functions.
-
-    ``target`` names the backend and ``language`` the source extension.
-    ``preamble`` holds includes, macros, specializations, and unit-level state
-    that settle only after every function has been walked.
-    """
+    """One translation unit's target, source extension, and complete source."""
 
     target: str
     language: str
-    preamble: str
-    functions: tuple[LinkableFunction, ...] = field(default_factory=tuple)
-
-    emits: ClassVar[frozenset[EmitGranularity]] = frozenset({"full"})
-
-    @classmethod
-    def create(cls, tgt, owner, functions, ctx) -> "LinkableModule":
-        """Refuse emission when the Target has no bound module implementation."""
-        raise target.UnsupportedCapabilityError(f"{target.summary(tgt)}: no code generator")
-
-    @property
-    def source(self) -> str:
-        """The translation unit: preamble, every declaration, then every definition."""
-        parts = (
-            self.preamble,
-            *(fn.declaration for fn in self.functions),
-            *(fn.definition for fn in self.functions),
-        )
-        written = [part.strip("\n") for part in parts if part.strip()]
-        return "\n\n".join(written) + "\n"
+    source: str
 
     def link(self, project: "CMakeProject") -> None:
         """Add this translation unit to the shared CMake project."""

@@ -14,13 +14,13 @@ from tilefoundry import codegen
 from tilefoundry.ir import expr, types, utils
 from tilefoundry.ir.tir import memory
 from tilefoundry_nvidia.cuda import target
-from tilefoundry_nvidia.cuda.codegen import context
+from tilefoundry_nvidia.cuda.codegen import abi
 
 from .tensor_view import alignment, emit_paired, render_layout_value
 
 
 def is_shard(var) -> bool:
-    layout = context.materialised_layout(getattr(var.type, "layout", None))
+    layout = abi.materialised_layout(getattr(var.type, "layout", None))
     return isinstance(layout, types.ShardLayout)
 
 
@@ -29,7 +29,7 @@ def has_dyn_shape(var) -> bool:
     return expr.shape_has_dim_var(shape)
 
 
-def run_time_value(value, ctx: context.Context) -> str | None:
+def run_time_value(value, ctx: "CudaEmitter") -> str | None:
     """*value*, a layout entry, as a C++ integer at run time; None when it cannot be stated.
 
     A bound dimension variable reads its extent, and dimension arithmetic over
@@ -50,14 +50,14 @@ def run_time_value(value, ctx: context.Context) -> str | None:
     return None
 
 
-def run_time_layout(var, n, ctx: context.Context) -> str:
+def run_time_layout(var, n, ctx: "CudaEmitter") -> str:
     """The layout *var* is copied through: its own layout at the run-time extents.
 
     A strided or swizzled window then copies the elements it names. A value with
     no stated layout is read as *n* contiguous elements. A layout whose affine
     part has an entry ``run_time_value`` cannot state fails.
     """
-    layout = context.materialised_layout(getattr(var.type, "layout", None))
+    layout = abi.materialised_layout(getattr(var.type, "layout", None))
     if layout is None:
         return f"cute::make_layout({n})"
     affine = types.get_nonswizzle_portion(layout)
@@ -79,8 +79,8 @@ def run_time_layout(var, n, ctx: context.Context) -> str:
     return render_layout_value(layout, entry, entry)
 
 
-@codegen.register(target.Target, codegen.Role.EMIT, memory.Copy)
-def emit(stmt, ctx: context.Context) -> None:
+@codegen.register(target.Target, memory.Copy)
+def emit(stmt, ctx: "CudaEmitter") -> None:
     """Emit ``ops::copy`` with the bytes each operand's first element is proved to sit on.
 
     0 says unproved, and the op then asks the address before a wide move.

@@ -50,8 +50,8 @@ def _scope_line(mesh: types.Mesh) -> str:
         output_count=0,
     )
     verifier.verify_module(core.Module(name="Scope", functions=(function,)))
-    context = cuda_codegen.Context(target=function.target)
-    context.emit_node(function.body)
+    context = cuda_codegen.CudaEmitter(target=function.target)
+    context.visit(function.body)
     (line,) = [entry for entry in context.source().splitlines() if "using " in entry]
     return line
 
@@ -263,8 +263,10 @@ def _device_source(selection: str) -> str:
     module = passes.default_pipeline(module).run(module)
     root = codegen.build_context(module)
     (group,) = [group for group in root.groups if isinstance(group.target, cuda.Target)]
-    context = group.target.resolve(codegen.EmitContext, root.for_group(group))
-    return group.target.resolve(codegen.LinkableModule, module, group.functions, context).source
+    emitter = group.target.resolve(codegen.CppEmitter, root, group)
+    for fn in group.functions:
+        emitter.visit(fn)
+    return emitter.finish().source
 
 
 @pytest.mark.parametrize(

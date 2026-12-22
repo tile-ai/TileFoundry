@@ -7,7 +7,7 @@ from types import MappingProxyType
 from tilefoundry import codegen
 from tilefoundry.ir import expr, tir, types, utils
 from tilefoundry_nvidia.cuda import target
-from tilefoundry_nvidia.cuda.codegen import context
+from tilefoundry_nvidia.cuda.codegen import abi
 
 from .cute_layout import render_layout_value
 
@@ -37,7 +37,7 @@ def materialised_shape(ty) -> tuple:
     allocation.
     See [shard §7.1.1](docs/spec/shard.md#711-layoutshape).
     """
-    layout = context.materialised_layout(getattr(ty, "layout", None))
+    layout = abi.materialised_layout(getattr(ty, "layout", None))
     if isinstance(layout, types.ShardLayout):
 
         return types.shard_layout_local_shape(layout)
@@ -51,13 +51,13 @@ def materialised_shape_dyn(ty) -> tuple:
     the caller can ask for a runtime (string) iteration count.
     See [shard §7.1.1](docs/spec/shard.md#711-layoutshape).
     """
-    layout = context.materialised_layout(getattr(ty, "layout", None))
+    layout = abi.materialised_layout(getattr(ty, "layout", None))
     if isinstance(layout, types.ShardLayout):
         return types.shard_layout_local_shape(layout)
     return tuple(ty.shape)
 
 
-def runtime_total(ty, ctx: context.Context) -> object:
+def runtime_total(ty, ctx: "CudaEmitter") -> object:
     """Runtime element count for *ty* — int or C++ expression string.
 
     Uses the kernel's DimVar runtime scalars registered by the
@@ -108,7 +108,7 @@ def broadcast_modes(dst_shape, rhs_shape, n_dst_runtime) -> tuple | None:
     return None
 
 
-def broadcast_view(rhs_n: str, modes, ctx: context.Context) -> str:
+def broadcast_view(rhs_n: str, modes, ctx: "CudaEmitter") -> str:
     """Bind *rhs_n* read through a stride-0 layout, and name the binding."""
     shape, stride = modes
     name = f"bcast_{ctx.next_id()}"
@@ -119,10 +119,10 @@ def broadcast_view(rhs_n: str, modes, ctx: context.Context) -> str:
     return name
 
 
-def dyn_clip(dst, operands, ctx: context.Context) -> str | None:
+def dyn_clip(dst, operands, ctx: "CudaEmitter") -> str | None:
     """The run-time count a plain dynamic operand set has to be clipped to."""
     held = (getattr(v.type, "layout", None) for v in (dst, *operands))
-    if any(isinstance(context.materialised_layout(layout), types.ShardLayout) for layout in held):
+    if any(isinstance(abi.materialised_layout(layout), types.ShardLayout) for layout in held):
         return None
     if not expr.shape_has_dim_var(dst.type.shape):
         return None
@@ -138,12 +138,12 @@ def binary_fn(tag: str, dst_t: str, in_ts: tuple[str, ...]) -> str:
     )
 
 
-def cpp_dtype(ty, ctx: context.Context) -> str:
-    return ctx.dtype_to_cpp(ty.dtype.name)
+def cpp_dtype(ty) -> str:
+    return abi.dtype_to_cpp(ty.dtype.name)
 
 
-@codegen.register(target.Target, codegen.Role.EMIT, tir.arith.Binary)
-def emit_binary(stmt, ctx: context.Context) -> None:
+@codegen.register(target.Target, tir.arith.Binary)
+def emit_binary(stmt, ctx: "CudaEmitter") -> None:
     lhs, rhs, dst = stmt.args
     lhs_n = ctx.expr(lhs)
     rhs_n = ctx.expr(rhs)
@@ -167,8 +167,8 @@ def emit_binary(stmt, ctx: context.Context) -> None:
 
     fn = binary_fn(
         BINARY_TAG[stmt.callable.kind],
-        cpp_dtype(dst.type, ctx),
-        (cpp_dtype(lhs.type, ctx), cpp_dtype(rhs.type, ctx)),
+        cpp_dtype(dst.type),
+        (cpp_dtype(lhs.type), cpp_dtype(rhs.type)),
     )
     n = dyn_clip(dst, (lhs, rhs), ctx)
     if n is None:
@@ -184,9 +184,9 @@ def emit_binary(stmt, ctx: context.Context) -> None:
     ctx.emit("}")
 
 
-@codegen.register(target.Target, codegen.Role.EMIT, tir.arith.Unary)
-@codegen.register(target.Target, codegen.Role.EMIT, tir.cast.Cast)
-def emit_unary(stmt, ctx: context.Context) -> None:
+@codegen.register(target.Target, tir.arith.Unary)
+@codegen.register(target.Target, tir.cast.Cast)
+def emit_unary(stmt, ctx: "CudaEmitter") -> None:
     """One source, always the bare tag -- a unary needs no lambda.
 
     An effect-form ``Cast`` is ``UnaryKind.CAST``: the store into the

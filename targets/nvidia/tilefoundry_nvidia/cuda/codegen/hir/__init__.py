@@ -1,4 +1,3 @@
-"""CUDA emitters of HIR functions."""
+"""CUDA device bodies for HIR skeletons."""
 
-from . import function
-from .function import device_functions
+from .function import device_function

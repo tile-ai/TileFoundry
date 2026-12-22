@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-from tilefoundry import codegen, target
+from tilefoundry import target
 from tilefoundry.ir import core, tir, types, utils
-from tilefoundry_nvidia.cuda import target as cuda_target
-from tilefoundry_nvidia.cuda.codegen import context
+from tilefoundry_nvidia.cuda.codegen import abi
 from tilefoundry_nvidia.cuda.codegen.tir import cute_layout
 
 
@@ -123,7 +122,7 @@ def mesh_type(mesh: types.Mesh) -> str:
         layout = grouped_layout(mesh)
     if base:
         layout = f"cute::ComposedLayout<cute::identity, cute::Int<{base}>, {layout}>"
-    return f"tilefoundry::Mesh<{layout}, {', '.join(context.topology_enumerator(t.name) for t in topos)}>"
+    return f"tilefoundry::Mesh<{layout}, {', '.join(abi.topology_enumerator(t.name) for t in topos)}>"
 
 
 def is_dynamic_mesh(mesh: types.Mesh) -> bool:
@@ -153,10 +152,7 @@ def validate_cuda_topology_levels(tgt: target.Target, names) -> None:
             )
 
 
-@codegen.register(cuda_target.Target, codegen.Role.EMIT, core.MeshScope)
-def emit_mesh_scope(node: core.MeshScope, ctx: context.Context) -> None:
-    if ctx.target is None:
-        raise RuntimeError("CUDA MeshScope emission requires its Target")
+def emit_mesh_scope(node: core.MeshScope, ctx: "CudaEmitter") -> None:
     validate_topology(node.mesh, ctx.target)
     name = ctx.name_for(node.binding)
     ctx.emit(f"// mesh scope: {program_topologies(node.mesh)[0].name}")
@@ -174,7 +170,7 @@ def emit_mesh_scope(node: core.MeshScope, ctx: context.Context) -> None:
         if is_slice:
             ctx.emit(f"if (tilefoundry::contains({name}_mesh, tilefoundry::unit_ids())) {{")
             ctx.indent()
-        ctx.emit_node(node.body)
+        ctx.visit(node.body)
         if is_slice:
             ctx.dedent()
             ctx.emit("}")
