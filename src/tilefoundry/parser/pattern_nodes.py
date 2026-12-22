@@ -65,6 +65,7 @@ from .ast_pattern import (
     authored_source_range,
     constant,
     infer_call,
+    is_allocation_callee,
     parse_node,
     resolve_mesh_topologies_at,
     resolve_reference,
@@ -2361,6 +2362,8 @@ def enter_static_call(
     node: object, context: MatchContext, matched: AstMatch[Any]
 ) -> AstMatch[Any] | MatchFailure | None:
     assert isinstance(node, ast.Call)
+    if is_allocation_callee(node.func, context):
+        return allocation_position_failure(node)
     keyword_names = [keyword.arg for keyword in node.keywords]
     if len(set(keyword_names)) != len(keyword_names):
         repeated = sorted(
@@ -3274,6 +3277,8 @@ def enter_call(
     node: object, context: MatchContext, matched: AstMatch[Any]
 ) -> AstMatch[Any] | MatchFailure | None:
     assert isinstance(node, ast.Call)
+    if is_allocation_callee(node.func, context):
+        return allocation_position_failure(node)
     if reference := slot_reference(node.func, context):
         if context.function.dialect != "tir" and any(kind == "attr" for kind, _ in reference[1]):
             return PatternFailure(
@@ -5666,6 +5671,61 @@ def resolved_mesh(value, match, context):
     return dataclasses.replace(value, topologies=topologies)
 
 
+def allocation_position_failure(node: ast.Call) -> PatternFailure:
+    return PatternFailure(
+        "allocate", node, "T.alloc_tensor may only appear as the entire right-hand side of an assignment"
+    )
+
+
+def bind_allocation(node: ast.Call, context: MatchContext, matched: AstMatch[Any]) -> AstMatch[Any]:
+    if len(node.args) == 1 and not node.keywords and not isinstance(node.args[0], ast.Starred):
+        argument = node.args[0]
+    elif not node.args and len(node.keywords) == 1 and node.keywords[0].arg == "tensor_type":
+        argument = node.keywords[0].value
+    else:
+        raise ParseError.from_node(
+            node, context, "T.alloc_tensor requires one tensor type argument, positional or tensor_type="
+        )
+    tensor_type = AstChild(
+        "tensor_type",
+        ChoicePattern(TensorPattern(), StaticValuePattern()),
+        argument,
+        "call_attribute",
+        "allocation",
+    )
+    return dataclasses.replace(matched, children=(tensor_type,))
+
+
+class AllocatePattern(ElementPattern):
+    element_name = "allocate"
+    syntax = BindPattern(
+        AstNodePattern(
+            ast.Call,
+            FieldPattern(
+                "func",
+                AstNodePattern(
+                    ast.Attribute,
+                    FieldPattern("attr", LiteralPattern("alloc_tensor")),
+                    PredicatePattern("T dialect", is_allocation_callee),
+                ),
+            ),
+            FieldPattern("args", RepeatPattern(AstNodePattern(ast.expr))),
+            FieldPattern("keywords", RepeatPattern(AstNodePattern(ast.keyword))),
+        ),
+        bind_allocation,
+    )
+
+    def construct(self, match, children, context):
+        if context.function.dialect != "tir":
+            raise ParseError.from_node(match.node, context, "T.alloc_tensor is a TIR statement")
+        tensor_type = children["tensor_type"]
+        if not isinstance(tensor_type, runtime.TensorType):
+            raise ParseError.from_node(match.node, context, "T.alloc_tensor requires a TensorType")
+        return runtime.Allocate(runtime.Var(type=tensor_type, name=context.binding_name))
+
+    RULES: ClassVar[tuple[AstRule[Any], ...]] = ()
+
+
 class StatementPattern(ElementPattern):
     element_name = "statement"
     syntax = LazyPattern(
@@ -5695,7 +5755,7 @@ class StatementPattern(ElementPattern):
                         "value",
                         ChildPattern(
                             "value",
-                            ChoicePattern(ExpressionPattern(), StaticValuePattern()),
+                            ChoicePattern(AllocatePattern(), ExpressionPattern(), StaticValuePattern()),
                             "expression",
                             "assignment_value",
                         ),
@@ -5731,7 +5791,7 @@ class StatementPattern(ElementPattern):
                         OptionalPattern(
                             ChildPattern(
                                 "value",
-                                ChoicePattern(ExpressionPattern(), StaticValuePattern()),
+                                ChoicePattern(AllocatePattern(), ExpressionPattern(), StaticValuePattern()),
                                 "expression",
                                 "assignment_value",
                             )
@@ -5784,9 +5844,17 @@ class StatementPattern(ElementPattern):
             annotation = children.get("annotation")
             if value is None:
                 raise ParseError.from_node(match.node, context, "assignment requires a value")
+            name = match.captures["name"]
+            if isinstance(value, runtime.Allocate):
+                if annotation is not None and value.var.type != annotation:
+                    raise ParseError.from_node(
+                        match.node, context, "annotated assignment type mismatch"
+                    )
+                context.lexical_scope.define(name, value.var)
+                return value
             value = resolved_mesh(value, match, context)
             if context.function.dialect == "tir" and not isinstance(value, runtime.Expr):
-                context.lexical_scope.define(match.captures["name"], value)
+                context.lexical_scope.define(name, value)
                 return None
             if isinstance(annotation, clause.WhereMetadata):
                 if context.function.dialect != "hir" or not isinstance(
@@ -5812,7 +5880,6 @@ class StatementPattern(ElementPattern):
                 raise ParseError.from_node(
                     match.node, context, "annotated assignment type mismatch"
                 )
-            name = match.captures["name"]
             if context.function.dialect == "hir":
                 if (
                     isinstance(value, runtime.Call)

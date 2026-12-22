@@ -330,15 +330,17 @@ mesh-context          ::= ('Mesh' | primary '.' 'Mesh') '(' (expression | ('layo
                           | expression
 with                  ::= 'with' mesh-context ('as' (identifier | None))? ':' block
 tuple-assignment      ::= '(' identifier (',' identifier)* ')' '=' runtime-expression
+allocate              ::= primary '.' 'alloc_tensor' '(' ((expression | name '=' expression) (','
+                          (expression | name '=' expression))*)? ')'
 where-annotation      ::= 'where' '(' ')'
 statement             ::= if
                           | while
                           | for
                           | with
                           | tuple-assignment
-                          | identifier '=' (runtime-expression | expression)
-                          | identifier ':' (where-annotation | type-annotation) ('='
-                            (runtime-expression | expression))?
+                          | identifier '=' (allocate | runtime-expression | expression)
+                          | identifier ':' (where-annotation | type-annotation) ('=' (allocate |
+                            runtime-expression | expression))?
                           | 'return' (runtime-expression)?
                           | runtime-expression
                           | 'pass'

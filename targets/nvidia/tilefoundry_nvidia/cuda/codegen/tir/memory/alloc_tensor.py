@@ -1,20 +1,9 @@
-"""Emitter for ``tir.memory.AllocTensor`` (Expr Op) anchored by a LetStmt.
-
-Handler signature: ``(let_stmt: LetStmt, ctx: Context) -> None``.
-Materialises a CuTe tensor bound to the storage class indicated by the
-LetStmt's var TensorType.
-
-When the var's layout is a ``ShardLayout``, the emitted CUDA wraps the per-thread
-backing cute Tensor in ``tilefoundry::make_shard_tensor(...)``. A non-shard
-storage (``gmem`` / ``smem`` / ``rmem``) keeps the plain ``TensorType.shape``
-materialisation path.
-"""
+"""Emit plain or sharded CUDA tensor storage for an Allocate statement."""
 
 from __future__ import annotations
 
 from tilefoundry import codegen
 from tilefoundry.ir import core, expr, types, utils
-from tilefoundry.ir.tir import memory
 from tilefoundry_nvidia.cuda import target
 from tilefoundry_nvidia.cuda.codegen import context
 
@@ -43,11 +32,6 @@ def emit_plain_alloc(
     value, so wrapping one copies the registers and writes through ``local()``
     land in the copy.
     """
-    if storage is expr.StorageKind.UMAT:
-        raise ValueError(
-            f"AllocTensor for {name!r} has unmaterialized storage (storage=umat); "
-            "a memory-resident tensor must carry a concrete StorageKind"
-        )
     total = int(utils.upper_bound(types.cosize(engine_layout)))
 
     layout = render_layout_value(engine_layout, literal, literal)
@@ -65,8 +49,8 @@ def emit_plain_alloc(
     return name
 
 
-@codegen.register(target.Target, codegen.Role.EMIT, memory.AllocTensor)
-def emit(let: core.LetStmt, ctx: context.Context) -> None:
+@codegen.register(target.Target, codegen.Role.EMIT, core.Allocate)
+def emit(stmt: core.Allocate, emitter: codegen.CppEmitter) -> None:
     """Materialize plain or sharded storage for one allocation.
 
     Shard layout shapes are global and backing storage uses their derived local
@@ -77,7 +61,8 @@ def emit(let: core.LetStmt, ctx: context.Context) -> None:
     registers are its own -- and for a cta-scoped mesh, where each CTA owns its
     slice. See [shard §7.1.1](docs/spec/shard.md#711-layoutshape).
     """
-    var = let.var
+    ctx = emitter.context
+    var = stmt.var
     name = ctx.name_for(var)
     storage = var.type.storage
     layout_obj = context.materialised_layout(var.type.layout)

@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 class Stmt:
     """tir-only. hir does not contain Stmt nodes.
 
-    Structural Stmts (Sequential / LetStmt / For / While / If /
+    Structural Stmts (Sequential / Allocate / LetStmt / For / While / If /
     MeshScope / Return / Evaluate / PrimFunction) are not part of any
     callable registry; effect-ful TIR Ops register themselves via
     ``@register_op`` (and live in Stmt position via

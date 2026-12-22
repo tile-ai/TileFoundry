@@ -13,7 +13,7 @@ raises `MissingHandlerError` where it is looked up
 The split:
 
 - **`typeinfer`** dispatches on any Expr-producing `Op`'s `Call` —
-  HIR value Ops plus TIR-owned Expr Ops (`tir.memory.{AllocTensor,PtrOf,Span,
+  HIR value Ops plus TIR-owned Expr Ops (`tir.memory.{PtrOf,Span,
   TensorView}`) and the TIR effect Ops with a void result. It
   fills / refreshes `Expr.type`.
 - **`verify`** dispatches on TIR `Stmt` (control-flow / binding /
@@ -687,7 +687,7 @@ it.
 # tilefoundry.verifier.verify
 class Visitor(StmtExprVisitor[None]):
     def __init__(self, function: PrimFunction): ...   # visible / ever-bound Vars of this function
-    def visit_Sequential(self, stmt, ctx): ...        # also LetStmt, For, While, If, MeshScope, Return, Evaluate
+    def visit_Sequential(self, stmt, ctx): ...        # also Allocate, LetStmt, For, While, If, MeshScope, Return, Evaluate
     def generic_visit(self, stmt, ctx): ...           # any other Stmt: its verify.registry entry, then its Expr fields
     def visit_Var(self, var, ctx): ...                # every use must be visible
     def visit_Call(self, call, ctx): ...              # bound values and embedded ShardLayout meshes

@@ -320,7 +320,7 @@ class ConvertHIRToTIR(ModulePass):
   - One `LoweringContext` carries read-only `StoragePlan` and `IssuePlan`
     answers, `Names`, and a `TirBuilder`. Only the builder writes TIR.
   - HIR mesh and loop regions become `MeshScope` and `For`; register allocations
-    become `AllocTensor`; scheduled and ordinary value operations become
+    become `Allocate` statements. Scheduled and ordinary value operations become
     effect-form TIR calls. Views follow their storage root, so a parameter view
     is addressed through `PtrOf` rather than an analyzed arena offset.
   - Lowering MUST obtain HIR lexical ownership, captures and enclosing execution
@@ -373,7 +373,7 @@ class ConvertHIRToTIR(ModulePass):
     refusals, including duplicate output storage, retain their text.
     Only `gmem` and `smem` have physical address assignments. Optional `rmem`
     IN_PLACE sharing is a live-byte peak estimate: each result retains its own
-    typed AllocTensor. Semantic views, forwards, InsertSlice destinations and
+    `Allocate` with its tensor type. Semantic views, forwards, InsertSlice destinations and
     carry ties share register storage. Placed `smem` views MUST state their dtype
     explicitly at the analyzed byte offset. TensorView does not reinterpret a
     typed pointer's dtype. Loop coordinates in those relations MUST bind to their

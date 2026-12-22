@@ -87,6 +87,9 @@ class Moved(core.StmtExprMutator):
         value = self.visit_expr(stmt.value)
         return core.LetStmt(self.rebound(stmt.var), value)
 
+    def visit_Allocate(self, stmt: core.Allocate) -> core.Allocate:
+        return core.Allocate(self.rebound(stmt.var))
+
     def visit_MeshScope(self, stmt: core.MeshScope) -> core.MeshScope:
         binding = self.rebound(stmt.binding)
         return core.MeshScope(stmt.mesh, binding, self.visit(stmt.body))
@@ -186,10 +189,7 @@ class CudaLowering(transforms.Lowering):
     def scalar_cell(self, param, value, ctx) -> expr.Var:
         """A register holding *value*, for the loop-carried scalar *param*."""
         cell_type = replace(param.type, storage=expr.StorageKind.RMEM)
-        cell = ctx.builder.bind(
-            expr.Var(ctx.names.fresh(param.name), type=cell_type),
-            expr.Call(memory.AllocTensor(tensor_type=cell_type), (), type=cell_type),
-        )
+        cell = ctx.builder.allocate(expr.Var(ctx.names.fresh(param.name), type=cell_type))
         ctx.builder.add(core.Evaluate(memory.Fill(), (cell, value)))
         return cell
 
@@ -403,9 +403,7 @@ class CudaLowering(transforms.Lowering):
                 scalar_type = replace(value.type, storage=expr.StorageKind.RMEM)
                 scalar = expr.Var(ctx.names.fresh("scalar"), type=scalar_type)
                 with ctx.builder.region():
-                    ctx.builder.bind(
-                        scalar, expr.Call(memory.AllocTensor(tensor_type=scalar_type), (), type=scalar_type)
-                    )
+                    ctx.builder.allocate(scalar)
                 ctx.builder.add(core.Evaluate(memory.Fill(), (scalar, ctx.builder.value(value, ctx=ctx))))
                 value = scalar
             read_values[param.name] = value

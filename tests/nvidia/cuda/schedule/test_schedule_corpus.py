@@ -960,7 +960,7 @@ class WgmmaN16WithinWarpgroupShare(ScheduleCase):
                         starts = tuple(dimension(start, group) for start in value.args[1].elements)
                         result += address(base.type, starts, group)
                 else:
-                    assert isinstance(value, expr.Call) and type(value.target).__name__ == "AllocTensor"
+                    assert isinstance(value, core.Allocate)
                     result = 0
                 pointers[key] = result
             return pointers[key]
@@ -981,8 +981,9 @@ class WgmmaN16WithinWarpgroupShare(ScheduleCase):
         )
         assert isinstance(b_root, expr.Constant)
         assert b_root.value == pointer_root(copied_k).value
-        assert c_root.type.shape == original_c.shape
-        assert c_root.type.storage is expr.StorageKind.RMEM
+        assert isinstance(c_root, core.Allocate)
+        assert c_root.var.type.shape == original_c.shape
+        assert c_root.var.type.storage is expr.StorageKind.RMEM
         for ordinal, issue in enumerate(issues):
             step, k = divmod(ordinal, 12)
             c, _, b = issue.args

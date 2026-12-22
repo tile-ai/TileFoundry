@@ -11,7 +11,9 @@ the work, structural Stmts carry control flow.
 - **Effect Ops** (`Copy`, `Fill`, `Cast`, `ReLU`, `Reduce`, ...)
   are Ops registered with `@register_op`; in Stmt position they are invoked as
   `Evaluate(op, args)` ([§1.4](#14-evaluate)).
-- **Value Ops** (`AllocTensor`, `Span`, `PtrOf`, `TensorView`)
+- **Allocation** is a structural `Allocate(var)` statement that declares
+  tensor storage ([§1.2](#12-structural-stmts-ircore)).
+- **Value Ops** (`Span`, `PtrOf`, `TensorView`)
   are anchored by `LetStmt` so their result `Var` has stable
   identity. `PtrOf` and `TensorView` may also nest in the pointer of a
   `TensorView` ([§1.3](#13-primfunction)).
@@ -40,11 +42,13 @@ class Stmt:
 flowchart TB
     Stmt["<b>Stmt</b>"]
     Sequential["<b>Sequential</b> (Stmt)"]
+    Allocate["<b>Allocate</b> (Stmt)"]
     CtrlStmts["<b>control-flow stmts</b><br/>For / While / If / MeshScope / LetStmt / Return"]
     PrimFunction["<b>PrimFunction</b> (Stmt)"]
     EvaluateStmt["<b>Evaluate</b> (Stmt)<br/>invokes an Op or function symbol"]
 
     Stmt --> Sequential
+    Stmt --> Allocate
     Stmt --> CtrlStmts
     Stmt --> PrimFunction
     Stmt --> EvaluateStmt
@@ -61,6 +65,11 @@ class Sequential(Stmt):
     """
 
     body: tuple[Stmt, ...]
+
+class Allocate(Stmt):
+    """Declare storage for a tensor variable."""
+
+    var: Var
 
 class LetStmt(Stmt):
     """Bind a variable for the following statements of its enclosing Sequential.
@@ -141,6 +150,13 @@ class Return(Stmt):
     below 1 in a loop that is reached is an error that generated code does not
     check.
 
+`Allocate.var.type` gives the shape, element type, layout, and storage.
+The authored form is `x = T.alloc_tensor(tensor_type=Tensor[...])` and the
+tensor type may also be positional. The call spelling is valid only as the
+whole right-hand side of an assignment to one name. Canonical printing uses
+`tensor_type=`. The variable is a binding site and traversal has no children
+or expression fields for the statement.
+
 ### 1.3 `PrimFunction`
 
 ```python
@@ -187,21 +203,24 @@ parameters; omitting it means one output.
 resolved and an `Evaluate(FunctionRef)` is rejected):
 
 - **Fresh `Var` identity**. The same `Var` object MUST NOT be bound
-  by more than one `LetStmt` / `For` / `MeshScope` across the
+  by more than one `Allocate` / `LetStmt` / `For` / `MeshScope` across the
   function. Parameters seed the bound set.
 - **Lexical uses**. A `Var` MUST be visible in the scope that binds it. Let
   values and loop bounds are checked before their binders enter scope. A
-  `LetStmt` variable is visible from the next statement to the end of its
-  enclosing `Sequential`; branch, loop, and mesh bindings do not escape.
+  variable declared by `Allocate` or `LetStmt` is visible from the next statement
+  to the end of its enclosing `Sequential`; branch, loop, and mesh bindings do
+  not escape.
   Every variant uses its own parameters.
   Expression fields, including intrinsic statements and Return, MUST contain
   IR nodes; lowering recipes are rejected. Op and FunctionRef callables are
   permitted.
 - **`LetStmt` typing**. `LetStmt.var.type` MUST equal the typeinfer
   of `LetStmt.value`.
+- **`Allocate` typing**. `Allocate.var.type` MUST be a `TensorType` with
+  concrete storage other than `umat`.
 - **Bound values**. A tensor, a tuple and a tuple element reach codegen
   through the `Var` that binds them ([§2.3](#23-tir-ops)).
-  `Call(AllocTensor, ...)` and `Call(TupleGetItem, ...)` MAY only appear
+  `Call(TupleGetItem, ...)` MAY only appear
   directly as `LetStmt.value`, and a `TupleGetItem` selects from a `Var`. An
   `Evaluate` argument MUST NOT be a `PtrOf`, `TensorView` or `Slice` Call. A
   `Tuple` bound by a `LetStmt` holds only `Var`s and `Constant`s. `PtrOf`,
@@ -420,24 +439,10 @@ named enum members. The printed program imports the owning enum.
   `umat` ([types §2](./types.md#2-tensortype)) is an HIR-only value. It MUST
   already be materialized to a concrete level in TIR and never appears there.
 - `Reshard` ([hir §1.3](./hir.md#13-op)) does not appear in TIR. A layout change
-  is a `TensorView` here and allocates and copies nothing; a storage change is a
-  `LetStmt(AllocTensor)` plus `Evaluate(Copy, ...)`.
+  is a `TensorView` here and allocates and copies nothing; a storage change is
+  an `Allocate` plus `Evaluate(Copy, ...)`.
 
 #### Memory Ops (`tir.memory.*`)
-
-##### AllocTensor
-```python
-class AllocTensor(Op):
-    """Value form; allocate a tensor, anchored by ``LetStmt.value``.
-
-    Attributes:
-        tensor_type: attribute; the allocated tensor's result type.
-    """
-
-    tensor_type: TensorType
-```
-- constraints:
-  - allocate a tensor; a value Op anchored by `LetStmt.value`.
 
 ##### Span
 ```python

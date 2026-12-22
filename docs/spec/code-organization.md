@@ -162,7 +162,7 @@ Its handler MUST NOT emit HIR operation bodies.
   select the Op. The verify rule keys on the Op class
   even though the invocation is an `Evaluate(op, args)` Stmt — see
   [visitor-registry §5](./visitor-registry.md#5-instance-2--verify).
-- **TIR-owned Expr Op file** (`ir/tir/memory/{alloc_tensor,ptr_of,memory_span,tensor_view}.py`,
+- **TIR-owned Expr Op file** (`ir/tir/memory/{ptr_of,memory_span,tensor_view}.py`,
   …): Op class + `@typeinfer.register(Op)` + `@cost.register(Op)`
   (if any). Call-position constraints are checked by the enclosing Stmt's
   `@verify.register`.

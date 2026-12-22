@@ -148,7 +148,7 @@ class EmitContext:
     def emit_node(self, node) -> None:
         """Write *node* through the target Visitor or function orchestrator."""
         if isinstance(
-            node, (tir.abort.Abort, core.Evaluate, core.For, core.If, core.LetStmt, core.MeshScope, core.Return, core.Sequential, core.While)
+            node, (tir.abort.Abort, core.Allocate, core.Evaluate, core.For, core.If, core.LetStmt, core.MeshScope, core.Return, core.Sequential, core.While)
         ):
             CppEmitter(context=self).visit(node)
             return

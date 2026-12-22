@@ -349,9 +349,7 @@ def test_loop_runs_the_rounds_of_the_ir(tmp_path, start, stop, step) -> None:
 def test_long_sequence_emits_statements() -> None:
     type_ = types.TensorType.from_scalar(expr.DType.f32, storage=expr.StorageKind.RMEM)
     statements = tuple(
-        core.LetStmt(
-            expr.Var(name=f"value_{i}", type=type_), expr.Call(memory.AllocTensor(tensor_type=type_), (), type=type_)
-        )
+        core.Allocate(expr.Var(name=f"value_{i}", type=type_))
         for i in range(1000)
     )
     mesh = types.Mesh((types.Topology("thread", 32),), layout=types.Layout((32,), (1,)))
@@ -418,7 +416,7 @@ def test_a_fill_writes_the_least_i64_as_a_literal_it_has() -> None:
     held, binding = expr.Var(name="held", type=element), expr.Var(name="thread", type=element)
     least = expr.Constant(-(2**63), type=types.TensorType.from_scalar(expr.DType.i64))
     body = core.Sequential((
-        core.LetStmt(held, expr.Call(memory.AllocTensor(tensor_type=element), (), type=element)),
+        core.Allocate(held),
         core.Evaluate(memory.Fill(), (held, least)),
     ))
     mesh = types.Mesh((types.Topology("thread", 32),), layout=types.Layout((32,), (1,)))

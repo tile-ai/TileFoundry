@@ -3,8 +3,7 @@
 Emits the one pointwise runtime entry with the ``relu_op`` tag as its ``fn``:
 ``tilefoundry::ops::elementwise(dst, relu_op{}, src)``. The element count is
 the destination layout's, and the loop lives in the runtime header. The
-destination tensor must already have been materialised by a preceding
-``LetStmt`` on an ``AllocTensor`` Expr Op.
+destination tensor must already have been materialised by an ``Allocate``.
 """
 from __future__ import annotations
 

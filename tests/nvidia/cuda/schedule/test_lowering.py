@@ -223,6 +223,7 @@ class RegisterRows(LoweringCase):
         slices = [
             node
             for value in visitor.bindings.values()
+            if isinstance(value, expr.Expr)
             for node in core.collect_exprs(value)
             if isinstance(node, expr.Call)
             and isinstance(node.target, tensor.Slice)
@@ -367,8 +368,9 @@ class _StorageBindings(core.StmtVisitor[None]):
         value = stmt.value
         if isinstance(value, expr.Call) and isinstance(value.target, memory.TensorView):
             self.found.append((stmt.var.type.layout, value.target.layout, value.type.layout))
-        elif isinstance(value, expr.Call) and isinstance(value.target, memory.AllocTensor):
-            self.found.append((stmt.var.type.layout, value.target.tensor_type.layout, value.type.layout))
+
+    def visit_Allocate(self, stmt, ctx=None):
+        self.found.append((stmt.var.type.layout,))
 
 
 @pytest.mark.parametrize(
@@ -391,8 +393,9 @@ def test_lowered_storage_holds_its_layout_as_the_parser_does(fixture):
         if isinstance(function, core.PrimFunction):
             bindings.visit(function)
     assert bindings.found
-    for held, stored, typed in bindings.found:
-        assert held == stored == typed == types.normalize_layout(stored)
+    for held, *layouts in bindings.found:
+        assert held == types.normalize_layout(held)
+        assert all(layout == held for layout in layouts)
 
 
 @pytest.mark.parametrize(
@@ -603,7 +606,10 @@ def test_lowering_issues_statically_without_readmission(name, issues, monkeypatc
     assert len(issued) == issues
     for stmt in issued:
         for arg in stmt.args:
-            for node in core.collect_exprs(statements.bindings.get(id(arg), arg)):
+            value = statements.bindings.get(id(arg), arg)
+            if isinstance(value, core.Allocate):
+                continue
+            for node in core.collect_exprs(value):
                 if isinstance(node, expr.Call) and isinstance(node.target, tensor.Slice):
                     assert all(
                         expr.static_dim_value(start) is not None for start in node.args[1].elements
