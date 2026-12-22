@@ -8,15 +8,10 @@ from tilefoundry_nvidia.cuda.codegen import context
 from tilefoundry_nvidia.cuda.ir.tir import memory
 
 
-def tensor_expr(var, ctx: context.Context) -> str:
-    base = ctx.name_for(var)
-    return f"{base}_tensor" if ctx.is_kernel_param(var) else base
-
-
 @codegen.register(target.Target, codegen.Role.EMIT, memory.LdMatrix)
-def emit(call, ctx: context.Context) -> None:
-    src = tensor_expr(call.args[0], ctx)
-    dst = tensor_expr(call.args[1], ctx)
+def emit(stmt, ctx: context.Context) -> None:
+    src = ctx.expr(stmt.args[0])
+    dst = ctx.expr(stmt.args[1])
     ctx.emit(f"tilefoundry::ops::ldmatrix({src}, {dst});")
 
 

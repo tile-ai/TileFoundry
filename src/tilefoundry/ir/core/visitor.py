@@ -17,6 +17,7 @@ from typing import Any, Callable
 
 from tilefoundry.ir import expr, types
 
+from .allocate import Allocate
 from .evaluate import Evaluate
 from .for_stmt import For
 from .function import Function
@@ -134,7 +135,7 @@ def stmt_children(stmt: Stmt) -> tuple[Stmt, ...]:
             return (body,)
         case If(then_body=then_body, else_body=else_body):
             return (then_body, else_body)
-        case LetStmt() | Return() | Evaluate():
+        case Allocate() | LetStmt() | Return() | Evaluate():
             return ()
         case _:
             raise AssertionError(f"stmt_children: unknown Stmt subclass {type(stmt).__name__}")
@@ -154,7 +155,7 @@ def rebuild_stmt_children(stmt: Stmt, new_children: tuple[Stmt, ...]) -> Stmt:
             assert isinstance(then_body, Sequential)
             assert isinstance(else_body, Sequential)
             return replace(stmt, then_body=then_body, else_body=else_body)
-        case LetStmt() | Return() | Evaluate():
+        case Allocate() | LetStmt() | Return() | Evaluate():
             return stmt
         case _:
             raise AssertionError(
@@ -167,7 +168,7 @@ def stmt_expr_fields(stmt: Stmt) -> tuple[str, ...]:
 
     Names of Expr-typed fields on `stmt`. StmtExprVisitor and StmtExprMutator
     use this to read or rewrite the Expr subtrees embedded inside a Stmt.
-    Var-binding fields (For.induction_var, LetStmt.var, MeshScope.binding) are
+    Var-binding fields (Allocate.var, For.induction_var, LetStmt.var, MeshScope.binding) are
     intentionally excluded. Another Stmt, such as an intrinsic, names the fields
     it declares as Expr, whatever value they hold.
     """
@@ -182,7 +183,7 @@ def stmt_expr_fields(stmt: Stmt) -> tuple[str, ...]:
             return ("callable", "args")
         case Evaluate():
             return ("args",)
-        case Sequential() | PrimFunction() | MeshScope() | Return():
+        case Allocate() | Sequential() | PrimFunction() | MeshScope() | Return():
             return ()
         case _:
             return tuple(

@@ -532,10 +532,6 @@ class MBarrierWaitParity(Op):
   - `phase` is a value, not an attribute, because the parity is a function of the
     stage index. It lowers through the same scalar-expression renderer as
     `If.cond`. A constant or a comparison written in place reaches the instruction.
-    The renderer does not yet write a scalar `Binary` floor division or modulo, which
-    `//` and `%` on a loop index build, so the stage parity above stops in codegen.
-    A comparison bound by a `LetStmt` stops there too: CUDA codegen has no handler
-    that binds a `Binary`.
 
 ### MBarrierInvalidate
 

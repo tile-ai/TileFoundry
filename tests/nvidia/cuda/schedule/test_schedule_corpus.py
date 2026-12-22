@@ -20,7 +20,7 @@ from tests.nvidia.cuda.schedule._support import (
     _region_key,
     _RetainedStatements,
 )
-from tilefoundry import analysis, codegen, inspection, target, verifier
+from tilefoundry import analysis, inspection, target, verifier
 from tilefoundry.interfaces import access, evaluator, valuation
 from tilefoundry.ir import core, dim, expr, hir, tir, types
 from tilefoundry.ir.expr import op_registry
@@ -763,7 +763,7 @@ class ModuleInstances(ScheduleCase):
         for call in visitor.calls:
             assert len(call.callable.arguments(call.args)) == (2 if call.callable.name is None else 3)
             with pytest.raises(RuntimeError, match="no codegen handler for Op"):
-                codegen.CppEmitter(context=cuda_codegen.Context(target=lowered.target)).visit_Evaluate(call)
+                cuda_codegen.Context(target=lowered.target).emit_node(call)
 
 
 @case
@@ -960,7 +960,7 @@ class WgmmaN16WithinWarpgroupShare(ScheduleCase):
                         starts = tuple(dimension(start, group) for start in value.args[1].elements)
                         result += address(base.type, starts, group)
                 else:
-                    assert isinstance(value, expr.Call) and type(value.target).__name__ == "AllocTensor"
+                    assert isinstance(value, core.Allocate)
                     result = 0
                 pointers[key] = result
             return pointers[key]
@@ -981,8 +981,9 @@ class WgmmaN16WithinWarpgroupShare(ScheduleCase):
         )
         assert isinstance(b_root, expr.Constant)
         assert b_root.value == pointer_root(copied_k).value
-        assert c_root.type.shape == original_c.shape
-        assert c_root.type.storage is expr.StorageKind.RMEM
+        assert isinstance(c_root, core.Allocate)
+        assert c_root.var.type.shape == original_c.shape
+        assert c_root.var.type.storage is expr.StorageKind.RMEM
         for ordinal, issue in enumerate(issues):
             step, k = divmod(ordinal, 12)
             c, _, b = issue.args
@@ -1155,10 +1156,8 @@ EXPECTED = {
     "hir/finalize_footprint_mesh_offset": dict(
         sync_refusal="Copy dst and Copy src reach one global element",
         rmem_peaks={
-            "thread@0:32#0": RmemPeak(136, "32 f32 row elements and one i64 mesh offset"),
-            "cta@0:4#0": RmemPeak(8, "one i64 mesh offset"),
+            "thread@0:32#0": RmemPeak(128, "32 f32 row elements"),
             "thread@0:32#1": RmemPeak(256, "32 f32 accumulator and loaded row elements"),
-            "cta@0:4#1": RmemPeak(8, "one i64 output offset"),
         },
     ),
     "hir/inplace_output_update": dict(
@@ -1348,14 +1347,12 @@ EXPECTED = {
     "hir/tma_load_from_input_copies": dict(
         sync_refusal="InsertSlice base and InsertSlice update reach one global element",
         smem_peak=16_384,
-        rmem_peaks={
-            "thread@0:32#0": RmemPeak(8, "the row index"),
-            "cta@0:4#0": RmemPeak(8, "parent envelope of the row index"),
-        },
+        candidates_refusal="source has no unscheduled candidate site",
     ),
     "hir/tma_scratch_in_callee": dict(
         sync_refusal="the call to 'round_trip' and the call to 'round_trip' may reach one global",
         smem_peak=512,
+        candidates_refusal="source has no unscheduled candidate site",
         rmem_peaks={
             "thread@0:32#0": RmemPeak(512, "the 32x8 bf16 tile the callee returns in registers"),
             "cta@0:4#0": RmemPeak(512, "parent envelope of the returned tile"),
@@ -1391,26 +1388,17 @@ EXPECTED = {
     "hir/tma_store_neighbor_exchange": dict(
         sync_refusal="CopyAsyncTensor dst and InsertSlice update reach one global element",
         smem_peak=16_384,
-        rmem_peaks={
-            "thread@0:32#0": RmemPeak(16, "the row and neighbour row indices"),
-            "cta@0:4#0": RmemPeak(16, "parent envelope of the two indices"),
-        },
+        candidates_refusal="source has no unscheduled candidate site",
     ),
     "hir/tma_store_rotating_windows": dict(
         sync_refusal="CopyAsyncTensor dst and CopyAsyncTensor dst reach one global element",
         smem_peak=16_384,
-        rmem_peaks={
-            "thread@0:32#0": RmemPeak(8, "the rotating row index"),
-            "cta@0:4#0": RmemPeak(8, "parent envelope of the row index"),
-        },
+        candidates_refusal="source has no unscheduled candidate site",
     ),
     "hir/tma_store_then_gather": dict(
         sync_refusal="CopyAsyncTensor dst and CopyAsync src may reach one global element",
         smem_peak=16_384,
-        rmem_peaks={
-            "thread@0:32#0": RmemPeak(8, "the row index"),
-            "cta@0:4#0": RmemPeak(8, "parent envelope of the row index"),
-        },
+        candidates_refusal="source has no unscheduled candidate site",
     ),
     "hir/tma_store_wrapped_cta_mesh": dict(
         sync_refusal="CopyAsyncTensor dst and CopyAsyncTensor dst reach one global element",
@@ -1488,7 +1476,6 @@ EXPECTED = {
             "thread@128:256#1": RmemPeak(8_192, "f32 phi/mma alias chain"),
             "thread@128:256#2": RmemPeak(8_192, "f32 loop result/bf16 cast alias"),
             "thread@0:384#0": RmemPeak(8_192, "parent envelope of one alias chain"),
-            "cta@0:68#0": RmemPeak(16, "two i64 tile offsets"),
         },
     ),
     "hir/wgmma_explicit_windows": dict(
@@ -1594,26 +1581,22 @@ CASES = cases(
         path=ROOT.parent / "ops/varying_tile_from_fragments.py",
         smem_peak=61_440,
         mbarriers=12,
+        candidates_refusal="source has no unscheduled candidate site",
         rmem_peaks={
-            "thread@0:32#0": RmemPeak(8, "the row index for loading Q"),
             "thread@128:256#0": RmemPeak(24_576, "64x96 f32 accumulator"),
             "thread@128:256#1": RmemPeak(24_576, "accumulator read for staging"),
-            "thread@0:32#1": RmemPeak(8, "the row index for storing the output"),
-            "thread@0:384#0": RmemPeak(24_584, "the accumulator and row index"),
-            "cta@0:2#0": RmemPeak(8, "the row index"),
+            "thread@0:384#0": RmemPeak(24_576, "parent envelope of the accumulator"),
         },
     ),
     ScheduleCase(
         path=ROOT.parent / "placed/varying_ring_bitcast.py",
         smem_peak=36_864,
         mbarriers=12,
+        candidates_refusal="source has no unscheduled candidate site",
         rmem_peaks={
-            "thread@0:32#0": RmemPeak(8, "the row index for loading Q and K"),
             "thread@128:256#0": RmemPeak(8_192, "64x32 f32 accumulator"),
             "thread@128:256#1": RmemPeak(8_192, "accumulator read for staging"),
-            "thread@0:32#1": RmemPeak(8, "the row index for storing the output"),
-            "thread@0:384#0": RmemPeak(8_200, "the accumulator and row index"),
-            "cta@0:2#0": RmemPeak(8, "the row index"),
+            "thread@0:384#0": RmemPeak(8_192, "parent envelope of the accumulator"),
         },
     ),
 )

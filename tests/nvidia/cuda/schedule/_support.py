@@ -79,6 +79,8 @@ def _assert_live_smem_views_do_not_overlap(function: core.PrimFunction, source: 
         if isinstance(statement, core.Sequential):
             for child in statement.body:
                 walk(child)
+        elif isinstance(statement, core.Allocate):
+            defined[id(statement.var)] = last[id(statement.var)] = clock
         elif isinstance(statement, core.LetStmt):
             use((statement.value,))
             defined[id(statement.var)] = last[id(statement.var)] = clock
@@ -154,6 +156,9 @@ class _RetainedStatements(core.StmtVisitor[None]):
 
     def visit_LetStmt(self, stmt, ctx=None):
         self.bindings[id(stmt.var)] = stmt.value
+
+    def visit_Allocate(self, stmt, ctx=None):
+        self.bindings[id(stmt.var)] = stmt
 
     def storage(self, value):
         if isinstance(value, expr.Var) and id(value) in self.bindings:

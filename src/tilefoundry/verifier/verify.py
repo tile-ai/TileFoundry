@@ -18,7 +18,7 @@ from tilefoundry.target import cpu
 
 PRIM_FUNCTION = "[tir §1.3](docs/spec/tir.md#13-primfunction)"
 
-BOUND_ONLY = (memory.AllocTensor, tensor.TupleGetItem)
+BOUND_ONLY = (tensor.TupleGetItem,)
 """Ops whose Call MAY only be a whole ``LetStmt.value``."""
 
 VIEWS = (memory.PtrOf, memory.TensorView, tensor.Slice)
@@ -296,7 +296,7 @@ class Visitor(core.StmtExprVisitor[None]):
     """The rules of one PrimFunction body ([tir §1.3](docs/spec/tir.md#13-primfunction)).
 
     The ctx carries where a statement stands; this visitor carries which Vars
-    are visible, which were ever bound, and which value may be an AllocTensor.
+    are visible, which were ever bound, and which value is a whole LetStmt RHS.
     """
 
     def __init__(self, function: core.PrimFunction) -> None:
@@ -355,15 +355,34 @@ class Visitor(core.StmtExprVisitor[None]):
         with ExitStack() as bound:
             for child in stmt.body:
                 self.visit(child, ctx)
-                if isinstance(child, core.LetStmt):
+                if isinstance(child, (core.Allocate, core.LetStmt)):
                     bound.enter_context(self.bind(child.var, child))
 
+    def visit_Allocate(self, stmt, ctx):
+        var = stmt.var
+        if not isinstance(var.type, types.TensorType):
+            raise expr.VerifyError(f"Allocate binding {var.name!r} must have a TensorType")
+        if var.type.storage is expr.StorageKind.UMAT:
+            raise expr.VerifyError(
+                f"Allocate binding {var.name!r} has unmaterialized storage (storage=umat)"
+            )
+        verify_value_layouts(var)
+
     def visit_LetStmt(self, stmt, ctx):
-        outer, self.let_value = self.let_value, stmt.value
+        value = stmt.value
+        outer, self.let_value = self.let_value, value
         try:
-            self.visit_expr(stmt.value, ctx)
+            self.visit_expr(value, ctx)
         finally:
             self.let_value = outer
+        if (
+            isinstance(value, expr.Var)
+            and isinstance(value.type, types.TensorType)
+            and value.type.storage is not expr.StorageKind.UMAT
+        ):
+            raise expr.VerifyError(
+                f"LetStmt {stmt.var.name!r} cannot alias a stored tensor Var {value.name!r}"
+            )
         held = stmt.value.elements if isinstance(stmt.value, expr.Tuple) else ()
         for index, element in enumerate(held):
             if not isinstance(element, (expr.Var, expr.Constant)):

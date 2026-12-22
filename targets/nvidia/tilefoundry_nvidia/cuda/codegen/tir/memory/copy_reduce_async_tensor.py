@@ -9,7 +9,7 @@ from tilefoundry_nvidia.cuda.ir.tir import memory
 
 
 @codegen.register(target.Target, codegen.Role.EMIT, memory.CopyReduceAsyncTensor)
-def emit(call, ctx: context.Context) -> None:
+def emit(stmt, ctx: context.Context) -> None:
     raise RuntimeError(
         "tir.cuda.memory.CopyReduceAsyncTensor: no emitter without host-encoded tensor maps"
     )

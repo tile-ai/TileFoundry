@@ -87,6 +87,9 @@ class Moved(core.StmtExprMutator):
         value = self.visit_expr(stmt.value)
         return core.LetStmt(self.rebound(stmt.var), value)
 
+    def visit_Allocate(self, stmt: core.Allocate) -> core.Allocate:
+        return core.Allocate(self.rebound(stmt.var))
+
     def visit_MeshScope(self, stmt: core.MeshScope) -> core.MeshScope:
         binding = self.rebound(stmt.binding)
         return core.MeshScope(stmt.mesh, binding, self.visit(stmt.body))
@@ -186,10 +189,7 @@ class CudaLowering(transforms.Lowering):
     def scalar_cell(self, param, value, ctx) -> expr.Var:
         """A register holding *value*, for the loop-carried scalar *param*."""
         cell_type = replace(param.type, storage=expr.StorageKind.RMEM)
-        cell = ctx.builder.bind(
-            expr.Var(ctx.names.fresh(param.name), type=cell_type),
-            expr.Call(memory.AllocTensor(tensor_type=cell_type), (), type=cell_type),
-        )
+        cell = ctx.builder.allocate(expr.Var(ctx.names.fresh(param.name), type=cell_type))
         ctx.builder.add(core.Evaluate(memory.Fill(), (cell, value)))
         return cell
 
@@ -403,9 +403,7 @@ class CudaLowering(transforms.Lowering):
                 scalar_type = replace(value.type, storage=expr.StorageKind.RMEM)
                 scalar = expr.Var(ctx.names.fresh("scalar"), type=scalar_type)
                 with ctx.builder.region():
-                    ctx.builder.bind(
-                        scalar, expr.Call(memory.AllocTensor(tensor_type=scalar_type), (), type=scalar_type)
-                    )
+                    ctx.builder.allocate(scalar)
                 ctx.builder.add(core.Evaluate(memory.Fill(), (scalar, ctx.builder.value(value, ctx=ctx))))
                 value = scalar
             read_values[param.name] = value
@@ -465,7 +463,9 @@ class CudaLowering(transforms.Lowering):
         An operand is read physically: a topology where it is only Varying is omitted.
         One the first group's lanes hold is held by each group on an issue mesh of
         several groups, ``over_groups``. A local view's type, and the TensorView
-        that states it, keep every dimension in normal form.
+        that states it, keep every dimension in normal form. The unit's coordinate
+        such a view starts from is a dimension, so it is bound in the rank-0
+        unmaterialized type ([types §10](docs/spec/types.md#10-unmaterialized-values)).
         """
         plan, type_list = issue.plan, issue.types
         required = analysis.required_execution_mesh(op)
@@ -474,7 +474,7 @@ class CudaLowering(transforms.Lowering):
             for key, value in region.views.items():
                 ctx.builder.blocks[-1].views.setdefault(key, value)
         locals_ = []
-        unit_coordinates = {}
+        mesh_coordinates = {}
         for (role, value), type_, rest in zip(issue.operands, type_list, plan.rests, strict=True):
             base = ctx.builder.value(ctx.storage.operand(value, type_, whole_tensor=True), ctx=ctx)
             binding_mesh = rest.mesh if isinstance(rest, types.ShardLayout) else execution_mesh
@@ -495,14 +495,14 @@ class CudaLowering(transforms.Lowering):
                     type_.storage, topology
                 ):
                     key = id(binding_mesh), mesh_axis
-                    if key not in unit_coordinates:
-                        coord = expr.Call(
-                            dim.MeshCoord(mesh=binding_mesh), (dim.i64_const(mesh_axis),), type=transforms.BINDING
+                    if key not in mesh_coordinates:
+                        index = types.TensorType.from_umat_scalar()
+                        axis = (dim.i64_const(mesh_axis),)
+                        coord = expr.Call(dim.MeshCoord(mesh=binding_mesh), axis, type=index)
+                        mesh_coordinates[key] = ctx.builder.bind(
+                            expr.Var(ctx.names.fresh("coord"), type=index), coord
                         )
-                        unit_coordinates[key] = ctx.builder.bind(
-                            expr.Var(ctx.names.fresh("unit"), type=transforms.BINDING), coord
-                        )
-                    coordinate = unit_coordinates[key]
+                    coordinate = mesh_coordinates[key]
                 coords[mesh_axis] = coordinate
             address = source.layout if source is not None else utils.address_layout(base.type.layout)
             local, offset = types.local_layout(

@@ -12,7 +12,7 @@ from .linkable_module import LinkableModule
 from .linked_module import LinkedModule
 from .options import Options
 from .registry import Role, register, registry
-from .scalar_expr import integer_literal, render_dim_call, render_scalar_expr
+from .scalar_expr import integer_literal, render_dim_call
 from .signature import (
     CallableSignature,
     LaunchSignature,
@@ -22,4 +22,3 @@ from .signature import (
     UnitIdSignature,
     tensor_signature_of,
 )
-from .visitor import Visitor

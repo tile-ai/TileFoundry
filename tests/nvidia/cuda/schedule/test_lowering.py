@@ -223,6 +223,7 @@ class RegisterRows(LoweringCase):
         slices = [
             node
             for value in visitor.bindings.values()
+            if isinstance(value, expr.Expr)
             for node in core.collect_exprs(value)
             if isinstance(node, expr.Call)
             and isinstance(node.target, tensor.Slice)
@@ -367,8 +368,9 @@ class _StorageBindings(core.StmtVisitor[None]):
         value = stmt.value
         if isinstance(value, expr.Call) and isinstance(value.target, memory.TensorView):
             self.found.append((stmt.var.type.layout, value.target.layout, value.type.layout))
-        elif isinstance(value, expr.Call) and isinstance(value.target, memory.AllocTensor):
-            self.found.append((stmt.var.type.layout, value.target.tensor_type.layout, value.type.layout))
+
+    def visit_Allocate(self, stmt, ctx=None):
+        self.found.append((stmt.var.type.layout,))
 
 
 @pytest.mark.parametrize(
@@ -391,8 +393,9 @@ def test_lowered_storage_holds_its_layout_as_the_parser_does(fixture):
         if isinstance(function, core.PrimFunction):
             bindings.visit(function)
     assert bindings.found
-    for held, stored, typed in bindings.found:
-        assert held == stored == typed == types.normalize_layout(stored)
+    for held, *layouts in bindings.found:
+        assert held == types.normalize_layout(held)
+        assert all(layout == held for layout in layouts)
 
 
 @pytest.mark.parametrize(
@@ -418,6 +421,46 @@ def test_lowered_scalar_arithmetic_loads_back_as_dimension_ops(selection):
         assert "if k + 64 < 128:" in again
     else:
         assert again == printed
+
+
+class _Coordinates(core.StmtVisitor[None]):
+    def __init__(self):
+        self.found = []
+
+    def visit_LetStmt(self, stmt, ctx=None):
+        if isinstance(stmt.value, expr.Call) and isinstance(stmt.value.target, dim.MeshCoord):
+            self.found.append((stmt.var.type, stmt.value.type))
+
+
+def test_lowering_binds_a_unit_coordinate_as_a_dimension():
+    """A local view starts at its unit's coordinate, a dimension, which is bound unmaterialized.
+
+    Codegen declares that form as a scalar, the form in which the view reads it. See
+    [types §10](docs/spec/types.md#10-unmaterialized-values).
+    """
+    fixture = FIXTURES / "ops" / "varying_tile_from_fragments.py"
+    lowered = _finalized(cli.load_authored_ir(str(fixture)))
+
+    def coordinate_types(module):
+        coordinates = _Coordinates()
+        for function in module.functions:
+            if isinstance(function, core.PrimFunction):
+                coordinates.visit(function)
+        return coordinates.found
+
+    before = coordinate_types(lowered)
+    assert before
+    assert all(bound == typed == types.TensorType.from_umat_scalar() for bound, typed in before)
+
+    restored = reload(inspection.as_script(lowered), lowered.name)
+    after = coordinate_types(restored)
+    assert len(after) == len(before)
+    for bound, typed in after:
+        assert bound == typed
+        assert typed.shape == ()
+        assert typed.storage is expr.StorageKind.UMAT
+        assert isinstance(typed.layout, types.ShardLayout)
+        assert any(isinstance(attr, types.Varying) for attr in typed.layout.attrs)
 
 
 _UNIT =expr.Var("unit", type=types.TensorType.from_scalar(expr.DType.i64))
@@ -603,7 +646,10 @@ def test_lowering_issues_statically_without_readmission(name, issues, monkeypatc
     assert len(issued) == issues
     for stmt in issued:
         for arg in stmt.args:
-            for node in core.collect_exprs(statements.bindings.get(id(arg), arg)):
+            value = statements.bindings.get(id(arg), arg)
+            if isinstance(value, core.Allocate):
+                continue
+            for node in core.collect_exprs(value):
                 if isinstance(node, expr.Call) and isinstance(node.target, tensor.Slice):
                     assert all(
                         expr.static_dim_value(start) is not None for start in node.args[1].elements

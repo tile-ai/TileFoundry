@@ -32,11 +32,7 @@ def wrap_buffer(signature: codegen.TensorSignature, ctx: context.Context) -> Non
     if not isinstance(shard, types.ShardLayout):
         ctx.emit(f"auto {name}_tensor = {pointer};")
         return
-    preamble, value = render_shard_layout_value(
-        f"{name}_tensor", shard, ctx.dynamic_extents, signature.type.storage, ctx
-    )
-    for line in preamble:
-        ctx.emit(line)
+    value = render_shard_layout_value(shard, ctx.dynamic_extents, signature.type.storage, ctx)
     ctx.emit(f"auto {name}_tensor = tilefoundry::make_shard_tensor({pointer}, {layout}, {value});")
 
 
@@ -64,7 +60,6 @@ def emit_range_dispatch(fn, ctx: context.Context, emit_branch) -> None:
         ctx.dedent()
     ctx.emit("} else {")
     ctx.indent()
-    ctx.leaves()
     ctx.emit("__trap();")
     ctx.dedent()
     ctx.emit("}")

@@ -352,7 +352,7 @@ class CausalStartReuse(AnalysisCase):
 class DataStartProbe(AnalysisCase):
     path: Path = PLACED / "data_started_window.py"
     name: str | None = "DataStart.probe"
-    memory_peaks: Mapping[str, int] = MappingProxyType({"gmem": 3_104, "rmem": 16, "smem": 256})
+    memory_peaks: Mapping[str, int] = MappingProxyType({"gmem": 3_104, "rmem": 8, "smem": 256})
 
     def guard(self, state, problems):
         report = state.report
@@ -377,7 +377,7 @@ class DataStartProbe(AnalysisCase):
 class MeshStartProbe(AnalysisCase):
     path: Path = PLACED / "data_started_window.py"
     name: str | None = "MeshStart.probe"
-    memory_peaks: Mapping[str, int] = MappingProxyType({"gmem": 3_104, "rmem": 8, "smem": 256})
+    memory_peaks: Mapping[str, int] = MappingProxyType({"gmem": 3_104, "rmem": 0, "smem": 256})
 
     def guard(self, state, problems):
         report = state.report
@@ -622,7 +622,7 @@ class SharedWindow(AnalysisCase):
 class PlacedWindow(AnalysisCase):
     path: Path = PLACED / "mesh_pricing.py"
     name: str | None = "PlacedWindow.f"
-    memory_peaks: Mapping[str, int] = MappingProxyType({"gmem": 256 + 4 * 256, "rmem": 8})
+    memory_peaks: Mapping[str, int] = MappingProxyType({"gmem": 256 + 4 * 256, "rmem": 0})
     api: bool = True
 
     def guard(self, state, problems):
@@ -1489,7 +1489,7 @@ EXPECTED = {
     "flash_split_k_decode.FlashSplitKDecode.flash_split_k_decode[ctx=128]": dict(
         memory_peaks={
             "gmem": 526_464,
-            "rmem": 128 * 4 + 8,
+            "rmem": 128 * 4,
             "smem": 34084,
         },
         internal=True,
@@ -1552,7 +1552,7 @@ EXPECTED = {
     "mesh_slice_start.Strided.scan[static]": dict(
         memory_peaks={
             "gmem": 4_352,
-            "rmem": 8,
+            "rmem": 0,
             "smem": 1_408,
         }
     ),
@@ -1656,7 +1656,7 @@ EXPECTED = {
     "varying_ring_bitcast.VaryingRingBitcast.gemm[static]": dict(
         memory_peaks={
             "gmem": 128 * 192 * 2 + 64 * 192 * 2 + 128 * 32 * 4,
-            "rmem": 64 * 32 * 4 + 8,
+            "rmem": 64 * 32 * 4,
             "smem": 64 * 192 * 2 + 32 * 192 * 2,
         }
     ),

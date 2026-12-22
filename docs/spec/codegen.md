@@ -111,11 +111,17 @@ class EmitContext:
     def signature_of(self, fn) -> CallableSignature: ...
     def register_kernel_param(self, var) -> None: ...
     def is_kernel_param(self, var) -> bool: ...
+    def expr(self, node: Expr) -> str: ...
+    def scalar(self, node: Expr) -> str: ...
+    def reference(self, var: Var) -> str: ...
+    def constant(self, node: Constant) -> str: ...
+    def clear_bindings(self) -> None: ...
+    def bind(self, var: Var, value: Expr | Allocate) -> None: ...
+    def bound(self, var: Var) -> Expr | Allocate | None: ...
     def emit(self, line: str) -> None: ...
     def blank(self) -> None: ...
-    def indent(self, always: bool = False) -> None: ...
+    def indent(self) -> None: ...
     def dedent(self) -> None: ...
-    def leaves(self) -> None: ...
     def name_for(self, var) -> str: ...
     def source(self) -> str: ...
     def link(self, project: CMakeProject) -> None: ...
@@ -142,14 +148,17 @@ class Context(EmitContext):  # codegen.cpu.Context
     object.
   - `signature_of` answers from `symbols` ([§4.4](#44-signatures)) and from
     nowhere else; it MUST raise when the function has no row there.
-  - `emit_node` dispatches `Evaluate(op, args)` by the wrapped Op class; all
-    other nodes dispatch by their own class.
+  - `emit_node` writes a statement or function definition. `expr` renders an
+    expression and `scalar` renders an expression at a scalar use. A scalar use
+    reads element zero of a stored rank-0 tensor or a tensor of shape `(1,)`
+    through its reference. A rank-0 unmaterialized variable uses its reference
+    directly. Other tensor shapes are refused at a scalar use.
   - `source` returns accumulated source text, and `capture` temporarily isolates
     only the output buffer while preserving indentation and symbol bindings.
-  - `indent` opens a block. `always` says that its body runs whenever its head
-    is reached, and `leaves` says that the statement being written can leave
-    the function. This context reads neither; a target that asks which lines
-    run on every launch reads both. `CppEmitter` writes a `For` index as an
+  - The statement writer records each `LetStmt` value and each `Allocate`
+    under its variable's identity. Each function definition starts with empty
+    bindings. Emission queries operand facts through `bound` at each use.
+  - `CppEmitter` writes a `For` index as an
     `int` when an `int` holds the start, the stop and the step its bounds allow,
     and every value the index can take: every value from the least start to one
     below the greatest stop, and that value plus the greatest step after the last
@@ -160,10 +169,7 @@ class Context(EmitContext):  # codegen.cpu.Context
     time is an error ([tir §1.2](./tir.md#12-structural-stmts-ircore)) that the
     loop does not check, as a zero divisor is not checked, so the index values
     above count only the steps of at least 1 that its bounds allow.
-    An unsigned start, stop or step is cast to the index type. It opens the body
-    with `always` set when constant bounds run it at least once, and calls
-    `leaves` before it writes a `Return`. Every other block it opens keeps the
-    default.
+    An unsigned start, stop or step is cast to the index type.
   - Dimension arithmetic computes what the IR computes, in one renderer that
     every emitter of a scalar dimension shares. It is each call `dim_range`
     reads as dimension arithmetic: a `Dim*` call, or a rank-0 integer `Binary`
@@ -189,11 +195,11 @@ class Context(EmitContext):  # codegen.cpu.Context
   - `declare` and `parameters` MUST use this context's own Target. Cross-target
     ABI selection MUST NOT occur in core: device packages register writers
     for cross-target calls using the caller's local names.
-  - Core statement traversal MUST use one `CppEmitter`. A registered
-    `(target, Role.EMIT, statement type)` writer overrides core traversal;
-    otherwise core uses its own statement visitor or reports a missing handler
-    naming the node type and Target. Target-specific scalar calls use the same
-    registry.
+  - Core C++ traversal uses `CppEmitter` for statements and expressions.
+    Statement handlers write lines. Expression handlers return text, which
+    `LetStmt` uses in one `auto` declaration. `Allocate` writes the storage
+    declaration. Both entries use the same target registry
+    ([visitor-registry §6](./visitor-registry.md#6-instance-3--codegen)).
   - `exported` is set while codegen writes a parameter list that another
     translation unit reads. While it is set, a target with its own types MUST
     answer with what plain C states. The reading unit can spell only plain C.

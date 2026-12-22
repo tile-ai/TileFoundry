@@ -465,11 +465,8 @@ class Op:
 def parameters_of(cls: type) -> list[ParameterInfo]: ...
 ```
 
-- constraints:
-  - most Ops are pure.
-  - resource-introducing Ops (e.g. `tir.memory.AllocTensor`) with
-    positional-identity requirements MUST be anchored by a `LetStmt`
-    (see [tir §2.3](./tir.md#23-tir-ops)).
+Most Ops are pure. TIR storage declarations use the structural statement
+`Allocate` ([tir §1.2](./tir.md#12-structural-stmts-ircore)).
 
 ```python
 class MemoryEffect(Flag):

@@ -1600,8 +1600,11 @@ class MeshCoord(Op):
 
 - constraints:
   - `axes` is an `i64` scalar, an `i64` vector, or a tuple of `i64` scalars.
-    The result is one `i64` coordinate per mesh axis, with no shard layout. The result
-    is a scalar for a scalar `axes` and a vector of the same length otherwise.
+    The result is one unmaterialized `i64` coordinate per requested mesh axis.
+    Its storage is `UMAT`. A scalar `axes` yields a scalar. A vector or tuple
+    yields a vector of the same length. The result's `ShardLayout` is
+    `Varying` on the axes it reads and `Broadcast` on the others
+    ([shard §6.1](./shard.md#61-shard-attr-semantics)).
   - Type inference MUST reject a mesh that the current `MeshRegion` does not
     bind. Type inference MUST reject a literal mesh axis outside the mesh's rank.
   - Evaluation holds one value per unit of `mesh`

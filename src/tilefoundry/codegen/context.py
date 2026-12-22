@@ -13,7 +13,7 @@ from collections.abc import Callable, Mapping
 
 from tilefoundry import dispatch
 from tilefoundry import target as tilefoundry_target
-from tilefoundry.ir import core, tir
+from tilefoundry.ir import core, expr
 
 from .context_builder import Context
 from .emitter import CppEmitter
@@ -55,6 +55,7 @@ class EmitContext:
         self.lines: list[str] = []
         self.depth = 0
         self.var_names: dict[int, str] = {}
+        self.bindings: dict[int, tuple[expr.Var, expr.Expr | core.Allocate]] = {}
         self.counter = 0
         self.kernel_param_ids: set[int] = set()
 
@@ -99,19 +100,24 @@ class EmitContext:
     def blank(self) -> None:
         self.lines.append("")
 
-    def indent(self, always: bool = False) -> None:
-        """Open a block; *always* says its body runs whenever its head is reached.
-
-        This context does not read *always*; a target asking which lines run on
-        every launch does.
-        """
+    def indent(self) -> None:
         self.depth += 1
 
     def dedent(self) -> None:
         self.depth -= 1
 
-    def leaves(self) -> None:
-        """Say the statement being written can leave the function; this context does not read it."""
+    def clear_bindings(self) -> None:
+        """Start a function with an empty set of local bindings."""
+        self.bindings.clear()
+
+    def bind(self, var: expr.Var, value: expr.Expr | core.Allocate) -> None:
+        """Record a let value or storage declaration by binding identity."""
+        self.bindings[id(var)] = (var, value)
+
+    def bound(self, var: expr.Var) -> expr.Expr | core.Allocate | None:
+        """The value or storage declaration that binds *var*, if recorded."""
+        binding = self.bindings.get(id(var))
+        return None if binding is None else binding[1]
 
     def next_id(self) -> int:
         """The next number of the counter that suffixes every invented name."""
@@ -146,13 +152,26 @@ class EmitContext:
             self.lines = saved_lines
 
     def emit_node(self, node) -> None:
-        """Write *node* through the target Visitor or function orchestrator."""
-        if isinstance(
-            node, (tir.abort.Abort, core.Evaluate, core.For, core.If, core.LetStmt, core.MeshScope, core.Return, core.Sequential, core.While)
-        ):
-            CppEmitter(context=self).visit(node)
-            return
-        self.handler_for(type(node))(node, self)
+        """Write a statement or function definition."""
+        CppEmitter(context=self).visit(node)
+
+    def expr(self, node: expr.Expr) -> str:
+        """Render an expression in this context."""
+        return CppEmitter(context=self).visit_expr(node)
+
+    def scalar(self, node: expr.Expr) -> str:
+        """Render an expression at a scalar use."""
+        return CppEmitter(context=self).scalar(node)
+
+    def reference(self, var: expr.Var) -> str:
+        """The C++ expression that refers to *var*."""
+        return self.name_for(var)
+
+    def constant(self, node: expr.Constant) -> str:
+        """Render a literal outside the shared integer and boolean forms."""
+        raise NotImplementedError(
+            f"Constant value of type {type(node.value).__name__!r} is not supported (only int / bool)."
+        )
 
     def stmt_handler(self, node_type: type) -> Callable | None:
         """Return the optional target-specific statement writer."""

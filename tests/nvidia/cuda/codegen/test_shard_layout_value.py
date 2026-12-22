@@ -66,10 +66,11 @@ def _shard_layout(mesh: types.Mesh) -> types.ShardLayout:
 
 
 def _mesh_layout_line(mesh: types.Mesh) -> str:
-    """The one preamble line that builds the mesh layout value."""
-    preamble, _ = memory.render_shard_layout_value("v", _shard_layout(mesh))
-    (line,) = [entry for entry in preamble if entry.startswith("auto v__mesh_layout")]
-    return line
+    """The mesh construction in the shard layout expression."""
+    rendered = memory.render_shard_layout_value(_shard_layout(mesh))
+    _, factory, mesh_value = rendered.partition("tilefoundry::make_mesh_from_layout<")
+    assert factory
+    return mesh_value.split(", cute::tuple<", 1)[0]
 
 
 def test_a_sliced_mesh_value_carries_its_offset_and_sub_box() -> None:

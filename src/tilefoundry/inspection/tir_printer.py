@@ -7,7 +7,6 @@ from tilefoundry.interfaces import valuation
 from tilefoundry.ir import core, expr, tir, types
 from tilefoundry.ir.expr import op_registry
 from tilefoundry.ir.hir import tensor
-from tilefoundry.ir.tir import memory
 
 from .module_names import definition_names, slot_binding
 from .print_context import DimNames, TirPrintContext, identifier, with_dim_names
@@ -167,14 +166,11 @@ class TirPrinter(PythonPrinter, core.StmtVisitor[list[str]], core.ExprVisitor[st
 
     def visit_LetStmt(self, stmt, ctx=None):
         rendered = self.visit(stmt.value)
-        line = f"{self.indent}{self.visit(stmt.var)} = {rendered}"
+        prefix = f"{self.visit(stmt.var)} = "
+        line = f"{self.indent}{prefix}{rendered}"
         if len(line) + 4 <= LINE_LENGTH or not isinstance(stmt.value, expr.Call):
             return [line]
-        if isinstance(stmt.value.target, memory.AllocTensor):
-            lines = self.wrapped_alloc(stmt)
-        else:
-            lines = self.wrapped_call(f"{self.visit(stmt.var)} = ", rendered)
-        return lines
+        return self.wrapped_call(prefix, rendered)
 
     def wrapped_call(self, prefix: str, rendered: str) -> list[str]:
         head, separator, arguments = rendered.partition("(")
@@ -188,10 +184,13 @@ class TirPrinter(PythonPrinter, core.StmtVisitor[list[str]], core.ExprVisitor[st
             middle = [f"{self.indent}    {part}," for part in split_top_level(content)]
         return [f"{self.indent}{prefix}{head}(", *middle, f"{self.indent})"]
 
-    def wrapped_alloc(self, stmt) -> list[str]:
-        target = stmt.value.target
-        tensor_value = self.print(target.tensor_type, self.context, self.indent + "    ")
+    def visit_Allocate(self, stmt, ctx=None) -> list[str]:
+        head = f"{self.indent}{self.visit(stmt.var)} = T.alloc_tensor("
+        tensor_value = self.print(stmt.var.type, self.context, self.indent + "    ")
         argument = f"tensor_type={tensor_value}"
+        line = f"{head}{argument})"
+        if len(line) + 4 <= LINE_LENGTH:
+            return [line]
         continuation = f"{self.indent}    {argument}"
         if len(continuation) + 4 <= LINE_LENGTH:
             middle = [continuation]
@@ -209,11 +208,7 @@ class TirPrinter(PythonPrinter, core.StmtVisitor[list[str]], core.ExprVisitor[st
                 *field_lines,
                 f"{self.indent}    ]",
             ]
-        return [
-            f"{self.indent}{self.visit(stmt.var)} = T.alloc_tensor(",
-            *middle,
-            f"{self.indent})",
-        ]
+        return [head, *middle, f"{self.indent})"]
 
     def visit_Evaluate(self, stmt, ctx=None):
         return self.emit_evaluate(stmt)
@@ -350,7 +345,7 @@ class BindingCollector(core.StmtVisitor):
     def generic_visit(self, stmt, ctx=None):
         binding = (
             stmt.var
-            if isinstance(stmt, core.LetStmt)
+            if isinstance(stmt, (core.Allocate, core.LetStmt))
             else stmt.binding
             if isinstance(stmt, core.MeshScope)
             else stmt.induction_var

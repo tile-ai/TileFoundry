@@ -1,7 +1,7 @@
 """A Varying value where the type says Broadcast: an argument, a loop carry, a schedule target.
 
-Each GPU's coordinate differs, so a value read from it is Varying; a plain
-parameter or buffer is Broadcast, and each must be written Varying instead.
+Each GPU's coordinate differs, so a value read from it is Varying. The copy
+source declares a Varying layout per lane. A plain parameter or buffer is Broadcast.
 """
 
 from __future__ import annotations
@@ -47,7 +47,7 @@ class ScheduleTarget:
     def run(x: Tensor[(32,), "i64"]) -> Tensor[(32,), "i64"]:
         with Mesh(("cta",), layout=(1,), names=("block",)) as _cta:
             with Mesh(("thread",), layout=(32,), names=("lane",)) as lanes:
-                lane = tf.reshape(lanes.lane, new_shape=(1,))
+                lane = tf.zeros(Tensor[(1,), "i64", (1,) @ {lanes.lane @ V()}, "rmem"])
                 value_dst = tf.empty(Tensor[(1,), "i64", (1,), "rmem"])
                 value = tf.schedule((lane, value_dst), op=T.copy())
                 out = tf.zeros(Tensor[(32,), "i64", None, "gmem"])

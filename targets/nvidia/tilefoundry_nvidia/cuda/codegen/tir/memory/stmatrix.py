@@ -9,7 +9,7 @@ from tilefoundry_nvidia.cuda.ir.tir import memory
 
 
 @codegen.register(target.Target, codegen.Role.EMIT, memory.StMatrix)
-def emit(call, ctx: context.Context) -> None:
+def emit(stmt, ctx: context.Context) -> None:
     raise RuntimeError("tir.cuda.memory.StMatrix: no emitter without stmatrix runtime support")
 
 

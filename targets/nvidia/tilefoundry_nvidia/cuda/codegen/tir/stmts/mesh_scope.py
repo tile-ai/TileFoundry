@@ -137,17 +137,6 @@ def is_dynamic_mesh(mesh: types.Mesh) -> bool:
     return any(s is None for s in mesh.shape)
 
 
-def holds_first_unit(mesh: types.Mesh) -> bool:
-    """Whether the slice *mesh* holds unit 0 of its topologies, which every launch runs.
-
-    A slice holds the unit its base names, so it holds unit 0 -- CTA 0, or
-    thread 0 of each CTA -- when the base is 0. A launcher is handed its grid
-    and block and holds neither against the mesh, so no unit past 0 is known
-    to be launched.
-    """
-    return not is_dynamic_mesh(mesh) and first_unit(mesh) == 0
-
-
 def validate_cuda_topology_levels(tgt: target.Target, names) -> None:
     """Validate names at the CUDA lowering boundary.
 
@@ -165,8 +154,7 @@ def validate_cuda_topology_levels(tgt: target.Target, names) -> None:
 
 
 @codegen.register(cuda_target.Target, codegen.Role.EMIT, core.MeshScope)
-def emit_mesh_scope(node: core.MeshScope, emitter) -> None:
-    ctx = emitter.context
+def emit_mesh_scope(node: core.MeshScope, ctx: context.Context) -> None:
     if ctx.target is None:
         raise RuntimeError("CUDA MeshScope emission requires its Target")
     validate_topology(node.mesh, ctx.target)
@@ -175,7 +163,7 @@ def emit_mesh_scope(node: core.MeshScope, emitter) -> None:
 
     is_slice = isinstance(node.mesh.layout, types.ComposedLayout)
     ctx.emit("{")
-    ctx.indent(always=True)
+    ctx.indent()
     with ctx.nested_mesh_aliases():
         if not is_dynamic_mesh(node.mesh):
             alias = f"{name}_mesh_t"
@@ -185,8 +173,8 @@ def emit_mesh_scope(node: core.MeshScope, emitter) -> None:
             ctx.emit(f"constexpr {alias} {name}_mesh{{}};")
         if is_slice:
             ctx.emit(f"if (tilefoundry::contains({name}_mesh, tilefoundry::unit_ids())) {{")
-            ctx.indent(always=holds_first_unit(node.mesh))
-        emitter.visit(node.body)
+            ctx.indent()
+        ctx.emit_node(node.body)
         if is_slice:
             ctx.dedent()
             ctx.emit("}")

@@ -260,6 +260,11 @@ class TirBuilder:
         self.blocks[-1].bind_var(var)
         return var
 
+    def allocate(self, var: expr.Var) -> expr.Var:
+        self.add(core.Allocate(var))
+        self.blocks[-1].bind_var(var)
+        return var
+
     def build(self, region=None):
         return core.Sequential(tuple(
             core.LetStmt(*entry) if isinstance(entry, tuple) else entry
@@ -346,12 +351,7 @@ class TirBuilder:
                 node,
             )
             if type_.storage is expr.StorageKind.RMEM:
-                storage_type = type_
-                var = expr.Var(stem, type=storage_type)
-                ctx.builder.bind(
-                    var, expr.Call(memory.AllocTensor(tensor_type=storage_type), (), type=storage_type)
-                )
-                return var
+                return ctx.builder.allocate(expr.Var(stem, type=type_))
             if storage_type.storage not in (expr.StorageKind.SMEM, expr.StorageKind.GMEM):
                 raise LoweringError(
                     f"{label(node)} has addressable result in unsupported storage {storage_type.storage}"
@@ -397,10 +397,7 @@ class TirBuilder:
                     one = expr.Var(ctx.names.fresh("stage_one"), type=BINDING)
                     with ctx.builder.region(owner=ctx.storage.declaration_sites[id(node)][0]):
                         for value, number in ((counter, 0), (one, 1)):
-                            ctx.builder.bind(
-                                value,
-                                expr.Call(memory.AllocTensor(tensor_type=BINDING), (), type=BINDING),
-                            )
+                            ctx.builder.allocate(value)
                             ctx.builder.add(
                                 core.Evaluate(memory.Fill(), (value, expr.Constant(number, type=BINDING)))
                             )

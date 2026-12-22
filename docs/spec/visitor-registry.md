@@ -13,7 +13,7 @@ raises `MissingHandlerError` where it is looked up
 The split:
 
 - **`typeinfer`** dispatches on any Expr-producing `Op`'s `Call` —
-  HIR value Ops plus TIR-owned Expr Ops (`tir.memory.{AllocTensor,PtrOf,Span,
+  HIR value Ops plus TIR-owned Expr Ops (`tir.memory.{PtrOf,Span,
   TensorView}`) and the TIR effect Ops with a void result. It
   fills / refreshes `Expr.type`.
 - **`verify`** dispatches on TIR `Stmt` (control-flow / binding /
@@ -37,7 +37,7 @@ flowchart LR
         Reg["<b>Registry</b>"]
         TypeVis["<b>TypeInferVisitor</b>"]
         VerifyVis["<b>verifier Visitor</b>"]
-        CodegenVis["<b>codegen.Visitor</b>"]
+        CodegenVis["<b>codegen.CppEmitter</b>"]
         CostVis["<b>cost.Visitor</b>"]
         TICtx["<b>TypeInferContext</b>"]
         VCtx["<b>verify.Context</b>"]
@@ -46,8 +46,7 @@ flowchart LR
 
     ExprVis --> TypeVis
     StmtExprVis --> VerifyVis
-    StmtVis --> CodegenVis
-    ExprVis --> CodegenVis
+    StmtExprVis --> CodegenVis
     ExprVis --> CostVis
 
     Reg --> TypeVis
@@ -420,8 +419,8 @@ Visitor:
 `TypeInferVisitor` and `inference_type` live in
 `tilefoundry.interfaces.typeinfer`, beside shard propagation. Each other
 visitor lives beside its registry: `cost.Visitor` in
-`tilefoundry.interfaces.cost`, and `codegen.Visitor` in
-`tilefoundry.codegen.visitor`. The verifier's program visitor and the HIR/TIR
+`tilefoundry.interfaces.cost`, and `codegen.CppEmitter` in
+`tilefoundry.codegen.emitter`. The verifier's program visitor and the HIR/TIR
 whole-program verification entry points are not an interface: they live in
 `tilefoundry.verifier` ([§5](#5-instance-2--verify)).
 
@@ -687,7 +686,7 @@ it.
 # tilefoundry.verifier.verify
 class Visitor(StmtExprVisitor[None]):
     def __init__(self, function: PrimFunction): ...   # visible / ever-bound Vars of this function
-    def visit_Sequential(self, stmt, ctx): ...        # also LetStmt, For, While, If, MeshScope, Return, Evaluate
+    def visit_Sequential(self, stmt, ctx): ...        # also Allocate, LetStmt, For, While, If, MeshScope, Return, Evaluate
     def generic_visit(self, stmt, ctx): ...           # any other Stmt: its verify.registry entry, then its Expr fields
     def visit_Var(self, var, ctx): ...                # every use must be visible
     def visit_Call(self, call, ctx): ...              # bound values and embedded ShardLayout meshes
@@ -766,13 +765,14 @@ def register(
 
 Handler signatures:
 
-- `EMIT`: `(node, ctx: EmitContext) -> None`. It writes its lines through
-  `ctx.emit`. It reaches its operands through the context and does not return a
-  fragment. `node` is the `Call` for an Op and the Stmt itself
-  otherwise. `Launch` is the exception. Its `EMIT` handler and the `LAUNCH`
-  handler it forwards to take `(entry, stmt, ctx)`. These arguments are the host
-  entry and the `Evaluate` statement. Both handlers return the launch's text and
-  do not write it.
+- `EMIT`: `(node, ctx: EmitContext)`. In the C++ emitter, statement
+  handlers receive the statement, write through `ctx.emit` and return
+  `None`. For `Evaluate`, the registry key uses its callable's class.
+  Value handlers receive the expression, render operands through `ctx.expr`
+  or `ctx.scalar` and return a string. A `Call` uses its target's class in the
+  key. The emitter checks the result type and reports the class on a mismatch.
+  CPU `Launch` uses `(entry, stmt, ctx)` for both its `EMIT` handler and the
+  `LAUNCH` handler it forwards to. Both return launch text.
 - `CALLEE`: `(signature: Signature, ctx: EmitContext) -> tuple[str, ...]` —
   the C++ parameters this one logical parameter declares. Any derived name it
   invents there is its own and is never parsed back.
@@ -784,28 +784,18 @@ Handler signatures:
 # example
 # one handler per (target, position, class):
 @codegen.register(Target, Role.EMIT, ReLU)
-def _(call: Call, ctx: EmitContext) -> None: ...
+def _(stmt: Evaluate, ctx: EmitContext) -> None: ...
 @codegen.register(Target, Role.EMIT, For)
 def _(node: For, ctx: EmitContext) -> None: ...
+@codegen.register(Target, Role.EMIT, PtrOf)
+def _(node: Call, ctx: EmitContext) -> str: ...
 @codegen.register(Target, Role.CALLEE, TensorSignature)
 def _(sig: TensorSignature, ctx: EmitContext) -> tuple[str, ...]: ...
 ```
 
-`codegen.Visitor`, in `tilefoundry.codegen.visitor`:
-
-```python
-class Visitor:  # codegen.Visitor
-    """Dispatch a node to the handler that writes it, for a caller holding a registry."""
-
-    def __init__(self, ctx, registry: Registry, *, target: type): ...
-    def emit_stmt(self, stmt: Stmt) -> None: ...   # Stmt-side entry
-    def emit_expr(self, expr: Expr) -> None: ...   # Op-side entry, through the Call
-```
-
-- constraints:
-  - A Stmt is reached by its own class. An Op is reached through the `Call`
-    carrying it. So the visitor has two entries. `target` is the key's first
-    dimension, not diagnostic text. A leaf `Expr` has no emission of its own and raises.
+`codegen.CppEmitter` visits statements through `visit` and renders expressions
+through `visit_expr`. Target registration takes precedence over built-in
+statement traversal. Unsupported expressions raise before a declaration is written.
 
 User extension path — adding a new Stmt `MyIntrinsic`:
 

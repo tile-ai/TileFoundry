@@ -67,17 +67,6 @@ def runtime_total(ty, ctx: context.Context) -> object:
     return utils.shape_runtime_total(materialised_shape_dyn(ty), ctx.dynamic_extents)
 
 
-def tensor_expr(var, ctx: context.Context) -> str:
-    """Tensor expr.
-
-    Kernel-param tensor operands are accessed through the cute wrap
-    (``<name>_tensor``) the PrimFunction emitter materialises at the
-    top of the body; non-param vars are referenced directly.
-    """
-    base = ctx.name_for(var)
-    return f"{base}_tensor" if ctx.is_kernel_param(var) else base
-
-
 def extent_entry(e) -> str:
     """A cute shape entry: static extents stay in the type, dynamic ones do not."""
     return f"cute::Int<{int(e)}>{{}}" if isinstance(e, int) else str(e)
@@ -154,11 +143,11 @@ def cpp_dtype(ty, ctx: context.Context) -> str:
 
 
 @codegen.register(target.Target, codegen.Role.EMIT, tir.arith.Binary)
-def emit_binary(call, ctx: context.Context) -> None:
-    lhs, rhs, dst = call.args
-    lhs_n = tensor_expr(lhs, ctx)
-    rhs_n = tensor_expr(rhs, ctx)
-    dst_n = tensor_expr(dst, ctx)
+def emit_binary(stmt, ctx: context.Context) -> None:
+    lhs, rhs, dst = stmt.args
+    lhs_n = ctx.expr(lhs)
+    rhs_n = ctx.expr(rhs)
+    dst_n = ctx.expr(dst)
 
     lhs_modes = broadcast_modes(
         materialised_shape(dst.type),
@@ -177,7 +166,7 @@ def emit_binary(call, ctx: context.Context) -> None:
         rhs_n = broadcast_view(rhs_n, modes, ctx)
 
     fn = binary_fn(
-        BINARY_TAG[call.target.kind],
+        BINARY_TAG[stmt.callable.kind],
         cpp_dtype(dst.type, ctx),
         (cpp_dtype(lhs.type, ctx), cpp_dtype(rhs.type, ctx)),
     )
@@ -197,16 +186,16 @@ def emit_binary(call, ctx: context.Context) -> None:
 
 @codegen.register(target.Target, codegen.Role.EMIT, tir.arith.Unary)
 @codegen.register(target.Target, codegen.Role.EMIT, tir.cast.Cast)
-def emit_unary(call, ctx: context.Context) -> None:
+def emit_unary(stmt, ctx: context.Context) -> None:
     """One source, always the bare tag -- a unary needs no lambda.
 
     An effect-form ``Cast`` is ``UnaryKind.CAST``: the store into the
     destination converts, so its functor is the identity.
     """
-    src, dst = call.args
-    src_n = tensor_expr(src, ctx)
-    dst_n = tensor_expr(dst, ctx)
-    kind = expr.UnaryKind.CAST if isinstance(call.target, tir.cast.Cast) else call.target.kind
+    src, dst = stmt.args
+    src_n = ctx.expr(src)
+    dst_n = ctx.expr(dst)
+    kind = expr.UnaryKind.CAST if isinstance(stmt.callable, tir.cast.Cast) else stmt.callable.kind
     tag = UNARY_TAG[kind]
     n = dyn_clip(dst, (src,), ctx)
     if n is None:
