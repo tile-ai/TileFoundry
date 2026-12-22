@@ -8,7 +8,6 @@ destination tensor must already have been materialised by an ``Allocate``.
 from __future__ import annotations
 
 from tilefoundry import codegen
-from tilefoundry.ir import expr
 from tilefoundry.ir.tir import nn
 from tilefoundry_nvidia.cuda import target
 
@@ -16,8 +15,6 @@ from tilefoundry_nvidia.cuda import target
 @codegen.register(target.Target, nn.ReLU)
 def emit(stmt, ctx: "CudaEmitter") -> None:
     src, dst = stmt.args[0], stmt.args[1]
-    if not isinstance(src, expr.Var) or not isinstance(dst, expr.Var):
-        raise RuntimeError("tir.nn.ReLU: demo path expects Var operands on both sides")
     src_name = ctx.expr(src)
     dst_name = ctx.expr(dst)
     ctx.emit(

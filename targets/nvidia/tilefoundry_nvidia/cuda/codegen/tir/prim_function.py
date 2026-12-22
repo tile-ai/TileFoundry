@@ -9,7 +9,7 @@ kernel in a translation unit runs at the geometry that unit states once.
 
 from __future__ import annotations
 
-from tilefoundry.ir import core, expr, pattern, types, utils
+from tilefoundry.ir import expr, types, utils
 from tilefoundry_nvidia.cuda.codegen import abi
 
 from .memory import render_shard_layout_value
@@ -37,8 +37,8 @@ def wrap_buffer(param: expr.Var, ctx: "CudaEmitter") -> None:
 def emit_range_dispatch(fn, ctx: "CudaEmitter", emit_branch) -> None:
     """Emit the common range selection, delegating each selected variant body."""
     for index, variant in enumerate(fn.variants):
-        declared = range_over_one_dimension(fn, variant)
-        subject = dispatch_subject(fn, declared, ctx)
+        declared = variant.specializations[0]
+        subject = ctx.dynamic_extents[declared.dim_var]
         opening = "if" if index == 0 else "} else if"
         ctx.emit(f"{opening} (({declared.lo} <= {subject}) && ({subject} <= {declared.hi})) {{")
         ctx.indent()
@@ -49,28 +49,6 @@ def emit_range_dispatch(fn, ctx: "CudaEmitter", emit_branch) -> None:
     ctx.emit("__trap();")
     ctx.dedent()
     ctx.emit("}")
-
-
-def range_over_one_dimension(fn: core.PrimFunction, variant: core.PrimFunction) -> pattern.Range:
-    """The pattern selecting *variant*, which a branch can only be a range."""
-    declared = variant.specializations[0]
-    if not isinstance(declared, pattern.Range):
-        raise NotImplementedError(
-            f"CUDA dispatch: {fn.name!r} selects {variant.name!r} by "
-            f"{type(declared).__name__}; only a range over one dimension is written"
-        )
-    return declared
-
-
-def dispatch_subject(fn: core.PrimFunction, declared: pattern.Range, ctx: "CudaEmitter") -> str:
-    """Where this kernel reads the dimension *pattern* ranges over."""
-    subject = ctx.dynamic_extents.get(declared.dim_var)
-    if subject is None:
-        raise ValueError(
-            f"CUDA dispatch: {fn.name!r} selects on {declared.dim_var!r}, which "
-            f"no parameter's type leaves open, so the kernel is never told it"
-        )
-    return subject
 
 
 __all__ = [

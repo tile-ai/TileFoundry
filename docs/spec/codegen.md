@@ -168,8 +168,9 @@ it MUST NOT select a target's runtime implementation tier.
 An emitter writes the functions in its group. `finish()` assembles the file
 preamble, declarations, and definitions in that order. For a CUDA skeleton,
 the device body definitions precede the kernel and launcher definitions.
-The preamble carries includes, macros, and template specializations, and
-includes device state only where a function uses it.
+The preamble carries includes, macros, and template specializations. It defines
+device state only where a function uses it. External declarations that reserve
+no storage may appear in every source file.
 
 ### 4.2 `LinkableModule`
 

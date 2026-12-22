@@ -12,7 +12,7 @@ from pathlib import Path
 from tilefoundry import codegen
 from tilefoundry.ir import expr
 
-from .abi import topology_enumerator
+from .abi import ALLOCATION_BYTES, topology_enumerator
 from .templates import render
 
 Geometry = tuple[tuple[object, object, object], tuple[object, object, object]]
@@ -39,6 +39,7 @@ def preamble(kernels, launches, topology_domains, grid_barrier_state) -> str:
     topologies = topology_domains[id(kernels[0])].topologies
     return render(
         "cuda_preamble.cu.j2",
+        allocation_bytes=ALLOCATION_BYTES,
         program_topology=topology_enumerator(topologies[0].name if topologies else "cta"),
         topology_sizes=topology_sizes(geometry),
         dynamic_cta=expr.static_dim_value(geometry[0][0]) is None,

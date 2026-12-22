@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from contextlib import ExitStack, contextmanager
 
-from tilefoundry import services, utils
+from tilefoundry import services, target, utils
 from tilefoundry.interfaces import valuation, verify
 from tilefoundry.ir import core, dim, expr, pattern, tir, types
 from tilefoundry.ir import utils as ir_utils
@@ -284,7 +284,7 @@ def verify_prim_function(fn: core.PrimFunction, *, ctx: valuation.Context | None
             )
         verify_prim_function(variant, ctx=ctx)
 
-    verify_ctx = verify.Context()
+    verify_ctx = verify.Context(function=fn)
     if ctx is not None:
         verify_ctx = verify.Context(
             module=ctx.module, function=fn, target=ctx.target, topologies=ctx.topologies
@@ -436,6 +436,17 @@ class Visitor(core.StmtExprVisitor[None]):
 
     def visit_MeshScope(self, stmt, ctx):
         verify_value_layouts(stmt.binding)
+        if self.function.target is not None:
+            facts = self.function.target.get_facts(target.TopologyFacts)
+            supported = tuple(topology.name for topology in facts.topologies)
+            if supported:
+                for topology in stmt.mesh.topologies:
+                    name = types.topology_name(topology)
+                    if name not in supported:
+                        raise expr.VerifyError(
+                            f"MeshScope in {self.function.name!r}: topology {name!r} is unsupported; "
+                            f"target supports {{{', '.join(supported)}}}"
+                        )
         with self.bind(stmt.binding, stmt):
             self.visit(stmt.body, ctx.enter_region(stmt))
 
@@ -665,7 +676,8 @@ def verify_launch(stmt: core.Evaluate, fn, ctx):
     grid_z, block_x, block_y, block_z, *forwarded))``. An HIR callee's arguments
     were written and checked by the host-entry pass that built the Launch
     ([passes §7.3](docs/spec/passes.md#73-inserthostentrypass)). Here
-    forwarded arguments must be tensor variables before resolving the callee.
+    forwarded arguments must be global or host tensor variables before
+    resolving the callee.
     """
     if not isinstance(fn.target, cpu.Target):
         raise expr.VerifyError(f"Launch in {fn.name!r}: a launch must be in a CPU function")
@@ -689,8 +701,14 @@ def verify_launch(stmt: core.Evaluate, fn, ctx):
     for extent in stmt.args[1:7]:
         verify_launch_extent(extent, extent_params, ref.name)
     for i, arg in enumerate(forwarded):
-        if not isinstance(ctx.type_of(arg), types.TensorType):
+        arg_type = ctx.type_of(arg)
+        if not isinstance(arg_type, types.TensorType):
             raise expr.VerifyError(f"Launch of {ref.name!r}: forwarded arg[{i}] must be a tensor")
+        if arg_type.storage not in (expr.StorageKind.GMEM, expr.StorageKind.HOST):
+            raise expr.VerifyError(
+                f"Launch of {ref.name!r} in {fn.name!r}: forwarded arg[{i}] {arg.name!r} "
+                f"must be in global or host memory, got {arg_type.storage!r}"
+            )
     if ctx.module is None:
         return
     callee, _ = resolve_callee(ref, ctx)

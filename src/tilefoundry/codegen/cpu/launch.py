@@ -44,15 +44,10 @@ def storage_check_line(name: str, storage, callee_target) -> str:
     """Refuse a tensor that is not where the parameter's storage says it is."""
     if storage == expr.StorageKind.HOST:
         device_type = "kDLCPU"
-    elif storage == expr.StorageKind.GMEM:
+    else:
         if callee_target.torch_device_type() != "cuda":
             raise target.UnsupportedCapabilityError(f"{target.summary(callee_target)}: no host launch")
         device_type = "kDLCUDA"
-    else:
-        raise ValueError(
-            f"emit_host_module: parameter {name!r} storage {storage!r} cannot "
-            f"be a host ABI tensor argument (kernel-internal storage or unset)"
-        )
     return (
         f"if ({name}.device().device_type != {device_type}) "
         f'throw std::runtime_error("tilefoundry: argument {name!r} must be a '

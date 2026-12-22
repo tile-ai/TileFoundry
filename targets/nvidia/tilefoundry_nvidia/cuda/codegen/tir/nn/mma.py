@@ -17,10 +17,6 @@ from tilefoundry_nvidia.cuda.ir.tir import nn
 @codegen.register(target.Target, nn.TiledMma)
 def emit(stmt, ctx: "CudaEmitter") -> None:
     acc, lhs, rhs = stmt.args[0], stmt.args[1], stmt.args[2]
-    if not isinstance(lhs, expr.Var) or not isinstance(rhs, expr.Var) or not isinstance(acc, expr.Var):
-        raise RuntimeError(
-            "tir.cuda.nn.TiledMma: codegen path expects Var operands on acc/lhs/rhs"
-        )
     a = ctx.expr(acc)
     l = ctx.expr(lhs)
     r = ctx.expr(rhs)

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from tilefoundry import target
 from tilefoundry.ir import core, tir, types, utils
 from tilefoundry_nvidia.cuda.codegen import abi
 from tilefoundry_nvidia.cuda.codegen.tir import cute_layout
@@ -20,17 +19,6 @@ def resolved(topology: types.Topology | str) -> types.Topology:
 
 def program_topologies(mesh: types.Mesh) -> tuple[types.Topology, ...]:
     return tuple(resolved(t) for t in mesh.topologies)
-
-
-def validate_topology(mesh: types.Mesh, tgt) -> None:
-    """Validate that the target supports every program topology.
-
-    Each program topology a mesh binds must be one this target
-    supports; finer groupings (e.g. warp) belong in the mesh layout, not as a
-    program topology. Defense-in-depth alongside the declared-topology
-    check at lowering entry.
-    """
-    validate_cuda_topology_levels(tgt, (resolved(t).name for t in mesh.topologies))
 
 
 def raw_groups(mesh: types.Mesh) -> tuple[tuple, tuple]:
@@ -136,24 +124,7 @@ def is_dynamic_mesh(mesh: types.Mesh) -> bool:
     return any(s is None for s in mesh.shape)
 
 
-def validate_cuda_topology_levels(tgt: target.Target, names) -> None:
-    """Validate names at the CUDA lowering boundary.
-
-    See docs/spec/target.md § Topology levels.
-    """
-    supported = tuple(
-        topology.name for topology in tgt.get_facts(target.TopologyFacts).topologies
-    )
-    for name in names:
-        if name not in supported:
-            raise ValueError(
-                f"cuda target supports {{{', '.join(supported)}}} "
-                f"topologies; got {name!r}"
-            )
-
-
 def emit_mesh_scope(node: core.MeshScope, ctx: "CudaEmitter") -> None:
-    validate_topology(node.mesh, ctx.target)
     name = ctx.name_for(node.binding)
     ctx.emit(f"// mesh scope: {program_topologies(node.mesh)[0].name}")
 
@@ -184,5 +155,4 @@ __all__ = [
     "mesh_type",
     "program_topologies",
     "raw_groups",
-    "validate_cuda_topology_levels",
 ]

@@ -11,7 +11,7 @@ from tilefoundry.interfaces import valuation
 from tilefoundry.ir import core, expr, types
 from tilefoundry_nvidia.cuda import target as cuda_target
 
-from .abi import ALLOCATION_BYTES, check_parameter_names, dtype_to_cpp, materialised_layout
+from .abi import check_parameter_names, dtype_to_cpp, materialised_layout
 from .hir import device_function
 from .launcher import PLACEMENT, PLACEMENT_CTYPE, CudaLauncherEmitter, kernel_symbol
 from .module import CudaLinkableModule, preamble
@@ -58,7 +58,6 @@ class CudaEmitter(codegen.CppEmitter):
         self.dynamic_extents: dict[str, str] = {}
         self.next_barrier_id = 1
         self.needs_grid_barrier_state = False
-        self.names_smem_base = False
         self.declarations: list[str] = []
         self.device_definitions: list[str] = []
         if program is None:
@@ -133,7 +132,7 @@ class CudaEmitter(codegen.CppEmitter):
         self.indent()
         if self.program.unit_ids:
             self.emit(f"tilefoundry::placement({PLACEMENT});")
-        self.declare_smem_base(lambda emitter: write_body(fn))
+        write_body(fn)
         self.dedent()
         self.emit("}")
         self.blank()
@@ -180,25 +179,6 @@ class CudaEmitter(codegen.CppEmitter):
             gpu_code=self.target.architecture.gpu_code,
         )
 
-    def declare_smem_base(self, write: Callable[[CudaEmitter], None]) -> None:
-        """Run *write*, declaring the dynamic shared-memory base ahead of it if it names the base.
-
-        The base addresses the kernel's whole dynamic shared memory, so it is
-        declared once before the first statement, where every later scope can
-        reach it.
-        """
-        self.names_smem_base = False
-        body = self.capture(write)
-        if self.names_smem_base:
-            self.emit(f"extern __shared__ __align__({ALLOCATION_BYTES}) unsigned char smem_base[];")
-        if body:
-            self.lines.extend(body.split("\n"))
-
-    def smem_base(self) -> str:
-        """Name the byte-addressed dynamic shared-memory base."""
-        self.names_smem_base = True
-        return "smem_base"
-
     def visit_Var(self, var: expr.Var, ctx=None) -> str:
         name = self.name_for(var)
         return f"{name}_tensor" if self.is_kernel_param(var) else name
@@ -206,8 +186,7 @@ class CudaEmitter(codegen.CppEmitter):
     def visit_Constant(self, node: expr.Constant, ctx=None) -> str:
         if isinstance(node.type, types.PointerType):
             cpp_type = dtype_to_cpp(node.type.dtype.name)
-            base = self.smem_base()
-            return f"cute::make_smem_ptr(reinterpret_cast<{cpp_type} *>({base} + {node.value}))"
+            return f"cute::make_smem_ptr(reinterpret_cast<{cpp_type} *>(tilefoundry_smem_base + {node.value}))"
         if isinstance(node.value, float):
             return str(node.value)
         return super().visit_Constant(node, ctx)

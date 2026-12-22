@@ -9,13 +9,13 @@ from tilefoundry_nvidia.cuda.ir.tir import memory
 
 
 @pytest.mark.parametrize(
-    "op, reason",
+    "op",
     (
-        (memory.StMatrix(), "stmatrix runtime support"),
-        (memory.CopyReduceAsyncTensor(), "host-encoded tensor maps"),
+        memory.StMatrix(),
+        memory.CopyReduceAsyncTensor(),
     ),
 )
-def test_declared_transfer_requires_runtime_support(op, reason):
+def test_declared_transfer_requires_runtime_support(op):
     context = cuda_codegen.CudaEmitter(target=cuda.Target("nvidia.h200_sxm"))
-    with pytest.raises(RuntimeError, match="no emitter without " + reason):
+    with pytest.raises(RuntimeError, match=rf"no codegen handler for {type(op).__name__} on cuda\.Target"):
         context.visit(core.Evaluate(op, ()))

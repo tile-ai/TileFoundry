@@ -69,6 +69,23 @@ def render_layout_value(layout: types.LayoutBase, dim_value, stride) -> str:
     raise NotImplementedError(f"tensor_view: no CuTe layout value for {type(layout).__name__}")
 
 
+def layout_entry(value, dynamic_extents, *, operand=False) -> str:
+    """Render a static CuTe integer, a mapped extent, or dimension arithmetic."""
+    if isinstance(value, int) and not isinstance(value, bool):
+        return codegen.integer_literal(value) if operand else f"cute::Int<{value}>{{}}"
+    if isinstance(value, expr.Constant) and isinstance(value.value, int):
+        return codegen.integer_literal(value.value)
+    if isinstance(value, expr.DimVar) and dynamic_extents is not None:
+        extent = dynamic_extents.get(value.name)
+        if extent is not None:
+            return extent
+    if isinstance(value, expr.Call):
+        text = codegen.render_dim_call(value, lambda arg: layout_entry(arg, dynamic_extents, operand=True))
+        if text is not None:
+            return text
+    raise NotImplementedError(f"cannot render layout entry {value!r}")
+
+
 def scope_mesh_value(mesh, ctx) -> "str | None":
     """The name of the enclosing scope's mesh object, when it is this mesh."""
     if ctx is None or not hasattr(ctx, "mesh_aliases"):
@@ -211,24 +228,6 @@ def render_shard_layout_value(sl: types.ShardLayout, dynamic_extents=None, stora
     mesh_axes = types.flatten(types.plain_layout(stated))
     topo = topos[0]
 
-    def global_dim(d):
-        if isinstance(d, int):
-            return f"cute::Int<{d}>{{}}"
-        if isinstance(d, expr.DimVar):
-            if not dynamic_extents:
-                raise NotImplementedError(
-                    f"render_shard_layout_value: dynamic layout dim {d.name!r} "
-                    f"requires a runtime shape mapping"
-                )
-            scalar = dynamic_extents.get(d.name)
-            if scalar is None:
-                raise ValueError(
-                    f"render_shard_layout_value: dynamic layout dim {d.name!r} "
-                    f"has no runtime shape scalar"
-                )
-            return scalar
-        raise NotImplementedError(f"render_shard_layout_value: unsupported layout dim {d!r}")
-
     n_dynamic = sum(1 for d in mesh_axes.shape if d is None)
     if n_dynamic > 1:
         raise NotImplementedError(
@@ -247,7 +246,7 @@ def render_shard_layout_value(sl: types.ShardLayout, dynamic_extents=None, stora
 
     attrs = ", ".join(render_attr(a) for a in sl.attrs)
     sl_layout = render_layout_value(
-        sll, global_dim, lambda s: static_dim(s, "shard layout stride")
+        sll, lambda d: layout_entry(d, dynamic_extents), lambda s: static_dim(s, "shard layout stride")
     )
     mesh = scope_mesh_value(sl.mesh, ctx)
     if mesh is None:
@@ -575,6 +574,7 @@ def render_tensor_view(pointer: expr.Expr, type_: types.TensorType, layout, ctx:
 __all__ = [
     "alignment",
     "emit_paired",
+    "layout_entry",
     "plain_layout_value",
     "register_start",
     "require_register_window",

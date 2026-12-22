@@ -16,13 +16,12 @@ from pathlib import Path
 import pytest
 
 from tests.core.target.test_target import _provider_target
-from tilefoundry import CompilerOptions, analysis, build, cli, codegen, jit, target
+from tilefoundry import CompilerOptions, analysis, build, cli, codegen, jit, target, verifier
 from tilefoundry.dsl import *
-from tilefoundry.ir import core
+from tilefoundry.ir import core, expr, types
 from tilefoundry.target import cpu
 from tilefoundry_nvidia import cuda
 from tilefoundry_nvidia.cuda import target as cuda_target
-from tilefoundry_nvidia.cuda.codegen.tir import stmts
 
 PLACED = Path(__file__).parents[1] / "fixtures" / "placed"
 
@@ -101,12 +100,19 @@ def test_performance_refuses_missing_compute_rate() -> None:
         analysis.analyze(*analysis.check_program(subject, function), analysis="performance")
 
 
-def test_topology_validation_uses_emission_target() -> None:
+def test_topology_verifier_uses_function_target() -> None:
     custom = ExtraTopologyCudaTarget("nvidia.h200_sxm")
 
-    stmts.validate_cuda_topology_levels(custom, ("custom",))
-    with pytest.raises(ValueError, match=r"supports \{gpu, cta, thread, custom, unknown\}"):
-        stmts.validate_cuda_topology_levels(custom, ("warp",))
+    def verify_scope(level) -> None:
+        mesh = types.Mesh((level,), types.Layout((1,)))
+        binding = expr.Var("scope", type=types.TupleType.Void)
+        scope = core.MeshScope(mesh, binding, core.Sequential(()))
+        function = core.PrimFunction("scoped", (), core.Sequential((scope,)), target=custom, output_count=0)
+        verifier.verify_prim_function(function)
+
+    verify_scope("custom")
+    with pytest.raises(expr.VerifyError, match=r"MeshScope in 'scoped': topology 'warp'.*supports \{gpu, cta, thread, custom, unknown\}"):
+        verify_scope(types.Topology("warp", 1))
 
 
 def test_registration_rejects_invalid_providers() -> None:

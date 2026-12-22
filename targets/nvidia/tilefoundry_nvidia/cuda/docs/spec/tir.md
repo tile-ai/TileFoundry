@@ -433,10 +433,10 @@ not the thread that waits for it.
 **Each lowers to its instruction, not to a runtime entry.** The runtime
 publishes no `ops::` entry for any of them, and none of it is an op
 ([runtime §2.6](./runtime.md#26-cudaops)). An mbarrier is one shared-memory
-word that every unit of the mesh shares. A `ShardLayout` on it may only mark
-it Broadcast, which names one word for every unit it covers. Codegen refuses a
-layout that splits it or marks it Partial: `CopyAsyncBulk` arrives once per
-CTA, so a word that differed between units would leave the others waiting.
+word that every unit of the mesh shares. For these Ops and `CopyAsyncBulk`,
+any shard attributes in the physical projection of the barrier layout MUST be
+`Broadcast`. Verification enforces this rule. `CopyAsyncBulk` arrives once
+per CTA, so a word that differed between units would leave the others waiting.
 Each entry below names the `mbarrier.*` instruction that its emitter writes at
 the call site. The entry also names the generic-to-shared conversion that the
 instruction takes. The entries name `.shared::cta` explicitly, so the assembler

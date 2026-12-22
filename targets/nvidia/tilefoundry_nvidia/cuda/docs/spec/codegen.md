@@ -37,19 +37,16 @@ class CudaEmitter(CppEmitter):
 
     def bind_extents(self, params) -> None: ...
     def alloc_barrier_id(self) -> int: ...
-    def declare_smem_base(self, write: Callable[[CudaEmitter], None]) -> None: ...
-    def smem_base(self) -> str: ...
 ```
 
 - constraints:
   - `bind_extents` records the generated names of the dynamic extents in
     parameter types. The emitter clears those names and the named barrier
     counter when it starts a kernel. Variants share their kernel's counter.
-  - Each kernel declares one byte-addressed dynamic shared-memory base, ahead
-    of its first statement, when its body names the base through `smem_base`.
-    `declare_smem_base` writes the body first so every scope in the kernel
-    reaches that one declaration. Numeric `TensorView` addresses add byte
-    offsets before conversion to CuTe shared-memory pointers.
+  - Each CUDA source file includes one declaration of the byte-addressed
+    dynamic shared-memory base `tilefoundry_smem_base` in its preamble. Numeric
+    `TensorView` addresses add byte offsets to this base before conversion to
+    CuTe shared-memory pointers.
   - Handlers obtain type spellings from `abi.py` and hardware counters
     from the emitter. `Copy` derives its alignment arguments and `TensorView` derives
     its register windows from the recorded variable bindings when they are used.
