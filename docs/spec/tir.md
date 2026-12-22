@@ -215,7 +215,8 @@ resolved and an `Evaluate(FunctionRef)` is rejected):
   IR nodes; lowering recipes are rejected. Op and FunctionRef callables are
   permitted.
 - **`LetStmt` typing**. `LetStmt.var.type` MUST equal the typeinfer
-  of `LetStmt.value`.
+  of `LetStmt.value`. The value MUST NOT be a `Var` with `TensorType`
+  whose storage is other than `umat`.
 - **`Allocate` typing**. `Allocate.var.type` MUST be a `TensorType` with
   concrete storage other than `umat`.
 - **Bound values**. A tensor, a tuple and a tuple element reach codegen

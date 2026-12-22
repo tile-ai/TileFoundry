@@ -16,9 +16,7 @@ def barrier_word(var, ctx: context.Context) -> str:
     barrier whole on every unit. ``CopyAsyncBulk`` arrives once per CTA, and a
     word that differed between units would leave the others waiting.
     """
-    base = ctx.name_for(var)
-    if ctx.is_kernel_param(var):
-        base = f"{base}_tensor"
+    base = ctx.expr(var)
     layout = context.materialised_layout(getattr(getattr(var, "type", None), "layout", None))
     if isinstance(layout, types.ShardLayout):
         if not all(isinstance(attr, types.Broadcast) for attr in layout.attrs):
@@ -36,9 +34,9 @@ def smem_addr(var, ctx: context.Context) -> str:
 
 
 @codegen.register(target.Target, codegen.Role.EMIT, sync.MBarrierInit)
-def emit_init(call, ctx: context.Context) -> None:
-    addr = smem_addr(call.args[0], ctx)
-    count = int(call.target.arrive_count)
+def emit_init(stmt, ctx: context.Context) -> None:
+    addr = smem_addr(stmt.args[0], ctx)
+    count = int(stmt.callable.arrive_count)
     ctx.emit(
         f'asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;\\n" '
         f':: "r"({addr}), "r"({count}u));'
@@ -46,9 +44,9 @@ def emit_init(call, ctx: context.Context) -> None:
 
 
 @codegen.register(target.Target, codegen.Role.EMIT, sync.MBarrierArriveExpectTx)
-def emit_arrive_expect_tx(call, ctx: context.Context) -> None:
-    addr = smem_addr(call.args[0], ctx)
-    tx = int(call.target.tx_bytes)
+def emit_arrive_expect_tx(stmt, ctx: context.Context) -> None:
+    addr = smem_addr(stmt.args[0], ctx)
+    tx = int(stmt.callable.tx_bytes)
     body = (
         "{\\n  .reg .b64 state;\\n"
         "  mbarrier.arrive.expect_tx.shared::cta.b64 state, [%0], %1;\\n}\\n"
@@ -57,9 +55,9 @@ def emit_arrive_expect_tx(call, ctx: context.Context) -> None:
 
 
 @codegen.register(target.Target, codegen.Role.EMIT, sync.MBarrierWaitParity)
-def emit_wait_parity(call, ctx: context.Context) -> None:
-    addr = smem_addr(call.args[0], ctx)
-    phase = codegen.render_scalar_expr(call.args[1], ctx)
+def emit_wait_parity(stmt, ctx: context.Context) -> None:
+    addr = smem_addr(stmt.args[0], ctx)
+    phase = ctx.scalar(stmt.args[1])
     ctx.emit("{")
     ctx.indent()
     ctx.emit("unsigned tilefoundry_mbarrier_ready = 0u;")
@@ -81,8 +79,8 @@ def emit_wait_parity(call, ctx: context.Context) -> None:
 
 
 @codegen.register(target.Target, codegen.Role.EMIT, sync.MBarrierInvalidate)
-def emit_invalidate(call, ctx: context.Context) -> None:
-    addr = smem_addr(call.args[0], ctx)
+def emit_invalidate(stmt, ctx: context.Context) -> None:
+    addr = smem_addr(stmt.args[0], ctx)
     ctx.emit(f'asm volatile("mbarrier.inval.shared::cta.b64 [%0];\\n" :: "r"({addr}));')
 
 

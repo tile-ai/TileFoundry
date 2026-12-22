@@ -9,11 +9,11 @@ from tilefoundry_nvidia.cuda.codegen import context
 
 
 @codegen.register(target.Target, codegen.Role.EMIT, tir.clamp.Clamp)
-def emit(call, ctx: context.Context) -> None:
-    src, dst = call.args
-    op = call.target
-    src_n = ctx.name_for(src)
-    dst_n = ctx.name_for(dst)
+def emit(stmt, ctx: context.Context) -> None:
+    src, dst = stmt.args
+    op = stmt.callable
+    src_n = ctx.expr(src)
+    dst_n = ctx.expr(dst)
     ctx.emit(
         f"tilefoundry::ops::elementwise({dst_n}, tilefoundry::primitive::clamp_op{{"
         f"{float(op.min_val)}f, {float(op.max_val)}f}}, {src_n});"

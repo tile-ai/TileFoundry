@@ -369,11 +369,20 @@ class Visitor(core.StmtExprVisitor[None]):
         verify_value_layouts(var)
 
     def visit_LetStmt(self, stmt, ctx):
-        outer, self.let_value = self.let_value, stmt.value
+        value = stmt.value
+        outer, self.let_value = self.let_value, value
         try:
-            self.visit_expr(stmt.value, ctx)
+            self.visit_expr(value, ctx)
         finally:
             self.let_value = outer
+        if (
+            isinstance(value, expr.Var)
+            and isinstance(value.type, types.TensorType)
+            and value.type.storage is not expr.StorageKind.UMAT
+        ):
+            raise expr.VerifyError(
+                f"LetStmt {stmt.var.name!r} cannot alias a stored tensor Var {value.name!r}"
+            )
         held = stmt.value.elements if isinstance(stmt.value, expr.Tuple) else ()
         for index, element in enumerate(held):
             if not isinstance(element, (expr.Var, expr.Constant)):

@@ -44,7 +44,7 @@ def emit_plain_alloc(
 
 
 @codegen.register(target.Target, codegen.Role.EMIT, core.Allocate)
-def emit(stmt: core.Allocate, emitter: codegen.CppEmitter) -> None:
+def emit(stmt: core.Allocate, ctx: context.Context) -> None:
     """Materialize plain or sharded storage for one allocation.
 
     Shard layout shapes are global and backing storage uses their derived local
@@ -55,7 +55,6 @@ def emit(stmt: core.Allocate, emitter: codegen.CppEmitter) -> None:
     registers are its own -- and for a cta-scoped mesh, where each CTA owns its
     slice. See [shard §7.1.1](docs/spec/shard.md#711-layoutshape).
     """
-    ctx = emitter.context
     var = stmt.var
     name = ctx.name_for(var)
     storage = var.type.storage
@@ -68,11 +67,7 @@ def emit(stmt: core.Allocate, emitter: codegen.CppEmitter) -> None:
 
         global_total = utils.shape_numel_upper_bound(utils.shape_upper_bound(var.type.shape))
         global_layout = f"cute::make_layout(cute::Shape<cute::Int<{global_total}>>{{}})"
-        preamble, shard_value = render_shard_layout_value(
-            name, layout_obj, ctx.dynamic_extents, storage, ctx
-        )
-        for line in preamble:
-            ctx.emit(line)
+        shard_value = render_shard_layout_value(layout_obj, ctx.dynamic_extents, storage, ctx)
         ctx.emit(
             f"auto {name} = tilefoundry::make_shard_tensor("
             f"{buf_name}, {global_layout}, {shard_value});"

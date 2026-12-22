@@ -20,7 +20,7 @@ from tests.nvidia.cuda.schedule._support import (
     _region_key,
     _RetainedStatements,
 )
-from tilefoundry import analysis, codegen, inspection, target, verifier
+from tilefoundry import analysis, inspection, target, verifier
 from tilefoundry.interfaces import access, evaluator, valuation
 from tilefoundry.ir import core, dim, expr, hir, tir, types
 from tilefoundry.ir.expr import op_registry
@@ -763,7 +763,7 @@ class ModuleInstances(ScheduleCase):
         for call in visitor.calls:
             assert len(call.callable.arguments(call.args)) == (2 if call.callable.name is None else 3)
             with pytest.raises(RuntimeError, match="no codegen handler for Op"):
-                codegen.CppEmitter(context=cuda_codegen.Context(target=lowered.target)).visit_Evaluate(call)
+                cuda_codegen.Context(target=lowered.target).emit_node(call)
 
 
 @case

@@ -183,8 +183,8 @@ def mesh_stride(s):
     return static_dim(s, "mesh layout stride")
 
 
-def render_shard_layout_value(var_name: str, sl: types.ShardLayout, dynamic_extents=None, storage=None, ctx=None):
-    """Render a shard layout as runtime C++ preamble and value expression.
+def render_shard_layout_value(sl: types.ShardLayout, dynamic_extents=None, storage=None, ctx=None) -> str:
+    """Render a shard layout as one C++ value expression.
 
     Static values retain the type produced by the type renderer. Runtime
     dimension mappings supply dynamic globals and ``topology_size<cta>()``
@@ -245,86 +245,21 @@ def render_shard_layout_value(var_name: str, sl: types.ShardLayout, dynamic_exte
             "render_shard_layout_value: a dynamic CTA mesh extent requires a runtime shape mapping"
         )
 
-    sl_var = f"{var_name}__sl_layout"
-    ml_var = f"{var_name}__mesh_layout"
-    mesh_var = f"{var_name}__mesh"
-
-    if len(topos) == 1:
-        mesh_shape, mesh_strides = mesh_axes.shape, mesh_axes.strides
-    else:
-        mesh_shape, mesh_strides = stmts.raw_groups(sl.mesh)
-    scope = ", ".join(context.topology_enumerator(t.name) for t in topos)
-    raw_mesh_layout = cute_layout.render_layout_value(mesh_shape, mesh_strides, mesh_dim, mesh_stride)
-    mesh_layout = composed_mesh_layout(raw_mesh_layout, ml_base)
-
     attrs = ", ".join(render_attr(a) for a in sl.attrs)
     sl_layout = render_layout_value(
         sll, global_dim, lambda s: static_dim(s, "shard layout stride")
     )
-    preamble = [f"auto {sl_var} = {sl_layout};"]
-    scope_mesh = scope_mesh_value(sl.mesh, ctx)
-    if scope_mesh is not None:
-        mesh_var = scope_mesh
-    else:
-        preamble += [
-            f"auto {ml_var} = {mesh_layout};",
-            f"tilefoundry::Mesh<decltype({ml_var}), {scope}> {mesh_var}{{{ml_var}}};",
-        ]
-    value_expr = (
-        f"tilefoundry::ShardLayout<decltype({sl_var}), cute::tuple<{attrs}>, "
-        f"decltype({mesh_var})>{{{sl_var}, {mesh_var}}}"
-    )
-    return preamble, value_expr
-
-
-class CoordinateVisitor(core.ExprVisitor[str]):
-    def visit_Constant(self, node: expr.Constant, ctx: context.Context) -> str:
-        return codegen.integer_literal(int(node.value))
-
-    def visit_Call(self, node: expr.Call, ctx: context.Context) -> str:
-        rendered = codegen.render_dim_call(node, lambda arg: self.visit(arg, ctx))
-        if rendered is not None:
-            return rendered
-        if isinstance(node.target, dim.MeshCoord):
-            return mesh_coord_value(node, ctx)
-        raise NotImplementedError(
-            f"pointer slice coordinate: Call target {type(node.target).__name__!r} is not supported"
-        )
-
-    def leaf(self, node, ctx: context.Context) -> str:
-        shape = getattr(getattr(node, "type", None), "shape", ()) or ()
-        dims = tuple(getattr(d, "value", d) for d in shape)
-        storage = getattr(getattr(node, "type", None), "storage", None)
-        stored = storage in (expr.StorageKind.GMEM, expr.StorageKind.SMEM, expr.StorageKind.RMEM)
-        if dims == () and not stored:
-            return ctx.name_for(node)
-        if dims in ((), (1,)):
-            return context.scalar_read(node, ctx)
-        raise NotImplementedError(
-            f"pointer slice coordinate from a rank-{len(dims)} offset {dims} is not supported"
-        )
-
-    def default_visit(self, node, ctx: context.Context) -> str:
-        return self.leaf(node, ctx)
-
-
-def coord_ref(index_var, ctx: context.Context) -> str:
-    """Render a compile-time, scalar, or one-element absolute coordinate.
-
-    Integer literals become static coordinates; rank-zero scalars use their
-    native names; one-element offset tensors and rank-zero tensors held in
-    memory read element zero. Dim arithmetic renders as the arithmetic
-    itself: a multiplication preserves grid output address after an ordinal
-    is converted to an element start, and an addition moves a window's base
-    by a compile-time offset. A mesh coordinate reads this unit's coord along
-    its mesh axis. Other forms fail closed.
-    """
-    return CoordinateVisitor().visit(index_var, ctx)
-
-
-def tensor_reference(var, ctx: context.Context) -> str:
-    name = ctx.name_for(var)
-    return f"{name}_tensor" if ctx.is_kernel_param(var) else name
+    mesh = scope_mesh_value(sl.mesh, ctx)
+    if mesh is None:
+        if len(topos) == 1:
+            mesh_shape, mesh_strides = mesh_axes.shape, mesh_axes.strides
+        else:
+            mesh_shape, mesh_strides = stmts.raw_groups(sl.mesh)
+        scope = ", ".join(context.topology_enumerator(t.name) for t in topos)
+        raw_layout = cute_layout.render_layout_value(mesh_shape, mesh_strides, mesh_dim, mesh_stride)
+        layout = composed_mesh_layout(raw_layout, ml_base)
+        mesh = f"tilefoundry::make_mesh_from_layout<{scope}>({layout})"
+    return f"tilefoundry::make_shard_layout({sl_layout}, {mesh}, cute::tuple<{attrs}>{{}})"
 
 
 def emit_paired(
@@ -342,7 +277,7 @@ def emit_paired(
     names, views = [], []
     for index, var in enumerate(operands):
         layout = context.materialised_layout(getattr(var.type, "layout", None))
-        reference = tensor_reference(var, ctx)
+        reference = ctx.expr(var)
         if (
             not ctx.is_kernel_param(var)
             or not isinstance(layout, types.Layout)
@@ -416,10 +351,12 @@ def windows(value, ctx: context.Context) -> tuple:
     if not isinstance(value, expr.Var):
         return ()
     match ctx.bound(value):
+        case expr.Var() as alias:
+            return windows(alias, ctx)
         case expr.Tuple(elements=elements):
             return (elements,)
-        case expr.Call(target=memory.PtrOf(), args=(source,)):
-            return windows(source, ctx)
+        case expr.Call(target=memory.PtrOf()) as pointer:
+            return register_windows(pointer, ctx)
         case expr.Call(target=tensor.TupleGetItem(), args=(held, index)):
             holds = windows(held, ctx)
             if isinstance(index, expr.Constant):
@@ -517,35 +454,6 @@ def require_views(window, views) -> None:
             )
 
 
-def pointer_reference(pointer, ctx: context.Context) -> str:
-    """Render a TensorView pointer."""
-    if isinstance(pointer, expr.Call) and isinstance(pointer.target, memory.PtrOf):
-        source = pointer.args[0]
-        if isinstance(source, expr.Call) and isinstance(source.target, tensor.Slice):
-            base = source.args[0]
-            offset = register_start(source)
-            if offset is None:
-                layout = context.materialised_layout(base.type.layout)
-                if not isinstance(layout, types.Layout):
-                    raise NotImplementedError(
-                        "CUDA pointer slices require a plain source layout or a register shard"
-                    )
-                coords = ", ".join(coord_ref(start, ctx) for start in window_starts(source))
-                offset = f"{plain_layout_value(layout)}(cute::make_coord({coords}))"
-            pointer = pointer_reference(expr.Call(memory.PtrOf(), (base,), type=pointer.type), ctx)
-            return f"({pointer} + {offset})"
-        if isinstance(source, expr.Call) and isinstance(source.target, memory.TensorView):
-            return pointer_reference(source.args[0], ctx)
-        if isinstance(source, expr.Constant):
-            return pointer_reference(source, ctx)
-        return f"{tensor_reference(source, ctx)}.data()"
-    if isinstance(pointer, expr.Constant):
-        cpp_type = ctx.dtype_to_cpp(pointer.type.dtype.name)
-        base = ctx.smem_base()
-        return f"cute::make_smem_ptr(reinterpret_cast<{cpp_type} *>({base} + {pointer.value}))"
-    return ctx.name_for(pointer)
-
-
 def multiple(value) -> int:
     """The largest integer known to divide the coordinate *value*; 0 when it is zero."""
     if isinstance(value, expr.Constant):
@@ -581,6 +489,8 @@ def alignment(value, ctx: context.Context) -> int:
     if not isinstance(value, expr.Var):
         return 0
     match ctx.bound(value):
+        case expr.Var() as alias:
+            return alignment(alias, ctx)
         case core.Allocate(var=var):
             return (
                 context.ALLOCATION_BYTES
@@ -600,8 +510,8 @@ def alignment(value, ctx: context.Context) -> int:
 def pointer_alignment(pointer, ctx: context.Context) -> int:
     """The bytes a TensorView *pointer* is proved to sit on a multiple of; 0 when unproved.
 
-    Read the way ``pointer_reference`` writes it: a byte offset into dynamic
-    shared memory keeps what it shares with ``context.ALLOCATION_BYTES``, a slice keeps
+    A byte offset into dynamic shared memory keeps what it shares with
+    ``context.ALLOCATION_BYTES``, a slice keeps
     what its base and its offset share, and a bound tensor uses its definition.
     An unproved base stays unproved whatever the offset.
     """
@@ -641,52 +551,39 @@ def plain_layout_value(layout: types.LayoutBase) -> str:
 
 
 @codegen.register(target.Target, codegen.Role.EMIT, memory.TensorView)
-def emit(let: core.LetStmt, ctx: context.Context) -> None:
-    call = let.value
-    pointer = call.args[0]
-    pointer_ref = pointer_reference(pointer, ctx)
-    var_name = ctx.name_for(let.var)
-    layout = context.materialised_layout(call.target.layout)
-    require_register_window(pointer, ((layout, let.var.type.shape),), ctx)
+def emit(node: expr.Call, ctx: context.Context) -> str:
+    return render_tensor_view(node.args[0], node.type, node.target.layout, ctx)
 
+
+def render_tensor_view(pointer: expr.Expr, type_: types.TensorType, layout, ctx: context.Context) -> str:
+    """Render a typed tensor view over a checked pointer."""
+    layout = context.materialised_layout(layout)
+    require_register_window(pointer, ((layout, type_.shape),), ctx)
+    pointer_ref = ctx.expr(pointer)
     if isinstance(layout, types.ShardLayout):
-        target_total = utils.shape_numel_upper_bound(let.var.type.shape)
+        target_total = utils.shape_numel_upper_bound(type_.shape)
         target_global = f"cute::make_layout(cute::Shape<cute::Int<{target_total}>>{{}})"
-        engine_layout = plain_layout_value(shard_engine_layout(layout, let.var.type.storage))
-        ctx.emit(
-            f"auto {var_name}_tensor = "
-            f"tilefoundry::ops::tensor_view({pointer_ref}, {engine_layout});"
+        engine_layout = plain_layout_value(shard_engine_layout(layout, type_.storage))
+        shard_value = render_shard_layout_value(layout, ctx.dynamic_extents, type_.storage, ctx)
+        return (
+            f"tilefoundry::make_shard_tensor(tilefoundry::ops::tensor_view({pointer_ref}, "
+            f"{engine_layout}), {target_global}, {shard_value})"
         )
-        preamble, shard_value = render_shard_layout_value(
-            var_name,
-            layout,
-            ctx.dynamic_extents,
-            getattr(let.var.type, "storage", None),
-            ctx,
-        )
-        for line in preamble:
-            ctx.emit(line)
-        ctx.emit(
-            f"auto {var_name} = tilefoundry::make_shard_tensor("
-            f"{var_name}_tensor, {target_global}, {shard_value});"
-        )
-        return
-
-    ctx.emit(
-        f"auto {var_name} = tilefoundry::ops::tensor_view("
-        f"{pointer_ref}, {plain_layout_value(layout)});"
-    )
+    return f"tilefoundry::ops::tensor_view({pointer_ref}, {plain_layout_value(layout)})"
 
 
 __all__ = [
     "alignment",
-    "coord_ref",
     "emit_paired",
+    "plain_layout_value",
     "register_start",
+    "require_register_window",
     "render_attr",
     "render_layout_value",
     "render_mesh_type",
     "render_shard_layout_value",
+    "render_tensor_view",
     "shard_engine_layout",
-    "tensor_reference",
+    "view_pointer",
+    "window_starts",
 ]

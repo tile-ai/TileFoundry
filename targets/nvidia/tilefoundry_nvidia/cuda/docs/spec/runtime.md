@@ -108,6 +108,9 @@ template <class TLayout, TopologyLevel... Topos> struct Mesh {
     CUTE_HOST_DEVICE static constexpr TopologyLevel mesh_axis_topology();
 };
 
+template <TopologyLevel... Topos, class Layout>
+CUTE_HOST_DEVICE constexpr auto make_mesh_from_layout(Layout const &layout);
+
 template <class L, TopologyLevel... Topos, class Coord>
 CUTE_HOST_DEVICE constexpr bool contains(Mesh<L, Topos...> const &mesh,
                                          Coord const &coord);

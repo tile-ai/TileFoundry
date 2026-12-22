@@ -8,20 +8,35 @@ backing cute tensor / gmem pointer).
 from __future__ import annotations
 
 from tilefoundry import codegen
+from tilefoundry.ir import expr, types
+from tilefoundry.ir.hir import tensor
 from tilefoundry.ir.tir import memory
 from tilefoundry_nvidia.cuda import target
 from tilefoundry_nvidia.cuda.codegen import context
 
+from . import tensor_view
+
 
 @codegen.register(target.Target, codegen.Role.EMIT, memory.PtrOf)
-def emit(let_stmt, ctx: context.Context) -> None:
-    call = let_stmt.value
-    src = call.args[0]
-    src_name = ctx.name_for(src)
-    if ctx.is_kernel_param(src):
-        src_name += "_tensor"
-    var_name = ctx.name_for(let_stmt.var)
-    ctx.emit(f"auto {var_name} = {src_name}.data();")
+def emit(node: expr.Call, ctx: context.Context) -> str:
+    tensor_view.require_register_window(node, (), ctx)
+    source = node.args[0]
+    if isinstance(source, expr.Call) and isinstance(source.target, tensor.Slice):
+        base = source.args[0]
+        offset = tensor_view.register_start(source)
+        if offset is None:
+            layout = context.materialised_layout(base.type.layout)
+            if not isinstance(layout, types.Layout):
+                raise NotImplementedError(
+                    "CUDA pointer slices require a plain source layout or a register shard"
+                )
+            coords = ", ".join(ctx.scalar(start) for start in tensor_view.window_starts(source))
+            offset = f"{tensor_view.plain_layout_value(layout)}(cute::make_coord({coords}))"
+        pointer = ctx.expr(expr.Call(memory.PtrOf(), (base,), type=node.type))
+        return f"({pointer} + {offset})"
+    if isinstance(source, expr.Call) and isinstance(source.target, memory.TensorView):
+        return ctx.expr(source.args[0])
+    return f"{ctx.expr(source)}.data()"
 
 
 __all__: list[str] = []

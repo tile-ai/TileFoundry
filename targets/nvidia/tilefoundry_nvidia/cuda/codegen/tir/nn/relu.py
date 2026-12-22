@@ -15,12 +15,12 @@ from tilefoundry_nvidia.cuda.codegen import context
 
 
 @codegen.register(target.Target, codegen.Role.EMIT, nn.ReLU)
-def emit(call, ctx: context.Context) -> None:
-    src, dst = call.args[0], call.args[1]
+def emit(stmt, ctx: context.Context) -> None:
+    src, dst = stmt.args[0], stmt.args[1]
     if not isinstance(src, expr.Var) or not isinstance(dst, expr.Var):
         raise RuntimeError("tir.nn.ReLU: demo path expects Var operands on both sides")
-    src_name = ctx.name_for(src)
-    dst_name = ctx.name_for(dst)
+    src_name = ctx.expr(src)
+    dst_name = ctx.expr(dst)
     ctx.emit(
         f"tilefoundry::ops::elementwise({dst_name}, "
         f"tilefoundry::primitive::relu_op{{}}, {src_name});"

@@ -38,13 +38,12 @@ def test_swizzled_smem_load_executes() -> None:
     restored = reload(source, "SwizzledSquare")
     assert inspection.as_script(restored) == source
 
-    preamble, _ = memory.render_shard_layout_value("tile", _swizzled_rows(_THREADS))
-    assert any(
+    shard_value = memory.render_shard_layout_value(_swizzled_rows(_THREADS))
+    assert (
         "cute::make_composed_layout(cute::Swizzle<2, 2, 2>{}, cute::Int<0>{}, "
         "cute::make_layout(cute::make_shape(cute::Int<128>{}, cute::Int<4>{}), "
-        "cute::make_stride(cute::Int<4>{}, cute::Int<1>{})))" in line
-        for line in preamble
-    ), preamble
+        "cute::make_stride(cute::Int<4>{}, cute::Int<1>{})))" in shard_value
+    )
 
     runtime_module = tilefoundry.compile(restored, target=_CUDA)
     torch.manual_seed(0)

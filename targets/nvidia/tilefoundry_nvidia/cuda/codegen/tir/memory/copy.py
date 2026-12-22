@@ -16,7 +16,7 @@ from tilefoundry.ir.tir import memory
 from tilefoundry_nvidia.cuda import target
 from tilefoundry_nvidia.cuda.codegen import context
 
-from .tensor_view import alignment, emit_paired, render_layout_value, tensor_reference
+from .tensor_view import alignment, emit_paired, render_layout_value
 
 
 def is_shard(var) -> bool:
@@ -80,19 +80,19 @@ def run_time_layout(var, n, ctx: context.Context) -> str:
 
 
 @codegen.register(target.Target, codegen.Role.EMIT, memory.Copy)
-def emit(call, ctx: context.Context) -> None:
+def emit(stmt, ctx: context.Context) -> None:
     """Emit ``ops::copy`` with the bytes each operand's first element is proved to sit on.
 
     0 says unproved, and the op then asks the address before a wide move.
     """
-    source, destination = call.args[0], call.args[1]
+    source, destination = stmt.args[0], stmt.args[1]
     op = f"tilefoundry::ops::copy<{alignment(source, ctx)}, {alignment(destination, ctx)}>"
     src_shard = is_shard(source)
     dst_shard = is_shard(destination)
     dyn = has_dyn_shape(source) or has_dyn_shape(destination)
     if dyn and not src_shard and not dst_shard:
-        src = tensor_reference(source, ctx)
-        dst = tensor_reference(destination, ctx)
+        src = ctx.expr(source)
+        dst = ctx.expr(destination)
         n = utils.shape_runtime_total(destination.type.shape, ctx.dynamic_extents)
         src_layout = run_time_layout(source, n, ctx)
         dst_layout = run_time_layout(destination, n, ctx)

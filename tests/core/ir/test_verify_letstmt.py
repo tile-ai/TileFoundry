@@ -81,6 +81,14 @@ def test_allocate_requires_materialized_tensor(type_, error):
         verifier.verify_prim_function(_pf(core.Allocate(expr.Var("buffer", type=type_))))
 
 
+@pytest.mark.parametrize("shape, storage", [((4,), "gmem"), ((), "rmem")])
+def test_a_second_name_for_a_tensor_is_refused(shape, storage):
+    tile = types.TensorType.from_shape(shape, expr.DType.f32, storage=storage)
+    held, alias = expr.Var("held", type=tile), expr.Var("alias", type=tile)
+    with pytest.raises(expr.VerifyError, match="cannot alias a stored tensor Var"):
+        verifier.verify_prim_function(_pf(core.Allocate(held), core.LetStmt(alias, held)))
+
+
 @pytest.mark.parametrize("scope", ("let", "allocate", "if", "for", "mesh"))
 def test_var_escape_from_scope_refused(scope):
     """A sibling statement cannot consume a variable held only inside a scope."""

@@ -13,7 +13,7 @@ from collections.abc import Callable, Mapping
 
 from tilefoundry import dispatch
 from tilefoundry import target as tilefoundry_target
-from tilefoundry.ir import core, expr, tir
+from tilefoundry.ir import core, expr
 
 from .context_builder import Context
 from .emitter import CppEmitter
@@ -152,13 +152,26 @@ class EmitContext:
             self.lines = saved_lines
 
     def emit_node(self, node) -> None:
-        """Write *node* through the target Visitor or function orchestrator."""
-        if isinstance(
-            node, (tir.abort.Abort, core.Allocate, core.Evaluate, core.For, core.If, core.LetStmt, core.MeshScope, core.Return, core.Sequential, core.While)
-        ):
-            CppEmitter(context=self).visit(node)
-            return
-        self.handler_for(type(node))(node, self)
+        """Write a statement or function definition."""
+        CppEmitter(context=self).visit(node)
+
+    def expr(self, node: expr.Expr) -> str:
+        """Render an expression in this context."""
+        return CppEmitter(context=self).visit_expr(node)
+
+    def scalar(self, node: expr.Expr) -> str:
+        """Render an expression at a scalar use."""
+        return CppEmitter(context=self).scalar(node)
+
+    def reference(self, var: expr.Var) -> str:
+        """The C++ expression that refers to *var*."""
+        return self.name_for(var)
+
+    def constant(self, node: expr.Constant) -> str:
+        """Render a literal outside the shared integer and boolean forms."""
+        raise NotImplementedError(
+            f"Constant value of type {type(node.value).__name__!r} is not supported (only int / bool)."
+        )
 
     def stmt_handler(self, node_type: type) -> Callable | None:
         """Return the optional target-specific statement writer."""

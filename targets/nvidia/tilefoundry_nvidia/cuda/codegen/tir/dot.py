@@ -10,19 +10,14 @@ from tilefoundry_nvidia.cuda.codegen import context
 DOT = "tilefoundry::ops::dot"
 
 
-def tensor_expr(var, ctx: context.Context) -> str:
-    base = ctx.name_for(var)
-    return f"{base}_tensor" if ctx.is_kernel_param(var) else base
-
-
 @codegen.register(target.Target, codegen.Role.EMIT, tir.dot.Dot)
-def emit(call, ctx: context.Context) -> None:
-    if not 3 <= len(call.args) <= 4:
+def emit(stmt, ctx: context.Context) -> None:
+    if not 3 <= len(stmt.args) <= 4:
         raise ValueError(
             f"tir.tensor.Dot: three operands plus an optional workspace, "
-            f"got {len(call.args)} arguments"
+            f"got {len(stmt.args)} arguments"
         )
-    operands = ", ".join(tensor_expr(arg, ctx) for arg in call.args)
+    operands = ", ".join(ctx.expr(arg) for arg in stmt.args)
     ctx.emit(f"{DOT}({operands});")
 
 

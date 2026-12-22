@@ -23,9 +23,9 @@ SYNC = "tilefoundry::ops::sync"
 
 
 @codegen.register(target.Target, codegen.Role.EMIT, tir.sync.Sync)
-def emit(call, ctx: context.Context) -> None:
+def emit(stmt, ctx: context.Context) -> None:
     """Emit the barrier as the mesh it covers, plus whatever that tier needs."""
-    mesh = call.target.mesh
+    mesh = stmt.callable.mesh
     barrier = tir.sync.classify(mesh)
     value = f"{tensor_view.render_mesh_type(mesh, ctx)}{{}}"
     if barrier is tir.sync.SyncBarrier.GRID:

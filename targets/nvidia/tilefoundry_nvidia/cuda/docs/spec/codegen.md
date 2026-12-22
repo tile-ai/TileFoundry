@@ -72,6 +72,9 @@ class Context(EmitContext):
     ([shard §6.1](../../../../../../docs/spec/shard.md#61-shard-attr-semantics)),
     and every emitter that asks how a value was written reads that projection.
     A tile that varies only per CTA is plain to the threads of that CTA.
+  - Sharded views, allocations and parameter wrappers construct their shard
+    layout with `make_shard_layout` and reuse an enclosing mesh value when it
+    matches. Otherwise they construct a mesh from its layout.
   - A `PtrOf` of a `Slice` points at the first element of the window. Over a
     plain layout it adds the offset that layout gives the starts. Over a register
     `ShardLayout` it adds the register the base holds the starts in

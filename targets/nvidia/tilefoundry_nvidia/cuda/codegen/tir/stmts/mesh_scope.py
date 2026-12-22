@@ -154,8 +154,7 @@ def validate_cuda_topology_levels(tgt: target.Target, names) -> None:
 
 
 @codegen.register(cuda_target.Target, codegen.Role.EMIT, core.MeshScope)
-def emit_mesh_scope(node: core.MeshScope, emitter) -> None:
-    ctx = emitter.context
+def emit_mesh_scope(node: core.MeshScope, ctx: context.Context) -> None:
     if ctx.target is None:
         raise RuntimeError("CUDA MeshScope emission requires its Target")
     validate_topology(node.mesh, ctx.target)
@@ -175,7 +174,7 @@ def emit_mesh_scope(node: core.MeshScope, emitter) -> None:
         if is_slice:
             ctx.emit(f"if (tilefoundry::contains({name}_mesh, tilefoundry::unit_ids())) {{")
             ctx.indent()
-        emitter.visit(node.body)
+        ctx.emit_node(node.body)
         if is_slice:
             ctx.dedent()
             ctx.emit("}")

@@ -70,12 +70,6 @@ def materialised_layout(layout):
     return utils.physical_layout(layout) if isinstance(layout, types.ShardLayout) else layout
 
 
-def scalar_read(var, ctx: "Context") -> str:
-    """Read element zero of a one-element tensor variable, as a scalar."""
-    name = ctx.name_for(var)
-    return f"{name}_tensor(0)" if ctx.is_kernel_param(var) else f"{name}(0)"
-
-
 @tilefoundry_target.bind(cuda_target.Target, codegen.EmitContext)
 class Context(codegen.EmitContext):
     """A compile writing CUDA: the shared context plus what only CUDA states."""
@@ -132,6 +126,19 @@ class Context(codegen.EmitContext):
         """Name the byte-addressed dynamic shared-memory base."""
         self.names_smem_base = True
         return "smem_base"
+
+    def reference(self, var: expr.Var) -> str:
+        name = self.name_for(var)
+        return f"{name}_tensor" if self.is_kernel_param(var) else name
+
+    def constant(self, node: expr.Constant) -> str:
+        if isinstance(node.type, types.PointerType):
+            cpp_type = self.dtype_to_cpp(node.type.dtype.name)
+            base = self.smem_base()
+            return f"cute::make_smem_ptr(reinterpret_cast<{cpp_type} *>({base} + {node.value}))"
+        if isinstance(node.value, float):
+            return str(node.value)
+        return super().constant(node)
 
     def bind_extents(self, params: Iterable[codegen.TensorSignature]) -> None:
         """Say where the kernel reads the extent of every dimension its types leave open.
@@ -199,6 +206,5 @@ __all__ = [
     "Context",
     "float_literal",
     "materialised_layout",
-    "scalar_read",
     "topology_enumerator",
 ]
