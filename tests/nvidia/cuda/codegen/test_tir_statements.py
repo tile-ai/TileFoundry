@@ -437,6 +437,38 @@ def test_a_mesh_coordinate_binds_a_scalar_its_reader_reads(tmp_path) -> None:
     assert re.search(r"auto k2_\d+ = \(1 - k_\d+\);", source)
 
 
+def test_authored_mesh_coordinate_and_arithmetic_are_scalar_loop_bounds(tmp_path) -> None:
+    path = tmp_path / "coordinate_bounds.py"
+    path.write_text(dedent("""\
+        from tilefoundry.dsl import *
+        from tilefoundry.target import cpu
+        from tilefoundry_nvidia import cuda
+
+        @module(entry="host", target=cuda.Target("nvidia.h200_sxm"))
+        class CoordinateBounds:
+            @prim_func(target=cuda.Target("nvidia.h200_sxm"), output_count=0)
+            def device():
+                with Mesh((Topology("thread", 32),), layout=(32,), names=("lane",)) as thread:
+                    unit = thread.lane
+                    for i in range(unit, 40):
+                        pass
+                    k = unit * 2
+                    for j in range(k, 80):
+                        pass
+
+            @prim_func(target=cpu.Target(), output_count=0)
+            def host():
+                launch(device, grid=(1, 1, 1), block=(32, 1, 1))
+        """))
+    module = cli.load_authored_ir(f"{path}:CoordinateBounds")
+    source = core_codegen.link_program(module, workdir=tmp_path / "linked").source
+    loops = [line.strip() for line in source.splitlines() if line.strip().startswith("for (")]
+    assert len(loops) == 2
+    assert re.search(r" = unit_\d+; .* < 40;", loops[0])
+    assert re.search(r" = k_\d+; .* < 80;", loops[1])
+    assert "(0)" not in source
+
+
 @pytest.mark.parametrize(
     "bindings",
     (

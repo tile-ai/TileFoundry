@@ -474,7 +474,7 @@ class CudaLowering(transforms.Lowering):
             for key, value in region.views.items():
                 ctx.builder.blocks[-1].views.setdefault(key, value)
         locals_ = []
-        unit_coordinates = {}
+        mesh_coordinates = {}
         for (role, value), type_, rest in zip(issue.operands, type_list, plan.rests, strict=True):
             base = ctx.builder.value(ctx.storage.operand(value, type_, whole_tensor=True), ctx=ctx)
             binding_mesh = rest.mesh if isinstance(rest, types.ShardLayout) else execution_mesh
@@ -495,14 +495,14 @@ class CudaLowering(transforms.Lowering):
                     type_.storage, topology
                 ):
                     key = id(binding_mesh), mesh_axis
-                    if key not in unit_coordinates:
+                    if key not in mesh_coordinates:
                         index = types.TensorType.from_umat_scalar()
                         axis = (dim.i64_const(mesh_axis),)
                         coord = expr.Call(dim.MeshCoord(mesh=binding_mesh), axis, type=index)
-                        unit_coordinates[key] = ctx.builder.bind(
-                            expr.Var(ctx.names.fresh("unit"), type=index), coord
+                        mesh_coordinates[key] = ctx.builder.bind(
+                            expr.Var(ctx.names.fresh("coord"), type=index), coord
                         )
-                    coordinate = unit_coordinates[key]
+                    coordinate = mesh_coordinates[key]
                 coords[mesh_axis] = coordinate
             address = source.layout if source is not None else utils.address_layout(base.type.layout)
             local, offset = types.local_layout(

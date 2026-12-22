@@ -440,13 +440,27 @@ def test_lowering_binds_a_unit_coordinate_as_a_dimension():
     """
     fixture = FIXTURES / "ops" / "varying_tile_from_fragments.py"
     lowered = _finalized(cli.load_authored_ir(str(fixture)))
-    coordinates = _Coordinates()
-    for function in lowered.functions:
-        if isinstance(function, core.PrimFunction):
-            coordinates.visit(function)
-    index = types.TensorType.from_umat_scalar()
-    assert coordinates.found
-    assert all(bound == typed == index for bound, typed in coordinates.found)
+
+    def coordinate_types(module):
+        coordinates = _Coordinates()
+        for function in module.functions:
+            if isinstance(function, core.PrimFunction):
+                coordinates.visit(function)
+        return coordinates.found
+
+    before = coordinate_types(lowered)
+    assert before
+    assert all(bound == typed == types.TensorType.from_umat_scalar() for bound, typed in before)
+
+    restored = reload(inspection.as_script(lowered), lowered.name)
+    after = coordinate_types(restored)
+    assert len(after) == len(before)
+    for bound, typed in after:
+        assert bound == typed
+        assert typed.shape == ()
+        assert typed.storage is expr.StorageKind.UMAT
+        assert isinstance(typed.layout, types.ShardLayout)
+        assert any(isinstance(attr, types.Varying) for attr in typed.layout.attrs)
 
 
 _UNIT =expr.Var("unit", type=types.TensorType.from_scalar(expr.DType.i64))
