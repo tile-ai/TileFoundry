@@ -13,7 +13,7 @@ from collections.abc import Callable, Mapping
 
 from tilefoundry import dispatch
 from tilefoundry import target as tilefoundry_target
-from tilefoundry.ir import core, tir
+from tilefoundry.ir import core, expr, tir
 
 from .context_builder import Context
 from .emitter import CppEmitter
@@ -55,6 +55,7 @@ class EmitContext:
         self.lines: list[str] = []
         self.depth = 0
         self.var_names: dict[int, str] = {}
+        self.bindings: dict[int, tuple[expr.Var, expr.Expr | core.Allocate]] = {}
         self.counter = 0
         self.kernel_param_ids: set[int] = set()
 
@@ -99,19 +100,24 @@ class EmitContext:
     def blank(self) -> None:
         self.lines.append("")
 
-    def indent(self, always: bool = False) -> None:
-        """Open a block; *always* says its body runs whenever its head is reached.
-
-        This context does not read *always*; a target asking which lines run on
-        every launch does.
-        """
+    def indent(self) -> None:
         self.depth += 1
 
     def dedent(self) -> None:
         self.depth -= 1
 
-    def leaves(self) -> None:
-        """Say the statement being written can leave the function; this context does not read it."""
+    def clear_bindings(self) -> None:
+        """Start a function with an empty set of local bindings."""
+        self.bindings.clear()
+
+    def bind(self, var: expr.Var, value: expr.Expr | core.Allocate) -> None:
+        """Record a let value or storage declaration by binding identity."""
+        self.bindings[id(var)] = (var, value)
+
+    def bound(self, var: expr.Var) -> expr.Expr | core.Allocate | None:
+        """The value or storage declaration that binds *var*, if recorded."""
+        binding = self.bindings.get(id(var))
+        return None if binding is None else binding[1]
 
     def next_id(self) -> int:
         """The next number of the counter that suffixes every invented name."""

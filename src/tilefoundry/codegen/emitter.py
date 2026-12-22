@@ -9,12 +9,7 @@ from .scalar_expr import INT64_BOUNDS, dim_bounds, render_scalar_expr, signed, w
 
 
 class CppEmitter(core.StmtVisitor[None]):
-    """Write C++ from TIR; the context carries state, this class traverses.
-
-    It tells the context which blocks run whenever their head is reached -- a
-    ``for`` over constant bounds with at least one round -- and which statements
-    can leave the function, for a target that asks what runs on every launch.
-    """
+    """Write C++ statements with the target's emission context."""
 
     def __init__(self, *, context) -> None:
         self.context = context
@@ -26,8 +21,8 @@ class CppEmitter(core.StmtVisitor[None]):
     def emit(self, line: str) -> None:
         self.context.emit(line)
 
-    def indent(self, always: bool = False) -> None:
-        self.context.indent(always)
+    def indent(self) -> None:
+        self.context.indent()
 
     def dedent(self) -> None:
         self.context.dedent()
@@ -68,7 +63,7 @@ class CppEmitter(core.StmtVisitor[None]):
             else f"{name} += {step}"
         )
         self.emit(f"for ({index} {name} = {start}; {name} < {stop}; {advance}) {{")
-        self.indent(always=runs_at_least_once(node))
+        self.indent()
         self.visit(node.body, ctx)
         self.dedent()
         self.emit("}")
@@ -81,7 +76,6 @@ class CppEmitter(core.StmtVisitor[None]):
         self.emit("}")
 
     def visit_Return(self, node: core.Return, ctx=None) -> None:
-        self.context.leaves()
         self.statement("return")
 
     def visit_Abort(self, node: tir.abort.Abort, ctx=None) -> None:
@@ -91,12 +85,13 @@ class CppEmitter(core.StmtVisitor[None]):
         """Emit a call result or let the target materialize a tuple binding."""
         if isinstance(node.value, expr.Tuple):
             self.context.handler_for(expr.Tuple)(node, self.context)
-            return
-        if not isinstance(node.value, expr.Call):
+        elif isinstance(node.value, expr.Call):
+            self.emit_let_op(node.value, node)
+        else:
             raise RuntimeError(
                 f"LetStmt.value must be a Call (TIR-owned Expr Op), got {type(node.value).__name__}"
             )
-        self.emit_let_op(node.value, node)
+        self.context.bind(node.var, node.value)
 
     def visit_Evaluate(self, node: core.Evaluate, ctx=None) -> None:
         op = node.callable
@@ -133,19 +128,6 @@ def index_type(loop: core.For) -> tuple[str, bool]:
     if within_int((min(start[0], stop[0]), max(start[1], stop[1], step[1], last))):
         return "int", False
     return "int64_t", last > INT64_BOUNDS[1]
-
-
-def runs_at_least_once(loop: core.For) -> bool:
-    """Whether *loop* has constant bounds and runs at least once."""
-    start, stop, step = (constant_int(bound) for bound in (loop.start, loop.stop, loop.step))
-    return None not in (start, stop, step) and 0 < step and start < stop
-
-
-def constant_int(value) -> int | None:
-    """*value* as an ``int`` when it is a constant one, else None."""
-    if isinstance(value, expr.Constant):
-        value = value.value
-    return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
 __all__ = ["CppEmitter"]

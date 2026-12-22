@@ -16,15 +16,12 @@ def literal(value):
 
 def emit_plain_alloc(
     ctx: context.Context,
-    var,
+    dtype: expr.DType,
     name: str,
     storage: expr.StorageKind,
     engine_layout,
-) -> str:
-    """Emit the backing cute tensor and return the identifier for it.
-
-    The caller uses it as the engine of a ``make_shard_tensor`` wrap, or
-    directly as the visible name when no wrap is needed.
+) -> None:
+    """Emit the backing CuTe tensor under the caller's chosen name.
 
     Registers get a named array and a pointer engine, never
     ``make_tensor<T>(layout)``: that builds an ``ArrayEngine`` holding its
@@ -35,18 +32,15 @@ def emit_plain_alloc(
     total = int(utils.upper_bound(types.cosize(engine_layout)))
 
     layout = render_layout_value(engine_layout, literal, literal)
-    cpp_type = ctx.dtype_to_cpp(var.type.dtype.name)
+    cpp_type = ctx.dtype_to_cpp(dtype.name)
     if storage == expr.StorageKind.SMEM:
         ctx.emit(f"__shared__ __align__({context.ALLOCATION_BYTES}) {cpp_type} {name}_buf[{total}];")
         ctx.emit(f"auto {name} = cute::make_tensor(cute::make_smem_ptr({name}_buf), {layout});")
-        ctx.place(var, context.ALLOCATION_BYTES)
     elif storage == expr.StorageKind.RMEM:
         ctx.emit(f"__align__({context.ALLOCATION_BYTES}) {cpp_type} {name}_buf[{total}];")
         ctx.emit(f"auto {name} = cute::make_tensor(cute::make_rmem_ptr({name}_buf), {layout});")
-        ctx.place(var, context.ALLOCATION_BYTES)
     else:
         ctx.emit(f"auto {name} = cute::make_tensor<{cpp_type}>({layout});")
-    return name
 
 
 @codegen.register(target.Target, codegen.Role.EMIT, core.Allocate)
@@ -70,7 +64,7 @@ def emit(stmt: core.Allocate, emitter: codegen.CppEmitter) -> None:
     if isinstance(layout_obj, types.ShardLayout):
         engine_layout = shard_engine_layout(layout_obj, storage)
         buf_name = f"{name}_buf_t"
-        emit_plain_alloc(ctx, var, buf_name, storage, engine_layout)
+        emit_plain_alloc(ctx, var.type.dtype, buf_name, storage, engine_layout)
 
         global_total = utils.shape_numel_upper_bound(utils.shape_upper_bound(var.type.shape))
         global_layout = f"cute::make_layout(cute::Shape<cute::Int<{global_total}>>{{}})"
@@ -84,7 +78,8 @@ def emit(stmt: core.Allocate, emitter: codegen.CppEmitter) -> None:
             f"{buf_name}, {global_layout}, {shard_value});"
         )
     else:
-        emit_plain_alloc(ctx, var, name, storage, layout_obj)
+        emit_plain_alloc(ctx, var.type.dtype, name, storage, layout_obj)
+    ctx.bind(var, stmt)
 
 
 __all__: list[str] = []

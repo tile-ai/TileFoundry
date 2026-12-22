@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import math
-
 from tilefoundry import codegen
 from tilefoundry.ir import expr
 from tilefoundry.ir.hir import tensor
@@ -53,9 +51,6 @@ def bind_tuple(let_stmt, ctx: context.Context) -> None:
     elements = let_stmt.value.elements
     rendered = tuple(value(element, ctx) for element in elements)
     name, values = ctx.name_for(let_stmt.var), ", ".join(rendered)
-    placements = [ctx.placement(element) for element in elements]
-    ctx.place(let_stmt.var, 0 if 0 in placements else math.gcd(*placements))
-    ctx.write_over(let_stmt.var, (elements,))
     if elements and all(element.type == elements[0].type for element in elements[1:]):
         ctx.emit(f"cute::array<decltype({rendered[0]}), {len(elements)}> {name}{{{values}}};")
     else:
@@ -64,17 +59,9 @@ def bind_tuple(let_stmt, ctx: context.Context) -> None:
 
 @codegen.register(target.Target, codegen.Role.EMIT, tensor.TupleGetItem)
 def emit(let_stmt, ctx: context.Context) -> None:
-    """Select an element, written over what it was, or what any was when known at run time."""
+    """Write a constant or runtime tuple selection."""
     tuple_var, index = let_stmt.value.args
     held, result = ctx.name_for(tuple_var), ctx.name_for(let_stmt.var)
-    ctx.place(let_stmt.var, ctx.placement(tuple_var))
-    holds = ctx.written_over(tuple_var)
-    if isinstance(index, expr.Constant):
-        chosen = [elements[constant_index(index)] for elements in holds]
-    else:
-        chosen = [element for elements in holds for element in elements]
-    sources = {id(source): source for element in chosen for source in ctx.written_over(element)}
-    ctx.write_over(let_stmt.var, tuple(sources.values()))
     if isinstance(index, expr.Constant):
         ctx.emit(f"auto {result} = cute::get<{constant_index(index)}>({held});")
         return
