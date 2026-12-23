@@ -119,8 +119,8 @@ def test_async_copy_stage_matches_input(target: cuda.Target) -> None:
 def test_parameter_stages_by_coordinate(target: cuda.Target) -> None:
     """A parameter staged into a shared tile of its layout keeps its rows.
 
-    CUDA holds the parameter as one flat mode. Beside the (2, 4) tile it shared
-    no run CuTe could vectorize, so the copy used to stop at compile time.
+    The parameter and the (2, 4) shared tile use layouts with the same
+    contiguous runs, so the async copy can vectorize them by coordinate.
     """
     module = retarget(cli.load_authored_ir(f"{TIR / 'parameter_stage.py'}:ParameterStage"), target)
     runtime = tilefoundry.compile(module, target=target)

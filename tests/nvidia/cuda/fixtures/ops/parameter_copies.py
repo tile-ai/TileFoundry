@@ -15,7 +15,7 @@ _CUDA = cuda.Target("nvidia.h200_sxm")
     topologies=(Topology("thread", 1),),
 )
 class ViewIntoParameter:
-    """Copy a rank-2 view into a parameter that CUDA holds as one flat mode."""
+    """Copy a rank-2 view into a parameter with the same typed layout."""
 
     @prim_func(target=_CUDA)
     def view_into_parameter_device(a: Tensor[(2, 4), "f32"], out: Tensor[(2, 4), "f32"]):
