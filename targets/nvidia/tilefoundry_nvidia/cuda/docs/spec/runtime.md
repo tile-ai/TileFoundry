@@ -418,11 +418,14 @@ The entry takes tensors. It reads the transfer shape, the strides, the element t
 - constraints:
   - **The move width is a property of the operands, not of the call.** The widest candidate is the run over which both *projected* layouts are contiguous, when both hold the same element type, capped by the alignment of both layouts and by 16 bytes. CuTe recasts each mode by the width as the mode stands, so the candidate narrows until every stride of both layouts is a multiple or a divisor of it. [§2.4.1](#241-tensor_viewshard_tensorcuh) derives those layouts statically from the shard layout and the mesh.
   - Operands of different element types share no run, so a dtype change takes the element path.
-  - A wide move requires the projected address of each operand to be aligned to
-    its width. The implementation checks both addresses, including register
-    operands. It uses a shared-memory address for a shared-memory operand and
-    its pointer address otherwise. If either address fails the check, it moves
-    one element at a time. NVCC can fold the check where the alignment is known.
+  - The implementation derives each projected slice's offset divisibility from
+    its C++ layout types. It narrows the move width until it divides the known
+    steps of both operands. It then checks the address of the whole tensor,
+    including the engine of a sharded tensor. If the offset divisibility is
+    unknown, it checks the address of the projected slice. It uses a
+    shared-memory address for shared storage and the pointer address for other
+    storage, including registers. If either address fails the alignment check,
+    it moves one element at a time. NVCC can fold checks whose alignment it knows.
   - The call site names no vector width and no thread index. A copy split across the threads of a block is a thread-scoped mesh in the shard layouts of the operands. The entry then copies exactly the slice that `local_tensor` gives each thread.
 
 **`copy_async`.**
