@@ -146,7 +146,6 @@ def launch_call(
     return core.Evaluate(callable=op, args=(ref, *grid_e, *block_e, *forwarded_args))
 
 
-
 def launches(function) -> tuple[core.Evaluate, ...]:
     """The Launch statements a host entry issues, in order; empty for any other function."""
     if not isinstance(function, core.PrimFunction):

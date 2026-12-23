@@ -114,8 +114,9 @@ def build_module(root: core.Module) -> tuple[LinkableModule, ...]: ...
   `target.resolve(LinkableFunction, ctx, name, symbol, written)`, where *target* is
   the target of the function.
 - `build_module` MUST return one `LinkableModule` for each Module that holds
-  device functions, then one for all host entries, with the root `Module.entry`
-  first.
+  device functions, then one for all host entries. The root `Module.entry` MUST
+  come first in its own group, whether device or host. If it is a device
+  function, its group MUST precede the other device groups.
 - `LinkableFunction.create` and `LinkableModule.create` MUST raise
   `UnsupportedCapabilityError` with `<target summary>: no code generator` when the
   Target binds none.
@@ -311,9 +312,9 @@ class LinkedModule:
     `signature` MUST retain the host C++ calling convention and its C++ name
     ([§4.4](#44-signatures)). `LinkedFunction.create` takes both
     from the exported `LinkableFunction`.
-  - `LinkedModule.functions` MUST list all CPU hosts on the Module's call paths.
-    It MUST put the `Module.entry` host first when present. The loader binds the
-    first host ([runtime §1.4](./runtime.md#14-runtimeloaderpy)).
+  - `LinkedModule.functions` MUST list the exported functions in linkable
+    module order. If `Module.entry` is exported, it MUST appear first. The
+    loader binds the first export ([runtime §1.4](./runtime.md#14-runtimeloaderpy)).
   - MUST carry the assembled host + device source — the diagnostic source the
     runtime exposes as `runtime.Module.source` ([runtime](./runtime.md)).
 

@@ -27,6 +27,7 @@ def build_module(root: core.Module) -> tuple[LinkableModule, ...]:
     """Build the functions of the program: one linkable per Module of kernels, then the host's.
 
     Device functions are built first, so a host entry finds every kernel it launches.
+    ``Module.entry`` comes first in its group so the loader binds it as the first export.
     """
     device, host = {}, []
     entry = core.FunctionRef((), root.entry)

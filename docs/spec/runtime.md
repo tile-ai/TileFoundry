@@ -345,8 +345,8 @@ LinkedModule → load → CompiledModule (fully-loaded, public, callable runtime
 API; only `CompiledModule` (a `runtime.Module`) is. `load_linked_module` creates
 the `CompiledModule` that the target of the entry binds. It holds
 `from_library(linked.library_path, replace(entry.signature, name=entry.name))`,
-where `entry` is the first `LinkedFunction` (codegen sorts the `Module.entry`
-host first); `name` / `entry` are its registration name. Its `forward`
+where `entry` is the first export, the `LinkedFunction` for `Module.entry`.
+The `name` and `entry` attributes are its registration name. Its `forward`
 implements the out-param calling convention directly
 ([§1.1](#11-runtimemodulepy)). The compiled path has no `resource` / `weights`
 (weights are ordinary entry arguments), so `load` only records the

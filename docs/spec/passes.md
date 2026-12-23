@@ -172,6 +172,7 @@ def compile(mod: core.Module, /, *, target: Target | None = None, options: Optio
 and `runtime.load_linked_module` in turn, for every Target, and returns a `runtime.Module`
 ([runtime](./runtime.md)). It requires the Module to own its Target; an
 explicit Target that disagrees with the declared one is an error.
+If `Module.entry` is unexported, `build` MUST raise `ValueError` before linking.
 
 `compile` runs `passes.default_pipeline(module, options.passes)` over the
 Module. Then it runs `build`.
