@@ -1,6 +1,11 @@
 """C++ source ready to add to a link project."""
 
+from __future__ import annotations
+
 from dataclasses import dataclass
+
+from tilefoundry import target as tilefoundry_target
+from tilefoundry.ir import core
 
 from .linkable_function import LinkableFunction
 
@@ -13,6 +18,15 @@ class LinkableModule:
     language: str
     preamble: str
     functions: tuple[LinkableFunction, ...] = ()
+
+    @classmethod
+    def create(
+        cls, target, root: core.Module, functions: tuple[LinkableFunction, ...]
+    ) -> LinkableModule:
+        """Assemble the source that holds *functions* of the program *root*."""
+        raise tilefoundry_target.UnsupportedCapabilityError(
+            f"{tilefoundry_target.summary(target)}: no code generator"
+        )
 
     @property
     def source(self) -> str:

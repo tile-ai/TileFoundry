@@ -9,7 +9,7 @@ from typing import Protocol, Self
 
 from tilefoundry.ir import core, expr, types
 
-from .context_builder import Context
+from .signature import UnitIdSignature
 
 
 class ExpressionVisitor(Protocol):
@@ -18,10 +18,16 @@ class ExpressionVisitor(Protocol):
 
 @dataclass
 class EmitContext:
-    """Write one function's C++ text."""
+    """Write one function's C++ text.
+
+    ``symbol`` is the root of its C++ names, ``module`` the Module that holds it, and
+    ``unit_ids`` the ids a call has to carry.
+    """
 
     emitter: ExpressionVisitor
-    program: Context | None = None
+    symbol: str = ""
+    module: core.Module | None = None
+    unit_ids: tuple[UnitIdSignature, ...] = ()
     lines: list[str] = field(default_factory=list)
     depth: int = 0
     var_names: dict[int, str] = field(default_factory=dict)

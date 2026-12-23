@@ -140,9 +140,9 @@ registers as dialect `tf`, category `schedule`.
 **Rule 2 — one (node, target) codegen = one file.** Each handler
 lives at `<target package>/codegen/tir/<category>/<name>.py`. Stmt emitters,
 Expr-Op emitters, and tag-dispatched (`arith`, `reduce`) emitters
-each get their own file. HIR skeleton emission is the sole exception to the
-TIR input rule. Its handler lives at `<target package>/codegen/hir/function.py`.
-Its handler MUST NOT emit HIR operation bodies.
+each get their own file. A language structure (`PrimFunction`, `MeshScope`,
+`Allocate`) is a method of the target's emitter instead
+([codegen §1.2](./codegen.md#12-design-rules)).
 
 **Rule 3 — what an IR-class file contains:**
 
@@ -190,7 +190,7 @@ carry boilerplate assembly only; emitters live in Python walkers.
 
 Shared launch descriptors belong to `ir/tir/launch.py`; target-specific launch
 attributes live in their target package. A target package's `codegen/` consumes
-TIR; its `hir/` holds only the skeleton emission of an HIR `Function`.
+TIR only.
 
 The internal file layout of the cross-cutting packages (`ir/pattern/`,
 `ir/clause/`, `dispatch/`, `services/`, `interfaces/`, `dump/`) is not a per-Op

@@ -443,7 +443,9 @@ def test_a_mesh_coordinate_binds_a_scalar_its_reader_reads(tmp_path) -> None:
         core.LetStmt(selected, expr.Call(tensor.TupleGetItem(), (held, unit), type=index)),
         *scope.body.body,
     ))
-    source = core_codegen.link_program(module, workdir=tmp_path / "linked").source
+    source = core_codegen.link_module(
+        core_codegen.build_module(module), workdir=tmp_path / "linked", name=module.name
+    ).source
     coordinate = re.search(r"auto (unit_\d+) = cute::get<0>\(cute::flatten\(tilefoundry::mesh_coords\(", source)
     assert coordinate is not None
     assert re.search(rf"auto selected_\d+ = choices_\d+\[{coordinate[1]}\];", source)
@@ -474,7 +476,9 @@ def test_authored_mesh_coordinate_and_arithmetic_are_scalar_loop_bounds(tmp_path
                 launch(device, grid=(1, 1, 1), block=(32, 1, 1))
         """))
     module = cli.load_authored_ir(f"{path}:CoordinateBounds")
-    source = core_codegen.link_program(module, workdir=tmp_path / "linked").source
+    source = core_codegen.link_module(
+        core_codegen.build_module(module), workdir=tmp_path / "linked", name=module.name
+    ).source
     loops = [line.strip() for line in source.splitlines() if line.strip().startswith("for (")]
     assert len(loops) == 2
     assert re.search(r" = unit_\d+; .* < 40;", loops[0])

@@ -5,12 +5,8 @@ products, signatures and linking. This spec owns the CUDA implementations.
 
 ## 1. Emission and launch boundary
 
-`cuda.Target` binds `CppEmitter` to `CudaEmitter`. Its `finish()` returns a
-`CudaLinkableModule`. Both full and skeleton emission are supported;
-skeleton emission rejects targets with `device_count`, because its editable
-body does not implement multi-device execution. Skeletons retain signatures,
-parameter views, specialization dispatch and launchers, replacing statements
-with `// TODO: <fn>`.
+`cuda.Target` binds `CudaLinkableFunction`, one kernel and its launcher, and
+`CudaLinkableModule`, the source file of a Module. A target with `device_count` runs the same path.
 
 The device unit owns kernels and C-ABI launchers. A launcher MUST first raise the
 kernel's `cudaFuncAttributeMaxDynamicSharedMemorySize` to the requested size.
@@ -24,8 +20,9 @@ address has undefined behavior and the launcher performs no alignment check.
 A host unit MUST NOT reference CUDA or CuTe
 types.
 
-`CudaLauncherEmitter` writes the launcher definition using the C ABI
-parameter list that `LauncherEmitter` uses to write the host declaration.
+`CudaEmitter` visits a function to write its kernel, and `CudaLauncherEmitter`
+visits the same function to write its launcher, with the C ABI
+parameter list that `LauncherEmitter` uses to write the declaration.
 `CudaEmitter` visits structural nodes such as `MeshScope`.
 `MeshCoord` uses the CUDA Op registry.
 
@@ -139,31 +136,3 @@ there is no umbrella header or target-selection macro.
     fail naming the variable and searched paths.
   - CUDA derives `_launch` and `_kernel` from the core's mangled symbol root;
     it MUST NOT rebuild function paths independently.
-
-## 5. HIR skeletons
-
-Skeleton emission MUST reject an HIR device call into a direct child's function
-with implicit ConstTensor arguments. The error MUST name the caller, the callee
-and the omitted weights. It MUST request explicit weight parameters or
-orchestration calls.
-
-`tilefoundry_nvidia/cuda/codegen/hir/function.py` owns HIR skeleton emission. An HIR function
-enters codegen only as the callee a `Launch` names; Python wraps any other
-function and calls the exported entries. Each launched function gets one
-editable `__device__` body taking cute parameter views, one `__global__` entry
-and one launcher.
-Device bodies (including variants) precede all global entries, ordered stably
-by increasing reachable-function count so callees precede callers. Prototypes
-have empty bodies and variants receive their display-name path segment or
-`v<index>` fallback. Global entries wrap parameters and dispatch by the same
-range rules as TIR, trapping outside the specialization ranges.
-
-HIR functions with equal effective topology hierarchies share a device unit,
-including children that explicitly redeclare the same hierarchy; TIR grouping
-is unchanged. HIR same-kernel context rules are owned by
-[hir §1.1](../../../../../../docs/spec/hir.md#11-function). An HIR function's parameters are the
-arguments its `Launch` binds
-([passes §7.3](./passes.md#73-insert_default_host_entry)), and its variants
-take the same ones; generated names follow [codegen §4.4](../../../../../../docs/spec/codegen.md#44-signatures).
-A synthesized host entry launching HIR uses that HIR function's symbol and
-registration name; its own IR name does not add another path segment.

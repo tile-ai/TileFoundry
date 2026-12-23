@@ -148,8 +148,8 @@ def insert_default_host_entry(module: Module) -> Module:
     The pass MUST reject any other result type. The pass checks these when it
     builds the `Launch`. Later stages read them and do not derive them again.
     The entry's IR name is `<fn.name>_host`, with the same suffix rule on
-    collisions. Its emitted C++ and registration names follow the HIR callee's
-    path ([codegen §4.4](../../../../../../docs/spec/codegen.md#44-signatures)).
+    collisions. Its `display_name` is the path of the function it launches,
+    and its registration name follows that path ([codegen §4.4](../../../../../../docs/spec/codegen.md#44-signatures)).
   - An entry whose call path crosses an indexed slot MUST receive no host
     entry; indexed entry references await #235.
   - An HIR entry with an rmem or smem result leaf MUST receive no host entry.

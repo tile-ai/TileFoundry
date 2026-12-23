@@ -1,0 +1,61 @@
+"""The CPU host entries of a program and the one source file that holds them."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from tilefoundry import target as tilefoundry_target
+from tilefoundry.codegen import linkable_function, linkable_module, signature
+from tilefoundry.target import cpu
+
+from .emitter import HostEmitter
+from .templates import render
+
+
+@tilefoundry_target.bind(cpu.Target, linkable_function.LinkableFunction)
+@dataclass(frozen=True, kw_only=True)
+class HostLinkableFunction(linkable_function.LinkableFunction):
+    """A host entry, and the declarations of the launchers it calls."""
+
+    launchers: tuple[str, ...]
+
+    @classmethod
+    def create(cls, target, ctx, name, symbol, written) -> HostLinkableFunction:
+        fn = ctx.function
+        emitted = HostEmitter(target).write(fn, symbol=symbol, module=ctx.module, written=written)
+        params = ", ".join((
+            *(f"long long {unit_id.name}" for unit_id in emitted.unit_ids),
+            *(f"tvm::ffi::Tensor {param.name}" for param in fn.params),
+        ))
+        definition = render(
+            "cpu_entry.cpp.j2",
+            host_symbol=symbol,
+            params=params,
+            body_lines=emitted.source().splitlines(),
+            entry_name=name,
+        )
+        return cls(
+            name=name,
+            declaration=f"void {symbol}({params});",
+            definition=definition,
+            function=fn,
+            signature=signature.callable_signature(symbol, fn, emitted.unit_ids),
+            exported=True,
+            launchers=tuple(launcher.declaration.rstrip("\n") for launcher in emitted.launchers),
+        )
+
+
+@tilefoundry_target.bind(cpu.Target, linkable_module.LinkableModule)
+class HostLinkableModule(linkable_module.LinkableModule):
+    """The host source uses the scaffold's fixed filename."""
+
+    @classmethod
+    def create(cls, target, root, functions) -> HostLinkableModule:
+        launchers = dict.fromkeys(launcher for function in functions for launcher in function.launchers)
+        return cls("cpu", "cpp", render("cpu_preamble.cpp.j2", launcher_decls=launchers), functions)
+
+    def link(self, project) -> None:
+        project.add_source("host.cpp", self.source)
+
+
+__all__ = ["HostLinkableFunction", "HostLinkableModule"]

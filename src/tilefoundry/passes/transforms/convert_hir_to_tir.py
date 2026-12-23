@@ -1627,11 +1627,7 @@ def scratch_buffers(ctx) -> tuple[expr.Var, ...]:
 def device_root(module):
     function = module.entry_function()
     if isinstance(function, core.PrimFunction) and isinstance(function.target, cpu.Target):
-        callees = (
-            core.resolve(module, stmt.args[0])[1]
-            for stmt in function.body
-            if isinstance(stmt, core.Evaluate) and isinstance(stmt.callable, tir.launch.Launch)
-        )
+        callees = (core.resolve(module, stmt.args[0])[1] for stmt in tir.launch.launches(function))
         roots = tuple(callee for callee in callees if isinstance(callee, core.Function))
         if len(roots) != 1:
             raise LoweringError(
@@ -1658,10 +1654,10 @@ class ConvertHIRToTIR(pass_base.ModulePass):
         return cls(options)
 
     def run(self, module: core.Module) -> core.Module:
-        if not self.options.lower or not any(
-            isinstance(ctx.function, core.Function) for ctx in valuation.collect_functions(module).values()
-        ):
+        if not any(isinstance(ctx.function, core.Function) for ctx in valuation.collect_functions(module).values()):
             return module
+        if not self.options.lower:
+            return self.without_bodies(module)
         function = device_root(module)
         if expr.get_metadata(function, analysis.AllocationSummaryMetadata) is None:
             raise LoweringError(
@@ -1679,6 +1675,36 @@ class ConvertHIRToTIR(pass_base.ModulePass):
         for node in core.module_definition_order(module):
             node.replace_functions(
                 lowered[id(fn)].lowered if id(fn) in lowered else fn for fn in node.functions
+            )
+        return module
+
+    def without_bodies(self, module: core.Module) -> core.Module:
+        """Give each launched HIR function its signature and no statements; drop the others."""
+        kernels = {}
+
+        def kernel(fn, launch, output_count, target):
+            return core.PrimFunction(
+                fn.name,
+                tuple(expr.Var(arg.name, type=arg.type, is_const=arg.is_const) for arg in launch.args[7:]),
+                core.Sequential(()),
+                output_count=output_count,
+                target=target,
+                specializations=tuple(fn.specializations),
+                variants=tuple(kernel(variant, launch, output_count, target) for variant in fn.variants),
+            )
+
+        contexts = tuple(valuation.collect_functions(module).values())
+        targets = {id(ctx.function): ctx.target for ctx in contexts}
+        for ctx in contexts:
+            for launch in tir.launch.launches(ctx.function):
+                fn = core.resolve(ctx.module, launch.args[0])[1]
+                if isinstance(fn, core.Function):
+                    kernels[id(fn)] = kernel(fn, launch, ctx.function.output_count, targets[id(fn)])
+        for node in core.module_definition_order(module):
+            node.replace_functions(
+                kernels.get(id(fn), fn)
+                for fn in node.functions
+                if id(fn) in kernels or not isinstance(fn, core.Function)
             )
         return module
 

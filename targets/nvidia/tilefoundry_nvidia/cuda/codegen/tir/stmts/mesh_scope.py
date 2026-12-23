@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from tilefoundry.ir import core, tir, types, utils
-from tilefoundry_nvidia.cuda.codegen import abi, context
+from tilefoundry.ir import tir, types, utils
+from tilefoundry_nvidia.cuda.codegen import abi
 from tilefoundry_nvidia.cuda.codegen.tir import cute_layout
 
 
@@ -124,35 +124,9 @@ def is_dynamic_mesh(mesh: types.Mesh) -> bool:
     return any(s is None for s in mesh.shape)
 
 
-def emit_mesh_scope(node: core.MeshScope, ctx: context.Context, visit) -> None:
-    name = ctx.name_for(node.binding)
-    ctx.emit(f"// mesh scope: {program_topologies(node.mesh)[0].name}")
-
-    is_slice = isinstance(node.mesh.layout, types.ComposedLayout)
-    ctx.emit("{")
-    ctx.indent()
-    if is_dynamic_mesh(node.mesh):
-        inner = ctx.frame()
-    else:
-        alias = f"{name}_mesh_t"
-        mesh_type_str = mesh_type(node.mesh)
-        inner = ctx.frame(mesh_aliases={id(node.mesh): (alias, mesh_type_str)})
-        inner.emit(f"using {alias} = {mesh_type_str};")
-        inner.emit(f"constexpr {alias} {name}_mesh{{}};")
-    if is_slice:
-        inner.emit(f"if (tilefoundry::contains({name}_mesh, tilefoundry::unit_ids())) {{")
-        inner.indent()
-    visit(node.body, inner)
-    if is_slice:
-        inner.dedent()
-        inner.emit("}")
-    ctx.dedent()
-    ctx.emit("}")
-
-
 __all__ = [
-    "emit_mesh_scope",
     "first_unit",
+    "is_dynamic_mesh",
     "mesh_type",
     "program_topologies",
     "raw_groups",

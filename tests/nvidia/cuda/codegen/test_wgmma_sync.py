@@ -14,5 +14,5 @@ CODEGEN = Path(__file__).parents[1] / "fixtures" / "codegen"
 def test_wgmma_units_build(tmp_path):
     module = cli.load_authored_ir(f"{CODEGEN / 'wgmma_units.py'}:MixedUnits")
     module = passes.default_pipeline(module).run(module)
-    linked = codegen.link_program(module, workdir=tmp_path)
+    linked = codegen.link_module(codegen.build_module(module), workdir=tmp_path, name=module.name)
     assert linked.library_path.is_file()

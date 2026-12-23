@@ -1,4 +1,4 @@
-"""CUDA preamble and compilation settings for one device translation unit."""
+"""The CUDA kernels of a Module and the device source file that holds them."""
 
 from __future__ import annotations
 
@@ -10,41 +10,49 @@ from importlib.resources import files
 from pathlib import Path
 
 from tilefoundry import codegen
-from tilefoundry.ir import expr
+from tilefoundry import target as tilefoundry_target
+from tilefoundry.interfaces import valuation
+from tilefoundry.ir import core, expr, tir, types
+from tilefoundry_nvidia.cuda import target
 
-from .abi import ALLOCATION_BYTES, topology_enumerator
+from .abi import ALLOCATION_BYTES, check_parameter_names, topology_enumerator
+from .emitter import CudaEmitter
+from .launcher import CudaLauncherEmitter
 from .templates import render
 
-Geometry = tuple[tuple[object, object, object], tuple[object, object, object]]
+Geometry = tuple[tuple[int | None, ...], tuple[int | None, ...]]
 
 
-def preamble(kernels, launches, topology_domains, grid_barrier_state) -> str:
-    """Specialize the source file for the launch geometry its kernels share."""
-    by_kernel = {}
-    for fn in kernels:
-        geometry = launches.get(id(fn))
-        if geometry is None:
-            raise ValueError(
-                f"emit_cuda_module: nothing launches {fn.name!r}, so no call "
-                f"states the geometry its unit runs at"
-            )
-        by_kernel[fn.name] = geometry
-    distinct = set(by_kernel.values())
+def preamble(launches, topologies, grid_barrier_state) -> str:
+    """Specialize the source file for the geometry every Launch of its kernels states.
+
+    *launches* holds the Launch statements of each kernel, by kernel name.
+    """
+    missing = [name for name, stmts in launches.items() if not stmts]
+    if missing:
+        raise ValueError(f"codegen: no Launch states geometry for {', '.join(missing)}")
+    stated = {name: {static_geometry(stmt) for stmt in stmts} for name, stmts in launches.items()}
+    distinct = set().union(*stated.values())
     if len(distinct) > 1:
         raise ValueError(
-            f"emit_cuda_module: kernels disagree on launch geometry ({by_kernel}); "
+            f"codegen: kernels disagree on launch geometry ({stated}); "
             f"one translation unit runs every kernel in it at one geometry"
         )
     geometry = distinct.pop()
-    topologies = topology_domains[id(kernels[0])].topologies
     return render(
         "cuda_preamble.cu.j2",
         allocation_bytes=ALLOCATION_BYTES,
         program_topology=topology_enumerator(topologies[0].name if topologies else "cta"),
         topology_sizes=topology_sizes(geometry),
-        dynamic_cta=expr.static_dim_value(geometry[0][0]) is None,
+        dynamic_cta=geometry[0][0] is None,
         grid_barrier_state=grid_barrier_state,
     )
+
+
+def static_geometry(launch) -> Geometry:
+    """The grid and the block *launch* states; None where the host computes an extent."""
+    extents = tuple(expr.static_dim_value(value) for value in launch.args[1:7])
+    return extents[:3], extents[3:]
 
 
 def topology_sizes(geometry: Geometry) -> list[dict[str, str]]:
@@ -56,15 +64,13 @@ def topology_sizes(geometry: Geometry) -> list[dict[str, str]]:
     """
     grid, block = geometry
     dims = []
-    static_grid = tuple(expr.static_dim_value(value) for value in grid)
-    if all(value is not None for value in static_grid):
-        dims.append({"topology": topology_enumerator("cta"), "count": str(math.prod(static_grid))})
-    elif static_grid[1:] != (1, 1):
+    if all(value is not None for value in grid):
+        dims.append({"topology": topology_enumerator("cta"), "count": str(math.prod(grid))})
+    elif grid[1:] != (1, 1):
         raise ValueError("codegen: only grid.x may be a host-computed dynamic expression")
-    static_block = tuple(expr.static_dim_value(value) for value in block)
-    if any(value is None for value in static_block):
+    if any(value is None for value in block):
         raise ValueError("codegen: thread topology extents must be compile-time constants")
-    dims.append({"topology": topology_enumerator("thread"), "count": str(math.prod(static_block))})
+    dims.append({"topology": topology_enumerator("thread"), "count": str(math.prod(block))})
     return dims
 
 
@@ -87,6 +93,36 @@ def cutlass_include() -> Path:
     )
 
 
+@tilefoundry_target.bind(target.Target, codegen.LinkableFunction)
+@dataclass(frozen=True, kw_only=True)
+class CudaLinkableFunction(codegen.LinkableFunction):
+    """A kernel with the launcher that starts it, and what its source file has to state for it."""
+
+    topologies: tuple[types.Topology, ...]
+    grid_barrier: bool
+
+    @classmethod
+    def create(cls, tgt, ctx, name, symbol, written) -> CudaLinkableFunction:
+        fn = ctx.function
+        for each in (fn, *fn.variants):
+            check_parameter_names(name, each.params)
+        unit_ids = codegen.unit_id_params(ctx.topologies, tgt)
+        kernel, launcher, declaration = (
+            emitter.write(fn, symbol=symbol, module=ctx.module, unit_ids=unit_ids)
+            for emitter in (CudaEmitter(tgt), CudaLauncherEmitter(tgt), codegen.LauncherEmitter(tgt))
+        )
+        return cls(
+            name=name,
+            declaration=declaration.source(),
+            definition=f"{kernel.source()}\n{launcher.source()}",
+            function=fn,
+            signature=codegen.callable_signature(f"{symbol}_launch", fn, kernel.unit_ids),
+            topologies=ctx.topologies,
+            grid_barrier=bool(kernel.grid_barrier_requests),
+        )
+
+
+@tilefoundry_target.bind(target.Target, codegen.LinkableModule)
 @dataclass(frozen=True, kw_only=True)
 class CudaLinkableModule(codegen.LinkableModule):
     """A device translation unit and the nvcc architecture options that compile it."""
@@ -94,10 +130,29 @@ class CudaLinkableModule(codegen.LinkableModule):
     gpu_architecture: str
     gpu_code: tuple[str, ...]
 
+    @classmethod
+    def create(cls, tgt, root, functions) -> CudaLinkableModule:
+        launches = {id(function.function): [] for function in functions}
+        for ctx in valuation.collect_functions(root).values():
+            for launch in tir.launch.launches(ctx.function):
+                launches.get(id(core.resolve(ctx.module, launch.args[0])[1]), []).append(launch)
+        return cls(
+            target="cuda",
+            language="cu",
+            preamble=preamble(
+                {function.name: launches[id(function.function)] for function in functions},
+                functions[0].topologies,
+                any(function.grid_barrier for function in functions),
+            ),
+            functions=functions,
+            gpu_architecture=tgt.architecture.gpu_architecture,
+            gpu_code=tgt.architecture.gpu_code,
+        )
+
     def link(self, project: "CMakeProject") -> None:
         """Add CUDA source, compiler settings, and package-owned include paths."""
         if shutil.which("nvcc") is None:
-            raise RuntimeError("link_modules: 'nvcc' not on PATH")
+            raise RuntimeError("link_module: 'nvcc' not on PATH")
         index = sum(name.startswith("device_") for name in project.sources)
         source = f"device_{index}.cu"
         project.add_source(source, self.source)
@@ -115,4 +170,4 @@ class CudaLinkableModule(codegen.LinkableModule):
         )
 
 
-__all__ = ["CudaLinkableModule", "preamble"]
+__all__ = ["CudaLinkableFunction", "CudaLinkableModule", "preamble"]

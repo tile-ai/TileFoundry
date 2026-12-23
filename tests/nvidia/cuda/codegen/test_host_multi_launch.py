@@ -10,6 +10,7 @@ import torch
 import tilefoundry
 from tilefoundry import cli, codegen, verifier
 from tilefoundry.dsl import *
+from tilefoundry.interfaces import valuation
 from tilefoundry.ir import core, expr, tir
 from tilefoundry.target import cpu
 from tilefoundry_nvidia import cuda
@@ -61,11 +62,10 @@ def _module(devices, launches, params) -> tuple[core.Module, core.PrimFunction]:
 
 def _source(devices, launches, params) -> str:
     mod, host = _module(devices, launches, params)
-    root = codegen.build_context(mod)
-    group = next(group for group in root.groups if host in group.functions)
-    emitter = host.target.resolve(codegen.CppEmitter, root, group)
-    emitter.visit(host)
-    return emitter.finish().source
+    written = {}
+    for ref, scope in valuation.collect_functions(mod).items():
+        written[id(scope.function)] = codegen.build_function(mod, ref, scope, written)
+    return host.target.resolve(codegen.LinkableModule, mod, (written[id(host)],)).source
 
 
 def test_launches_keep_order_and_blocks() -> None:
@@ -77,8 +77,8 @@ def test_launches_keep_order_and_blocks() -> None:
         (a, b),
     )
     mod, _ = _module((first, second), (), ())
-    first_symbol = f"{codegen.mangle(mod, first)}_launch"
-    second_symbol = f"{codegen.mangle(mod, second)}_launch"
+    first_symbol = f"{codegen.mangle(mod, core.FunctionRef((), "first"))}_launch"
+    second_symbol = f"{codegen.mangle(mod, core.FunctionRef((), "second"))}_launch"
     assert source.index(first_symbol) < source.index(second_symbol)
     assert "1, 32, 0" in source
     assert "1, 64, 0" in source
@@ -126,7 +126,7 @@ def test_device_function_launches_twice() -> None:
     device = _device("device")
     source = _source((device,), (_launch(device, a, block=32), _launch(device, a, block=64)), (a,))
     mod, _ = _module((device,), (), ())
-    symbol = f"{codegen.mangle(mod, device)}_launch"
+    symbol = f"{codegen.mangle(mod, core.FunctionRef((), "device"))}_launch"
     assert source.count(f'extern "C" const char* {symbol}') == 1
     assert source.count(f"{symbol}(a.data_ptr()") == 2
 
@@ -143,5 +143,5 @@ def test_extent_like_name_stays_parameter() -> None:
     source = _source((device,), (_launch(device, a, looks_hidden),), (a, looks_hidden))
     assert "tvm::ffi::Tensor a_shape_0" in source
     mod, _ = _module((device,), (), ())
-    symbol = f"{codegen.mangle(mod, device)}_launch"
+    symbol = f"{codegen.mangle(mod, core.FunctionRef((), "device"))}_launch"
     assert f"{symbol}(a.data_ptr(), a_shape_0.data_ptr()" in source

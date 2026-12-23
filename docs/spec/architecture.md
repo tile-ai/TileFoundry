@@ -150,9 +150,9 @@ target code string directly. There is no intermediate per-target IR
 layer. HIR Ops do not reach codegen — any HIR Op participating in
 final emission must first be lowered into TIR-owned forms.
 
-Codegen groups device functions by target and topology. A target-resolved
-emitter visits each function with an `EmitContext` and records its source in
-a `LinkableFunction`. The group's preamble and functions form a `LinkableModule`.
+A target-resolved emitter visits the functions that one Module holds, each with an
+`EmitContext`, and records the source of each in a `LinkableFunction`. The preamble
+and these functions form a `LinkableModule`, which is one source file.
 All CPU entries share one source file. Linking produces one `LinkedModule`.
 The runtime then loads the `LinkedModule` into a `runtime.Module`:
 

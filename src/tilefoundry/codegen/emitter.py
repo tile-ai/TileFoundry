@@ -8,9 +8,6 @@ from tilefoundry import target as tilefoundry_target
 from tilefoundry.ir import core, expr, tir, types
 
 from .context import EmitContext
-from .context_builder import Context, EmissionGroup
-from .linkable_function import LinkableFunction
-from .linkable_module import LinkableModule
 from .registry import registry
 from .scalar_expr import (
     INT64_BOUNDS,
@@ -24,34 +21,20 @@ from .scalar_expr import (
 
 
 class CppEmitter(core.StmtExprVisitor[str | None]):
-    """Visit C++ statements and expressions and collect emitted functions."""
+    """Visit C++ statements and expressions of one target."""
 
-    def __init__(
-        self,
-        target: tilefoundry_target.Target,
-        program: Context | None = None,
-        group: EmissionGroup | None = None,
-    ) -> None:
+    def __init__(self, target: tilefoundry_target.Target) -> None:
         self.target = target
-        self.program = program
-        self.group = group
-        self.functions: list[LinkableFunction] = []
 
-    def context(self) -> EmitContext:
+    def context(self, **state) -> EmitContext:
         """Create the context for a new function."""
-        return EmitContext(self, self.program)
+        return EmitContext(self, **state)
 
-    @classmethod
-    def create(cls, target, program: Context, group: EmissionGroup) -> CppEmitter:
-        if cls is CppEmitter:
-            raise tilefoundry_target.UnsupportedCapabilityError(
-                f"{tilefoundry_target.summary(target)}: no code generator"
-            )
-        return cls(target, program, group)
-
-    def finish(self) -> LinkableModule:
-        """Assemble the source written for this group."""
-        raise NotImplementedError
+    def write(self, fn: core.PrimFunction, **state) -> EmitContext:
+        """Visit *fn* in a new context and return that context with the text in it."""
+        ctx = self.context(**state)
+        self.visit(fn, ctx)
+        return ctx
 
     def handler(self, op: type[expr.Op]) -> Callable:
         handler = registry.get((type(self.target), op), None)

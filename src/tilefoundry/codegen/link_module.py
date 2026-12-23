@@ -10,16 +10,10 @@ from pathlib import Path
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
 from tilefoundry import dump, utils
-from tilefoundry.interfaces import valuation
-from tilefoundry.ir import core
-from tilefoundry.target import cpu
 
-from .context_builder import EmissionGroup, build_context
-from .emitter import CppEmitter
 from .linkable_module import LinkableModule
 from .linked_function import LinkedFunction
 from .linked_module import LinkedModule
-from .options import Options
 
 tvm_ffi = utils.LazyModule("tvm_ffi")
 
@@ -27,11 +21,11 @@ tvm_ffi = utils.LazyModule("tvm_ffi")
 class CMakeProject:
     """One shared project with target-independent build, dump, and link behavior."""
 
-    def __init__(self, workdir: str | Path, lib_name: str, host_cxx: str = "g++") -> None:
+    def __init__(self, workdir: str | Path, lib_name: str) -> None:
         self.workdir = Path(workdir)
         self.workdir.mkdir(parents=True, exist_ok=True)
         self.lib_name = lib_name
-        self.host_cxx = host_cxx
+        self.host_cxx = "g++"
         self.sources: dict[str, str] = {}
         self.languages: list[str] = []
         self.includes: list[str] = []
@@ -49,6 +43,10 @@ class CMakeProject:
         if language != "CXX" and language not in self.languages:
             self.languages.append(language)
 
+    def use_host_compiler(self, compiler: str) -> None:
+        """Compile host sources with *compiler* instead of ``g++``."""
+        self.host_cxx = compiler
+
     def include(self, *dirs) -> None:
         """Add include directories without repeating an existing path."""
         for directory in dirs:
@@ -64,7 +62,7 @@ class CMakeProject:
         """Configure and build this project once, returning its library and exports."""
         for tool in ("cmake", self.host_cxx):
             if shutil.which(tool) is None:
-                raise RuntimeError(f"link_modules: {tool!r} not on PATH")
+                raise RuntimeError(f"link_module: {tool!r} not on PATH")
         self.include(
             files("tilefoundry.runtime").joinpath("include"),
             Path(tvm_ffi.__file__).resolve().parent / "include",
@@ -96,13 +94,13 @@ class CMakeProject:
                 dump.dump(f"{step}.stderr", proc.stderr, dump.Flags.BUILD_LOG)
                 if proc.returncode != 0:
                     raise RuntimeError(
-                        f"link_modules: {step} failed (rc={proc.returncode})\n"
+                        f"link_module: {step} failed (rc={proc.returncode})\n"
                         f"cmd: {' '.join(cmd)}\n"
                         f"stdout:\n{proc.stdout}\n"
                         f"stderr:\n{proc.stderr}"
                     )
         if not lib.exists():
-            raise RuntimeError(f"link_modules: cmake build did not produce {lib}")
+            raise RuntimeError(f"link_module: cmake build did not produce {lib}")
         return LinkedModule(
             library_path=lib,
             source="\n".join(f"// {name}\n{source}" for name, source in self.sources.items()),
@@ -110,46 +108,16 @@ class CMakeProject:
         )
 
 
-def link_modules(
-    modules: tuple[LinkableModule, ...], *, workdir: str | Path, lib_name: str,
-    functions: tuple[LinkedFunction, ...], host, host_cxx: str = "g++",
-) -> LinkedModule:
-    """Let each translation unit join one project, then build the shared library."""
-    project = CMakeProject(workdir, lib_name, host_cxx)
+def link_module(modules: tuple[LinkableModule, ...], *, workdir: str | Path, name: str) -> LinkedModule:
+    """Let each linkable join one project, then build the shared library and state its exports."""
+    exported = tuple(function for module in modules for function in module.functions if function.exported)
+    if not exported:
+        raise ValueError(f"codegen: {name!r} exports no function")
+    project = CMakeProject(workdir, name)
     for module in modules:
         module.link(project)
-    return host.resolve(LinkedModule, project, functions)
+    target = exported[0].function.target
+    return target.resolve(LinkedModule, project, tuple(target.resolve(LinkedFunction, each) for each in exported))
 
 
-def link_program(
-    mod: core.Module, *, workdir: str | Path,
-    options: Options = Options(),
-) -> LinkedModule:
-    """Generate code for the whole Module tree and link it into one library."""
-    codegen = build_context(mod, options)
-    entries = tuple(sorted(
-        (context.function for context in valuation.collect_functions(mod).values()
-         if isinstance(context.function, core.PrimFunction) and isinstance(context.function.target, cpu.Target)),
-        key=lambda fn: fn.name != mod.entry,
-    ))
-    if not entries:
-        raise ValueError("link_program: expected at least one CPU host entry")
-    groups = (
-        *(group for group in codegen.groups if not isinstance(group.target, cpu.Target)),
-        EmissionGroup(mod, entries[0].target, entries),
-    )
-    modules = []
-    for group in groups:
-        emitter = group.target.resolve(CppEmitter, codegen, group)
-        for fn in group.functions:
-            emitter.visit(fn)
-        modules.append(emitter.finish())
-    functions = tuple(
-        entry.target.resolve(LinkedFunction, codegen.symbols.by_function[id(entry)]) for entry in entries
-    )
-    return link_modules(
-        tuple(modules), workdir=workdir, lib_name=mod.name, functions=functions, host=entries[0].target,
-    )
-
-
-__all__ = ["CMakeProject", "link_program", "link_modules"]
+__all__ = ["CMakeProject", "link_module"]

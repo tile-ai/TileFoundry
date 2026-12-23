@@ -1,11 +1,4 @@
-"""Emit the body of one CUDA kernel: its buffers, then its statements.
-
-A kernel is handed pointers and the extents its parameter types leave open, so
-the body starts by wrapping each pointer in the cute tensor the ops index. A
-specialization prototype has no body of its own: its variants are branches of
-the one kernel, chosen on the extent the pattern ranges over, because every
-kernel in a translation unit runs at the geometry that unit states once.
-"""
+"""Wrap a kernel's pointers in the cute tensors its ops index."""
 
 from __future__ import annotations
 
@@ -34,24 +27,4 @@ def wrap_buffer(param: expr.Var, ctx: context.Context) -> None:
     ctx.emit(f"auto {name}_tensor = tilefoundry::make_shard_tensor({pointer}, {layout}, {value});")
 
 
-def emit_range_dispatch(fn, ctx: context.Context, emit_branch) -> None:
-    """Emit the common range selection, delegating each selected variant body."""
-    for index, variant in enumerate(fn.variants):
-        declared = variant.specializations[0]
-        subject = ctx.dynamic_extents[declared.dim_var]
-        opening = "if" if index == 0 else "} else if"
-        ctx.emit(f"{opening} (({declared.lo} <= {subject}) && ({subject} <= {declared.hi})) {{")
-        ctx.indent()
-        emit_branch(variant, ctx.frame())
-        ctx.dedent()
-    ctx.emit("} else {")
-    ctx.indent()
-    ctx.emit("__trap();")
-    ctx.dedent()
-    ctx.emit("}")
-
-
-__all__ = [
-    "emit_range_dispatch",
-    "wrap_buffer",
-]
+__all__ = ["wrap_buffer"]
