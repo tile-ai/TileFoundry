@@ -95,8 +95,6 @@ def check_parameter_names(path, params) -> None:
             raise ValueError(f"codegen: invalid parameter {name!r} in {path!r}")
         generated = [f"{name}_tensor"]
         generated += [codegen.extent_name(param, axis) for axis in codegen.dynamic_axes(param)]
-        if isinstance(materialised_layout(param.type.layout), types.ShardLayout):
-            generated.append(f"{name}_mesh")
         for spelling in (name, *generated):
             if spelling in occupied:
                 raise ValueError(

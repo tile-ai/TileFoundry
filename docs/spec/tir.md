@@ -798,9 +798,9 @@ class LaunchAttrs:
 ```
 
 The target interprets each selector and rejects unsupported values. These
-are authored-IR selectors, not a target registration API. Launch geometry is
-derived in codegen and emitted into the host entry, rather than carried as
-runtime metadata.
+are authored-IR selectors, not a target registration API. Codegen reads the
+launch geometry from the `Launch` and emits it into the host entry and the preamble
+of the device source, rather than carrying it as runtime metadata.
 
 ```python
 class Launch(Op):

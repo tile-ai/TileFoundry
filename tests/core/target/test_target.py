@@ -55,7 +55,7 @@ def test_documentless_target_enforces_boundaries() -> None:
     ):
         BrokenFactsTarget().get_facts(target.ThroughputFacts)
     with pytest.raises(target.UnsupportedCapabilityError) as error:
-        tgt.resolve(codegen.CppEmitter, None, None)
+        tgt.resolve(codegen.LinkableFunction, None, "", "", {})
     assert str(error.value) == "VendorNpuTarget (vendor.npu): no code generator"
 
 

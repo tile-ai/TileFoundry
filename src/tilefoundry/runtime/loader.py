@@ -1,18 +1,13 @@
-"""Bind a linked library's entry into a ``CompiledModule``."""
+"""Bind a linked library's entry into the ``CompiledModule`` its target uses."""
 
 from __future__ import annotations
-
-from dataclasses import replace
 
 from .module import CompiledModule
 
 
-def load_linked_module(linked: "LinkedModule") -> CompiledModule:
-    """Load *linked*'s shared library and bind its entry into a ``CompiledModule``."""
-    entry = linked.functions[0]
-    return CompiledModule.from_library(
-        linked.library_path, replace(entry.signature, name=entry.name)
-    )
+def load_linked_module(linked: "LinkedModule", target) -> CompiledModule:
+    """Load *linked*'s shared library and bind its entry, a function of *target*."""
+    return target.resolve(CompiledModule, linked)
 
 
 __all__ = ["load_linked_module"]

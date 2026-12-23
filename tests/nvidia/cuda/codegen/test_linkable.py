@@ -28,12 +28,7 @@ def _param_types(parameter_list: str) -> list[str]:
 
 def _host_unit(square) -> codegen.LinkableModule:
     """The host translation unit of a module whose entry launches a shape-dispatched kernel."""
-    entry = square.entry_function()
-    root = codegen.build_context(square)
-    group = next(group for group in root.groups if entry in group.functions)
-    emitter = entry.target.resolve(codegen.CppEmitter, root, group)
-    emitter.visit(entry)
-    return emitter.finish()
+    return codegen.build_module(square)[-1]
 
 
 def test_unit_orders_declarations_before_definitions() -> None:
@@ -79,7 +74,7 @@ class SquareHostUnit(LinkableCase):
     @staticmethod
     def entry_declared_before_defined(unit, program):
         entry = unit.functions[0]
-        assert entry.name == program.entry
+        assert entry.name == f"{program.name}.{program.entry}"
         assert unit.source.index(entry.declaration) < unit.source.index(entry.definition)
         assert entry.declaration not in unit.preamble
 

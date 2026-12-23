@@ -156,13 +156,11 @@ class Options:  # compiler.Options; the root re-exports it as CompilerOptions
     Attributes:
         target: attribute; Constructed compilation Target.
         passes: attribute; ``passes.Options`` handed to ``passes.default_pipeline``.
-        codegen: attribute; ``codegen.Options`` handed to ``codegen.link_program``.
         dump: attribute; ``dump.Flags`` that choose what the pipeline dumps.
     """
 
     target: Target
     passes: passes.Options = passes.Options()
-    codegen: codegen.Options = codegen.Options()
     dump: dump.Flags = dump.Flags.ALL
 
 
@@ -170,13 +168,14 @@ def build(mod: core.Module, /, *, target: Target | None = None, options: Options
 def compile(mod: core.Module, /, *, target: Target | None = None, options: Options | None = None) -> runtime.Module: ...
 ```
 
-`build` takes a TIR `Module` whose `Module.entry` is a CPU host entry, then
-codegen → toolchain link → loader, and returns a `runtime.Module`
+`build` takes a TIR `Module`. It runs `codegen.build_module`, `codegen.link_module`
+and `runtime.load_linked_module` in turn, for every Target, and returns a `runtime.Module`
 ([runtime](./runtime.md)). It requires the Module to own its Target; an
 explicit Target that disagrees with the declared one is an error.
+If `Module.entry` is unexported, `build` MUST raise `ValueError` before linking.
 
 `compile` runs `passes.default_pipeline(module, options.passes)` over the
-Module. Then it runs `build`, which hands `options.codegen` to `codegen.link_program`.
+Module. Then it runs `build`.
 Both steps run inside a `dump.Scope` opened with `options.dump`. That scope only narrows
 the scope already active. The pass list is [§7.2](#72-target-pass-points). The
 `jit` convenience, which also accepts a bare Function, and its cache contract
@@ -274,10 +273,13 @@ class ConvertHIRToTIR(ModulePass):
     the loop's builder region.
   - The pass lowers the device root: the callee of the `Launch` in `Module.entry`
     when that entry is a CPU host, otherwise `Module.entry` itself. It returns the
-    Module unchanged under `passes.Options(lower=False)` or when the Module has no
-    HIR function. When lowering HIR from a CPU host root, exactly one `Launch` MUST
+    Module unchanged when the Module has no HIR function. When lowering HIR from a CPU host root, exactly one `Launch` MUST
     resolve to an HIR function. Otherwise `LoweringError` names the host and the
     number of such launches.
+  - Under `passes.Options(lower=False)` the pass does not visit a body. Each HIR
+    function that a `Launch` starts becomes a `PrimFunction` with an empty body,
+    with its name, its variants, and the arguments of the `Launch` as parameters.
+    The other HIR functions are dropped. A TIR function is not changed.
   - Address assignment comes only from `MemoryMetadata`: integer shared-memory
     addresses are byte offsets, and every analyzed offset becomes one concrete
     buffer view. Multiple offsets bind one view per offset. They also bind one tuple of
@@ -469,9 +471,9 @@ def for_target(module: core.Module, point: PassPoint) -> list[ModulePass]: ...
   - Finalize, compile and scaffold MUST run the same pass list
     (`passes.default_pipeline`). The list is, in order: `BEFORE_LOWER` target passes,
     `InsertHostEntryPass`, `ConvertHIRToTIR`, `AFTER_LOWER` target passes,
-    `BEFORE_CODEGEN` target passes. Scaffold passes
-    `passes.Options(lower=False)` here and `codegen.Options(emit="skeleton")` to
-    `link_program`.
+    `BEFORE_CODEGEN` target passes. Scaffold differs only in
+    `passes.Options(lower=False)`, which makes `ConvertHIRToTIR` write no bodies
+    ([§7.1](#71-converthirtotir)). Codegen then runs as for compile.
 
 ### 7.3 `InsertHostEntryPass`
 

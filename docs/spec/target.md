@@ -211,7 +211,7 @@ def load() -> Mapping[str, type[Target]]: ...
     After loading targets, `tilefoundry spec` MUST discover those files through
     `importlib.resources.files(entry_point.value)` in source and installed modes,
     naming each topic `<entry_point.name>/<filename stem>`.
-  - `CppEmitter`, `LinkedFunction` and `LinkedModule` MAY be
+  - `LinkableFunction`, `LinkableModule`, `LinkedFunction` and `LinkedModule` MAY be
     subclassed and bound with `@bind(TargetClass, BaseClass)`. The implementation's
     `create(target, *args)` MUST provide the instance selected by `resolve`.
     `InsertHostEntryPass` and `ConvertHIRToTIR` MAY be bound the same way; their
@@ -219,11 +219,9 @@ def load() -> Mapping[str, type[Target]]: ...
     ([passes §7](./passes.md#7-implemented-passes)).
     `LinkableModule.link(project)` MUST contribute source and build settings to
     the shared `CMakeProject`; core MUST build the combined project once.
-    Emitters receive the whole-program `codegen.Context` from core orchestration.
-    The emitter creates an `EmitContext` for source emission in each function.
-    A `LinkableFunction` carries the function's declaration and definition into
-    its `LinkableModule`. The target binding for source emission selects a
-    `CppEmitter`.
+    A target receives each function and the functions built so far from the
+    shared flow ([codegen §1.1](./codegen.md#11-execution-flow)).
+    A Target that generates code binds `LinkableFunction` and `LinkableModule`.
 
 ## 5. `cpu.Target`
 

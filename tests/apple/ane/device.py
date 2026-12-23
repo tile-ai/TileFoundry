@@ -17,7 +17,6 @@ from pathlib import Path
 from tilefoundry import codegen, runtime
 from tilefoundry.ir import core
 from tilefoundry_apple.ane import runtime as ane_runtime
-from tilefoundry_apple.ane.codegen import module as ane_codegen_module
 
 
 @functools.cache
@@ -30,8 +29,7 @@ def available() -> bool:
 
 def emit(lowered: core.Module) -> str:
     """Generate the entry's translation unit, which produces and validates its image."""
-    fn = lowered.entry_function()
-    return ane_codegen_module.emit_module(lowered, fn, ane_codegen_module.entry_signature(fn, codegen.mangle(lowered, fn))).source
+    return codegen.build_module(lowered)[0].source
 
 
 def strided(tensor):

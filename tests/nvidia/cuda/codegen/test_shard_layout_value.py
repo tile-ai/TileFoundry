@@ -262,12 +262,7 @@ def _device_source(selection: str) -> str:
     """The CUDA source of a program in the slices fixture, through the default pipeline."""
     module = cli.load_authored_ir(f"{_SLICES}:{selection}")
     module = passes.default_pipeline(module).run(module)
-    root = codegen.build_context(module)
-    (group,) = [group for group in root.groups if isinstance(group.target, cuda.Target)]
-    emitter = group.target.resolve(codegen.CppEmitter, root, group)
-    for fn in group.functions:
-        emitter.visit(fn)
-    return emitter.finish().source
+    return codegen.build_module(module)[0].source
 
 
 @pytest.mark.parametrize(

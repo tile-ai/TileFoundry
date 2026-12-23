@@ -14,6 +14,7 @@ import pytest
 
 from tests.core._corpus import Case, case, check_case, special
 from tilefoundry import codegen
+from tilefoundry.ir import core
 from tilefoundry_nvidia import cuda
 
 _CUDA = cuda.Target("nvidia.h200_sxm")
@@ -21,12 +22,8 @@ SQUARE = Path(__file__).parents[1] / "fixtures" / "tir" / "square.py"
 
 
 def _source(square, target) -> str:
-    root = codegen.build_context(square)
-    group = next(group for group in root.groups if group.target == target)
-    emitter = target.resolve(codegen.CppEmitter, root, group)
-    for fn in group.functions:
-        emitter.visit(fn)
-    return emitter.finish().source
+    device, host = codegen.build_module(square)
+    return (device if target == _CUDA else host).source
 
 
 class DeviceDispatchCase(Case):
@@ -39,7 +36,7 @@ class SquareDispatch(DeviceDispatchCase):
 
     def guard(self, state, problems):
         device = _source(state, _CUDA)
-        launcher = f"{codegen.mangle(state, state.square_device)}_launch"
+        launcher = f"{codegen.mangle(state, core.FunctionRef((), "square_device"))}_launch"
         problems.run("one kernel and one shim", self.one_kernel_one_shim, device, launcher)
         problems.run("kernel branches on the extent", self.kernel_branches_on_extent, device)
         problems.run("host makes one call", self.host_makes_one_call, _source(state, state.entry_function().target), launcher)

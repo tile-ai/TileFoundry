@@ -133,13 +133,14 @@ be rejected without overwriting files.
 
 The command runs host-entry normalization
 ([passes §7.3](./passes.md#73-inserthostentrypass)), selects all CPU entries,
-and calls skeleton `codegen/link_module.py:link_program`
-([codegen §4.3](./codegen.md#43-linkedmodule)). It writes `CMakeLists.txt` and
+lowers each launched HIR function to a kernel with an empty body
+([passes §7.1](./passes.md#71-converthirtotir)), then builds and links the Module
+([codegen §1.1](./codegen.md#11-execution-flow)). An authored TIR function keeps its body. It writes `CMakeLists.txt` and
 the target-selected source files directly in `OUT_DIR`, compiles the project
 and returns zero on success. The library is
-`OUT_DIR/build/lib<root Module name>.so`. Generated device bodies are editable
-placeholders; signatures, views, variant dispatch,
-launchers and host registrations remain intact. The project can be rebuilt with
+`OUT_DIR/build/lib<root Module name>.so`. A kernel lowered from HIR holds
+`// TODO: <name>` where its body goes; signatures, views, variant dispatch,
+launchers and host registrations are complete. The project can be rebuilt with
 `cmake -G Ninja -S OUT_DIR -B BUILD_DIR` followed by `cmake --build BUILD_DIR`. Load the
 library with `tvm_ffi.load_module`, then bind its dotted registrations with
 `tvm_ffi.get_global_func`. The caller manages this library's lifetime. The caller

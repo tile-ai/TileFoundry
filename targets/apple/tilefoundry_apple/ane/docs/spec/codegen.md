@@ -403,7 +403,7 @@ entry embeds its complete HWX skeleton and invokes the internal `ane_launch` ABI
 
 ## 6. Compiled entry and load-time weights
 
-`emit_function` MUST serialize a complete skeleton through `Image.to_bytes()` with
+`AneLinkableFunction.create` MUST serialize a complete skeleton through `Image.to_bytes()` with
 zero-valued weight tensors. The internal `AneEntry` records the skeleton, the coefficient
 section bounds and the I/O descriptors. A linked entry with runtime weights exports
 its coefficient layout and input windows as a packing plan. Lookup tables remain
@@ -417,7 +417,7 @@ Runtime image ownership, loading and provisioning are specified in
 [runtime §1](./runtime.md#1-load-forward-close).
 
 - constraints:
-  - `entry_signature` MUST omit const weights and describe ordinary host tensors with the same shapes and dtypes.
+  - The signature MUST omit const weights and describe ordinary host tensors with the same shapes and dtypes.
     Device padding MUST remain in the internal I/O descriptors.
   - The generated entry MUST accept an integer token before flattened tensor parameters.
     Load MUST bind the token; the public tensor signature MUST omit it.

@@ -10,15 +10,24 @@ from . import (
     scalar_expr,
     signature,
 )
+from .build_module import build_function, build_module
 from .context import EmitContext
-from .context_builder import Context, build_context, mangle
 from .emitter import CppEmitter, dynamic_axes, extent_name
 from .launcher import LauncherEmitter
-from .link_module import link_modules, link_program
+from .link_module import CMakeProject, link_module
 from .linkable_function import LinkableFunction
 from .linkable_module import LinkableModule
+from .linked_function import LinkedFunction
 from .linked_module import LinkedModule
-from .options import Options
 from .registry import register, registry
 from .scalar_expr import integer_literal, render_dim_call
-from .signature import CallableSignature, TensorSignature, UnitIdSignature, tensor_signature_of
+from .signature import (
+    CallableSignature,
+    TensorSignature,
+    UnitIdSignature,
+    callable_signature,
+    export_name,
+    mangle,
+    tensor_signature_of,
+    unit_id_params,
+)

@@ -88,7 +88,7 @@ class CompiledModule(Module):
     ) -> None: ...
 
     @classmethod
-    def create(cls, target, mod: core.Module, options) -> CompiledModule: ...
+    def create(cls, target, linked: codegen.LinkedModule) -> CompiledModule: ...
 
     @classmethod
     def from_library(
@@ -124,10 +124,8 @@ codegen from lowered IR, never guessed at runtime). This convention is specific
 to `CompiledModule`; other `runtime.Module.forward` implementations are not
 bound by it.
 
-- **Target build**: `tilefoundry.build` hands a Module whose entry is not a CPU
-  host `PrimFunction` to `target.resolve(CompiledModule, mod, options)`. The class a
-  Target binds to `CompiledModule` builds and returns it from its `create`. The base
-  `create` raises `ValueError` naming the entry as not a CPU host entry.
+- **Create**: `create(target, linked)` loads the library of a `LinkedModule` and binds
+  its first export. A Target whose entries need more state binds its own subclass.
 - **Export**: `export_library(path)` copies the shared library to `path` and writes
   the entry's `CallableSignature` beside it. The signature is pickled to `<path>.pkl`.
 - **Reload**: `cls.from_library(path)` reads that signature and binds the entry as
@@ -332,7 +330,7 @@ class Attention:
 <!-- generated: py-loader -->
 ```python
 # src/tilefoundry/runtime/loader.py
-def load_linked_module(linked: "LinkedModule") -> CompiledModule: ...
+def load_linked_module(linked: "LinkedModule", target) -> CompiledModule: ...
 ```
 <!-- /generated -->
 
@@ -344,10 +342,11 @@ LinkedModule → load → CompiledModule (fully-loaded, public, callable runtime
 `LinkedModule` is a codegen product
 ([codegen §4.3](./codegen.md#43-linkedmodule)); the loader that turns it into a
 `CompiledModule` is owned here. The loader and `LinkedModule` are not public
-API; only `CompiledModule` (a `runtime.Module`) is. `load_linked_module` returns
-`CompiledModule.from_library(linked.library_path, replace(entry.signature, name=entry.name))`,
-where `entry` is the first `LinkedFunction` (codegen sorts the `Module.entry`
-host first); `name` / `entry` are its registration name. Its `forward`
+API; only `CompiledModule` (a `runtime.Module`) is. `load_linked_module` creates
+the `CompiledModule` that the target of the entry binds. It holds
+`from_library(linked.library_path, replace(entry.signature, name=entry.name))`,
+where `entry` is the first export, the `LinkedFunction` for `Module.entry`.
+The `name` and `entry` attributes are its registration name. Its `forward`
 implements the out-param calling convention directly
 ([§1.1](#11-runtimemodulepy)). The compiled path has no `resource` / `weights`
 (weights are ordinary entry arguments), so `load` only records the
@@ -356,9 +355,8 @@ implements the out-param calling convention directly
 #### Launcher ABI
 
 `tilefoundry.build(mod)` runs codegen, links the artifact (see
-[codegen](./codegen.md)), loads it and binds the entry. When `Module.entry` is not a
-CPU host `PrimFunction` it delegates to the Target's `CompiledModule` class
-([§1.1](#11-runtimemodulepy)). Users interact
+[codegen §1.1](./codegen.md#11-execution-flow)), loads it and binds the entry. Every
+Target takes this path. Users interact
 only with `runtime.Module.__call__` / `runtime.Function.__call__`.
 
 Load contract:
@@ -424,7 +422,6 @@ def placement_from_env(topology: str = "gpu") -> types.Placement: ...
 class Options:
     target: tilefoundry_target.Target
     passes: passes.Options = passes.Options()
-    codegen: codegen.Options = codegen.Options()
     dump: dump.Flags = dump.Flags.ALL
 ```
 <!-- /generated -->

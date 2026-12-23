@@ -1,20 +1,15 @@
 """Build, load and close an ANE entry whose model one integer token owns."""
 
-import tempfile
-from dataclasses import replace
 from enum import IntEnum
 from functools import partial
 from pathlib import Path
 from typing import Callable
 
 from tilefoundry import codegen, runtime, target, utils
-from tilefoundry.ir import core, types
-from tilefoundry_apple.ane import abi
+from tilefoundry.ir import types
 from tilefoundry_apple.ane import target as ane_target
-from tilefoundry_apple.ane.codegen import module as ane_codegen_module
 
 tvm_ffi = utils.LazyModule("tvm_ffi")
-entry_name = abi.entry_name
 
 
 class Status(IntEnum):
@@ -75,24 +70,6 @@ class AneCompiledModule(runtime.CompiledModule):
         self.launch_bound = tvm_ffi.get_global_func(f"{type.name}.run_bound", allow_missing=True)
         self.program = 0
         self.closed = False
-
-    @classmethod
-    def create(cls, tgt, mod: core.Module, options) -> "AneCompiledModule":
-        """Emit the lowered entry with the launcher, link it with clang++ and bind it."""
-        fn = mod.entry_function()
-        if not isinstance(fn, core.PrimFunction) or fn.target != tgt:
-            raise ValueError(f"tilefoundry.build: Module.entry {mod.entry!r} is not a lowered ANE entry")
-        signature = ane_codegen_module.entry_signature(fn, codegen.mangle(mod, fn))
-        module = ane_codegen_module.emit_module(mod, fn, signature)
-        linked = codegen.link_modules(
-            (module,),
-            workdir=tempfile.mkdtemp(prefix=f"tilefoundry_build_{mod.entry}_"),
-            lib_name=mod.name,
-            functions=(),
-            host=tgt,
-            host_cxx="clang++",
-        )
-        return cls.from_library(linked.library_path, replace(signature, name=entry_name(mod, fn)))
 
     def load(
         self, resource: runtime.Resource, *, placement: "types.Placement | None" = None
@@ -188,4 +165,4 @@ class AneCompiledModule(runtime.CompiledModule):
         self.functions["destroy"](previous)
 
 
-__all__ = ["AneCompiledModule", "ProvisionRequiredError", "Status", "entry_name"]
+__all__ = ["AneCompiledModule", "ProvisionRequiredError", "Status"]

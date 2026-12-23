@@ -7,7 +7,7 @@ from importlib.resources import files
 
 from tilefoundry import codegen, target, utils
 from tilefoundry.ir import core, expr
-from tilefoundry_apple.ane import abi, isa
+from tilefoundry_apple.ane import isa
 from tilefoundry_apple.ane import target as ane_target
 
 from . import context, hwx, plan, program, tir
@@ -15,20 +15,6 @@ from . import context, hwx, plan, program, tir
 PREAMBLE = '#include "tilefoundry/runtime/ane/launcher.h"'
 SDK_SOURCES = ("launcher.cpp", "coefficients.cpp")
 tvm_ffi = utils.LazyModule("tvm_ffi")
-entry_name = abi.entry_name
-
-
-def entry_signature(fn: core.PrimFunction, symbol: str) -> codegen.CallableSignature:
-    """Name the ANE entry and retain the logical input and output lists."""
-    return codegen.CallableSignature(
-        name=symbol,
-        params=tuple(
-            codegen.tensor_signature_of(param)
-            for param in fn.params
-            if not getattr(param, "is_const", False)
-        ),
-        output_count=fn.output_count,
-    )
 
 
 def function_image(
@@ -106,63 +92,73 @@ def tensor_row(desc: isa.TensorDesc, host_shape: tuple[int, ...], binding_index:
     )
 
 
-def emit_function(
-    fn: core.PrimFunction, sig: codegen.CallableSignature, exported: str,
-) -> codegen.LinkableFunction:
-    """Export the immutable image prefix and the SDK's data tables."""
-    ctx = tir.build_context(fn, defer_sparse=True)
-    image = assemble_image(fn, ctx)
-    payload = image.to_bytes(skeleton=True)
-    symbol = sig.name
-    offset = hwx.coefficient_offset(payload) if ctx.coefficients else 0
-    definitions, plan_pointer = plan.emit(symbol, ctx, image, payload)
-    if offset:
-        payload = payload[:offset]
-    params = ", ".join(f"DLTensor *arg_{index}" for index in range(len(sig.params)))
-    declaration = f"void {symbol}(int64_t token, {params})"
-    inputs = ", ".join(f"arg_{index}" for index in range(sig.input_count)) or "nullptr"
-    outputs = ", ".join(f"arg_{index}" for index in range(sig.input_count, len(sig.params)))
-    validation = "\n".join(
-        f"  if (!ane_check_tensor(arg_{index}, {symbol}_io[{index}].host_shape, {symbol}_io[{index}].ndim, 16, false))\n"
-        f'    TVM_FFI_THROW(ValueError) << "{exported}: {param.name} must be a CPU fp16 '
-        f'tensor of shape {tuple(param.type.shape)} with nonnegative strides and bounded offsets";'
-        for index, param in enumerate(sig.params)
-    )
-    inputs_by_name = sorted(item.name for item in image.io[:sig.input_count])
-    outputs_by_name = sorted(item.name for item in image.io[sig.input_count:])
-    indices = {name: index for group in (inputs_by_name, outputs_by_name) for index, name in enumerate(group)}
-    rows = "\n".join(
-        tensor_row(binding.desc, tuple(expr.static_dim_value(n) for n in param.type.shape), indices[binding.name])
-        for binding, param in zip(image.io, sig.params)
-    )
-    definition = (
-        f"{definitions}"
-        f"static const uint8_t {symbol}_image[] = {{\n{byte_rows(payload)}\n}};\n"
-        f"static const TensorDesc {symbol}_io[] = {{\n{rows}\n}};\n"
-        f"static const AneEntry {symbol}_entry = {{\n"
-        f"  {symbol}_image, sizeof({symbol}_image), {offset},\n"
-        f"  {symbol}_io, {len(image.io) - image.output_count}, {image.output_count},\n"
-        f"  {plan_pointer}\n"
-        f"}};\n{declaration} {{\n"
-        f"{validation}\n"
-        f"  DLTensor *inputs[] = {{{inputs}}};\n"
-        f"  DLTensor *outputs[] = {{{outputs}}};\n"
-        f"  ane_token_launch(token, inputs, {sig.input_count}, outputs, {sig.output_count});\n}}\n"
-        f"TVM_FFI_STATIC_INIT_BLOCK() {{\n"
-        f'  ane_register("{exported}", &{symbol}_entry,\n'
-        f'    tvm::ffi::Function::FromTyped({symbol}, "{exported}"));\n}}\n'
-    )
-    return codegen.LinkableFunction(fn.name, declaration + ";", definition)
+@target.bind(ane_target.Target, codegen.LinkableFunction)
+class AneLinkableFunction(codegen.LinkableFunction):
+    """An ANE entry: the immutable image prefix and the SDK's data tables."""
+
+    @classmethod
+    def create(cls, tgt, ctx, name, symbol, written) -> "AneLinkableFunction":
+        fn = ctx.function
+        params = tuple(param for param in fn.params if not getattr(param, "is_const", False))
+        sig = codegen.CallableSignature(symbol, tuple(map(codegen.tensor_signature_of, params)), fn.output_count)
+        image_ctx = tir.build_context(fn, defer_sparse=True)
+        image = assemble_image(fn, image_ctx)
+        payload = image.to_bytes(skeleton=True)
+        offset = hwx.coefficient_offset(payload) if image_ctx.coefficients else 0
+        definitions, plan_pointer = plan.emit(symbol, image_ctx, image, payload)
+        if offset:
+            payload = payload[:offset]
+        params = ", ".join(f"DLTensor *arg_{index}" for index in range(len(sig.params)))
+        declaration = f"void {symbol}(int64_t token, {params})"
+        inputs = ", ".join(f"arg_{index}" for index in range(sig.input_count)) or "nullptr"
+        outputs = ", ".join(f"arg_{index}" for index in range(sig.input_count, len(sig.params)))
+        validation = "\n".join(
+            f"  if (!ane_check_tensor(arg_{index}, {symbol}_io[{index}].host_shape, {symbol}_io[{index}].ndim, 16, false))\n"
+            f'    TVM_FFI_THROW(ValueError) << "{name}: {param.name} must be a CPU fp16 '
+            f'tensor of shape {tuple(param.type.shape)} with nonnegative strides and bounded offsets";'
+            for index, param in enumerate(sig.params)
+        )
+        inputs_by_name = sorted(item.name for item in image.io[:sig.input_count])
+        outputs_by_name = sorted(item.name for item in image.io[sig.input_count:])
+        indices = {name: index for group in (inputs_by_name, outputs_by_name) for index, name in enumerate(group)}
+        rows = "\n".join(
+            tensor_row(binding.desc, tuple(expr.static_dim_value(n) for n in param.type.shape), indices[binding.name])
+            for binding, param in zip(image.io, sig.params)
+        )
+        definition = (
+            f"{definitions}"
+            f"static const uint8_t {symbol}_image[] = {{\n{byte_rows(payload)}\n}};\n"
+            f"static const TensorDesc {symbol}_io[] = {{\n{rows}\n}};\n"
+            f"static const AneEntry {symbol}_entry = {{\n"
+            f"  {symbol}_image, sizeof({symbol}_image), {offset},\n"
+            f"  {symbol}_io, {len(image.io) - image.output_count}, {image.output_count},\n"
+            f"  {plan_pointer}\n"
+            f"}};\n{declaration} {{\n"
+            f"{validation}\n"
+            f"  DLTensor *inputs[] = {{{inputs}}};\n"
+            f"  DLTensor *outputs[] = {{{outputs}}};\n"
+            f"  ane_token_launch(token, inputs, {sig.input_count}, outputs, {sig.output_count});\n}}\n"
+            f"TVM_FFI_STATIC_INIT_BLOCK() {{\n"
+            f'  ane_register("{name}", &{symbol}_entry,\n'
+            f'    tvm::ffi::Function::FromTyped({symbol}, "{name}"));\n}}\n'
+        )
+        return cls(name, declaration + ";", definition, fn, sig, exported=True)
 
 
+@target.bind(ane_target.Target, codegen.LinkableModule)
 class AneLinkableModule(codegen.LinkableModule):
-    """The C++ translation unit for an ANE target group."""
+    """The C++ translation unit for the ANE entries of a Module."""
+
+    @classmethod
+    def create(cls, tgt, root, functions) -> "AneLinkableModule":
+        return cls("ane", "cpp", PREAMBLE, functions)
 
     def link(self, project: "CMakeProject") -> None:
         """Add the source, launcher headers, and Darwin link options."""
         if shutil.which("clang++") is None:
             raise RuntimeError("ANE link: 'clang++' not on PATH")
         super().link(project)
+        project.use_host_compiler("clang++")
         project.include(files(__package__).joinpath("include"))
         for source in SDK_SOURCES:
             name = f"ane_{source}"
@@ -179,12 +175,6 @@ class AneLinkableModule(codegen.LinkableModule):
         )
 
 
-def emit_module(owner: core.Module, fn: core.PrimFunction, sig: codegen.CallableSignature) -> AneLinkableModule:
-    """Assemble the ANE entry source directly from the lowered entry."""
-    function = emit_function(fn, sig, entry_name(owner, fn))
-    return AneLinkableModule(target="ane", language="cpp", preamble=PREAMBLE, functions=(function,))
-
-
 @target.bind(ane_target.Target, codegen.LinkedModule)
 class AneLinkedModule(codegen.LinkedModule):
     """A linked ANE artifact produced by the shared CMake project."""
@@ -196,4 +186,4 @@ class AneLinkedModule(codegen.LinkedModule):
         return cls(linked.library_path, linked.source, linked.functions)
 
 
-__all__ = ["AneLinkableModule", "AneLinkedModule", "PREAMBLE", "assemble_image", "emit_function", "emit_module", "entry_name", "entry_signature", "function_image"]
+__all__ = ["AneLinkableFunction", "AneLinkableModule", "AneLinkedModule", "PREAMBLE", "assemble_image", "function_image"]

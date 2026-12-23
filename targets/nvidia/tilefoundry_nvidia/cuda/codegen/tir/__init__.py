@@ -17,5 +17,5 @@ from . import (
     tuple_get_item,
     wgmma,
 )
-from .prim_function import emit_range_dispatch, wrap_buffer
+from .prim_function import wrap_buffer
 from .reduce import REDUCE_TAG
