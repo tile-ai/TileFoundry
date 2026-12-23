@@ -5,7 +5,7 @@ import re
 import shutil
 import subprocess
 from pathlib import Path
-from textwrap import dedent, indent
+from textwrap import dedent
 
 import pytest
 
@@ -484,44 +484,6 @@ def test_authored_mesh_coordinate_and_arithmetic_are_scalar_loop_bounds(tmp_path
     assert re.search(r" = unit_\d+; .* < 40;", loops[0])
     assert re.search(r" = k_\d+; .* < 80;", loops[1])
     assert "(0)" not in source
-
-
-@pytest.mark.parametrize(
-    "bindings",
-    (
-        "first = T.ptr_of(held[6:8, :])",
-        """\
-last = T.tensor_view(T.ptr_of(held[6:8, :]), layout=((2, 32 @ warp.lane), (32, 1)))
-pair = (last, last)
-alias = pair
-chosen = alias[1]
-first = T.ptr_of(chosen)""",
-    ),
-    ids=("bound-pointer", "tuple-alias"),
-)
-def test_a_view_through_a_binding_respects_its_register_window(tmp_path, bindings):
-    path = tmp_path / "window.py"
-    path.write_text(dedent("""\
-        from tilefoundry.dsl import *
-        from tilefoundry_nvidia import cuda
-
-        @prim_func(target=cuda.Target("nvidia.h200_sxm"), output_count=0)
-        def window():
-            with Mesh((Topology("thread", 32),), layout=(32,), names=("lane",)) as warp:
-                held = T.alloc_tensor(Tensor[(8, 32), "f32", ((8, 32 @ warp.lane), (32, 1)), "rmem"])
-        """) + indent(bindings, "        ") + "\n"
-        + '        rows = T.tensor_view(first, layout=((4, 32 @ warp.lane), (32, 1)), shape=(4, 32))\n'
-    )
-    function = cli.load_namespace(str(path))[0]["window"]
-    verifier.verify_prim_function(function)
-    emitter = codegen.CudaEmitter(target=function.target)
-    context = emitter.context()
-    with pytest.raises(NotImplementedError) as refused:
-        emitter.visit(function.body, context)
-    assert str(refused.value) == (
-        "a view of shape (4, 32) over the registers at (6, 0) does not lie within "
-        "its base of shape (8, 32)."
-    )
 
 
 LEAST_I64 = "(-9223372036854775807LL - 1)"

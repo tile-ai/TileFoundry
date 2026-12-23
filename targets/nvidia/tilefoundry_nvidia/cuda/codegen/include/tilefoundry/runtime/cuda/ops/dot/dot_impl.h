@@ -81,9 +81,8 @@ CUTE_HOST_DEVICE constexpr auto in_register_order(L const &layout) {
 
 /// ``t`` indexed in register order, the order Dot pairs its operands in.
 ///
-/// TIR numbers a unit's registers from the smallest physical stride up
-/// (``register_strides``), while CuTe counts the first mode fastest. A view
-/// with one mode is returned as it is.
+/// TIR pairs a unit's elements from the smallest stride up, while CuTe
+/// counts the first mode fastest. A view with one mode is returned as it is.
 template <class View> __device__ decltype(auto) register_order(View const &t) {
     using flat_t = decltype(cute::flatten(
         detail::plain_layout(typename View::layout_type{})));

@@ -32,7 +32,6 @@ class EmitContext:
     lines: list[str] = field(default_factory=list)
     depth: int = 0
     names: dict[int, str] = field(default_factory=dict)
-    bindings: dict[int, tuple[expr.Var, expr.Expr | core.Allocate]] = field(default_factory=dict)
     name_ids: Iterator[int] = field(default_factory=lambda: count(1))
 
     def emit(self, line: str) -> None:
@@ -51,16 +50,9 @@ class EmitContext:
             self.depth -= 1
             self.emit("}")
 
-    def emit_declaration(self, var: expr.Var, text: str, value: expr.Expr | core.Allocate | None = None) -> None:
-        """Declare *var* as *text*, and record the let value or storage it holds."""
+    def emit_declaration(self, var: expr.Var, text: str) -> None:
+        """Declare *var* with initializer *text*."""
         self.emit(f"auto {self.name_for(var)} = {text};")
-        if value is not None:
-            self.bindings[id(var)] = (var, value)
-
-    def bound(self, var: expr.Var) -> expr.Expr | core.Allocate | None:
-        """The value or storage declaration that binds *var*, if recorded."""
-        binding = self.bindings.get(id(var))
-        return None if binding is None else binding[1]
 
     def next_id(self) -> int:
         """The next number of the counter that suffixes every invented name."""

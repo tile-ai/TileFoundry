@@ -52,8 +52,7 @@ class Context(EmitContext):
     `TensorView` addresses add byte offsets to this base before conversion to
     CuTe shared-memory pointers.
   - Handlers obtain type spellings from `abi.py` and hardware counters
-    from the context. `Copy` derives its alignment arguments and `TensorView` derives
-    its register windows from the recorded variable bindings when they are used.
+    from the context.
   - A kernel parameter is wrapped as one flat mode over its envelope, numbered
     in memory order. A parameter with a static shape and a plain `Layout`
     reaches `Copy`, the unindexed `CopyAsync` and `CopyAsyncBulk` through that
@@ -75,21 +74,10 @@ class Context(EmitContext):
     plain layout it adds the offset that layout gives the starts. Over a register
     `ShardLayout` it adds the register the base holds the starts in
     ([runtime §2.6.2](runtime.md#262-opscopycuh)), so the starts MUST be static.
-    A view over that pointer reads its own shape from there, as over memory: the
-    window's sizes are not read. Over registers the window MUST step 1 on each
-    axis, and the view MUST be a register `ShardLayout` at the base's rank that
-    lies within the base from the starts and numbers each element it reads as
-    the register the base holds it in. Codegen refuses any other view. It
-    compares registers only: which lane holds each element is the view's
-    own layout to state, as for any view. A `Slice` value over registers is
-    written as that view, typed as the `Slice`. A `Slice` value over any other
-    storage is refused. Each `Slice` and `TensorView` inline in the pointer is
-    held to the same rules as if it were bound: a `Slice` as the view its own
-    type states, a `TensorView` as itself. A view over another view starts
-    where that view does, so it is held to the same rules over the pointer that
-    view was written over, whether that view is inline, bound, behind a bound
-    pointer or a tuple element. Over an element picked at run time it is held
-    to them over each element it may pick.
+    A view over that pointer reads its own layout from that address, in
+    registers as in memory. The author supplies a layout that reaches valid
+    elements from the pointer. A `Slice` value over registers is written as
+    a view with the `Slice` type. A `Slice` value over any other storage is refused.
   - A `Copy` of two plain operands with a dynamic shape reads each through its
     own layout, swizzle and offset included, at the run-time extents. An
     operand with no stated layout is read as one contiguous run. Each entry of

@@ -18,7 +18,7 @@ from tilefoundry.ir.tir import memory
 from tilefoundry_nvidia.cuda import target
 from tilefoundry_nvidia.cuda.codegen import abi, context
 
-from .tensor_view import alignment, emit_paired, layout_entry, render_layout_value
+from .tensor_view import emit_paired, layout_entry, render_layout_value
 
 
 def is_shard(var) -> bool:
@@ -56,7 +56,7 @@ def emit(stmt, ctx: context.Context) -> None:
     0 says unproved, and the op then asks the address before a wide move.
     """
     source, destination = stmt.args[0], stmt.args[1]
-    op = f"tilefoundry::ops::copy<{alignment(source, ctx)}, {alignment(destination, ctx)}>"
+    op = "tilefoundry::ops::copy"
     src_shard = is_shard(source)
     dst_shard = is_shard(destination)
     dyn = has_dyn_shape(source) or has_dyn_shape(destination)

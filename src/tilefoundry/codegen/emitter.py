@@ -86,7 +86,7 @@ class CppEmitter(core.StmtExprVisitor[str | None]):
         ctx.emit("__trap();")
 
     def visit_LetStmt(self, node: core.LetStmt, ctx: EmitContext) -> None:
-        ctx.emit_declaration(node.var, ctx.expr(node.value), node.value)
+        ctx.emit_declaration(node.var, ctx.expr(node.value))
 
     def visit_Evaluate(self, node: core.Evaluate, ctx: EmitContext) -> None:
         key = type(node.callable)

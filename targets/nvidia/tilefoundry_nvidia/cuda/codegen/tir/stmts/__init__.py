@@ -8,4 +8,5 @@ from .mesh_scope import (
     mesh_type,
     program_topologies,
     raw_groups,
+    render_mesh_type,
 )

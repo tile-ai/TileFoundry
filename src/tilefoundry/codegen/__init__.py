@@ -9,6 +9,7 @@ from . import (
     linkable_module,
     scalar_expr,
     signature,
+    template,
 )
 from .build_module import build_function, build_module
 from .context import EmitContext

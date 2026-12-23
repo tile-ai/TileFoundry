@@ -7,10 +7,9 @@ import subprocess
 from importlib.resources import files
 from pathlib import Path
 
-from jinja2 import Environment, FileSystemLoader, StrictUndefined
-
 from tilefoundry import dump, utils
 
+from . import template
 from .linkable_module import LinkableModule
 from .linked_function import LinkedFunction
 from .linked_module import LinkedModule
@@ -67,12 +66,8 @@ class CMakeProject:
             files("tilefoundry.runtime").joinpath("include"),
             Path(tvm_ffi.__file__).resolve().parent / "include",
         )
-        env = Environment(
-            loader=FileSystemLoader(str(files("tilefoundry.codegen").joinpath("templates/cmake"))),
-            undefined=StrictUndefined, keep_trailing_newline=True,
-        )
-        cmake_text = env.get_template("CMakeLists.txt.j2").render(
-            name=self.lib_name, includes=self.includes, appended=self.appended,
+        cmake_text = template.render(
+            Path(__file__).parent / "templates/cmake", "CMakeLists.txt.j2", name=self.lib_name, includes=self.includes, appended=self.appended,
             languages=self.languages, sources=self.sources,
         )
         (self.workdir / "CMakeLists.txt").write_text(cmake_text)

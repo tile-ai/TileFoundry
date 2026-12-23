@@ -68,7 +68,7 @@ def emit_allocate(stmt: core.Allocate, ctx: context.Context) -> None:
         tensor = f"tilefoundry::make_shard_tensor({buf_name}, {global_layout}, {shard_value})"
     else:
         tensor = emit_plain_alloc(ctx, var.type.dtype, name, storage, layout_obj)
-    ctx.emit_declaration(var, tensor, stmt)
+    ctx.emit_declaration(var, tensor)
 
 
 __all__ = ["emit_allocate"]
