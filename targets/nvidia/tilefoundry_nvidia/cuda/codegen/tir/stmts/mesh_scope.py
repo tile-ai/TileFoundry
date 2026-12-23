@@ -115,9 +115,9 @@ def mesh_type(mesh: types.Mesh) -> str:
     return f"tilefoundry::Mesh<{layout}, {', '.join(abi.topology_enumerator(t.name) for t in topos)}>"
 
 
-def mesh_name(mesh: types.Mesh, ctx: context.Context | None) -> str | None:
+def mesh_name(mesh: types.Mesh, ctx: context.Context) -> str | None:
     """The innermost enclosing mesh object with the same C++ type as *mesh*."""
-    if ctx is None:
+    if not ctx.mesh_scopes or is_dynamic_mesh(mesh):
         return None
     requested = mesh_type(mesh)
     for scope in reversed(ctx.mesh_scopes):
@@ -138,7 +138,7 @@ def mesh_coord_value(call: expr.Call, ctx: context.Context) -> str:
     return f"cute::get<{mesh_axis}>(cute::flatten(tilefoundry::mesh_coords({mesh}, tilefoundry::unit_ids())))"
 
 
-def render_mesh_type(mesh: types.Mesh, ctx: context.Context | None = None) -> str:
+def render_mesh_type(mesh: types.Mesh, ctx: context.Context) -> str:
     """The C++ mesh type, using its enclosing alias when available."""
     name = mesh_name(mesh, ctx)
     return mesh_type(mesh) if name is None else f"{name}_t"

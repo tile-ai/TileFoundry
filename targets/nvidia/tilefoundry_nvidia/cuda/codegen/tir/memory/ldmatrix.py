@@ -10,9 +10,7 @@ from tilefoundry_nvidia.cuda.ir.tir import memory
 
 @codegen.register(target.Target, memory.LdMatrix)
 def emit(stmt, ctx: context.Context) -> None:
-    src = ctx.expr(stmt.args[0])
-    dst = ctx.expr(stmt.args[1])
-    ctx.emit(f"tilefoundry::ops::ldmatrix({src}, {dst});")
+    ctx.emit_call("tilefoundry::ops::ldmatrix", *stmt.args[:2])
 
 
 __all__: list[str] = []

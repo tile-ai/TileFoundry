@@ -13,6 +13,7 @@ from tilefoundry.ir.hir import tensor
 from tilefoundry.ir.tir import memory
 from tilefoundry_nvidia.cuda import target
 from tilefoundry_nvidia.cuda.codegen import abi, context
+from tilefoundry_nvidia.cuda.codegen.tir import cute_layout
 
 from . import tensor_view
 
@@ -30,7 +31,7 @@ def emit(node: expr.Call, ctx: context.Context) -> str:
                     "CUDA pointer slices require a plain source layout or a register shard"
                 )
             coords = ", ".join(ctx.scalar(start) for start in tensor_view.window_starts(source))
-            offset = f"{tensor_view.plain_layout_value(layout)}(cute::make_coord({coords}))"
+            offset = f"{cute_layout.render_layout_value(layout, ctx)}(cute::make_coord({coords}))"
         pointer = ctx.expr(expr.Call(memory.PtrOf(), (base,), type=node.type))
         return f"({pointer} + {offset})"
     if isinstance(source, expr.Call) and isinstance(source.target, memory.TensorView):

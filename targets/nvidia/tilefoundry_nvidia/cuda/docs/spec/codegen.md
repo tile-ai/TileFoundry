@@ -36,6 +36,7 @@ class Context(EmitContext):
     grid_barrier: bool
 
     def bind_extents(self, params) -> None: ...
+    def name_parameter(self, param: Var) -> None: ...
     def alloc_barrier_id(self) -> int: ...
 ```
 
@@ -43,6 +44,8 @@ class Context(EmitContext):
   - `bind_extents` records the generated names of the dynamic extents in
     parameter types. The kernel and all its variant branches use one context,
     including a single named barrier counter and grid barrier flag.
+  - `name_parameter` records the name `<param>_tensor` for use in the body.
+    The kernel signature uses `<param>` for the raw pointer.
   - A `MeshScope` that emits a C++ mesh object pushes itself onto `mesh_scopes`
     while writing its body and pops itself when the body ends. A dynamic mesh
     emits no object and stays off the stack. A reference to a mesh uses the
@@ -53,20 +56,18 @@ class Context(EmitContext):
     CuTe shared-memory pointers.
   - Handlers obtain type spellings from `abi.py` and hardware counters
     from the context.
-  - A kernel parameter is wrapped as one flat mode over its envelope, numbered
-    in memory order. A parameter with a static shape and a plain `Layout`
-    reaches `Copy`, the unindexed `CopyAsync` and `CopyAsyncBulk` through that
-    layout. `Copy` and the unindexed `CopyAsync` pair two operands of one shape
-    by coordinate. `CopyAsyncBulk` does too. Its bulk instruction copies bytes in
-    memory order, so the runtime refuses two operands that put a coordinate at
-    different offsets ([runtime §2.6.8](./runtime.md#268-opscopy_async_bulkcuh)).
-    `Dot` pairs its operands by register index, which for a parameter is memory
-    order, and takes the flat wrap.
-  - Codegen writes every tensor value, parameters included, in the physical
-    projection of its layout
-    ([shard §6.1](../../../../../../docs/spec/shard.md#61-shard-attr-semantics)),
-    and every emitter that asks how a value was written reads that projection.
-    A tile that varies only per CTA is plain to the threads of that CTA.
+  - Parameters, views, and allocations use the physical projection of their
+    typed layout ([shard §6.1](../../../../../../docs/spec/shard.md#61-shard-attr-semantics)).
+    A tile that varies only per CTA is plain to the threads of that CTA. An
+    integer shape or stride entry becomes `cute::Int<n>{}`. A dynamic variable
+    uses its bound extent, and dimension arithmetic uses those extents.
+    `Allocate` provides a shared-memory or register array sized to the upper
+    bound of the layout it holds.
+  - `Copy`, unindexed `CopyAsync`, and `CopyAsyncBulk` pair two operands of one
+    shape by coordinate. The bulk instruction copies bytes in memory order,
+    so the runtime refuses two operands that put a coordinate at different
+    offsets ([runtime §2.6.8](./runtime.md#268-opscopy_async_bulkcuh)). `Dot`
+    pairs operands by position in ascending stride order.
   - Sharded views, allocations and parameter wrappers construct their shard
     layout with `make_shard_layout` and reuse an enclosing mesh value when it
     matches. Otherwise they construct a mesh from its layout.
@@ -78,11 +79,6 @@ class Context(EmitContext):
     registers as in memory. The author supplies a layout that reaches valid
     elements from the pointer. A `Slice` value over registers is written as
     a view with the `Slice` type. A `Slice` value over any other storage is refused.
-  - A `Copy` of two plain operands with a dynamic shape reads each through its
-    own layout, swizzle and offset included, at the run-time extents. An
-    operand with no stated layout is read as one contiguous run. Each entry of
-    the affine layout is an int, a bound dimension variable, or dimension
-    arithmetic over them. A layout with any other entry is refused.
 
 Every `LetStmt` binding a `Tuple` declares one C++ variable:
 `cute::array<decltype(e0), N>` when the elements share one type, otherwise

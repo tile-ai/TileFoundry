@@ -68,7 +68,9 @@ def _shard_layout(mesh: types.Mesh) -> types.ShardLayout:
 
 def _mesh_layout_line(mesh: types.Mesh) -> str:
     """The mesh construction in the shard layout expression."""
-    rendered = memory.render_shard_layout_value(_shard_layout(mesh))
+    rendered = memory.render_shard_layout_value(
+        _shard_layout(mesh), expr.StorageKind.SMEM, cuda_codegen.CudaEmitter(cuda.Target("nvidia.h200_sxm")).context()
+    )
     _, factory, mesh_value = rendered.partition("tilefoundry::make_mesh_from_layout<")
     assert factory
     return mesh_value.split(", cute::tuple<", 1)[0]

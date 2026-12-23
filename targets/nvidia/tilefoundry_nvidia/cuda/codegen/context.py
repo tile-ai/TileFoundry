@@ -19,7 +19,6 @@ class Context(codegen.EmitContext):
     """
 
     dynamic_extents: dict[str, str] = field(default_factory=dict)
-    parameters: set[int] = field(default_factory=set)
     mesh_scopes: list[core.MeshScope] = field(default_factory=list)
     barriers: int = 0
     grid_barrier: bool = False
@@ -36,11 +35,9 @@ class Context(codegen.EmitContext):
                 dim = param.type.shape[axis]
                 self.dynamic_extents.setdefault(dim.name, codegen.extent_name(param, axis))
 
-    def declare_parameter(self, param: expr.Var, text: str) -> None:
-        """Declare the tensor over the pointer *param*, which the body reads in its place."""
+    def name_parameter(self, param: expr.Var) -> None:
+        """Name the tensor the body reads through the pointer parameter."""
         self.names[id(param)] = f"{param.name}_tensor"
-        self.parameters.add(id(param))
-        self.emit_declaration(param, text)
 
     def require_grid_barrier(self) -> None:
         self.grid_barrier = True

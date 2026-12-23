@@ -6,10 +6,9 @@ import math
 
 from tilefoundry.ir import expr, types
 
-from .bounds import upper_bound
 from .leaves import tensor_types
 
-__all__ = ["bytes_by_storage", "numel", "shape_runtime_total", "tensor_bytes"]
+__all__ = ["bytes_by_storage", "numel", "tensor_bytes"]
 
 
 def numel(type: types.Type) -> int:
@@ -60,35 +59,3 @@ def bytes_by_storage(type: types.Type, *, umat_level: str | None = None) -> dict
             memory_level = str(tensor.storage)
         result[memory_level] = result.get(memory_level, 0) + tensor_bytes(tensor)
     return result
-
-
-def shape_runtime_total(shape, dim_var_expr: dict[str, str]) -> object:
-    """Return the runtime element count of *shape*.
-
-    All-static shape → an ``int``. Any ``DimVar`` axis pulls its
-    runtime extent from ``dim_var_expr[name]``; the result is a C++
-    expression string ``"(a * b * ...)"`` that the codegen splices
-    verbatim into the generated source. Static dims fold into a single
-    leading constant factor when present, otherwise the constant is
-    elided.
-    """
-    if not shape:
-        return 1
-    static_prod = 1
-    dyn_terms: list[str] = []
-    for s in shape:
-        if isinstance(s, expr.DimVar):
-            node = dim_var_expr.get(s.name)
-            if node is None:
-                static_prod *= upper_bound(s)
-            else:
-                dyn_terms.append(node)
-        else:
-            static_prod *= upper_bound(s)
-    if not dyn_terms:
-        return static_prod
-    if static_prod == 1:
-        if len(dyn_terms) == 1:
-            return dyn_terms[0]
-        return "(" + " * ".join(dyn_terms) + ")"
-    return "(" + " * ".join([str(static_prod), *dyn_terms]) + ")"

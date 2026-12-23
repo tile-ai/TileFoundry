@@ -54,6 +54,11 @@ class EmitContext:
         """Declare *var* with initializer *text*."""
         self.emit(f"auto {self.name_for(var)} = {text};")
 
+    def emit_call(self, callee: str, *operands: expr.Expr | str) -> None:
+        """Write a call statement with IR operands or C++ operand text."""
+        written = (operand if isinstance(operand, str) else self.expr(operand) for operand in operands)
+        self.emit(f"{callee}({', '.join(written)});")
+
     def next_id(self) -> int:
         """The next number of the counter that suffixes every invented name."""
         return next(self.name_ids)

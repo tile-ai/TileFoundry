@@ -8,7 +8,7 @@ from tilefoundry.ir import core, expr, types
 from .abi import dtype_to_cpp
 from .context import Context
 from .launcher import PLACEMENT, PLACEMENT_CTYPE
-from .tir import memory, stmts, wrap_buffer
+from .tir import memory, stmts
 
 
 class CudaEmitter(codegen.CppEmitter):
@@ -34,7 +34,9 @@ class CudaEmitter(codegen.CppEmitter):
             self.visit_variants(fn, ctx)
             return
         for param in fn.params:
-            wrap_buffer(param, ctx)
+            ctx.name_parameter(param)
+            pointer = f"cute::make_gmem_ptr({param.name})"
+            ctx.emit_declaration(param, memory.tensor_view.tensor_value(pointer, param.type, param.type.layout, ctx))
         if fn.body.body:
             self.visit(fn.body, ctx)
         else:
@@ -81,6 +83,13 @@ class CudaEmitter(codegen.CppEmitter):
         if elements and all(element.type == elements[0].type for element in elements[1:]):
             return f"cute::array<decltype({rendered[0]}), {len(elements)}>{{{values}}}"
         return f"cute::make_tuple({values})"
+
+    def visit_DimVar(self, node: expr.DimVar, ctx: Context) -> str:
+        """Read the extent supplied by the kernel parameter types."""
+        extent = ctx.dynamic_extents.get(node.name)
+        if extent is None:
+            raise NotImplementedError(f"no kernel parameter states the extent of {node!r}")
+        return extent
 
     def visit_Constant(self, node: expr.Constant, ctx: Context) -> str:
         if isinstance(node.type, types.PointerType):

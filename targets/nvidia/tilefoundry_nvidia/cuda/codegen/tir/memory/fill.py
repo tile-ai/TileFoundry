@@ -18,12 +18,11 @@ def literal(value, dtype) -> str:
 @codegen.register(target.Target, memory.Fill)
 def emit(stmt, ctx: context.Context) -> None:
     tensor, value = stmt.args[0], stmt.args[1]
-    dst_n = ctx.expr(tensor)
     if isinstance(value, expr.Constant):
         capture, body = "", literal(value.value, tensor.type.dtype)
     else:
         capture, body = "&", ctx.scalar(value)
-    ctx.emit(f"tilefoundry::ops::elementwise({dst_n}, [{capture}]() {{ return {body}; }});")
+    ctx.emit_call("tilefoundry::ops::elementwise", tensor, f"[{capture}]() {{ return {body}; }}")
 
 
 __all__: list[str] = []

@@ -64,7 +64,6 @@ from .partials import (
 from .sizes import (
     bytes_by_storage,
     numel,
-    shape_runtime_total,
     tensor_bytes,
 )
 from .tiler import axis_tiler

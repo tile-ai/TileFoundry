@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Mapping
 from types import MappingProxyType
@@ -45,8 +46,12 @@ def topology_enumerator(name: str) -> str:
 
 
 def float_literal(value) -> str:
-    """A C++ float literal spelling of a Python number."""
-    return repr(float(value)) + "f"
+    """A C++ ``float`` spelling of a Python number."""
+    value = float(value)
+    if math.isfinite(value):
+        return f"{value!r}f"
+    bits = "7fc00000" if math.isnan(value) else "7f800000" if value > 0 else "ff800000"
+    return f"__int_as_float(0x{bits})"
 
 
 def materialised_layout(layout):

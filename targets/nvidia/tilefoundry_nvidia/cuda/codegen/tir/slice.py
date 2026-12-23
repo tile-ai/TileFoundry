@@ -23,7 +23,7 @@ def emit(window: expr.Call, ctx: context.Context) -> str:
         raise NotImplementedError("CUDA writes a Slice value only over a register shard")
     type_ = window.type
     pointer = expr.Call(memory.PtrOf(), (window,), type=types.PointerType(type_.dtype, type_.storage))
-    return tensor_view.render_tensor_view(pointer, type_, type_.layout, ctx)
+    return tensor_view.tensor_value(ctx.expr(pointer), type_, type_.layout, ctx)
 
 
 __all__: list[str] = []

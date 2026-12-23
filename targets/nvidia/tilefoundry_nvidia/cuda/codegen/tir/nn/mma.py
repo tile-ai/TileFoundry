@@ -17,17 +17,13 @@ from tilefoundry_nvidia.cuda.ir.tir import nn
 
 @codegen.register(target.Target, nn.TiledMma)
 def emit(stmt, ctx: context.Context) -> None:
-    acc, lhs, rhs = stmt.args[0], stmt.args[1], stmt.args[2]
-    a = ctx.expr(acc)
-    l = ctx.expr(lhs)
-    r = ctx.expr(rhs)
+    acc, lhs, rhs = stmt.args[:3]
     atom = stmt.callable.atom
     if not isinstance(atom, (nn.sm80_mma.Mma, nn.sm89_mma.Mma)):
         raise RuntimeError(
             f"tir.cuda.nn.TiledMma: no codegen handler for atom {expr.get_registered_name(atom)}"
         )
-
-    ctx.emit(f"tilefoundry::ops::mma({l}, {r}, {a});")
+    ctx.emit_call("tilefoundry::ops::mma", lhs, rhs, acc)
 
 
 __all__: list[str] = []

@@ -1,8 +1,4 @@
-"""Emitter for ``tir.memory.TensorView``.
-
-Emitter for ``tir.memory.TensorView`` — emits ``cute::make_tensor`` (plain)
-or ``tilefoundry::make_shard_tensor`` (shard) depending on ``layout`` type.
-"""
+"""Render a tensor view and its shard layout from a typed pointer."""
 
 from __future__ import annotations
 
@@ -15,72 +11,6 @@ from tilefoundry_nvidia.cuda import target
 from tilefoundry_nvidia.cuda.codegen import abi, context
 from tilefoundry_nvidia.cuda.codegen.tir import cute_layout, stmts
 from tilefoundry_nvidia.cuda.codegen.tir import reduce as tir_reduce
-
-
-def swizzle_args(swizzle) -> str:
-    """``B, M, S`` as the ``cute::Swizzle`` template arguments."""
-    return f"{swizzle.bits}, {swizzle.base}, {swizzle.shift}"
-
-
-def render_layout_type(layout: types.LayoutBase) -> str:
-    """Render a CuTe layout type.
-
-    A swizzled composed layout keeps its shape: CuTe states it as a
-    ``ComposedLayout`` of the swizzle, a static offset and the layout
-    underneath. The XOR mapping is not expressible as strides, so there is no
-    affine form to fall back to. CuTe encodes the single rank-0 address as a
-    singleton mode.
-    """
-    swizzle = types.get_swizzle_portion(layout)
-    if swizzle is not None:
-        return (
-            f"cute::ComposedLayout<cute::Swizzle<{swizzle_args(swizzle)}>, "
-            f"cute::Int<{int(layout.offset)}>, {render_layout_type(layout.outer)}>"
-        )
-    if isinstance(layout, types.Layout):
-        if not layout.shape:
-            return "cute::Layout<cute::Shape<cute::Int<1>>, cute::Stride<cute::Int<0>>>"
-        return cute_layout.render_layout_type(layout.shape, layout.strides)
-    raise NotImplementedError(f"tensor_view: no CuTe layout type for {type(layout).__name__}")
-
-
-def render_layout_value(layout: types.LayoutBase, dim_value, stride) -> str:
-    """Render a CuTe layout value, the mirror of :func:`render_layout_type`.
-
-    *dim* and *stride* render one shape entry and one stride entry, which is
-    where a runtime-provided extent reaches the emitted layout. CuTe encodes
-    the single rank-0 address as a singleton mode.
-    """
-    swizzle = types.get_swizzle_portion(layout)
-    if swizzle is not None:
-        return (
-            f"cute::make_composed_layout("
-            f"cute::Swizzle<{swizzle_args(swizzle)}>{{}}, "
-            f"cute::Int<{int(layout.offset)}>{{}}, "
-            f"{render_layout_value(layout.outer, dim_value, stride)})"
-        )
-    if isinstance(layout, types.Layout):
-        if not layout.shape:
-            return "cute::make_layout(cute::Shape<cute::Int<1>>{}, cute::Stride<cute::Int<0>>{})"
-        return cute_layout.render_layout_value(layout.shape, layout.strides, dim_value, stride)
-    raise NotImplementedError(f"tensor_view: no CuTe layout value for {type(layout).__name__}")
-
-
-def layout_entry(value, dynamic_extents, *, operand=False) -> str:
-    """Render a static CuTe integer, a mapped extent, or dimension arithmetic."""
-    if isinstance(value, int) and not isinstance(value, bool):
-        return codegen.integer_literal(value) if operand else f"cute::Int<{value}>{{}}"
-    if isinstance(value, expr.Constant) and isinstance(value.value, int):
-        return codegen.integer_literal(value.value)
-    if isinstance(value, expr.DimVar) and dynamic_extents is not None:
-        extent = dynamic_extents.get(value.name)
-        if extent is not None:
-            return extent
-    if isinstance(value, expr.Call):
-        text = codegen.render_dim_call(value, lambda arg: layout_entry(arg, dynamic_extents, operand=True))
-        if text is not None:
-            return text
-    raise NotImplementedError(f"cannot render layout entry {value!r}")
 
 
 def partial_reduction_tag(reduction: str) -> str:
@@ -140,36 +70,11 @@ def shard_engine_layout(shard: types.ShardLayout, storage: expr.StorageKind) -> 
     return replace(physical, outer=replace(physical.outer, shape=local))
 
 
-def static_dim(value, what):
-    if not isinstance(value, int):
-        raise NotImplementedError(
-            f"render_shard_layout_value: dynamic {what} ({value!r}) is not supported"
-        )
-    return f"cute::Int<{value}>{{}}"
+def render_shard_layout_value(sl: types.ShardLayout, storage: expr.StorageKind, ctx: context.Context) -> str:
+    """Render the layout and its mesh as one CuTe shard layout value.
 
-
-def mesh_dim(d):
-    if d is None:
-        return "tilefoundry::topology_size<tilefoundry::TopologyLevel::cta>()"
-    return static_dim(d, "mesh layout dim")
-
-
-def mesh_stride(s):
-    return static_dim(s, "mesh layout stride")
-
-
-def render_shard_layout_value(
-    sl: types.ShardLayout, dynamic_extents=None, storage=None, ctx: context.Context | None = None,
-) -> str:
-    """Render a shard layout as one C++ value expression.
-
-    Static values retain the type produced by the type renderer. Runtime
-    dimension mappings supply dynamic globals and ``topology_size<cta>()``
-    supplies a launch-provided mesh extent. Missing or unmapped dynamic values
-    raise instead of falling back to an envelope bound. A sliced mesh reaches
-    the value the same way it reaches the type: through the mesh layout directly.
-    *storage* is the engine's storage class: ``rmem`` takes
-    ``register_strides``, anything else the layout's own.
+    Register operands use their per-unit steps. An enclosing mesh object
+    supplies the mesh when available.
     """
     sll = sl.layout
     if storage is expr.StorageKind.RMEM:
@@ -199,15 +104,13 @@ def render_shard_layout_value(
             f"render_shard_layout_value: a dynamic (None) mesh extent is only "
             f"valid on a 'cta' topology, got {topo.name!r}"
         )
-    if n_dynamic == 1 and not dynamic_extents:
+    if n_dynamic == 1 and not ctx.dynamic_extents:
         raise NotImplementedError(
             "render_shard_layout_value: a dynamic CTA mesh extent requires a runtime shape mapping"
         )
 
     attrs = ", ".join(render_attr(a) for a in sl.attrs)
-    sl_layout = render_layout_value(
-        sll, lambda d: layout_entry(d, dynamic_extents), lambda s: static_dim(s, "shard layout stride")
-    )
+    sl_layout = cute_layout.render_layout_value(sll, ctx)
     mesh = stmts.mesh_name(sl.mesh, ctx)
     if mesh is None:
         if len(topos) == 1:
@@ -215,46 +118,10 @@ def render_shard_layout_value(
         else:
             mesh_shape, mesh_strides = stmts.raw_groups(sl.mesh)
         scope = ", ".join(abi.topology_enumerator(t.name) for t in topos)
-        raw_layout = cute_layout.render_layout_value(mesh_shape, mesh_strides, mesh_dim, mesh_stride)
+        raw_layout = cute_layout.render_layout_value(types.Layout(mesh_shape, mesh_strides), ctx)
         layout = composed_mesh_layout(raw_layout, ml_base)
         mesh = f"tilefoundry::make_mesh_from_layout<{scope}>({layout})"
     return f"tilefoundry::make_shard_layout({sl_layout}, {mesh}, cute::tuple<{attrs}>{{}})"
-
-
-def emit_paired(
-    op: str,
-    operands,
-    ctx: context.Context,
-    rest: tuple[str, ...] = (),
-) -> None:
-    """Emit ``op(operands, *rest)`` for an op whose operands share one shape.
-
-    A kernel parameter is wrapped as one flat mode, so its CuTe index is a
-    memory offset while another operand counts by coordinate. Each parameter
-    with a static shape and a plain layout enters through that layout instead.
-    """
-    names, views = [], []
-    for index, var in enumerate(operands):
-        layout = abi.materialised_layout(getattr(var.type, "layout", None))
-        reference = ctx.expr(var)
-        if (
-            id(var) not in ctx.parameters
-            or not isinstance(layout, types.Layout)
-            or expr.shape_has_dim_var(var.type.shape)
-        ):
-            names.append(reference)
-            continue
-        name = f"tilefoundry_operand_{index}"
-        names.append(name)
-        view = f"cute::make_tensor({reference}.data(), {plain_layout_value(layout)})"
-        views.append(f"auto {name} = {view};")
-    call = f"{op}({', '.join((*names, *rest))});"
-    if not views:
-        ctx.emit(call)
-        return
-    with ctx.cpp_scope():
-        for line in (*views, call):
-            ctx.emit(line)
 
 
 def window_starts(window) -> tuple:
@@ -283,50 +150,32 @@ def register_start(window) -> int | None:
     return types.unflatten(engine, profile)(starts)
 
 
-def envelope_dim(value) -> str:
-    """A shape entry at its static envelope bound, as a CuTe value."""
-    return f"cute::Int<{int(utils.upper_bound(value))}>{{}}"
-
-
-def static_value(value) -> str:
-    """A static stride entry as a CuTe value."""
-    return f"cute::Int<{int(value)}>{{}}"
-
-
-def plain_layout_value(layout: types.LayoutBase) -> str:
-    return render_layout_value(layout, envelope_dim, static_value)
-
-
 @codegen.register(target.Target, memory.TensorView)
 def emit(node: expr.Call, ctx: context.Context) -> str:
-    return render_tensor_view(node.args[0], node.type, node.target.layout, ctx)
+    return tensor_value(ctx.expr(node.args[0]), node.type, node.target.layout, ctx)
 
 
-def render_tensor_view(pointer: expr.Expr, type_: types.TensorType, layout, ctx: context.Context) -> str:
-    """Render a tensor view from its pointer and stated layout."""
+def tensor_value(pointer: str, type_: types.TensorType, layout, ctx: context.Context) -> str:
+    """Render a tensor over *pointer* using its stated layout and storage."""
     layout = abi.materialised_layout(layout)
-    pointer_ref = ctx.expr(pointer)
-    if isinstance(layout, types.ShardLayout):
-        target_total = utils.shape_numel_upper_bound(type_.shape)
-        target_global = f"cute::make_layout(cute::Shape<cute::Int<{target_total}>>{{}})"
-        engine_layout = plain_layout_value(shard_engine_layout(layout, type_.storage))
-        shard_value = render_shard_layout_value(layout, ctx.dynamic_extents, type_.storage, ctx)
-        return (
-            f"tilefoundry::make_shard_tensor(tilefoundry::ops::tensor_view({pointer_ref}, "
-            f"{engine_layout}), {target_global}, {shard_value})"
-        )
-    return f"tilefoundry::ops::tensor_view({pointer_ref}, {plain_layout_value(layout)})"
+    if layout is None:
+        layout = types.Layout(type_.shape)
+    if not isinstance(layout, types.ShardLayout):
+        return f"tilefoundry::ops::tensor_view({pointer}, {cute_layout.render_layout_value(layout, ctx)})"
+    engine = cute_layout.render_layout_value(shard_engine_layout(layout, type_.storage), ctx)
+    total = utils.shape_numel_upper_bound(type_.shape)
+    return (
+        f"tilefoundry::make_shard_tensor(tilefoundry::ops::tensor_view({pointer}, {engine}), "
+        f"cute::make_layout(cute::Shape<cute::Int<{total}>>{{}}), "
+        f"{render_shard_layout_value(layout, type_.storage, ctx)})"
+    )
 
 
 __all__ = [
-    "emit_paired",
-    "layout_entry",
-    "plain_layout_value",
     "register_start",
     "render_attr",
-    "render_layout_value",
     "render_shard_layout_value",
-    "render_tensor_view",
     "shard_engine_layout",
+    "tensor_value",
     "window_starts",
 ]

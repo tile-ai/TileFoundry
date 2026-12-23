@@ -79,8 +79,7 @@ __device__ void move_vectors(SView const &s, DView &&d) {
     using D = cute::remove_cvref_t<DView>;
     constexpr int element = int(cute::sizeof_bits_v<typename D::value_type>);
     constexpr int width = move_bits<S, D>() / element;
-    if constexpr (width > 1 && std::is_same_v<typename S::value_type,
-                                              typename D::value_type>) {
+    if constexpr (width > 1) {
         if (starts_aligned<width>(s) && starts_aligned<width>(d)) {
             using Wide =
                 cute::AutoVectorizingCopyWithAssumedAlignment<width * element>;
