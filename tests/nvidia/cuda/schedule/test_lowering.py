@@ -427,7 +427,7 @@ def test_lowered_scalar_arithmetic_loads_back_as_dimension_ops(selection):
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
 @pytest.mark.parametrize("name", ("CastLoopIndex", "CastMeshCoordinate", "ReadMeshCoordinate"))
 def test_scalar_cast_operands_survive_finalize_and_reload(name):
-    module = cli.load_authored_ir(f"{FIXTURES / 'schedule/hir/scalar_cast.py'}:{name}")
+    module = cli.load_authored_ir(f"{FIXTURES / 'passes/scalar_cast.py'}:{name}")
     lowered = _finalized(module)
     run = build(reload(inspection.as_script(lowered), lowered.name))
     dtype = torch.int64 if name == "ReadMeshCoordinate" else torch.float32

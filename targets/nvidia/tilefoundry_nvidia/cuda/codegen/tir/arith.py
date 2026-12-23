@@ -6,6 +6,7 @@ from types import MappingProxyType
 
 from tilefoundry import codegen
 from tilefoundry.ir import expr, hir, tir, types, utils
+from tilefoundry.ir.types import int_tuple
 from tilefoundry_nvidia.cuda import target
 from tilefoundry_nvidia.cuda.codegen import abi, context
 
@@ -27,85 +28,64 @@ UNARY_TAG = MappingProxyType({
 })
 
 
-def materialised_shape(ty) -> tuple:
-    """Return the cute-side materialised shape for *ty*.
-
-    Sharded Tensors are materialised at the ``ShardLayout``'s
-    per-unit local shape, not the logical
-    ``TensorType.shape``. Elementwise helpers must iterate by the
-    local count or they walk past the per-thread / per-CTA
-    allocation.
-    See [shard §7.1.1](docs/spec/shard.md#711-layoutshape).
-    """
-    layout = abi.materialised_layout(getattr(ty, "layout", None))
-    if isinstance(layout, types.ShardLayout):
-
-        return types.shard_layout_local_shape(layout)
-    return utils.shape_upper_bound(ty.shape)
-
-
-def materialised_shape_dyn(ty) -> tuple:
-    """Materialised shape dyn.
-
-    Like ``materialised_shape`` but preserves ``DimVar`` entries so
-    the caller can ask for a runtime (string) iteration count.
-    See [shard §7.1.1](docs/spec/shard.md#711-layoutshape).
-    """
-    layout = abi.materialised_layout(getattr(ty, "layout", None))
-    if isinstance(layout, types.ShardLayout):
-        return types.shard_layout_local_shape(layout)
-    return tuple(ty.shape)
+def local_axes(ty) -> tuple:
+    """Each logical axis's local extent and register splits."""
+    layout = abi.materialised_layout(ty.layout)
+    if not isinstance(layout, types.ShardLayout):
+        return tuple((dim, ()) for dim in ty.shape)
+    profile = int_tuple.compatible_profile(layout.layout.shape, ty.shape)
+    local = int_tuple.unflatten(types.shard_layout_local_shape(layout), profile)
+    cuts = [[] for _ in ty.shape]
+    axes = int_tuple.mode_axes(profile)
+    steps = types.flatten_to_tuple(tuple(types.compact_row_major(mode) for mode in profile))
+    mesh = layout.mesh
+    for i, (attr, extent) in enumerate(zip(layout.attrs, mesh.shape, strict=True)):
+        if isinstance(attr, types.Split) and extent != 1:
+            cuts[axes[attr.axis]].append((mesh.topologies, mesh.layout, i, steps[attr.axis]))
+    return tuple(zip(int_tuple.product_each(local), map(tuple, cuts), strict=True))
 
 
-def runtime_total(ty, ctx: context.Context) -> object:
-    """Runtime element count for *ty* — int or C++ expression string.
-
-    Uses the kernel's DimVar runtime scalars registered by the
-    PrimFunction emitter so dynamic dims drive loop counts at launch
-    time instead of the static envelope upper bound.
-    """
-    return utils.shape_runtime_total(materialised_shape_dyn(ty), ctx.dynamic_extents)
-
-
-def extent_entry(e) -> str:
-    """A cute shape entry: static extents stay in the type, dynamic ones do not."""
-    return f"cute::Int<{int(e)}>{{}}" if isinstance(e, int) else str(e)
-
-
-def stride_entry(e) -> str:
-    """A cute stride entry: broadcast modes are always static."""
-    return f"cute::Int<{int(e)}>{{}}"
-
-
-def broadcast_modes(dst_shape, rhs_shape, n_dst_runtime) -> tuple | None:
-    """The destination-shaped layout *rhs* is read through, or ``None``.
-
-    Every shape relation the retired ``binary_bcast_*`` family named is one
-    ``(shape, stride)`` pair over the destination's domain -- 1 on an axis
-    ``rhs`` supplies, 0 on one it does not. ``None`` means it already spans the
-    domain. The tests keep the old family's order, so the same programs match
-    the same way; ``cell`` and ``col`` land on one layout because they were one
-    relation written twice. *n_dst_runtime* may be a C++ expression: a stride-0
-    mode does not care what its extent is.
-    """
-    n_dst = utils.shape_numel_upper_bound(dst_shape) if dst_shape else 1
-    n_rhs = utils.shape_numel_upper_bound(rhs_shape) if rhs_shape else 1
-    if n_rhs >= n_dst:
+def broadcast_modes(dst, src, role) -> tuple | None:
+    """Project a right-aligned operand into the destination's local axes."""
+    dst_axes, src_axes = local_axes(dst), local_axes(src)
+    dst_shape = tuple(dim for dim, _ in dst_axes)
+    pad = len(dst.shape) - len(src.shape)
+    strides = [0] * pad
+    src_strides = types.compact_col_major(tuple(dim for dim, _ in src_axes))
+    for axis, (size, local, stride) in enumerate(zip(src.shape, src_axes, src_strides, strict=True), pad):
+        if size != 1 and local != dst_axes[axis]:
+            raise ValueError(f"CUDA Binary {role} axis {axis} has a different local extent or split from dst")
+        strides.append(0 if size == 1 else stride)
+    if pad == 0 and src_axes == dst_axes:
         return None
-    if n_rhs == 1:
-        return (n_dst_runtime,), (0,)
-    if (
-        len(dst_shape) == 2
-        and len(rhs_shape) == 2
-        and rhs_shape[-1] == 1
-        and dst_shape[0] == rhs_shape[0]
-    ):
-        return tuple(int(d) for d in dst_shape), (1, 0)
-    if len(dst_shape) == 2 and len(rhs_shape) == 1 and dst_shape[-1] == rhs_shape[0]:
-        return tuple(int(d) for d in dst_shape), (0, 1)
-    if n_dst % n_rhs == 0:
-        return (n_rhs, n_dst // n_rhs), (1, 0)
+    return dst_shape, tuple(strides)
+
+
+def held_shape(ty):
+    layout = abi.materialised_layout(ty.layout)
+    return types.shard_layout_local_shape(layout) if isinstance(layout, types.ShardLayout) else ty.shape
+
+
+def dynamic_broadcast_modes(dst, src, ctx) -> tuple | None:
+    """Retain the existing envelope projection for dynamic Binary operands."""
+    dst_shape, src_shape = held_shape(dst), held_shape(src)
+    dst_bound, src_bound = utils.shape_upper_bound(dst_shape), utils.shape_upper_bound(src_shape)
+    n_dst, n_src = utils.shape_numel_upper_bound(dst_bound), utils.shape_numel_upper_bound(src_bound)
+    if n_src >= n_dst:
+        return None
+    if n_src == 1:
+        return (utils.shape_runtime_total(dst_shape, ctx.dynamic_extents),), (0,)
+    if len(dst_bound) == 2 and len(src_bound) == 2 and src_bound[-1] == 1 and dst_bound[0] == src_bound[0]:
+        return dst_bound, (1, 0)
+    if len(dst_bound) == 2 and len(src_bound) == 1 and dst_bound[-1] == src_bound[0]:
+        return dst_bound, (0, 1)
+    if n_dst % n_src == 0:
+        return (n_src, n_dst // n_src), (1, 0)
     return None
+
+
+def layout_entry(value) -> str:
+    return f"cute::Int<{value}>{{}}" if isinstance(value, int) else str(value)
 
 
 def broadcast_view(rhs_n: str, modes, ctx: context.Context) -> str:
@@ -114,7 +94,7 @@ def broadcast_view(rhs_n: str, modes, ctx: context.Context) -> str:
     name = f"bcast_{ctx.next_id()}"
     ctx.emit(
         f"auto {name} = tilefoundry::local_tensor({rhs_n}).compose("
-        f"{render_layout_value(shape, stride, extent_entry, stride_entry)});"
+        f"{render_layout_value(shape, stride, layout_entry, layout_entry)});"
     )
     return name
 
@@ -156,21 +136,15 @@ def emit_binary(stmt, ctx: context.Context) -> None:
     rhs_n = ctx.expr(rhs)
     dst_n = ctx.expr(dst)
 
-    lhs_modes = broadcast_modes(
-        materialised_shape(dst.type),
-        materialised_shape(lhs.type),
-        runtime_total(dst.type, ctx),
-    )
-    if lhs_modes is not None:
-        lhs_n = broadcast_view(lhs_n, lhs_modes, ctx)
-
-    modes = broadcast_modes(
-        materialised_shape(dst.type),
-        materialised_shape(rhs.type),
-        runtime_total(dst.type, ctx),
-    )
-    if modes is not None:
-        rhs_n = broadcast_view(rhs_n, modes, ctx)
+    dynamic = not expr.is_literal_shape(dst.type.shape)
+    names = []
+    for role, value, name in (("lhs", lhs, lhs_n), ("rhs", rhs, rhs_n)):
+        modes = (
+            dynamic_broadcast_modes(dst.type, value.type, ctx)
+            if dynamic else broadcast_modes(dst.type, value.type, role)
+        )
+        names.append(name if modes is None else broadcast_view(name, modes, ctx))
+    lhs_n, rhs_n = names
 
     fn = binary_fn(
         BINARY_TAG[stmt.callable.kind],
