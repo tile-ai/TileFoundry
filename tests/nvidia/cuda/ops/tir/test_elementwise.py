@@ -86,6 +86,30 @@ def test_elementwise_mesh_cuts_match_torch() -> None:
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
+def test_binary_broadcasts_by_axis() -> None:
+    module = cli.load_authored_ir(f"{OPS / 'binary_broadcast.py'}:AxisBroadcast")
+    run = tilefoundry.compile(module)
+    shapes = ((4, 8), (2, 3, 4), (1, 8), (4,), (3, 1), (1, 3, 4), (2, 1, 4))
+    a, b, row, tail, column, plane, middle = [
+        torch.arange(1, 1 + shape.numel(), dtype=torch.float32, device="cuda").reshape(shape)
+        for shape in map(torch.Size, shapes)
+    ]
+    rows = torch.empty((2, *a.shape), device="cuda")
+    volumes = torch.empty((4, *b.shape), device="cuda")
+    run(a, b, row, tail, column, plane, middle, rows, volumes)
+    torch.cuda.synchronize()
+
+    assert torch.equal(rows, torch.stack((a - row, row - a)))
+    assert torch.equal(volumes, torch.stack((tail - b, b - column, plane - b, b - middle)))
+
+
+def test_binary_rejects_different_local_broadcast_axes():
+    module = cli.load_authored_ir(f"{OPS / 'binary_broadcast.py'}:ShardBroadcast")
+    with pytest.raises(ValueError, match="CUDA Binary rhs axis 1 has a different local extent or split"):
+        tilefoundry.compile(module)
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
 def test_cast_and_fill_execute() -> None:
     """Effect-form Cast, Fill on a kernel parameter, and a mesh-coordinate window."""
     CastWindowHost = cli.load_authored_ir(f"{OPS / 'cast_window.py'}:CastWindowHost")
