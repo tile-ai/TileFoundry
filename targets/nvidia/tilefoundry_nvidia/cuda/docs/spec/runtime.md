@@ -484,6 +484,9 @@ domain. A broadcast is a stride-zero mode on the source's own layout.
   - `fn` MAY be any callable, including the primitive values that `reduce` and `dot` also use. There is no separate tag path and lambda path.
   - Derive extent from `size()` of the projected destination. A count parameter
     would duplicate a layout fact and could disagree with it.
+  - With zero sources, traverse a provably contiguous affine destination in
+    ascending address order at its actual extent. Other calls use the
+    iteration order of their CuTe layout.
   - Do not check shape or domain at runtime: mismatches are codegen bugs,
     because the compile side computes shapes.
   - Assignment performs the only implicit conversion. The runtime MUST NOT insert casts or choose compute precision. Callers state casts in `fn`, matching TIR `Cast` semantics.
