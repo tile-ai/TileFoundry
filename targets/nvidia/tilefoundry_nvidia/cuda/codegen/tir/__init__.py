@@ -9,7 +9,6 @@ from . import (
     mbarrier,
     memory,
     nn,
-    prim_function,
     reduce,
     slice,
     stmts,
@@ -17,5 +16,4 @@ from . import (
     tuple_get_item,
     wgmma,
 )
-from .prim_function import wrap_buffer
 from .reduce import REDUCE_TAG

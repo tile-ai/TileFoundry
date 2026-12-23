@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 
 from tilefoundry import target as tilefoundry_target
-from tilefoundry.codegen import linkable_function, linkable_module, signature
+from tilefoundry.codegen import linkable_function, linkable_module, signature, template
 from tilefoundry.target import cpu
 
 from .emitter import HostEmitter
-from .templates import render
+
+TEMPLATES = Path(__file__).parent / "templates"
 
 
 @tilefoundry_target.bind(cpu.Target, linkable_function.LinkableFunction)
@@ -27,7 +29,8 @@ class HostLinkableFunction(linkable_function.LinkableFunction):
             *(f"long long {unit_id.name}" for unit_id in emitted.unit_ids),
             *(f"tvm::ffi::Tensor {param.name}" for param in fn.params),
         ))
-        definition = render(
+        definition = template.render(
+            TEMPLATES,
             "cpu_entry.cpp.j2",
             host_symbol=symbol,
             params=params,
@@ -52,7 +55,7 @@ class HostLinkableModule(linkable_module.LinkableModule):
     @classmethod
     def create(cls, target, root, functions) -> HostLinkableModule:
         launchers = dict.fromkeys(launcher for function in functions for launcher in function.launchers)
-        return cls("cpu", "cpp", render("cpu_preamble.cpp.j2", launcher_decls=launchers), functions)
+        return cls("cpu", "cpp", template.render(TEMPLATES, "cpu_preamble.cpp.j2", launcher_decls=launchers), functions)
 
     def link(self, project) -> None:
         project.add_source("host.cpp", self.source)

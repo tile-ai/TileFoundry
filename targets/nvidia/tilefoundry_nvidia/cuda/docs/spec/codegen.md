@@ -31,38 +31,43 @@ parameter list that `LauncherEmitter` uses to write the declaration.
 ```python
 class Context(EmitContext):
     dynamic_extents: dict[str, str]
+    mesh_scopes: list[core.MeshScope]
+    barriers: int
+    grid_barrier: bool
 
     def bind_extents(self, params) -> None: ...
+    def name_parameter(self, param: Var) -> None: ...
     def alloc_barrier_id(self) -> int: ...
 ```
 
 - constraints:
   - `bind_extents` records the generated names of the dynamic extents in
-    parameter types. Each kernel has its own context. A `MeshScope` or variant
-    branch derives a frame with a fresh expression memo and a copy of the
-    enclosing mesh aliases. The output, bindings, dynamic extents, named
-    barrier counter, and grid-barrier flag are shared by the kernel's frames.
+    parameter types. The kernel and all its variant branches use one context,
+    including a single named barrier counter and grid barrier flag.
+  - `name_parameter` records the name `<param>_tensor` for use in the body.
+    The kernel signature uses `<param>` for the raw pointer.
+  - A `MeshScope` that emits a C++ mesh object pushes itself onto `mesh_scopes`
+    while writing its body and pops itself when the body ends. A dynamic mesh
+    emits no object and stays off the stack. A reference to a mesh uses the
+    innermost enclosing object with the same generated C++ mesh type.
   - Each CUDA source file includes one declaration of the byte-addressed
     dynamic shared-memory base `tilefoundry_smem_base` in its preamble. Numeric
     `TensorView` addresses add byte offsets to this base before conversion to
     CuTe shared-memory pointers.
   - Handlers obtain type spellings from `abi.py` and hardware counters
-    from the context. `Copy` derives its alignment arguments and `TensorView` derives
-    its register windows from the recorded variable bindings when they are used.
-  - A kernel parameter is wrapped as one flat mode over its envelope, numbered
-    in memory order. A parameter with a static shape and a plain `Layout`
-    reaches `Copy`, the unindexed `CopyAsync` and `CopyAsyncBulk` through that
-    layout. `Copy` and the unindexed `CopyAsync` pair two operands of one shape
-    by coordinate. `CopyAsyncBulk` does too. Its bulk instruction copies bytes in
-    memory order, so the runtime refuses two operands that put a coordinate at
-    different offsets ([runtime §2.6.8](./runtime.md#268-opscopy_async_bulkcuh)).
-    `Dot` pairs its operands by register index, which for a parameter is memory
-    order, and takes the flat wrap.
-  - Codegen writes every tensor value, parameters included, in the physical
-    projection of its layout
-    ([shard §6.1](../../../../../../docs/spec/shard.md#61-shard-attr-semantics)),
-    and every emitter that asks how a value was written reads that projection.
-    A tile that varies only per CTA is plain to the threads of that CTA.
+    from the context.
+  - Parameters, views, and allocations use the physical projection of their
+    typed layout ([shard §6.1](../../../../../../docs/spec/shard.md#61-shard-attr-semantics)).
+    A tile that varies only per CTA is plain to the threads of that CTA. An
+    integer shape or stride entry becomes `cute::Int<n>{}`. A dynamic variable
+    uses its bound extent, and dimension arithmetic uses those extents.
+    `Allocate` provides a shared-memory or register array sized to the upper
+    bound of the layout it holds.
+  - `Copy`, unindexed `CopyAsync`, and `CopyAsyncBulk` pair two operands of one
+    shape by coordinate. The bulk instruction copies bytes in memory order,
+    so the runtime refuses two operands that put a coordinate at different
+    offsets ([runtime §2.6.8](./runtime.md#268-opscopy_async_bulkcuh)). `Dot`
+    pairs operands by position in ascending stride order.
   - Sharded views, allocations and parameter wrappers construct their shard
     layout with `make_shard_layout` and reuse an enclosing mesh value when it
     matches. Otherwise they construct a mesh from its layout.
@@ -70,26 +75,10 @@ class Context(EmitContext):
     plain layout it adds the offset that layout gives the starts. Over a register
     `ShardLayout` it adds the register the base holds the starts in
     ([runtime §2.6.2](runtime.md#262-opscopycuh)), so the starts MUST be static.
-    A view over that pointer reads its own shape from there, as over memory: the
-    window's sizes are not read. Over registers the window MUST step 1 on each
-    axis, and the view MUST be a register `ShardLayout` at the base's rank that
-    lies within the base from the starts and numbers each element it reads as
-    the register the base holds it in. Codegen refuses any other view. It
-    compares registers only: which lane holds each element is the view's
-    own layout to state, as for any view. A `Slice` value over registers is
-    written as that view, typed as the `Slice`. A `Slice` value over any other
-    storage is refused. Each `Slice` and `TensorView` inline in the pointer is
-    held to the same rules as if it were bound: a `Slice` as the view its own
-    type states, a `TensorView` as itself. A view over another view starts
-    where that view does, so it is held to the same rules over the pointer that
-    view was written over, whether that view is inline, bound, behind a bound
-    pointer or a tuple element. Over an element picked at run time it is held
-    to them over each element it may pick.
-  - A `Copy` of two plain operands with a dynamic shape reads each through its
-    own layout, swizzle and offset included, at the run-time extents. An
-    operand with no stated layout is read as one contiguous run. Each entry of
-    the affine layout is an int, a bound dimension variable, or dimension
-    arithmetic over them. A layout with any other entry is refused.
+    A view over that pointer reads its own layout from that address, in
+    registers as in memory. The author supplies a layout that reaches valid
+    elements from the pointer. A `Slice` value over registers is written as
+    a view with the `Slice` type. A `Slice` value over any other storage is refused.
 
 Every `LetStmt` binding a `Tuple` declares one C++ variable:
 `cute::array<decltype(e0), N>` when the elements share one type, otherwise

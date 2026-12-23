@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from dataclasses import dataclass, field, replace
+from contextlib import contextmanager
+from dataclasses import dataclass, field
 from itertools import count
-from typing import Protocol, Self
+from typing import Protocol
 
 from tilefoundry.ir import core, expr, types
 
@@ -30,70 +31,50 @@ class EmitContext:
     unit_ids: tuple[UnitIdSignature, ...] = ()
     lines: list[str] = field(default_factory=list)
     depth: int = 0
-    var_names: dict[int, str] = field(default_factory=dict)
-    bindings: dict[int, tuple[expr.Var, expr.Expr | core.Allocate]] = field(default_factory=dict)
+    names: dict[int, str] = field(default_factory=dict)
     name_ids: Iterator[int] = field(default_factory=lambda: count(1))
-    kernel_param_ids: set[int] = field(default_factory=set)
-    memo: dict[int, tuple[expr.Expr, str]] = field(default_factory=dict)
-
-    def frame(self) -> Self:
-        """Share the function's output and bindings, with a fresh expression memo."""
-        return replace(self, memo={})
-
-    def register_kernel_param(self, var: expr.Var) -> None:
-        """Bind a declared parameter to its own name, without a generated suffix."""
-        key = id(var)
-        self.var_names[key] = var.name
-        self.kernel_param_ids.add(key)
-
-    def is_kernel_param(self, var: expr.Var) -> bool:
-        return id(var) in self.kernel_param_ids
 
     def emit(self, line: str) -> None:
         self.lines.append("  " * self.depth + line)
 
-    def blank(self) -> None:
-        self.lines.append("")
-
-    def indent(self) -> None:
+    @contextmanager
+    def cpp_scope(self, header: str = "") -> Iterator[None]:
+        """Enclose the caller's lines in braces, joining ``else`` to the preceding brace."""
+        if header == "else" or header.startswith("else "):
+            header = f"{self.lines.pop().lstrip()} {header}"
+        self.emit(f"{header} {{".lstrip())
         self.depth += 1
+        try:
+            yield
+        finally:
+            self.depth -= 1
+            self.emit("}")
 
-    def dedent(self) -> None:
-        self.depth -= 1
+    def emit_declaration(self, var: expr.Var, text: str) -> None:
+        """Declare *var* with initializer *text*."""
+        self.emit(f"auto {self.name_for(var)} = {text};")
 
-    def bind(self, var: expr.Var, value: expr.Expr | core.Allocate) -> None:
-        """Record a let value or storage declaration by binding identity."""
-        self.bindings[id(var)] = (var, value)
-
-    def bound(self, var: expr.Var) -> expr.Expr | core.Allocate | None:
-        """The value or storage declaration that binds *var*, if recorded."""
-        binding = self.bindings.get(id(var))
-        return None if binding is None else binding[1]
+    def emit_call(self, callee: str, *operands: expr.Expr | str) -> None:
+        """Write a call statement with IR operands or C++ operand text."""
+        written = (operand if isinstance(operand, str) else self.expr(operand) for operand in operands)
+        self.emit(f"{callee}({', '.join(written)});")
 
     def next_id(self) -> int:
         """The next number of the counter that suffixes every invented name."""
         return next(self.name_ids)
 
     def name_for(self, var: expr.Var) -> str:
-        """The C++ name of *var*, invented once and kept within the current function."""
-        key = id(var)
-        if key in self.var_names:
-            return self.var_names[key]
-        name = f"{var.name}_{self.next_id()}"
-        self.var_names[key] = name
-        return name
+        """The C++ name of *var*, invented once and kept within the function."""
+        if id(var) not in self.names:
+            self.names[id(var)] = f"{var.name}_{self.next_id()}"
+        return self.names[id(var)]
 
     def source(self) -> str:
         return "\n".join(self.lines) + "\n"
 
     def expr(self, node: expr.Expr) -> str:
-        key = id(node)
-        cached = self.memo.get(key)
-        if cached is not None:
-            return cached[1]
         rendered = self.emitter.visit_expr(node, self)
         assert rendered is not None
-        self.memo[key] = (node, rendered)
         return rendered
 
     def scalar(self, node: expr.Expr) -> str:

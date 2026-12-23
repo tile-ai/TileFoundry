@@ -32,26 +32,8 @@ def axes_pack_typename(axes: tuple) -> str:
 
 @codegen.register(target.Target, tir.reduce.Reduce)
 def emit(stmt, ctx: context.Context) -> None:
-    src, dst = stmt.args[0], stmt.args[1]
-    src_n = ctx.expr(src)
-    dst_n = ctx.expr(dst)
-    op_tag = REDUCE_TAG[stmt.callable.kind]
-    axes_t = axes_pack_typename(stmt.callable.axes)
-
-
-
-
-    if len(stmt.args) >= 3:
-        ws_n = ctx.expr(stmt.args[2])
-        ctx.emit(
-            f"tilefoundry::ops::reduce<{op_tag}, {axes_t}>"
-            f"({src_n}, {dst_n}, {ws_n});"
-        )
-    else:
-        ctx.emit(
-            f"tilefoundry::ops::reduce<{op_tag}, {axes_t}>"
-            f"({src_n}, {dst_n});"
-        )
+    template = f"{REDUCE_TAG[stmt.callable.kind]}, {axes_pack_typename(stmt.callable.axes)}"
+    ctx.emit_call(f"tilefoundry::ops::reduce<{template}>", *stmt.args)
 
 
 __all__ = ["REDUCE_TAG"]

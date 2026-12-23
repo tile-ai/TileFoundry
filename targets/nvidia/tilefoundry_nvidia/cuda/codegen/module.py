@@ -18,7 +18,6 @@ from tilefoundry_nvidia.cuda import target
 from .abi import ALLOCATION_BYTES, check_parameter_names, topology_enumerator
 from .emitter import CudaEmitter
 from .launcher import CudaLauncherEmitter
-from .templates import render
 
 Geometry = tuple[tuple[int | None, ...], tuple[int | None, ...]]
 
@@ -39,7 +38,8 @@ def preamble(launches, topologies, grid_barrier_state) -> str:
             f"one translation unit runs every kernel in it at one geometry"
         )
     geometry = distinct.pop()
-    return render(
+    return codegen.template.render(
+        Path(__file__).parent / "templates",
         "cuda_preamble.cu.j2",
         allocation_bytes=ALLOCATION_BYTES,
         program_topology=topology_enumerator(topologies[0].name if topologies else "cta"),
@@ -118,7 +118,7 @@ class CudaLinkableFunction(codegen.LinkableFunction):
             function=fn,
             signature=codegen.callable_signature(f"{symbol}_launch", fn, kernel.unit_ids),
             topologies=ctx.topologies,
-            grid_barrier=bool(kernel.grid_barrier_requests),
+            grid_barrier=kernel.grid_barrier,
         )
 
 

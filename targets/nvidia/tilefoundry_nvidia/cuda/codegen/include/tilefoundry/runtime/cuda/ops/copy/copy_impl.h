@@ -142,58 +142,40 @@ template <class T, class SL> CUTE_HOST_DEVICE constexpr int projected_step() {
     }
 }
 
-/// Elements a slice is proved to begin on a multiple of: the bytes codegen
-/// proved its whole tensor starts on, with the slice's step from there.
-/// -1 when either is unknown.
-template <int Bytes, int Step, class Value>
-CUTE_HOST_DEVICE constexpr int proven() {
-    if constexpr (Bytes == 0 || Step < 0) {
-        return -1;
-    } else {
-        constexpr int size = int(sizeof(Value));
-        constexpr int bytes =
-            Step == 0 ? Bytes : int(cute::gcd(Bytes, Step * size));
-        return bytes < size ? 1 : bytes / size;
-    }
-}
-
-/// The widest of CuTe's move, ``V`` elements, or a power of two below it,
-/// that every known proof divides.
-template <int V, int SrcProof, int DstProof>
-CUTE_HOST_DEVICE constexpr int narrowed() {
+/// The widest power of two up to ``V`` that divides every known step.
+template <int V, int SrcStep, int DstStep>
+CUTE_HOST_DEVICE constexpr int stepped_width() {
     int w = V;
-    for (int proof : {SrcProof, DstProof})
-        while (proof > 0 && w > 1 && proof % w != 0)
+    for (int step : {SrcStep, DstStep})
+        while (step > 0 && w > 1 && step % w != 0)
             w /= 2;
     return w;
 }
 
-/// Filtered views moved as wide as the proofs allow. An unproved side is
-/// asked at run time, and the element path runs when it is off. An
-/// unproved register operand takes the element path unasked: taking its
-/// address would spill it.
-template <int SrcBytes, int DstBytes, int SrcStep, int DstStep, class SView,
+/// A divisible offset preserves the whole tensor's alignment at the slice.
+template <int Width, int Step, class Base, class View>
+__device__ bool slice_aligned(Base const &base, View const &view) {
+    if constexpr (Step >= 0)
+        return starts_aligned<Width>(base);
+    else
+        return starts_aligned<Width>(view);
+}
+
+/// Filtered views moved as wide as the slices' steps and both starts allow.
+template <int SrcStep, int DstStep, class SBase, class DBase, class SView,
           class DView>
-__device__ void move_vectors(SView const &s, DView &&d) {
+__device__ void move_vectors(SBase const &sb, DBase const &db, SView const &s,
+                             DView &&d) {
     using S = cute::remove_cvref_t<SView>;
     using D = cute::remove_cvref_t<DView>;
     constexpr int element = int(cute::sizeof_bits_v<typename D::value_type>);
-    constexpr int src_proof =
-        proven<SrcBytes, SrcStep, typename S::value_type>();
-    constexpr int dst_proof =
-        proven<DstBytes, DstStep, typename D::value_type>();
-    constexpr int W =
-        narrowed<move_bits<S, D>() / element, src_proof, dst_proof>();
-    constexpr bool unproved_register =
-        (src_proof < 0 && cute::is_rmem<S>::value) ||
-        (dst_proof < 0 && cute::is_rmem<D>::value);
-    if constexpr (W > 1 && !unproved_register) {
-        using Wide = cute::AutoVectorizingCopyWithAssumedAlignment<W * element>;
-        if constexpr (src_proof >= 0 && dst_proof >= 0) {
-            cute::copy(Wide{}, s, d);
-            return;
-        } else if ((src_proof >= 0 || starts_aligned<W>(s)) &&
-                   (dst_proof >= 0 || starts_aligned<W>(d))) {
+    constexpr int width =
+        stepped_width<move_bits<S, D>() / element, SrcStep, DstStep>();
+    if constexpr (width > 1) {
+        if (slice_aligned<width, SrcStep>(sb, s) &&
+            slice_aligned<width, DstStep>(db, d)) {
+            using Wide =
+                cute::AutoVectorizingCopyWithAssumedAlignment<width * element>;
             cute::copy(Wide{}, s, d);
             return;
         }
@@ -205,9 +187,10 @@ __device__ void move_vectors(SView const &s, DView &&d) {
 /// with the broadcast filtering CuTe applies to static views first. For
 /// static layouts CuTe assumes 16-byte pointers, which a padded shared tile,
 /// a view into a tile or a parameter at a storage offset breaks.
-template <int SrcBytes, int DstBytes, int SrcStep, int DstStep, class SView,
+template <int SrcStep, int DstStep, class SBase, class DBase, class SView,
           class DView>
-__device__ void move_slice(SView const &s, DView &d) {
+__device__ void move_slice(SBase const &sb, DBase const &db, SView const &s,
+                           DView &d) {
     using S = cute::remove_cvref_t<SView>;
     using D = cute::remove_cvref_t<DView>;
     if constexpr (!cute::is_static<typename S::layout_type>::value ||
@@ -223,15 +206,23 @@ __device__ void move_slice(SView const &s, DView &d) {
         CUTE_STATIC_ASSERT_V(
             cute::cosize<0>(sn.layout()) == cute::Int<1>{},
             "ops::copy: ambiguous race on a broadcast destination");
-        move_vectors<SrcBytes, DstBytes, SrcStep, DstStep>(
-            sn(cute::Int<0>{}, cute::_), dn(cute::Int<0>{}, cute::_));
+        move_vectors<SrcStep, DstStep>(sb, db, sn(cute::Int<0>{}, cute::_),
+                                       dn(cute::Int<0>{}, cute::_));
     } else {
-        move_vectors<SrcBytes, DstBytes, SrcStep, DstStep>(s, d);
+        move_vectors<SrcStep, DstStep>(sb, db, s, d);
     }
 }
 
+/// The tensor over the whole of ``t``'s storage, before a unit's offset.
+template <class T> __device__ auto const &whole(T const &t) {
+    if constexpr (tilefoundry::ShardTensorLike<T>)
+        return t.engine;
+    else
+        return t;
+}
+
 /// ``copy`` is ``move_slice`` with the operands resolved to this slice first.
-template <int SrcBytes, int DstBytes> struct Copy {
+struct Copy {
     template <class TSrc, class TDst>
     __device__ void operator()(TSrc const &src, TDst &dst) const {
         if constexpr (tilefoundry::ShardTensorLike<TSrc> &&
@@ -239,20 +230,20 @@ template <int SrcBytes, int DstBytes> struct Copy {
             auto &&s = tilefoundry::local_tensor(src);
             auto d = local_as(dst, src.shard_layout);
             using SL = typename cute::remove_cvref_t<TSrc>::shard_layout_type;
-            move_slice<SrcBytes, DstBytes, slice_step<TSrc>(),
-                       projected_step<TDst, SL>()>(s, d);
+            move_slice<slice_step<TSrc>(), projected_step<TDst, SL>()>(
+                whole(src), whole(dst), s, d);
         } else if constexpr (!tilefoundry::ShardTensorLike<TSrc> &&
                              tilefoundry::ShardTensorLike<TDst>) {
             auto s = local_as(src, dst.shard_layout);
             auto &&d = tilefoundry::local_tensor(dst);
             using SL = typename cute::remove_cvref_t<TDst>::shard_layout_type;
-            move_slice<SrcBytes, DstBytes, projected_step<TSrc, SL>(),
-                       slice_step<TDst>()>(s, d);
+            move_slice<projected_step<TSrc, SL>(), slice_step<TDst>()>(
+                whole(src), whole(dst), s, d);
         } else {
             auto &&s = tilefoundry::local_tensor(src);
             auto &&d = tilefoundry::local_tensor(dst);
-            move_slice<SrcBytes, DstBytes, slice_step<TSrc>(),
-                       slice_step<TDst>()>(s, d);
+            move_slice<slice_step<TSrc>(), slice_step<TDst>()>(
+                whole(src), whole(dst), s, d);
         }
     }
 };

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
-from tilefoundry.ir import tir, types, utils
-from tilefoundry_nvidia.cuda.codegen import abi
+from tilefoundry import codegen
+from tilefoundry.ir import dim, expr, tir, types, utils
+from tilefoundry_nvidia.cuda import target
+from tilefoundry_nvidia.cuda.codegen import abi, context
 from tilefoundry_nvidia.cuda.codegen.tir import cute_layout
 
 
@@ -113,6 +115,35 @@ def mesh_type(mesh: types.Mesh) -> str:
     return f"tilefoundry::Mesh<{layout}, {', '.join(abi.topology_enumerator(t.name) for t in topos)}>"
 
 
+def mesh_name(mesh: types.Mesh, ctx: context.Context) -> str | None:
+    """The innermost enclosing mesh object with the same C++ type as *mesh*."""
+    if not ctx.mesh_scopes or is_dynamic_mesh(mesh):
+        return None
+    requested = mesh_type(mesh)
+    for scope in reversed(ctx.mesh_scopes):
+        if mesh_type(scope.mesh) == requested:
+            return f"{ctx.name_for(scope.binding)}_mesh"
+    return None
+
+
+@codegen.register(target.Target, dim.MeshCoord)
+def mesh_coord_value(call: expr.Call, ctx: context.Context) -> str:
+    """This unit's coordinate along one static mesh axis of its enclosing mesh."""
+    mesh_axis = expr.static_dim_value(call.args[0])
+    if mesh_axis is None:
+        raise NotImplementedError("CUDA MeshCoord requires a static mesh axis")
+    mesh = mesh_name(call.target.mesh, ctx)
+    if mesh is None:
+        raise ValueError("CUDA MeshCoord requires its enclosing mesh binding")
+    return f"cute::get<{mesh_axis}>(cute::flatten(tilefoundry::mesh_coords({mesh}, tilefoundry::unit_ids())))"
+
+
+def render_mesh_type(mesh: types.Mesh, ctx: context.Context) -> str:
+    """The C++ mesh type, using its enclosing alias when available."""
+    name = mesh_name(mesh, ctx)
+    return mesh_type(mesh) if name is None else f"{name}_t"
+
+
 def is_dynamic_mesh(mesh: types.Mesh) -> bool:
     """A launch-provided (dynamic) CTA mesh.
 
@@ -127,7 +158,9 @@ def is_dynamic_mesh(mesh: types.Mesh) -> bool:
 __all__ = [
     "first_unit",
     "is_dynamic_mesh",
+    "mesh_name",
     "mesh_type",
     "program_topologies",
     "raw_groups",
+    "render_mesh_type",
 ]

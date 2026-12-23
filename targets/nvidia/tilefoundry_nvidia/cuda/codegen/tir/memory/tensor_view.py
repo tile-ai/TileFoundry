@@ -1,128 +1,16 @@
-"""Emitter for ``tir.memory.TensorView``.
-
-Emitter for ``tir.memory.TensorView`` — emits ``cute::make_tensor`` (plain)
-or ``tilefoundry::make_shard_tensor`` (shard) depending on ``layout`` type.
-"""
+"""Render a tensor view and its shard layout from a typed pointer."""
 
 from __future__ import annotations
 
-import itertools
-import math
 from dataclasses import replace
 
 from tilefoundry import codegen
-from tilefoundry.ir import core, dim, expr, types, utils
-from tilefoundry.ir.hir import tensor
+from tilefoundry.ir import expr, types, utils
 from tilefoundry.ir.tir import memory
 from tilefoundry_nvidia.cuda import target
 from tilefoundry_nvidia.cuda.codegen import abi, context
 from tilefoundry_nvidia.cuda.codegen.tir import cute_layout, stmts
 from tilefoundry_nvidia.cuda.codegen.tir import reduce as tir_reduce
-
-
-def swizzle_args(swizzle) -> str:
-    """``B, M, S`` as the ``cute::Swizzle`` template arguments."""
-    return f"{swizzle.bits}, {swizzle.base}, {swizzle.shift}"
-
-
-def render_layout_type(layout: types.LayoutBase) -> str:
-    """Render a CuTe layout type.
-
-    A swizzled composed layout keeps its shape: CuTe states it as a
-    ``ComposedLayout`` of the swizzle, a static offset and the layout
-    underneath. The XOR mapping is not expressible as strides, so there is no
-    affine form to fall back to. CuTe encodes the single rank-0 address as a
-    singleton mode.
-    """
-    swizzle = types.get_swizzle_portion(layout)
-    if swizzle is not None:
-        return (
-            f"cute::ComposedLayout<cute::Swizzle<{swizzle_args(swizzle)}>, "
-            f"cute::Int<{int(layout.offset)}>, {render_layout_type(layout.outer)}>"
-        )
-    if isinstance(layout, types.Layout):
-        if not layout.shape:
-            return "cute::Layout<cute::Shape<cute::Int<1>>, cute::Stride<cute::Int<0>>>"
-        return cute_layout.render_layout_type(layout.shape, layout.strides)
-    raise NotImplementedError(f"tensor_view: no CuTe layout type for {type(layout).__name__}")
-
-
-def render_layout_value(layout: types.LayoutBase, dim_value, stride) -> str:
-    """Render a CuTe layout value, the mirror of :func:`render_layout_type`.
-
-    *dim* and *stride* render one shape entry and one stride entry, which is
-    where a runtime-provided extent reaches the emitted layout. CuTe encodes
-    the single rank-0 address as a singleton mode.
-    """
-    swizzle = types.get_swizzle_portion(layout)
-    if swizzle is not None:
-        return (
-            f"cute::make_composed_layout("
-            f"cute::Swizzle<{swizzle_args(swizzle)}>{{}}, "
-            f"cute::Int<{int(layout.offset)}>{{}}, "
-            f"{render_layout_value(layout.outer, dim_value, stride)})"
-        )
-    if isinstance(layout, types.Layout):
-        if not layout.shape:
-            return "cute::make_layout(cute::Shape<cute::Int<1>>{}, cute::Stride<cute::Int<0>>{})"
-        return cute_layout.render_layout_value(layout.shape, layout.strides, dim_value, stride)
-    raise NotImplementedError(f"tensor_view: no CuTe layout value for {type(layout).__name__}")
-
-
-def layout_entry(value, dynamic_extents, *, operand=False) -> str:
-    """Render a static CuTe integer, a mapped extent, or dimension arithmetic."""
-    if isinstance(value, int) and not isinstance(value, bool):
-        return codegen.integer_literal(value) if operand else f"cute::Int<{value}>{{}}"
-    if isinstance(value, expr.Constant) and isinstance(value.value, int):
-        return codegen.integer_literal(value.value)
-    if isinstance(value, expr.DimVar) and dynamic_extents is not None:
-        extent = dynamic_extents.get(value.name)
-        if extent is not None:
-            return extent
-    if isinstance(value, expr.Call):
-        text = codegen.render_dim_call(value, lambda arg: layout_entry(arg, dynamic_extents, operand=True))
-        if text is not None:
-            return text
-    raise NotImplementedError(f"cannot render layout entry {value!r}")
-
-
-def scope_mesh_value(mesh, ctx: context.Context | None) -> str | None:
-    """The name of the enclosing scope's mesh object, when it is this mesh."""
-    if ctx is None:
-        return None
-    entry = ctx.mesh_aliases.get(id(mesh))
-    if entry is None:
-        inline = stmts.mesh_type(mesh)
-        entry = next((e for e in ctx.mesh_aliases.values() if e[1] == inline), None)
-    if entry is None:
-        return None
-    alias = entry[0]
-    return alias[: -len("_mesh_t")] + "_mesh" if alias.endswith("_mesh_t") else None
-
-
-@codegen.register(target.Target, dim.MeshCoord)
-def mesh_coord_value(call: expr.Call, ctx: context.Context) -> str:
-    """This unit's coordinate along one static mesh axis of its enclosing mesh."""
-    mesh_axis = expr.static_dim_value(call.args[0])
-    if mesh_axis is None:
-        raise NotImplementedError("CUDA MeshCoord requires a static mesh axis")
-    mesh = scope_mesh_value(call.target.mesh, ctx)
-    if mesh is None:
-        raise ValueError("CUDA MeshCoord requires its enclosing mesh binding")
-    return f"cute::get<{mesh_axis}>(cute::flatten(tilefoundry::mesh_coords({mesh}, tilefoundry::unit_ids())))"
-
-
-def render_mesh_type(mesh, ctx: context.Context | None = None) -> str:
-    """tilefoundry::Mesh<...> — uses scope alias if registered in ctx."""
-    inline = stmts.mesh_type(mesh)
-    if ctx is not None:
-        entry = ctx.mesh_aliases.get(id(mesh))
-        if entry:
-            return entry[0]
-        for alias_name, type_str in ctx.mesh_aliases.values():
-            if type_str == inline:
-                return alias_name
-    return inline
 
 
 def partial_reduction_tag(reduction: str) -> str:
@@ -182,36 +70,11 @@ def shard_engine_layout(shard: types.ShardLayout, storage: expr.StorageKind) -> 
     return replace(physical, outer=replace(physical.outer, shape=local))
 
 
-def static_dim(value, what):
-    if not isinstance(value, int):
-        raise NotImplementedError(
-            f"render_shard_layout_value: dynamic {what} ({value!r}) is not supported"
-        )
-    return f"cute::Int<{value}>{{}}"
+def render_shard_layout_value(sl: types.ShardLayout, storage: expr.StorageKind, ctx: context.Context) -> str:
+    """Render the layout and its mesh as one CuTe shard layout value.
 
-
-def mesh_dim(d):
-    if d is None:
-        return "tilefoundry::topology_size<tilefoundry::TopologyLevel::cta>()"
-    return static_dim(d, "mesh layout dim")
-
-
-def mesh_stride(s):
-    return static_dim(s, "mesh layout stride")
-
-
-def render_shard_layout_value(
-    sl: types.ShardLayout, dynamic_extents=None, storage=None, ctx: context.Context | None = None,
-) -> str:
-    """Render a shard layout as one C++ value expression.
-
-    Static values retain the type produced by the type renderer. Runtime
-    dimension mappings supply dynamic globals and ``topology_size<cta>()``
-    supplies a launch-provided mesh extent. Missing or unmapped dynamic values
-    raise instead of falling back to an envelope bound. A sliced mesh reaches
-    the value the same way it reaches the type: through the mesh layout directly.
-    *storage* is the engine's storage class: ``rmem`` takes
-    ``register_strides``, anything else the layout's own.
+    Register operands use their per-unit steps. An enclosing mesh object
+    supplies the mesh when available.
     """
     sll = sl.layout
     if storage is expr.StorageKind.RMEM:
@@ -241,84 +104,30 @@ def render_shard_layout_value(
             f"render_shard_layout_value: a dynamic (None) mesh extent is only "
             f"valid on a 'cta' topology, got {topo.name!r}"
         )
-    if n_dynamic == 1 and not dynamic_extents:
+    if n_dynamic == 1 and not ctx.dynamic_extents:
         raise NotImplementedError(
             "render_shard_layout_value: a dynamic CTA mesh extent requires a runtime shape mapping"
         )
 
     attrs = ", ".join(render_attr(a) for a in sl.attrs)
-    sl_layout = render_layout_value(
-        sll, lambda d: layout_entry(d, dynamic_extents), lambda s: static_dim(s, "shard layout stride")
-    )
-    mesh = scope_mesh_value(sl.mesh, ctx)
+    sl_layout = cute_layout.render_layout_value(sll, ctx)
+    mesh = stmts.mesh_name(sl.mesh, ctx)
     if mesh is None:
         if len(topos) == 1:
             mesh_shape, mesh_strides = mesh_axes.shape, mesh_axes.strides
         else:
             mesh_shape, mesh_strides = stmts.raw_groups(sl.mesh)
         scope = ", ".join(abi.topology_enumerator(t.name) for t in topos)
-        raw_layout = cute_layout.render_layout_value(mesh_shape, mesh_strides, mesh_dim, mesh_stride)
+        raw_layout = cute_layout.render_layout_value(types.Layout(mesh_shape, mesh_strides), ctx)
         layout = composed_mesh_layout(raw_layout, ml_base)
         mesh = f"tilefoundry::make_mesh_from_layout<{scope}>({layout})"
     return f"tilefoundry::make_shard_layout({sl_layout}, {mesh}, cute::tuple<{attrs}>{{}})"
-
-
-def emit_paired(
-    op: str,
-    operands,
-    ctx: context.Context,
-    rest: tuple[str, ...] = (),
-) -> None:
-    """Emit ``op(operands, *rest)`` for an op whose operands share one shape.
-
-    A kernel parameter is wrapped as one flat mode, so its CuTe index is a
-    memory offset while another operand counts by coordinate. Each parameter
-    with a static shape and a plain layout enters through that layout instead.
-    """
-    names, views = [], []
-    for index, var in enumerate(operands):
-        layout = abi.materialised_layout(getattr(var.type, "layout", None))
-        reference = ctx.expr(var)
-        if (
-            not ctx.is_kernel_param(var)
-            or not isinstance(layout, types.Layout)
-            or expr.shape_has_dim_var(var.type.shape)
-        ):
-            names.append(reference)
-            continue
-        name = f"tilefoundry_operand_{index}"
-        names.append(name)
-        view = f"cute::make_tensor({reference}.data(), {plain_layout_value(layout)})"
-        views.append(f"auto {name} = {view};")
-    call = f"{op}({', '.join((*names, *rest))});"
-    if not views:
-        ctx.emit(call)
-        return
-    ctx.emit("{")
-    ctx.indent()
-    for line in (*views, call):
-        ctx.emit(line)
-    ctx.dedent()
-    ctx.emit("}")
 
 
 def window_starts(window) -> tuple:
     """Where a ``Slice`` *window* starts on each axis of its base."""
     origin = window.args[1]
     return origin.elements if isinstance(origin, expr.Tuple) else (origin,)
-
-
-def register_engine(shard: types.ShardLayout, shape) -> types.Layout:
-    """The register a unit holds each coordinate of a register tensor of *shape* in.
-
-    Steps come from ``register_strides``, so a Split mode steps 0. Modes are
-    grouped by the axis they index.
-    """
-    if not isinstance(shard.layout, types.Layout):
-        raise NotImplementedError("CUDA numbers registers only through a strided layout")
-    flat = types.flatten(shard.layout)
-    engine = types.Layout(flat.shape, utils.register_strides(shard))
-    return types.unflatten(engine, types.int_tuple.compatible_profile(flat.shape, tuple(shape)))
 
 
 def register_start(window) -> int | None:
@@ -333,259 +142,40 @@ def register_start(window) -> int | None:
     starts = tuple(expr.static_dim_value(start) for start in window_starts(window))
     if None in starts:
         raise NotImplementedError("CUDA reads a window of registers only at static starts")
-    return register_engine(held, base.type.shape)(starts)
-
-
-def view_pointer(value: expr.Expr | core.Allocate | None) -> expr.Expr | None:
-    """The pointer used when a TensorView or Slice binding is emitted."""
-    if isinstance(value, expr.Call):
-        if isinstance(value.target, memory.TensorView):
-            return value.args[0]
-        if isinstance(value.target, tensor.Slice):
-            type_ = value.type
-            return expr.Call(memory.PtrOf(), (value,), type=types.PointerType(type_.dtype, type_.storage))
-    return None
-
-
-def windows(value, ctx: context.Context) -> tuple:
-    """The register windows or tuple contents associated with a bound value."""
-    if not isinstance(value, expr.Var):
-        return ()
-    match ctx.bound(value):
-        case expr.Var() as alias:
-            return windows(alias, ctx)
-        case expr.Tuple(elements=elements):
-            return (elements,)
-        case expr.Call(target=memory.PtrOf()) as pointer:
-            return register_windows(pointer, ctx)
-        case expr.Call(target=tensor.TupleGetItem(), args=(held, index)):
-            holds = windows(held, ctx)
-            if isinstance(index, expr.Constant):
-                chosen = (elements[index.value] for elements in holds)
-            else:
-                chosen = (element for elements in holds for element in elements)
-            sources = {id(source): source for element in chosen for source in windows(element, ctx)}
-            return tuple(sources.values())
-        case binding:
-            pointer = view_pointer(binding)
-            return () if pointer is None else register_windows(pointer, ctx)
-
-
-def register_windows(pointer, ctx: context.Context) -> tuple:
-    """The windows of registers a view over *pointer* starts at.
-
-    A view over another view, inline or bound, starts where that view does.
-    """
-    points_at = isinstance(pointer, expr.Call) and isinstance(pointer.target, memory.PtrOf)
-    source = pointer.args[0] if points_at else pointer
-    if isinstance(source, expr.Var):
-        return windows(source, ctx)
-    if not points_at or not isinstance(source, expr.Call):
-        return ()
-    if isinstance(source.target, memory.TensorView):
-        return register_windows(source.args[0], ctx)
-    if isinstance(source.target, tensor.Slice) and register_start(source) is not None:
-        return (source,)
-    return ()
-
-
-def require_register_window(pointer, views, ctx: context.Context) -> None:
-    """Refuse each of *views*, a layout and a shape, that would read other registers from *pointer*.
-
-    Each view is checked at each window it starts at. Each window and view inline in *pointer* is
-    checked as if bound, a window's base as the view its own type states. A bound value was
-    checked when it was written, so only the windows it starts at are checked again.
-    """
-    points_at = isinstance(pointer, expr.Call) and isinstance(pointer.target, memory.PtrOf)
-    inline = pointer.args[0] if points_at else None
-    if isinstance(inline, expr.Call) and isinstance(inline.target, memory.TensorView):
-        layout = abi.materialised_layout(inline.target.layout)
-        require_register_window(inline.args[0], ((layout, inline.type.shape), *views), ctx)
-        return
-    if isinstance(inline, expr.Call) and isinstance(inline.target, tensor.Slice):
-        base = inline.args[0]
-        below = expr.Call(memory.PtrOf(), (base,), type=pointer.type)
-        held = abi.materialised_layout(base.type.layout)
-        require_register_window(below, ((held, base.type.shape),), ctx)
-    for window in register_windows(pointer, ctx):
-        require_views(window, views)
-
-
-def require_views(window, views) -> None:
-    """Refuse each of *views*, a layout and a shape, that would read other registers from *window*.
-
-    Only the window's starts name a register; a view reads its own shape from there, as over
-    memory. The window MUST step 1 on each axis, and the view MUST lie within the base from the
-    starts, at the base's rank, and find each element in the register the base holds it in.
-    Lanes are not compared.
-    """
-    base = window.args[0]
-    held = abi.materialised_layout(base.type.layout)
-    first = register_start(window)
-    starts = tuple(expr.static_dim_value(start) for start in window_starts(window))
-    steps = tuple(expr.static_dim_value(step) for step in window.target.strides)
-    if any(step != 1 for step in steps):
-        raise NotImplementedError(
-            f"a window of the registers at {starts} steps {steps}. CUDA views registers "
-            "only through a window that steps 1 on each axis."
-        )
-    bounds = tuple(expr.static_dim_value(extent) for extent in base.type.shape)
-    outer = register_engine(held, base.type.shape)
-    for view, shape in views:
-        extents = tuple(expr.static_dim_value(extent) for extent in shape)
-        if (
-            None in extents + bounds
-            or len(extents) != len(bounds)
-            or any(start < 0 for start in starts)
-            or any(start + extent > bound for start, extent, bound in zip(starts, extents, bounds))
-        ):
-            raise NotImplementedError(
-                f"a view of shape {extents} over the registers at {starts} does not lie within "
-                f"its base of shape {bounds}."
-            )
-        inner = register_engine(view, shape) if isinstance(view, types.ShardLayout) else None
-        coords = itertools.product(*map(range, extents))
-        if inner is None or any(
-            outer(tuple(map(sum, zip(starts, coord)))) != first + inner(coord) for coord in coords
-        ):
-            raise NotImplementedError(
-                f"a view of the registers at {starts} numbers them apart from its base and would "
-                "read other registers. A view reads one run of registers from the window's "
-                "first, in its own order, so the base MUST hold the window as such a run."
-            )
-
-
-def multiple(value) -> int:
-    """The largest integer known to divide the coordinate *value*; 0 when it is zero."""
-    if isinstance(value, expr.Constant):
-        value = value.value
-    if isinstance(value, int) and not isinstance(value, bool):
-        return abs(value)
-    if isinstance(value, expr.Call) and isinstance(value.target, expr.DimMul):
-        return math.prod(multiple(arg) for arg in value.args)
-    if isinstance(value, expr.Call) and isinstance(value.target, (expr.DimAdd, expr.DimSub)):
-        return math.gcd(*(multiple(arg) for arg in value.args))
-    return 1
-
-
-def offset_multiple(layout: types.Layout, starts) -> int:
-    """What divides the element offset *layout* gives *starts*; 0 when it is zero.
-
-    A nested mode decodes its start into several strides, so it keeps only
-    what those strides share.
-    """
-    total = 0
-    for start, stride in zip(starts, layout.strides, strict=True):
-        if multiple(start) == 0:
-            continue
-        if isinstance(stride, tuple):
-            total = math.gcd(total, *(multiple(entry) for entry in types.flatten_to_tuple(stride)))
-        else:
-            total = math.gcd(total, multiple(start) * multiple(stride))
-    return total
-
-
-def alignment(value, ctx: context.Context) -> int:
-    """The byte alignment of a bound value's first element, or 0 when unproved."""
-    if not isinstance(value, expr.Var):
-        return 0
-    match ctx.bound(value):
-        case expr.Var() as alias:
-            return alignment(alias, ctx)
-        case core.Allocate(var=var):
-            return (
-                abi.ALLOCATION_BYTES
-                if var.type.storage in (expr.StorageKind.SMEM, expr.StorageKind.RMEM)
-                else 0
-            )
-        case expr.Tuple(elements=elements):
-            alignments = [alignment(element, ctx) for element in elements]
-            return 0 if 0 in alignments else math.gcd(*alignments)
-        case expr.Call(target=tensor.TupleGetItem(), args=(held, _)):
-            return alignment(held, ctx)
-        case binding:
-            pointer = view_pointer(binding)
-            return 0 if pointer is None else pointer_alignment(pointer, ctx)
-
-
-def pointer_alignment(pointer, ctx: context.Context) -> int:
-    """The bytes a TensorView *pointer* is proved to sit on a multiple of; 0 when unproved.
-
-    A byte offset into dynamic shared memory keeps what it shares with
-    ``abi.ALLOCATION_BYTES``, a slice keeps
-    what its base and its offset share, and a bound tensor uses its definition.
-    An unproved base stays unproved whatever the offset.
-    """
-    if isinstance(pointer, expr.Call) and isinstance(pointer.target, memory.PtrOf):
-        source = pointer.args[0]
-        if isinstance(source, expr.Call) and isinstance(source.target, tensor.Slice):
-            base = source.args[0]
-            placed = pointer_alignment(expr.Call(memory.PtrOf(), (base,), type=pointer.type), ctx)
-            size = -(-base.type.dtype.bit_width // 8)
-            offset = register_start(source)
-            if offset is None:
-                layout = abi.materialised_layout(base.type.layout)
-                offset = offset_multiple(layout, window_starts(source))
-            return placed and math.gcd(placed, size * offset)
-        if isinstance(source, expr.Call) and isinstance(source.target, memory.TensorView):
-            return pointer_alignment(source.args[0], ctx)
-        if isinstance(source, expr.Constant):
-            return pointer_alignment(source, ctx)
-        return alignment(source, ctx)
-    if isinstance(pointer, expr.Constant):
-        return math.gcd(abi.ALLOCATION_BYTES, pointer.value)
-    return alignment(pointer, ctx)
-
-
-def envelope_dim(value) -> str:
-    """A shape entry at its static envelope bound, as a CuTe value."""
-    return f"cute::Int<{int(utils.upper_bound(value))}>{{}}"
-
-
-def static_value(value) -> str:
-    """A static stride entry as a CuTe value."""
-    return f"cute::Int<{int(value)}>{{}}"
-
-
-def plain_layout_value(layout: types.LayoutBase) -> str:
-    return render_layout_value(layout, envelope_dim, static_value)
+    if not isinstance(held.layout, types.Layout):
+        raise NotImplementedError("CUDA numbers registers only through a strided layout")
+    flat = types.flatten(held.layout)
+    engine = types.Layout(flat.shape, utils.register_strides(held))
+    profile = types.int_tuple.compatible_profile(flat.shape, base.type.shape)
+    return types.unflatten(engine, profile)(starts)
 
 
 @codegen.register(target.Target, memory.TensorView)
 def emit(node: expr.Call, ctx: context.Context) -> str:
-    return render_tensor_view(node.args[0], node.type, node.target.layout, ctx)
+    return tensor_value(ctx.expr(node.args[0]), node.type, node.target.layout, ctx)
 
 
-def render_tensor_view(pointer: expr.Expr, type_: types.TensorType, layout, ctx: context.Context) -> str:
-    """Render a typed tensor view over a checked pointer."""
+def tensor_value(pointer: str, type_: types.TensorType, layout, ctx: context.Context) -> str:
+    """Render a tensor over *pointer* using its stated layout and storage."""
     layout = abi.materialised_layout(layout)
-    require_register_window(pointer, ((layout, type_.shape),), ctx)
-    pointer_ref = ctx.expr(pointer)
-    if isinstance(layout, types.ShardLayout):
-        target_total = utils.shape_numel_upper_bound(type_.shape)
-        target_global = f"cute::make_layout(cute::Shape<cute::Int<{target_total}>>{{}})"
-        engine_layout = plain_layout_value(shard_engine_layout(layout, type_.storage))
-        shard_value = render_shard_layout_value(layout, ctx.dynamic_extents, type_.storage, ctx)
-        return (
-            f"tilefoundry::make_shard_tensor(tilefoundry::ops::tensor_view({pointer_ref}, "
-            f"{engine_layout}), {target_global}, {shard_value})"
-        )
-    return f"tilefoundry::ops::tensor_view({pointer_ref}, {plain_layout_value(layout)})"
+    if layout is None:
+        layout = types.Layout(type_.shape)
+    if not isinstance(layout, types.ShardLayout):
+        return f"tilefoundry::ops::tensor_view({pointer}, {cute_layout.render_layout_value(layout, ctx)})"
+    engine = cute_layout.render_layout_value(shard_engine_layout(layout, type_.storage), ctx)
+    total = utils.shape_numel_upper_bound(type_.shape)
+    return (
+        f"tilefoundry::make_shard_tensor(tilefoundry::ops::tensor_view({pointer}, {engine}), "
+        f"cute::make_layout(cute::Shape<cute::Int<{total}>>{{}}), "
+        f"{render_shard_layout_value(layout, type_.storage, ctx)})"
+    )
 
 
 __all__ = [
-    "alignment",
-    "emit_paired",
-    "layout_entry",
-    "plain_layout_value",
     "register_start",
-    "require_register_window",
     "render_attr",
-    "render_layout_value",
-    "render_mesh_type",
     "render_shard_layout_value",
-    "render_tensor_view",
     "shard_engine_layout",
-    "view_pointer",
+    "tensor_value",
     "window_starts",
 ]

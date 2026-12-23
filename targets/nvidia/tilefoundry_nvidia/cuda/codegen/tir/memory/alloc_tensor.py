@@ -2,43 +2,18 @@
 
 from __future__ import annotations
 
-from tilefoundry.ir import core, expr, types, utils
+from types import MappingProxyType
+
+from tilefoundry import services
+from tilefoundry.ir import core, expr, types
 from tilefoundry_nvidia.cuda.codegen import abi, context
 
-from .tensor_view import render_layout_value, render_shard_layout_value, shard_engine_layout
+from .tensor_view import shard_engine_layout, tensor_value
 
-
-def literal(value):
-    return f"cute::Int<{utils.upper_bound(value)}>{{}}"
-
-
-def emit_plain_alloc(
-    ctx: context.Context,
-    dtype: expr.DType,
-    name: str,
-    storage: expr.StorageKind,
-    engine_layout,
-) -> None:
-    """Emit the backing CuTe tensor under the caller's chosen name.
-
-    Registers get a named array and a pointer engine, never
-    ``make_tensor<T>(layout)``: that builds an ``ArrayEngine`` holding its
-    storage inside the tensor object, and ``ShardTensor`` keeps its engine by
-    value, so wrapping one copies the registers and writes through ``local()``
-    land in the copy.
-    """
-    total = int(utils.upper_bound(types.cosize(engine_layout)))
-
-    layout = render_layout_value(engine_layout, literal, literal)
-    cpp_type = abi.dtype_to_cpp(dtype.name)
-    if storage == expr.StorageKind.SMEM:
-        ctx.emit(f"__shared__ __align__({abi.ALLOCATION_BYTES}) {cpp_type} {name}_buf[{total}];")
-        ctx.emit(f"auto {name} = cute::make_tensor(cute::make_smem_ptr({name}_buf), {layout});")
-    elif storage == expr.StorageKind.RMEM:
-        ctx.emit(f"__align__({abi.ALLOCATION_BYTES}) {cpp_type} {name}_buf[{total}];")
-        ctx.emit(f"auto {name} = cute::make_tensor(cute::make_rmem_ptr({name}_buf), {layout});")
-    else:
-        ctx.emit(f"auto {name} = cute::make_tensor<{cpp_type}>({layout});")
+ARRAY = MappingProxyType({
+    expr.StorageKind.SMEM: ("__shared__ ", "cute::make_smem_ptr"),
+    expr.StorageKind.RMEM: ("", "cute::make_rmem_ptr"),
+})
 
 
 def emit_allocate(stmt: core.Allocate, ctx: context.Context) -> None:
@@ -52,26 +27,19 @@ def emit_allocate(stmt: core.Allocate, ctx: context.Context) -> None:
     registers are its own -- and for a cta-scoped mesh, where each CTA owns its
     slice. See [shard §7.1.1](docs/spec/shard.md#711-layoutshape).
     """
-    var = stmt.var
-    name = ctx.name_for(var)
-    storage = var.type.storage
-    layout_obj = abi.materialised_layout(var.type.layout)
-
-    if isinstance(layout_obj, types.ShardLayout):
-        engine_layout = shard_engine_layout(layout_obj, storage)
-        buf_name = f"{name}_buf_t"
-        emit_plain_alloc(ctx, var.type.dtype, buf_name, storage, engine_layout)
-
-        global_total = utils.shape_numel_upper_bound(utils.shape_upper_bound(var.type.shape))
-        global_layout = f"cute::make_layout(cute::Shape<cute::Int<{global_total}>>{{}})"
-        shard_value = render_shard_layout_value(layout_obj, ctx.dynamic_extents, storage, ctx)
-        ctx.emit(
-            f"auto {name} = tilefoundry::make_shard_tensor("
-            f"{buf_name}, {global_layout}, {shard_value});"
-        )
-    else:
-        emit_plain_alloc(ctx, var.type.dtype, name, storage, layout_obj)
-    ctx.bind(var, stmt)
+    var, type_ = stmt.var, stmt.var.type
+    if type_.storage not in ARRAY:
+        raise NotImplementedError(f"CUDA allocates shared memory or registers, not {type_.storage}")
+    space, pointer = ARRAY[type_.storage]
+    layout = abi.materialised_layout(type_.layout)
+    held = shard_engine_layout(layout, type_.storage) if isinstance(layout, types.ShardLayout) else layout
+    bounds = services.dim_range(types.cosize(held))
+    if bounds is None:
+        raise NotImplementedError(f"CUDA allocation needs an upper bound for {var.name!r}")
+    total = bounds[1] - 1
+    name = f"{ctx.name_for(var)}_buf"
+    ctx.emit(f"{space}__align__({abi.ALLOCATION_BYTES}) {abi.dtype_to_cpp(type_.dtype.name)} {name}[{total}];")
+    ctx.emit_declaration(var, tensor_value(f"{pointer}({name})", type_, type_.layout, ctx))
 
 
 __all__ = ["emit_allocate"]

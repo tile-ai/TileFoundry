@@ -69,11 +69,8 @@ def emit_launch(node: core.Evaluate, ctx: Context) -> None:
         arguments.append(f"{arg.name}.data_ptr()")
         arguments.extend(f"static_cast<long long>({arg.name}.shape()[{axis}])" for axis in emitter.dynamic_axes(arg))
     arguments.extend((extent(node.args[1], ctx), extent(node.args[4], ctx), str(static_smem(node.callable.dynamic_smem))))
-    ctx.emit(f"if (const char* error = {launcher.signature.name}({', '.join(arguments)})) {{")
-    ctx.indent()
-    ctx.emit(f'TVM_FFI_THROW(RuntimeError) << "tilefoundry: launch of {callee.name} failed: " << error;')
-    ctx.dedent()
-    ctx.emit("}")
+    with ctx.cpp_scope(f"if (const char* error = {launcher.signature.name}({', '.join(arguments)}))"):
+        ctx.emit(f'TVM_FFI_THROW(RuntimeError) << "tilefoundry: launch of {callee.name} failed: " << error;')
 
 
 __all__: list[str] = []

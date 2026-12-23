@@ -8,6 +8,9 @@ tile, a multi-topology mesh -- renders everywhere a flat one does.
 
 from __future__ import annotations
 
+from tilefoundry.ir import expr, types
+from tilefoundry_nvidia.cuda.codegen import context
+
 
 def nest_types(values, tag):
     return ", ".join(
@@ -26,13 +29,6 @@ def static_int(value) -> str:
     return f"cute::Int<{value}>"
 
 
-def nest_values(values, render, tag):
-    return ", ".join(
-        f"{tag}({nest_values(value, render, tag)})" if isinstance(value, tuple) else render(value)
-        for value in values
-    )
-
-
 def render_layout_type(shape, stride) -> str:
     """The ``cute::Layout`` type of int-tuple *shape* and *stride*."""
     return (
@@ -41,15 +37,44 @@ def render_layout_type(shape, stride) -> str:
     )
 
 
-def render_layout_value(shape, stride, dim, stride_dim) -> str:
-    """The ``cute::make_layout`` value of int-tuple *shape* and *stride*.
+def nest_values(values, ctx: context.Context, tag: str) -> str:
+    return ", ".join(
+        f"{tag}({nest_values(value, ctx, tag)})" if isinstance(value, tuple) else entry_value(value, ctx)
+        for value in values
+    )
 
-    *dim* and *stride_dim* render one shape entry and one stride entry, which
-    is where a runtime-provided extent reaches the emitted layout.
+
+def entry_value(value, ctx: context.Context) -> str:
+    """One shape or stride entry: a number is part of the C++ type, any other is read at run time.
+
+    ``None`` is a mesh extent the launch provides.
     """
+    if value is None:
+        return "tilefoundry::topology_size<tilefoundry::TopologyLevel::cta>()"
+    static = expr.static_dim_value(value)
+    return f"cute::Int<{static}>{{}}" if static is not None else ctx.scalar(value)
+
+
+def render_layout_value(layout: types.LayoutBase, ctx: context.Context) -> str:
+    """The CuTe value of *layout*, as it is stated.
+
+    A swizzle is not expressible as strides, so it stays composed over the layout underneath.
+    CuTe states the single rank-0 address as a singleton mode.
+    """
+    swizzle = types.get_swizzle_portion(layout)
+    if swizzle is not None:
+        return (
+            f"cute::make_composed_layout("
+            f"cute::Swizzle<{swizzle.bits}, {swizzle.base}, {swizzle.shift}>{{}}, "
+            f"cute::Int<{int(layout.offset)}>{{}}, {render_layout_value(layout.outer, ctx)})"
+        )
+    if not isinstance(layout, types.Layout):
+        raise NotImplementedError(f"no CuTe layout value for {type(layout).__name__}")
+    if not layout.shape:
+        return "cute::make_layout(cute::Shape<cute::Int<1>>{}, cute::Stride<cute::Int<0>>{})"
     return (
-        f"cute::make_layout(cute::make_shape({nest_values(shape, dim, 'cute::make_shape')}), "
-        f"cute::make_stride({nest_values(stride, stride_dim, 'cute::make_stride')}))"
+        f"cute::make_layout(cute::make_shape({nest_values(layout.shape, ctx, 'cute::make_shape')}), "
+        f"cute::make_stride({nest_values(layout.strides, ctx, 'cute::make_stride')}))"
     )
 
 

@@ -384,7 +384,7 @@ An op derives its geometry from `ShardTensor` or `Mesh` operands. An op is one i
 template <class TPointer, class TLayout>
 CUTE_HOST_DEVICE auto tensor_view(TPointer pointer, TLayout layout);
 
-template <int SrcBytes = 0, int DstBytes = 0, class TSrc, class TDst>
+template <class TSrc, class TDst>
 __device__ void copy(TSrc const &src, TDst &dst);
 
 template <class TSrc, class TDst>
@@ -400,7 +400,11 @@ __device__ void copy_async(TSrc const &src, TDst &dst, TIndex const &index,
 ```
 <!-- /generated -->
 
-For an RMEM `ShardLayout`, the shared `ir.types.register_strides` reader MUST assign compact register-engine steps to non-Split, non-unit modes. Codegen and Dot access relations use this reader. The steps MUST follow the ascending order of the declared physical strides. Producers supply concrete strides before codegen. Split and unit modes have engine step zero. This numbering is independent of mode order in the logical-domain correspondence.
+For an RMEM `ShardLayout`, `ir.utils.register_strides` gives each Split mode and
+each extent-1 mode a register step of zero. For each other mode, the reader
+divides its stated physical stride by the product of the extents of Split modes
+with a smaller, nonzero stated stride. The division MUST be exact. Producers
+supply concrete strides before codegen.
 
 **`tensor_view`.** Rebuilds the CuTe tensor engine that a TIR `TensorView`
 describes from its typed pointer and emitted layout. Residency stays on the
@@ -412,9 +416,16 @@ layouts without recovering the source tensor.
 The entry takes tensors. It reads the transfer shape, the strides, the element types and the share that this unit owns from the operand `ShardLayout`s. The move width comes from those layouts and from where the two slices start.
 
 - constraints:
-  - **The move width is a property of the operands, not of the call.** The widest candidate is the run over which both *projected* layouts are contiguous, when both hold the same element type, capped by the alignment of both layouts and by 16 bytes. CuTe recasts each mode by the width as the mode stands, so the candidate narrows until every stride of both layouts is a multiple or a divisor of it. [§2.4.1](#241-tensor_viewshard_tensorcuh) derives those layouts statically from the shard layout and the mesh. The starts of the two slices then narrow it, as below.
+  - **The move width is a property of the operands, not of the call.** The widest candidate is the run over which both *projected* layouts are contiguous, when both hold the same element type, capped by the alignment of both layouts and by 16 bytes. CuTe recasts each mode by the width as the mode stands, so the candidate narrows until every stride of both layouts is a multiple or a divisor of it. [§2.4.1](#241-tensor_viewshard_tensorcuh) derives those layouts statically from the shard layout and the mesh.
   - Operands of different element types share no run, so a dtype change takes the element path.
-  - A layout cannot state where a slice starts. Codegen passes the bytes it proved each operand's first element sits on. An allocation starts on 16 bytes, and a view keeps what its offset shares with its base. The implementation adds where each unit's slice starts within its tensor: the strides of the shard, or `plain(origin)` over every unit for a plain operand. The width narrows to what both proofs allow, with no test. When a move wider than one element remains, a memory side codegen could not prove, such as a parameter, is tested at run time against the width, and the element path runs when the test fails. An unproved register operand takes the element path untested, since taking its address would spill the fragment to local memory.
+  - The implementation derives each projected slice's offset divisibility from
+    its C++ layout types. It narrows the move width until it divides the known
+    steps of both operands. It then checks the address of the whole tensor,
+    including the engine of a sharded tensor. If the offset divisibility is
+    unknown, it checks the address of the projected slice. It uses a
+    shared-memory address for shared storage and the pointer address for other
+    storage, including registers. If either address fails the alignment check,
+    it moves one element at a time. NVCC can fold checks whose alignment it knows.
   - The call site names no vector width and no thread index. A copy split across the threads of a block is a thread-scoped mesh in the shard layouts of the operands. The entry then copies exactly the slice that `local_tensor` gives each thread.
 
 **`copy_async`.**
@@ -449,7 +460,8 @@ which would cost one register per row element.
 
 - constraints:
   - Without workspace, one warp's butterfly finishes the contraction. With workspace, warps post block-wide partials. Every unit gets the total.
-  - Pair `lhs` and `rhs` by register index, as the `Dot` access relation does: each projected view is read from its smallest stride up, the order `register_strides` numbers it in. A view of several modes MUST have static strides.
+  - Pair `lhs` and `rhs` by position in ascending stride order, as the `Dot`
+    access relation does. A view of several modes MUST have static strides.
   - Derive load width from both projected layouts, capped by alignment and 16 bytes, as for `copy`. Read one element at a time when either base pointer is not aligned to that width. Publish no width or tier query ([§2.6](#26-cudaops)).
   - Use a fixed number of independent partial accumulators and a fixed combining tree. One dependent sum would serialize loads behind arithmetic. Accumulation is f32 regardless of operand type.
 
@@ -472,6 +484,9 @@ domain. A broadcast is a stride-zero mode on the source's own layout.
   - `fn` MAY be any callable, including the primitive values that `reduce` and `dot` also use. There is no separate tag path and lambda path.
   - Derive extent from `size()` of the projected destination. A count parameter
     would duplicate a layout fact and could disagree with it.
+  - With zero sources, traverse a provably contiguous affine destination in
+    ascending address order at its actual extent. Other calls use the
+    iteration order of their CuTe layout.
   - Do not check shape or domain at runtime: mismatches are codegen bugs,
     because the compile side computes shapes.
   - Assignment performs the only implicit conversion. The runtime MUST NOT insert casts or choose compute precision. Callers state casts in `fn`, matching TIR `Cast` semantics.

@@ -15,13 +15,8 @@ from tilefoundry_nvidia.cuda.codegen import context
 
 @codegen.register(target.Target, nn.ReLU)
 def emit(stmt, ctx: context.Context) -> None:
-    src, dst = stmt.args[0], stmt.args[1]
-    src_name = ctx.expr(src)
-    dst_name = ctx.expr(dst)
-    ctx.emit(
-        f"tilefoundry::ops::elementwise({dst_name}, "
-        f"tilefoundry::primitive::relu_op{{}}, {src_name});"
-    )
+    src, dst = stmt.args[:2]
+    ctx.emit_call("tilefoundry::ops::elementwise", dst, "tilefoundry::primitive::relu_op{}", src)
 
 
 __all__: list[str] = []

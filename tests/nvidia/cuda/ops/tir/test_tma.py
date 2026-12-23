@@ -96,9 +96,8 @@ def test_tma_admits_off_grain_transfer(n, dtype) -> None:
 def test_parameter_bulk_stages_by_coordinate() -> None:
     """A (3, 2) parameter staged through the strided tier keeps its rows.
 
-    24 bytes is not a whole number of grains, so the tier pairs the two sides
-    element by element. CUDA holds the parameter as one flat mode in memory
-    order while CuTe numbers the (3, 2) tile first mode fastest.
+    A 24-byte tile takes the strided tier, which pairs the parameter and
+    the shared tile by coordinate through their typed layouts.
     """
     module = cli.load_authored_ir(f"{OPS / 'parameter_bulk_stage.py'}:ParameterBulkStage")
     rm = tilefoundry.compile(module, target=cuda.Target("nvidia.h200_sxm"))

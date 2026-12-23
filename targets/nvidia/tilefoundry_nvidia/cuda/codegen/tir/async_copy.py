@@ -6,39 +6,24 @@
 
 from __future__ import annotations
 
-import math
-
 from tilefoundry import codegen
 from tilefoundry.ir import tir
 from tilefoundry_nvidia.cuda import target
 from tilefoundry_nvidia.cuda.codegen import abi, context
 
-from .memory import emit_paired
+from . import stmts
 
 
 @codegen.register(target.Target, tir.async_copy.CopyAsync)
 def emit_copy_async(stmt, ctx: context.Context) -> None:
-    if tir.async_copy.is_indexed_copy(stmt.args):
-        src = ctx.expr(stmt.args[0])
-        dst = ctx.expr(stmt.args[1])
-        index = ctx.expr(stmt.args[2])
-        width = tir.async_copy.indexed_width(stmt.args[0].type, stmt.args[1].type)
-        mesh_type = next(reversed(ctx.mesh_aliases.values()))[0]
-        fill = stmt.callable.fill
-        suffix = ""
-        if fill is not None:
-            if math.isinf(fill):
-                literal = "__int_as_float(0xff800000)" if fill < 0 else "__int_as_float(0x7f800000)"
-            elif math.isnan(fill):
-                literal = "__int_as_float(0x7fc00000)"
-            else:
-                literal = abi.float_literal(fill)
-            suffix = f", {literal}"
-        ctx.emit(
-            f"tilefoundry::ops::copy_async<{mesh_type}, {width}>({src}, {dst}, {index}{suffix});"
-        )
+    if not tir.async_copy.is_indexed_copy(stmt.args):
+        ctx.emit_call("tilefoundry::ops::copy_async", *stmt.args[:2])
         return
-    emit_paired("tilefoundry::ops::copy_async", stmt.args[:2], ctx)
+    width = tir.async_copy.indexed_width(stmt.args[0].type, stmt.args[1].type)
+    mesh_type = stmts.render_mesh_type(ctx.mesh_scopes[-1].mesh, ctx)
+    fill = stmt.callable.fill
+    rest = () if fill is None else (abi.float_literal(fill),)
+    ctx.emit_call(f"tilefoundry::ops::copy_async<{mesh_type}, {width}>", *stmt.args[:3], *rest)
 
 
 @codegen.register(target.Target, tir.async_copy.CpAsyncCommit)
