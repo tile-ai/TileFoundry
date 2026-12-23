@@ -206,6 +206,7 @@ class CudaLowering(transforms.Lowering):
                     raise transforms.LoweringError(
                         f"{transforms.label(loop)} cannot carry the {param.type.dtype.name} scalar "
                         f"{param.name!r}: a loop carries only i64 scalars"
+                        f"{expr.diagnostic_suffix(loop)}"
                     )
                 initial = self.visit(loop.args[slot], ctx=ctx, dimension=True)
                 self.emit_steps(loop, ("entry", slot), ctx)

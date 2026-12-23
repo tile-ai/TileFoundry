@@ -104,12 +104,17 @@ def addresses(shape, layout):
 
 
 def lowers_to_dim(call: expr.Call) -> bool:
-    """Whether *call* computes a dimension: a dim op, a mesh coordinate or scalar arithmetic."""
+    """Whether *call* lowers as a scalar expression."""
     target = call.target
     return (
         expr.is_dim_op_call(call)
         or isinstance(target, ir_dim.MeshCoord)
         or (isinstance(target, math.Binary) and call.type.shape == ())
+        or (
+            isinstance(target, tensor.Cast)
+            and call.type.shape == ()
+            and call.type.storage is expr.StorageKind.UMAT
+        )
     )
 
 
@@ -927,7 +932,12 @@ class StoragePlan:
         while True:
             if current != leaf and id(current.expr) in memo:
                 return current, tuple(reversed(windows))
-            answer = self.answers[current]
+            answer = self.answers.get(current)
+            if answer is None:
+                raise LoweringError(
+                    f"cannot place {label(current.expr)} in storage"
+                    f"{expr.diagnostic_suffix(current.expr)}"
+                )
             if answer.refusal is not None:
                 raise LoweringError(answer.refusal)
             if isinstance(answer.partner, int):
@@ -1326,11 +1336,11 @@ class LoweringContext(typeinfer.TypeInferContext):
                     f"dimension uses unsupported binary operation {value.target.kind}"
                 )
             return services.simplify_dim(dim_kind, tuple(self.dim(arg, values) for arg in value.args))
-        if isinstance(value, expr.Call) and expr.is_dim_op_call(value):
-            return expr.Call(
-                value.target, tuple(self.dim(arg, values) for arg in value.args), type=value.type
-            )
         if isinstance(value, expr.Call):
+            if lowers_to_dim(value):
+                return expr.Call(
+                    value.target, tuple(self.dim(arg, values) for arg in value.args), type=value.type
+                )
             return self.builder.value(values[id(value)][1], ctx=self)
         if isinstance(value, expr.Expr):
             return values.get(id(value), (value, value))[1]

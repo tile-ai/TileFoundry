@@ -5,7 +5,7 @@ from __future__ import annotations
 from types import MappingProxyType
 
 from tilefoundry import codegen
-from tilefoundry.ir import expr, tir, types, utils
+from tilefoundry.ir import expr, hir, tir, types, utils
 from tilefoundry_nvidia.cuda import target
 from tilefoundry_nvidia.cuda.codegen import abi, context
 
@@ -140,6 +140,13 @@ def binary_fn(tag: str, dst_t: str, in_ts: tuple[str, ...]) -> str:
 
 def cpp_dtype(ty) -> str:
     return abi.dtype_to_cpp(ty.dtype.name)
+
+
+@codegen.register(target.Target, hir.tensor.Cast)
+def emit_scalar_cast(call, ctx: context.Context) -> str:
+    if call.type.shape != ():
+        raise ValueError("CUDA Cast expressions require a scalar")
+    return f"static_cast<{cpp_dtype(call.type)}>({ctx.scalar(call.args[0])})"
 
 
 @codegen.register(target.Target, tir.arith.Binary)

@@ -62,5 +62,7 @@ def test_carried_scalars_keep_every_digit(name):
 
 
 def test_a_float_scalar_is_not_carried():
-    with pytest.raises(transforms.LoweringError, match="cannot carry the f32 scalar 'scale'"):
+    with pytest.raises(
+        transforms.LoweringError, match=r"cannot carry the f32 scalar 'scale'.*\n\s+at .*loop_scalars\.py:\d+"
+    ):
         _finalized("DoubleTwice")

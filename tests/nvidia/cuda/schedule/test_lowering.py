@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import isl
 import pytest
+import torch
 
 from tests.core._corpus import Case, case, check_case, reload, special
 from tests.nvidia.cuda.schedule._support import (
@@ -17,7 +18,7 @@ from tests.nvidia.cuda.schedule._support import (
     _UnstatedInstruction,
     entry_function,
 )
-from tilefoundry import analysis, cli, inspection, services, verifier
+from tilefoundry import analysis, build, cli, inspection, services, verifier
 from tilefoundry.interfaces import access, schedule, typeinfer
 from tilefoundry.ir import core, dim, expr, hir, types
 from tilefoundry.ir.hir import tensor
@@ -421,6 +422,21 @@ def test_lowered_scalar_arithmetic_loads_back_as_dimension_ops(selection):
         assert "if k + 64 < 128:" in again
     else:
         assert again == printed
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
+@pytest.mark.parametrize("name", ("CastLoopIndex", "CastMeshCoordinate", "ReadMeshCoordinate"))
+def test_scalar_cast_operands_survive_finalize_and_reload(name):
+    module = cli.load_authored_ir(f"{FIXTURES / 'schedule/hir/scalar_cast.py'}:{name}")
+    lowered = _finalized(module)
+    run = build(reload(inspection.as_script(lowered), lowered.name))
+    dtype = torch.int64 if name == "ReadMeshCoordinate" else torch.float32
+    index = torch.arange(32, device="cuda", dtype=dtype)
+    data = 2 * index - 5
+    out = torch.empty_like(data)
+    run(data, out)
+    torch.cuda.synchronize()
+    assert torch.equal(out, data + (6 if name == "CastLoopIndex" else index))
 
 
 class _Coordinates(core.StmtVisitor[None]):
