@@ -54,17 +54,11 @@ class CppEmitter(core.StmtExprVisitor[str | None]):
             self.visit(stmt, ctx)
 
     def visit_If(self, node: core.If, ctx: EmitContext) -> None:
-        cond = ctx.scalar(node.cond)
-        ctx.emit(f"if ({cond}) {{")
-        ctx.indent()
-        self.visit(node.then_body, ctx)
-        ctx.dedent()
+        with ctx.cpp_scope(f"if ({ctx.scalar(node.cond)})"):
+            self.visit(node.then_body, ctx)
         if getattr(node.else_body, "body", None):
-            ctx.emit("} else {")
-            ctx.indent()
-            self.visit(node.else_body, ctx)
-            ctx.dedent()
-        ctx.emit("}")
+            with ctx.cpp_scope("else"):
+                self.visit(node.else_body, ctx)
 
     def visit_For(self, node: core.For, ctx: EmitContext) -> None:
         name = ctx.name_for(node.induction_var)
@@ -78,18 +72,12 @@ class CppEmitter(core.StmtExprVisitor[str | None]):
             if stops
             else f"{name} += {step}"
         )
-        ctx.emit(f"for ({index} {name} = {start}; {name} < {stop}; {advance}) {{")
-        ctx.indent()
-        self.visit(node.body, ctx)
-        ctx.dedent()
-        ctx.emit("}")
+        with ctx.cpp_scope(f"for ({index} {name} = {start}; {name} < {stop}; {advance})"):
+            self.visit(node.body, ctx)
 
     def visit_While(self, node: core.While, ctx: EmitContext) -> None:
-        ctx.emit(f"while ({ctx.scalar(node.cond)}) {{")
-        ctx.indent()
-        self.visit(node.body, ctx)
-        ctx.dedent()
-        ctx.emit("}")
+        with ctx.cpp_scope(f"while ({ctx.scalar(node.cond)})"):
+            self.visit(node.body, ctx)
 
     def visit_Return(self, node: core.Return, ctx: EmitContext) -> None:
         ctx.emit("return;")
@@ -98,9 +86,7 @@ class CppEmitter(core.StmtExprVisitor[str | None]):
         ctx.emit("__trap();")
 
     def visit_LetStmt(self, node: core.LetStmt, ctx: EmitContext) -> None:
-        value = ctx.expr(node.value)
-        ctx.emit(f"auto {ctx.name_for(node.var)} = {value};")
-        ctx.bind(node.var, node.value)
+        ctx.emit_declaration(node.var, ctx.expr(node.value), node.value)
 
     def visit_Evaluate(self, node: core.Evaluate, ctx: EmitContext) -> None:
         key = type(node.callable)

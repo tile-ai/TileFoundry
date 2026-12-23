@@ -118,7 +118,7 @@ class CudaLinkableFunction(codegen.LinkableFunction):
             function=fn,
             signature=codegen.callable_signature(f"{symbol}_launch", fn, kernel.unit_ids),
             topologies=ctx.topologies,
-            grid_barrier=bool(kernel.grid_barrier_requests),
+            grid_barrier=kernel.grid_barrier,
         )
 
 

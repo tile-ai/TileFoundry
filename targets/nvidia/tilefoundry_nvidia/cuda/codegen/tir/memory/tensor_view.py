@@ -86,43 +86,22 @@ def layout_entry(value, dynamic_extents, *, operand=False) -> str:
     raise NotImplementedError(f"cannot render layout entry {value!r}")
 
 
-def scope_mesh_value(mesh, ctx: context.Context | None) -> str | None:
-    """The name of the enclosing scope's mesh object, when it is this mesh."""
-    if ctx is None:
-        return None
-    entry = ctx.mesh_aliases.get(id(mesh))
-    if entry is None:
-        inline = stmts.mesh_type(mesh)
-        entry = next((e for e in ctx.mesh_aliases.values() if e[1] == inline), None)
-    if entry is None:
-        return None
-    alias = entry[0]
-    return alias[: -len("_mesh_t")] + "_mesh" if alias.endswith("_mesh_t") else None
-
-
 @codegen.register(target.Target, dim.MeshCoord)
 def mesh_coord_value(call: expr.Call, ctx: context.Context) -> str:
     """This unit's coordinate along one static mesh axis of its enclosing mesh."""
     mesh_axis = expr.static_dim_value(call.args[0])
     if mesh_axis is None:
         raise NotImplementedError("CUDA MeshCoord requires a static mesh axis")
-    mesh = scope_mesh_value(call.target.mesh, ctx)
+    mesh = stmts.mesh_name(call.target.mesh, ctx)
     if mesh is None:
         raise ValueError("CUDA MeshCoord requires its enclosing mesh binding")
     return f"cute::get<{mesh_axis}>(cute::flatten(tilefoundry::mesh_coords({mesh}, tilefoundry::unit_ids())))"
 
 
 def render_mesh_type(mesh, ctx: context.Context | None = None) -> str:
-    """tilefoundry::Mesh<...> — uses scope alias if registered in ctx."""
-    inline = stmts.mesh_type(mesh)
-    if ctx is not None:
-        entry = ctx.mesh_aliases.get(id(mesh))
-        if entry:
-            return entry[0]
-        for alias_name, type_str in ctx.mesh_aliases.values():
-            if type_str == inline:
-                return alias_name
-    return inline
+    """The C++ mesh type, using its enclosing alias when available."""
+    name = stmts.mesh_name(mesh, ctx)
+    return stmts.mesh_type(mesh) if name is None else f"{name}_t"
 
 
 def partial_reduction_tag(reduction: str) -> str:
@@ -250,7 +229,7 @@ def render_shard_layout_value(
     sl_layout = render_layout_value(
         sll, lambda d: layout_entry(d, dynamic_extents), lambda s: static_dim(s, "shard layout stride")
     )
-    mesh = scope_mesh_value(sl.mesh, ctx)
+    mesh = stmts.mesh_name(sl.mesh, ctx)
     if mesh is None:
         if len(topos) == 1:
             mesh_shape, mesh_strides = mesh_axes.shape, mesh_axes.strides
@@ -280,7 +259,7 @@ def emit_paired(
         layout = abi.materialised_layout(getattr(var.type, "layout", None))
         reference = ctx.expr(var)
         if (
-            not ctx.is_kernel_param(var)
+            id(var) not in ctx.parameters
             or not isinstance(layout, types.Layout)
             or expr.shape_has_dim_var(var.type.shape)
         ):
@@ -294,12 +273,9 @@ def emit_paired(
     if not views:
         ctx.emit(call)
         return
-    ctx.emit("{")
-    ctx.indent()
-    for line in (*views, call):
-        ctx.emit(line)
-    ctx.dedent()
-    ctx.emit("}")
+    with ctx.cpp_scope():
+        for line in (*views, call):
+            ctx.emit(line)
 
 
 def window_starts(window) -> tuple:

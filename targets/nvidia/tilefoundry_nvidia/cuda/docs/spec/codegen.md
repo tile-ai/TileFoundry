@@ -31,6 +31,9 @@ parameter list that `LauncherEmitter` uses to write the declaration.
 ```python
 class Context(EmitContext):
     dynamic_extents: dict[str, str]
+    mesh_scopes: list[core.MeshScope]
+    barriers: int
+    grid_barrier: bool
 
     def bind_extents(self, params) -> None: ...
     def alloc_barrier_id(self) -> int: ...
@@ -38,10 +41,12 @@ class Context(EmitContext):
 
 - constraints:
   - `bind_extents` records the generated names of the dynamic extents in
-    parameter types. Each kernel has its own context. A `MeshScope` or variant
-    branch derives a frame with a fresh expression memo and a copy of the
-    enclosing mesh aliases. The output, bindings, dynamic extents, named
-    barrier counter, and grid-barrier flag are shared by the kernel's frames.
+    parameter types. The kernel and all its variant branches use one context,
+    including a single named barrier counter and grid barrier flag.
+  - A `MeshScope` that emits a C++ mesh object pushes itself onto `mesh_scopes`
+    while writing its body and pops itself when the body ends. A dynamic mesh
+    emits no object and stays off the stack. A reference to a mesh uses the
+    innermost enclosing object with the same generated C++ mesh type.
   - Each CUDA source file includes one declaration of the byte-addressed
     dynamic shared-memory base `tilefoundry_smem_base` in its preamble. Numeric
     `TensorView` addresses add byte offsets to this base before conversion to

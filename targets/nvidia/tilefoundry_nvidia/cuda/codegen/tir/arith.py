@@ -155,14 +155,11 @@ def emit_binary(stmt, ctx: context.Context) -> None:
     if n is None:
         ctx.emit(f"tilefoundry::ops::elementwise({dst_n}, {fn}, {lhs_n}, {rhs_n});")
         return
-    ctx.emit("{")
-    ctx.indent()
-    ctx.emit(f"auto tilefoundry_elementwise_n = cute::make_layout({n});")
-    for view, base in (("tilefoundry_elementwise_dst", dst_n), ("tilefoundry_elementwise_a", lhs_n), ("tilefoundry_elementwise_b", rhs_n)):
-        ctx.emit(f"auto {view} = cute::make_tensor({base}.data(), tilefoundry_elementwise_n);")
-    ctx.emit(f"tilefoundry::ops::elementwise(tilefoundry_elementwise_dst, {fn}, tilefoundry_elementwise_a, tilefoundry_elementwise_b);")
-    ctx.dedent()
-    ctx.emit("}")
+    with ctx.cpp_scope():
+        ctx.emit(f"auto tilefoundry_elementwise_n = cute::make_layout({n});")
+        for view, base in (("tilefoundry_elementwise_dst", dst_n), ("tilefoundry_elementwise_a", lhs_n), ("tilefoundry_elementwise_b", rhs_n)):
+            ctx.emit(f"auto {view} = cute::make_tensor({base}.data(), tilefoundry_elementwise_n);")
+        ctx.emit(f"tilefoundry::ops::elementwise(tilefoundry_elementwise_dst, {fn}, tilefoundry_elementwise_a, tilefoundry_elementwise_b);")
 
 
 @codegen.register(target.Target, tir.arith.Unary)
@@ -182,14 +179,11 @@ def emit_unary(stmt, ctx: context.Context) -> None:
     if n is None:
         ctx.emit(f"tilefoundry::ops::elementwise({dst_n}, {tag}{{}}, {src_n});")
         return
-    ctx.emit("{")
-    ctx.indent()
-    ctx.emit(f"auto tilefoundry_elementwise_n = cute::make_layout({n});")
-    ctx.emit(f"auto tilefoundry_elementwise_dst = cute::make_tensor({dst_n}.data(), tilefoundry_elementwise_n);")
-    ctx.emit(f"auto tilefoundry_elementwise_src = cute::make_tensor({src_n}.data(), tilefoundry_elementwise_n);")
-    ctx.emit(f"tilefoundry::ops::elementwise(tilefoundry_elementwise_dst, {tag}{{}}, tilefoundry_elementwise_src);")
-    ctx.dedent()
-    ctx.emit("}")
+    with ctx.cpp_scope():
+        ctx.emit(f"auto tilefoundry_elementwise_n = cute::make_layout({n});")
+        ctx.emit(f"auto tilefoundry_elementwise_dst = cute::make_tensor({dst_n}.data(), tilefoundry_elementwise_n);")
+        ctx.emit(f"auto tilefoundry_elementwise_src = cute::make_tensor({src_n}.data(), tilefoundry_elementwise_n);")
+        ctx.emit(f"tilefoundry::ops::elementwise(tilefoundry_elementwise_dst, {tag}{{}}, tilefoundry_elementwise_src);")
 
 
 __all__: list[str] = []

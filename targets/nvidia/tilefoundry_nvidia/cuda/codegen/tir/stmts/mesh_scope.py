@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from tilefoundry.ir import tir, types, utils
-from tilefoundry_nvidia.cuda.codegen import abi
+from tilefoundry_nvidia.cuda.codegen import abi, context
 from tilefoundry_nvidia.cuda.codegen.tir import cute_layout
 
 
@@ -113,6 +113,17 @@ def mesh_type(mesh: types.Mesh) -> str:
     return f"tilefoundry::Mesh<{layout}, {', '.join(abi.topology_enumerator(t.name) for t in topos)}>"
 
 
+def mesh_name(mesh: types.Mesh, ctx: context.Context | None) -> str | None:
+    """The innermost enclosing mesh object with the same C++ type as *mesh*."""
+    if ctx is None:
+        return None
+    requested = mesh_type(mesh)
+    for scope in reversed(ctx.mesh_scopes):
+        if mesh_type(scope.mesh) == requested:
+            return f"{ctx.name_for(scope.binding)}_mesh"
+    return None
+
+
 def is_dynamic_mesh(mesh: types.Mesh) -> bool:
     """A launch-provided (dynamic) CTA mesh.
 
@@ -127,6 +138,7 @@ def is_dynamic_mesh(mesh: types.Mesh) -> bool:
 __all__ = [
     "first_unit",
     "is_dynamic_mesh",
+    "mesh_name",
     "mesh_type",
     "program_topologies",
     "raw_groups",

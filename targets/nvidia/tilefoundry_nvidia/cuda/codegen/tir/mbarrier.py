@@ -48,24 +48,18 @@ def emit_arrive_expect_tx(stmt, ctx: context.Context) -> None:
 def emit_wait_parity(stmt, ctx: context.Context) -> None:
     addr = smem_addr(stmt.args[0], ctx)
     phase = ctx.scalar(stmt.args[1])
-    ctx.emit("{")
-    ctx.indent()
-    ctx.emit("unsigned tilefoundry_mbarrier_ready = 0u;")
-    ctx.emit("while (!tilefoundry_mbarrier_ready) {")
-    ctx.indent()
-    body = (
-        "{\\n  .reg .pred complete;\\n"
-        "  mbarrier.try_wait.parity.shared::cta.b64 complete, [%1], %2;\\n"
-        "  selp.b32 %0, 1, 0, complete;\\n}\\n"
-    )
-    ctx.emit(
-        f'asm volatile("{body}" : "=r"(tilefoundry_mbarrier_ready) '
-        f': "r"({addr}), "r"(unsigned({phase})));'
-    )
-    ctx.dedent()
-    ctx.emit("}")
-    ctx.dedent()
-    ctx.emit("}")
+    with ctx.cpp_scope():
+        ctx.emit("unsigned tilefoundry_mbarrier_ready = 0u;")
+        with ctx.cpp_scope("while (!tilefoundry_mbarrier_ready)"):
+            body = (
+                "{\\n  .reg .pred complete;\\n"
+                "  mbarrier.try_wait.parity.shared::cta.b64 complete, [%1], %2;\\n"
+                "  selp.b32 %0, 1, 0, complete;\\n}\\n"
+            )
+            ctx.emit(
+                f'asm volatile("{body}" : "=r"(tilefoundry_mbarrier_ready) '
+                f': "r"({addr}), "r"(unsigned({phase})));'
+            )
 
 
 @codegen.register(target.Target, sync.MBarrierInvalidate)

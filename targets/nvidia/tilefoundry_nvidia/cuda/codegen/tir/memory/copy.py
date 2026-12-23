@@ -66,13 +66,10 @@ def emit(stmt, ctx: context.Context) -> None:
         n = utils.shape_runtime_total(destination.type.shape, ctx.dynamic_extents)
         src_layout = run_time_layout(source, n, ctx)
         dst_layout = run_time_layout(destination, n, ctx)
-        ctx.emit("{")
-        ctx.indent()
-        ctx.emit(f"auto tilefoundry_copy_src = cute::make_tensor({src}.data(), {src_layout});")
-        ctx.emit(f"auto tilefoundry_copy_dst = cute::make_tensor({dst}.data(), {dst_layout});")
-        ctx.emit(f"{op}(tilefoundry_copy_src, tilefoundry_copy_dst);")
-        ctx.dedent()
-        ctx.emit("}")
+        with ctx.cpp_scope():
+            ctx.emit(f"auto tilefoundry_copy_src = cute::make_tensor({src}.data(), {src_layout});")
+            ctx.emit(f"auto tilefoundry_copy_dst = cute::make_tensor({dst}.data(), {dst_layout});")
+            ctx.emit(f"{op}(tilefoundry_copy_src, tilefoundry_copy_dst);")
         return
     emit_paired(op, (source, destination), ctx)
 

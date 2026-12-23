@@ -22,26 +22,20 @@ class CudaLauncherEmitter(codegen.LauncherEmitter):
         otherwise, so the host raises without an exception crossing the C ABI.
         """
         kernel = f"{ctx.symbol}_kernel"
-        ctx.emit(f'extern "C" const char* {ctx.symbol}_launch({self.parameters(node, ctx)}) {{')
-        ctx.indent()
-        self.declare_placement(ctx)
-        ctx.emit("dim3 grid(grid_x, 1, 1);")
-        ctx.emit("dim3 block(block_x, 1, 1);")
-        ctx.emit(f"if (dynamic_smem > {DEFAULT_DYNAMIC_SMEM}) {{")
-        ctx.indent()
-        ctx.emit(
-            f"cudaError_t raised = cudaFuncSetAttribute({kernel}, "
-            f"cudaFuncAttributeMaxDynamicSharedMemorySize, dynamic_smem);"
-        )
-        ctx.emit("if (raised != cudaSuccess) return cudaGetErrorString(raised);")
-        ctx.dedent()
-        ctx.emit("}")
-        arguments = self.kernel_arguments(node, ctx)
-        ctx.emit(f"{kernel}<<<grid, block, dynamic_smem, nullptr>>>({arguments});")
-        ctx.emit("cudaError_t status = cudaGetLastError();")
-        ctx.emit("return status == cudaSuccess ? nullptr : cudaGetErrorString(status);")
-        ctx.dedent()
-        ctx.emit("}")
+        with ctx.cpp_scope(f'extern "C" const char* {ctx.symbol}_launch({self.parameters(node, ctx)})'):
+            self.declare_placement(ctx)
+            ctx.emit("dim3 grid(grid_x, 1, 1);")
+            ctx.emit("dim3 block(block_x, 1, 1);")
+            with ctx.cpp_scope(f"if (dynamic_smem > {DEFAULT_DYNAMIC_SMEM})"):
+                ctx.emit(
+                    f"cudaError_t raised = cudaFuncSetAttribute({kernel}, "
+                    f"cudaFuncAttributeMaxDynamicSharedMemorySize, dynamic_smem);"
+                )
+                ctx.emit("if (raised != cudaSuccess) return cudaGetErrorString(raised);")
+            arguments = self.kernel_arguments(node, ctx)
+            ctx.emit(f"{kernel}<<<grid, block, dynamic_smem, nullptr>>>({arguments});")
+            ctx.emit("cudaError_t status = cudaGetLastError();")
+            ctx.emit("return status == cudaSuccess ? nullptr : cudaGetErrorString(status);")
 
     def declare_placement(self, ctx: codegen.EmitContext) -> None:
         if not ctx.unit_ids:

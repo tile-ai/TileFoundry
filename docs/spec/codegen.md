@@ -132,34 +132,29 @@ class EmitContext:
     unit_ids: tuple[UnitIdSignature, ...]
 
     def emit(self, line: str) -> None: ...
-    def blank(self) -> None: ...
-    def indent(self) -> None: ...
-    def dedent(self) -> None: ...
+    def emit_declaration(self, var: Var, text: str, value: Expr | Allocate | None = None) -> None: ...
+    def cpp_scope(self, header: str = "") -> ContextManager[None]: ...
     def source(self) -> str: ...
     def expr(self, node: Expr) -> str: ...
     def scalar(self, node: Expr) -> str: ...
     def name_for(self, var: Var) -> str: ...
-    def bind(self, var: Var, value: Expr | Allocate) -> None: ...
     def bound(self, var: Var) -> Expr | Allocate | None: ...
-    def frame(self) -> EmitContext: ...
 ```
 
 - `symbol` is the root of the C++ names of the function, `module` the Module that
   holds it, and `unit_ids` the ids a call has to carry. All are empty when a test
   writes one statement alone.
-- A context writes and indents a function's output lines. It assigns names,
-  starting the generated suffixes at 1 in each function, and records each
-  `LetStmt` value and `Allocate` by variable identity for `bound` queries.
-- `expr` asks the emitter for text on first use of a node in the current
-  frame. The frame keeps both the node and its text, keyed by node identity.
-  Failed visits leave no memo entry. Operand text is generated on demand.
+- Each C++ function uses one context for its output lines and variable names.
+  Generated name suffixes start at 1 in each function.
+- `emit_declaration` writes `auto <name> = <text>;` and records the `LetStmt`
+  value or `Allocate`, when supplied, by variable identity for `bound` queries.
+- `cpp_scope` writes the header and braces and indents the enclosed lines.
+  An empty header writes an opening brace alone. An `else` or `else if`
+  header follows the preceding closing brace on the same line.
+- `expr` asks the emitter for operand text on demand.
 - `scalar` reads element zero of a stored rank-0 tensor or a tensor of
   shape `(1,)`. A rank-0 unmaterialized variable uses its reference directly.
   Other tensor shapes are refused.
-- Mesh scopes and variant branches use a fresh frame with an empty expression
-  memo and a copy of the enclosing indentation depth. All frames in a function
-  share the output, name and binding state, and kernel parameters.
-  Target-specific contexts may also carry scoped state such as CUDA mesh aliases.
 
 ### 2.3 `CppEmitter`
 

@@ -18,8 +18,8 @@ def emit_plain_alloc(
     name: str,
     storage: expr.StorageKind,
     engine_layout,
-) -> None:
-    """Emit the backing CuTe tensor under the caller's chosen name.
+) -> str:
+    """Write the array behind an allocation and return the CuTe tensor over it.
 
     Registers get a named array and a pointer engine, never
     ``make_tensor<T>(layout)``: that builds an ``ArrayEngine`` holding its
@@ -33,12 +33,11 @@ def emit_plain_alloc(
     cpp_type = abi.dtype_to_cpp(dtype.name)
     if storage == expr.StorageKind.SMEM:
         ctx.emit(f"__shared__ __align__({abi.ALLOCATION_BYTES}) {cpp_type} {name}_buf[{total}];")
-        ctx.emit(f"auto {name} = cute::make_tensor(cute::make_smem_ptr({name}_buf), {layout});")
-    elif storage == expr.StorageKind.RMEM:
+        return f"cute::make_tensor(cute::make_smem_ptr({name}_buf), {layout})"
+    if storage == expr.StorageKind.RMEM:
         ctx.emit(f"__align__({abi.ALLOCATION_BYTES}) {cpp_type} {name}_buf[{total}];")
-        ctx.emit(f"auto {name} = cute::make_tensor(cute::make_rmem_ptr({name}_buf), {layout});")
-    else:
-        ctx.emit(f"auto {name} = cute::make_tensor<{cpp_type}>({layout});")
+        return f"cute::make_tensor(cute::make_rmem_ptr({name}_buf), {layout})"
+    return f"cute::make_tensor<{cpp_type}>({layout})"
 
 
 def emit_allocate(stmt: core.Allocate, ctx: context.Context) -> None:
@@ -60,18 +59,16 @@ def emit_allocate(stmt: core.Allocate, ctx: context.Context) -> None:
     if isinstance(layout_obj, types.ShardLayout):
         engine_layout = shard_engine_layout(layout_obj, storage)
         buf_name = f"{name}_buf_t"
-        emit_plain_alloc(ctx, var.type.dtype, buf_name, storage, engine_layout)
+        backing = emit_plain_alloc(ctx, var.type.dtype, buf_name, storage, engine_layout)
+        ctx.emit(f"auto {buf_name} = {backing};")
 
         global_total = utils.shape_numel_upper_bound(utils.shape_upper_bound(var.type.shape))
         global_layout = f"cute::make_layout(cute::Shape<cute::Int<{global_total}>>{{}})"
         shard_value = render_shard_layout_value(layout_obj, ctx.dynamic_extents, storage, ctx)
-        ctx.emit(
-            f"auto {name} = tilefoundry::make_shard_tensor("
-            f"{buf_name}, {global_layout}, {shard_value});"
-        )
+        tensor = f"tilefoundry::make_shard_tensor({buf_name}, {global_layout}, {shard_value})"
     else:
-        emit_plain_alloc(ctx, var.type.dtype, name, storage, layout_obj)
-    ctx.bind(var, stmt)
+        tensor = emit_plain_alloc(ctx, var.type.dtype, name, storage, layout_obj)
+    ctx.emit_declaration(var, tensor, stmt)
 
 
 __all__ = ["emit_allocate"]

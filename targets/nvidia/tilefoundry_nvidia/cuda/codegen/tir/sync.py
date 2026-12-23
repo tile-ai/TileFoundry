@@ -29,7 +29,7 @@ def emit(stmt, ctx: context.Context) -> None:
     barrier = tir.sync.classify(mesh)
     value = f"{tensor_view.render_mesh_type(mesh, ctx)}{{}}"
     if barrier is tir.sync.SyncBarrier.GRID:
-        ctx.require_grid_barrier_state()
+        ctx.require_grid_barrier()
         ctx.emit(f"{SYNC}({value}, tilefoundry_grid_bar_state);")
         return
     if barrier is tir.sync.SyncBarrier.BAR_SYNC:

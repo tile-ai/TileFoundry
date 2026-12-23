@@ -20,11 +20,10 @@ def wrap_buffer(param: expr.Var, ctx: context.Context) -> None:
     layout = f"cute::make_layout(cute::Shape<cute::Int<{total}>>{{}})"
     pointer = f"cute::make_tensor(cute::make_gmem_ptr({name}), {layout})"
     shard = abi.materialised_layout(param.type.layout)
-    if not isinstance(shard, types.ShardLayout):
-        ctx.emit(f"auto {name}_tensor = {pointer};")
-        return
-    value = render_shard_layout_value(shard, ctx.dynamic_extents, param.type.storage, ctx)
-    ctx.emit(f"auto {name}_tensor = tilefoundry::make_shard_tensor({pointer}, {layout}, {value});")
+    if isinstance(shard, types.ShardLayout):
+        value = render_shard_layout_value(shard, ctx.dynamic_extents, param.type.storage, ctx)
+        pointer = f"tilefoundry::make_shard_tensor({pointer}, {layout}, {value})"
+    ctx.declare_parameter(param, pointer)
 
 
 __all__ = ["wrap_buffer"]

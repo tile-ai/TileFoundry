@@ -13,7 +13,7 @@ from tilefoundry.ir import tir
 from tilefoundry_nvidia.cuda import target
 from tilefoundry_nvidia.cuda.codegen import abi, context
 
-from .memory import emit_paired
+from .memory import emit_paired, tensor_view
 
 
 @codegen.register(target.Target, tir.async_copy.CopyAsync)
@@ -23,7 +23,7 @@ def emit_copy_async(stmt, ctx: context.Context) -> None:
         dst = ctx.expr(stmt.args[1])
         index = ctx.expr(stmt.args[2])
         width = tir.async_copy.indexed_width(stmt.args[0].type, stmt.args[1].type)
-        mesh_type = next(reversed(ctx.mesh_aliases.values()))[0]
+        mesh_type = tensor_view.render_mesh_type(ctx.mesh_scopes[-1].mesh, ctx)
         fill = stmt.callable.fill
         suffix = ""
         if fill is not None:

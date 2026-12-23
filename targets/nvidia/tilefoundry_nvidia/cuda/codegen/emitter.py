@@ -22,22 +22,17 @@ class CudaEmitter(codegen.CppEmitter):
         for param in node.params:
             declared.append(f"{dtype_to_cpp(param.type.dtype.name)}* {param.name}")
             declared.extend(f"int {codegen.extent_name(param, axis)}" for axis in codegen.dynamic_axes(param))
-        ctx.emit(f"__global__ void {ctx.symbol}_kernel({', '.join(declared)}) {{")
-        ctx.indent()
-        if ctx.unit_ids:
-            ctx.emit(f"tilefoundry::placement({PLACEMENT});")
-        ctx.bind_extents(node.params)
-        self.visit_body(node, ctx)
-        ctx.dedent()
-        ctx.emit("}")
+        with ctx.cpp_scope(f"__global__ void {ctx.symbol}_kernel({', '.join(declared)})"):
+            if ctx.unit_ids:
+                ctx.emit(f"tilefoundry::placement({PLACEMENT});")
+            ctx.bind_extents(node.params)
+            self.visit_body(node, ctx)
 
     def visit_body(self, fn: core.PrimFunction, ctx: Context) -> None:
         """Bind the parameters and write the statements, or branch to a variant."""
         if fn.variants:
             self.visit_variants(fn, ctx)
             return
-        for param in fn.params:
-            ctx.register_kernel_param(param)
         for param in fn.params:
             wrap_buffer(param, ctx)
         if fn.body.body:
@@ -50,40 +45,30 @@ class CudaEmitter(codegen.CppEmitter):
         for index, variant in enumerate(fn.variants):
             declared = variant.specializations[0]
             subject = ctx.dynamic_extents[declared.dim_var]
-            opening = "if" if index == 0 else "} else if"
-            ctx.emit(f"{opening} (({declared.lo} <= {subject}) && ({subject} <= {declared.hi})) {{")
-            ctx.indent()
-            self.visit_body(variant, ctx.frame())
-            ctx.dedent()
-        ctx.emit("} else {")
-        ctx.indent()
-        ctx.emit("__trap();")
-        ctx.dedent()
-        ctx.emit("}")
+            opening = "if" if index == 0 else "else if"
+            with ctx.cpp_scope(f"{opening} (({declared.lo} <= {subject}) && ({subject} <= {declared.hi}))"):
+                self.visit_body(variant, ctx)
+        with ctx.cpp_scope("else"):
+            ctx.emit("__trap();")
 
     def visit_MeshScope(self, node: core.MeshScope, ctx: Context) -> None:
-        name = ctx.name_for(node.binding)
+        name = f"{ctx.name_for(node.binding)}_mesh"
         ctx.emit(f"// mesh scope: {stmts.program_topologies(node.mesh)[0].name}")
-        is_slice = isinstance(node.mesh.layout, types.ComposedLayout)
-        ctx.emit("{")
-        ctx.indent()
-        if stmts.is_dynamic_mesh(node.mesh):
-            inner = ctx.frame()
-        else:
-            alias = f"{name}_mesh_t"
-            mesh_type = stmts.mesh_type(node.mesh)
-            inner = ctx.frame(mesh_aliases={id(node.mesh): (alias, mesh_type)})
-            inner.emit(f"using {alias} = {mesh_type};")
-            inner.emit(f"constexpr {alias} {name}_mesh{{}};")
-        if is_slice:
-            inner.emit(f"if (tilefoundry::contains({name}_mesh, tilefoundry::unit_ids())) {{")
-            inner.indent()
-        self.visit(node.body, inner)
-        if is_slice:
-            inner.dedent()
-            inner.emit("}")
-        ctx.dedent()
-        ctx.emit("}")
+        with ctx.cpp_scope():
+            if stmts.is_dynamic_mesh(node.mesh):
+                self.visit(node.body, ctx)
+                return
+            ctx.emit(f"using {name}_t = {stmts.mesh_type(node.mesh)};")
+            ctx.emit(f"constexpr {name}_t {name}{{}};")
+            ctx.mesh_scopes.append(node)
+            try:
+                if isinstance(node.mesh.layout, types.ComposedLayout):
+                    with ctx.cpp_scope(f"if (tilefoundry::contains({name}, tilefoundry::unit_ids()))"):
+                        self.visit(node.body, ctx)
+                else:
+                    self.visit(node.body, ctx)
+            finally:
+                ctx.mesh_scopes.pop()
 
     def visit_Allocate(self, node: core.Allocate, ctx: Context) -> None:
         memory.alloc_tensor.emit_allocate(node, ctx)
@@ -96,10 +81,6 @@ class CudaEmitter(codegen.CppEmitter):
         if elements and all(element.type == elements[0].type for element in elements[1:]):
             return f"cute::array<decltype({rendered[0]}), {len(elements)}>{{{values}}}"
         return f"cute::make_tuple({values})"
-
-    def visit_Var(self, var: expr.Var, ctx: Context) -> str:
-        name = ctx.name_for(var)
-        return f"{name}_tensor" if ctx.is_kernel_param(var) else name
 
     def visit_Constant(self, node: expr.Constant, ctx: Context) -> str:
         if isinstance(node.type, types.PointerType):
