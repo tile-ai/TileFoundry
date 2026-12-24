@@ -52,6 +52,7 @@ _spread_workers_across_devices()
 
 _RESULTS_ROOT = Path(__file__).resolve().parents[1] / "test_results"
 _SANITIZE = re.compile(r"[^A-Za-z0-9._-]+")
+_BUILTIN_TARGETS = pytest.StashKey()
 
 
 def pytest_configure(config) -> None:
@@ -65,6 +66,14 @@ def pytest_configure(config) -> None:
         return
     for lock in extensions.glob("*/lock"):
         lock.unlink(missing_ok=True)
+
+
+def pytest_sessionstart(session: pytest.Session) -> None:
+    """Capture the CLI's initial targets before collection imports test providers."""
+    from tilefoundry import target
+
+    target.load()
+    session.config.stash[_BUILTIN_TARGETS] = target.catalog.snapshot()
 
 
 def _use_shared_caches(root: Path, *, main: bool) -> None:
@@ -148,7 +157,6 @@ def _hardware_specs(kinds):
 def _preserve_targets():
     from tilefoundry import target
 
-    target.load()
     saved = target.catalog.snapshot()
     adopted = {spec: spec.adopted.copy() for spec in _hardware_specs(saved[0].values())}
     try:
@@ -173,11 +181,12 @@ def outside(tmp_path_factory) -> Path:
 
 
 @pytest.fixture
-def tf(outside: Path, monkeypatch: pytest.MonkeyPatch):
+def tf(outside: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest):
     """Run one CLI command in this worker with isolated registration and output."""
     import tilefoundry
-    from tilefoundry import cli, dump
+    from tilefoundry import cli, dump, target
 
+    builtin_targets = request.config.stash[_BUILTIN_TARGETS]
     supplied = os.environ.get("TF_SMOKE_VENV")
     venv = Path(supplied).resolve() if supplied else None
     if venv is not None:
@@ -197,6 +206,7 @@ def tf(outside: Path, monkeypatch: pytest.MonkeyPatch):
             return load(entry)
 
         with monkeypatch.context() as patch, _preserve_targets(), chdir(outside):
+            target.catalog.restore(builtin_targets)
             patch.setattr(cli.target, "load_module", load_provider)
             patch.setattr(cli.target.known_module_targets, "by_module", {})
             if venv is not None:
