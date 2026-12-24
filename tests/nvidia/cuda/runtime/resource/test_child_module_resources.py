@@ -35,6 +35,9 @@ class _Weights:
     def load(self, name: str):
         return self.values[name]
 
+    def release(self, name: str) -> None:
+        return None
+
     def load_group(self, name: str):
         return None
 

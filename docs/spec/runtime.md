@@ -224,7 +224,8 @@ passes only activations; constants come from its resource at first use.
     children before their parent, using the same key and index segments as load.
     Each instance MUST run its definition's converters independently against its
     own raw subtree. For each declared weight, fetch its converter's parameters by their
-    own (raw) names. `prepare` assembles a one-to-many alias here via
+    own (raw) names. `prepare` releases each single-tensor resource entry after
+    reading it and assembles a one-to-many alias here via
     `torch.stack`, its only reshaping. Run the converter through
     the evaluator. Then strictly validate the result's shape and dtype
     against the weight's declared `ConstTensor` type. A weight with no
@@ -531,6 +532,8 @@ def resolved_device(device: str) -> str: ...
 class Resource(Protocol):
     def load(self, name: str) -> utils.torch.Tensor: ...
 
+    def release(self, name: str) -> None: ...
+
     def load_group(self, name: str) -> "tuple[utils.torch.Tensor, ...] | None": ...
 
     def subtree(self, seg: str) -> "Resource": ...
@@ -545,6 +548,8 @@ class DictResource:
     ) -> None: ...
 
     def load(self, name: str) -> utils.torch.Tensor: ...
+
+    def release(self, name: str) -> None: ...
 
     def load_group(self, name: str) -> "tuple[utils.torch.Tensor, ...] | None": ...
 
@@ -564,6 +569,8 @@ class SafetensorsResource:
 
     def load(self, name: str) -> utils.torch.Tensor: ...
 
+    def release(self, name: str) -> None: ...
+
     def load_group(self, name: str) -> "tuple[utils.torch.Tensor, ...] | None": ...
 
     def subtree(self, seg: str) -> "SafetensorsResource": ...
@@ -580,6 +587,8 @@ class DrawnResource:
     ) -> None: ...
 
     def load(self, name: str) -> utils.torch.Tensor: ...
+
+    def release(self, name: str) -> None: ...
 
     def load_group(self, name: str) -> None: ...
 
@@ -643,12 +652,15 @@ the same shape as a tuple-valued hit. The reason is that a subtree segment must 
 to one relative name.
 
 - constraints:
+  - `load` retains its result until `release` drops the resource's reference.
+    Releasing a name with no retained tensor is a no-op. A caller holding the
+    tensor may keep using it after release.
   - `DictResource` is an in-memory / test double over a flat, dot-prefixed
     `{"layer0.w": tensor, ...}` mapping. `subtree` only extends the prefix
     that each `load` / `load_group` name joins onto. It carries `alias` down to
-    every child view.
+    every child view. `release` leaves the supplied mapping intact.
   - `SafetensorsResource` reads a safetensors checkpoint directory. `load` /
-    `load_group` open at most one shard handle per shard file (mmap'd via
+    `load_group` open at most one handle per shard file and resolved device (mmap'd via
     `safetensors.safe_open`, shared across `subtree` views). They read only the
     requested tensor(s), placed on *device*. Two directory shapes MUST be
     accepted. The first has N shard files and a `model.safetensors.index.json`,
@@ -656,19 +668,23 @@ to one relative name.
     `model.safetensors` with no index, and its own key list is that map.
     A directory with
     neither MUST be reported as such rather than as a missing index.
-    A raw key is cached weakly. Repeated reads return the same tensor while a
-    caller holds it. The entry may disappear after the last reference is
-    collected. Scoped views share the index, shard handles, and tensor cache.
+    `load` retains the tensor after applying any alias preprocessing. The
+    cache key is the complete requested name, including its subtree prefix,
+    and the resolved device. Repeated loads return the retained tensor.
+    After `release`, the next `load` reads and preprocesses it again.
+    Scoped views share the index, shard handles, and retained tensors.
+    `load_group` reads raw tensors without retaining them.
   - The resource resolves *device* on every read. The shard handles and the
     tensor cache are both keyed by that resolved device alongside the name. A device name
     without an index means the process's currently selected device. A
     single-process multi-device host can change that device between reads.
+    `release` only removes the entry for the device resolved at that call.
   - `DrawnResource` draws a declared weight lazily with `draw_tensor`, keeps
     the result strongly, and shares its generator and drawing ledger across
     `subtree` views without reseeding. The strong ledger is a contract. Drawing
     the same name again would produce another random tensor. The two sides
     of a comparison would then receive different values. It has no alias
-    groups, so `load_group` always returns `None`.
+    groups, so `load_group` always returns `None`. `release` preserves the drawing ledger.
 
 ### 1.9 `runtime/measure.py`
 
@@ -886,9 +902,9 @@ class ShardTensor:
     receives the local `torch.Tensor`. A returned tensor is already one
     unit's. It is returned as a local view, this unit's piece under the
     declared global type. The runtime never narrows it again.
-  - a weight narrowed on first use is copied out of the read it came from.
-    The whole canonical tensor is therefore released once every shard it contributes is
-    held. A weight the mesh does not divide is kept as the read itself.
+  - `runtime.Module` releases the resource's reference immediately after reading a
+    weight. A weight narrowed on first use is copied out of the canonical tensor.
+    A weight the mesh does not divide is kept as the read itself.
   - what remembers a read weight is keyed by name, unit ids and the current
     device together. One weight read on two cards is two tensors.
 

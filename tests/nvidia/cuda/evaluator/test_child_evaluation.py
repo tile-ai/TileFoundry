@@ -36,6 +36,9 @@ class _Weights:
     def load(self, name: str):
         return self.values[name]
 
+    def release(self, name: str) -> None:
+        return None
+
     def subtree(self, name: str) -> "_Weights":
         prefix = f"{name}."
         return _Weights(

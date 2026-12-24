@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import gc
+import weakref
 
 import pytest
 import torch
@@ -17,14 +17,21 @@ def _unsharded(directory, tensors) -> str:
     return str(directory)
 
 
-def test_safetensors_cache_hits_while_held_and_drops_after(tmp_path):
+def test_safetensors_retains_until_release(tmp_path):
     ckpt = _unsharded(tmp_path, {"w": torch.ones(4)})
     resource = runtime.SafetensorsResource(ckpt, device="cpu")
     held = resource.load("w")
-    assert resource.load("w") is held
+    original = weakref.ref(held)
     del held
-    gc.collect()
-    assert not resource.read_tensors
+    assert original() is not None
+    held = resource.load("w")
+    assert held is original()
+
+    resource.release("w")
+    resource.release("w")
+    fresh = resource.load("w")
+    assert fresh is not held
+    assert torch.equal(fresh, held)
 
 
 def test_an_index_the_caller_wrote_is_left_alone() -> None:
@@ -36,10 +43,27 @@ def test_an_index_the_caller_wrote_is_left_alone() -> None:
 def test_a_directory_with_one_shard_and_no_index_is_read(tmp_path) -> None:
     """A published checkpoint that was never sharded is read as it is."""
     ckpt = _unsharded(tmp_path, {"model.norm.weight": torch.ones(4)})
-    store = runtime.SafetensorsResource(ckpt, device="cpu", alias={"gamma": "model.norm.weight"})
+    calls = 0
 
-    assert torch.equal(store.load("gamma"), torch.ones(4))
-    assert store.subtree("model").load("norm.weight").shape == (4,)
+    def convert(value):
+        nonlocal calls
+        calls += 1
+        return value * 2
+
+    store = runtime.SafetensorsResource(
+        ckpt, device="cpu",
+        alias={"model.gamma": runtime.Preprocessed(runtime.Absolute("model.norm.weight"), convert)},
+    )
+    scoped = store.subtree("model")
+    converted = scoped.load("gamma")
+    assert torch.equal(converted, torch.full((4,), 2.0))
+    assert store.load("model.gamma") is converted
+    assert calls == 1
+    assert torch.equal(scoped.load("norm.weight"), torch.ones(4))
+
+    store.release("model.gamma")
+    assert scoped.load("gamma") is not converted
+    assert calls == 2
 
 
 def test_a_directory_with_neither_says_so(tmp_path) -> None:
