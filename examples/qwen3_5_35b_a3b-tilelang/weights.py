@@ -52,8 +52,8 @@ F32_WEIGHTS = frozenset({
 class HFResource:
     """A `runtime.Resource` over the raw checkpoint that answers canonical names.
 
-    Implements the protocol of runtime §1.8 -- `load` / `load_group` / `subtree`
-    -- so both a `Module` and its `runtime.Module` twin can be loaded from it.
+    Implements the protocol of runtime §1.8 for both a `Module` and its
+    `runtime.Module` twin.
     """
 
     #: (raw resource, name, tensor) of the last raw read, shared across subtree
@@ -90,6 +90,7 @@ class HFResource:
         if cached is not None and cached[0] is self._raw and cached[1] == name:
             return cached[2]
         value = self._raw.load(name)
+        self._raw.release(name)
         HFResource._last = (self._raw, name, value)
         return value
 
@@ -113,6 +114,9 @@ class HFResource:
         if self._report is not None:
             self._report(name, value)
         return value
+
+    def release(self, name: str) -> None:
+        """Leave the one-entry raw cache in charge of reuse."""
 
     def load_group(self, name: str):
         # No weight of this model is a one-to-many alias: the published

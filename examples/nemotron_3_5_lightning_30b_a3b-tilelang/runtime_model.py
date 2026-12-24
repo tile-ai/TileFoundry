@@ -264,5 +264,6 @@ class Nemotron35Lightning30BA3BRuntime:
         self._run = mega_kernel.Runner(device)
         for name in self.module.weights:
             value = resource.load(name)
+            resource.release(name)
             self.bound[name] = mega_kernel.pack_into(self._run.packed, name, value)
             del value
