@@ -7,11 +7,11 @@ from tilefoundry_nvidia import cuda
         topologies=(Topology("cta", 1), Topology("thread", 1)))
 class RegisterFullLikeRow:
     @func
-    def row(x: Tensor[(2, 8), "f32"]) -> Tensor[(1, 8), "f32", "rmem"]:
+    def row(x: Tensor[(2, 8), "f32"]) -> Tensor[(1, 8), "f32", "gmem"]:
         with Mesh(("cta",), layout=(1,), names=("b",)) as _cta:
             with Mesh(("thread",), layout=(1,), names=("t",)) as _thread:
                 held = tf.schedule((x, tf.empty(Tensor[(2, 8), "f32", (2, 8), "rmem"])), op=T.copy())
                 top = held[0:1, :]
                 low = tf.full_like(top, value=-1e999)
                 selected = tf.where(top > 0.0, top, low)
-                return tf.schedule((selected, tf.empty(Tensor[(1, 8), "f32", (1, 8), "rmem"])), op=T.copy())
+                return tf.schedule((selected, tf.empty(Tensor[(1, 8), "f32", (1, 8), "gmem"])), op=T.copy())

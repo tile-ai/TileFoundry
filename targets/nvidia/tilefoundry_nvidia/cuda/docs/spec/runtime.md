@@ -330,10 +330,48 @@ struct min_op {
 struct div_op {
     template <class T> __device__ T operator()(T a, T b) const;
 };
+
+struct eq_op {
+    template <class T> __device__ bool operator()(T a, T b) const;
+};
+
+struct ne_op {
+    template <class T> __device__ bool operator()(T a, T b) const;
+};
+
+struct lt_op {
+    template <class T> __device__ bool operator()(T a, T b) const;
+};
+
+struct le_op {
+    template <class T> __device__ bool operator()(T a, T b) const;
+};
+
+struct gt_op {
+    template <class T> __device__ bool operator()(T a, T b) const;
+};
+
+struct ge_op {
+    template <class T> __device__ bool operator()(T a, T b) const;
+};
 ```
 <!-- /generated -->
 
 - constraints: none beyond the signature.
+
+#### 2.5.3 `primitive/ternary.h`
+
+<!-- generated: primitive-ternary -->
+```cpp
+// targets/nvidia/tilefoundry_nvidia/cuda/codegen/include/tilefoundry/runtime/cuda/primitive/ternary.h
+struct select_op {
+    template <class T> __device__ T operator()(bool c, T a, T b) const;
+};
+```
+<!-- /generated -->
+
+- constraints:
+  - `select_op` MUST return `a` when `c` is true and `b` otherwise.
 
 ### 2.6 `cuda/ops/`
 

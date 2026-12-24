@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from math import prod
 from pathlib import Path
@@ -56,6 +56,8 @@ class RmemPeak:
 
 @dataclass(frozen=True)
 class ScheduleCase(Case):
+    execute: bool = False
+    inputs: Callable[[], tuple[torch.Tensor, ...]] = tuple
     dims: Mapping[str, int] | None = None
     refusal: str | None = None
     sync_refusal: str | None = None
@@ -68,6 +70,9 @@ class ScheduleCase(Case):
     sites: SiteCounts | None = None
     child_regions: bool = False
     loop_reads_outside: bool = True
+
+    def reference(self, module, *inputs):
+        return evaluator.evaluate(module, *inputs)
 
 
 @dataclass(frozen=True)
@@ -352,6 +357,17 @@ def _host_launch(case, lowered, function):
         assert lowered.entry == function.name
 
 
+def _execute(case, module, lowered):
+    if not torch.cuda.is_available():
+        pytest.skip("requires CUDA")
+    inputs = case.inputs()
+    reference = case.reference(module, *inputs)
+    runtime = tilefoundry.compile(lowered)
+    actual = runtime(*inputs)
+    torch.cuda.synchronize()
+    torch.testing.assert_close(actual, reference, rtol=0, atol=0, check_device=False)
+
+
 def _hir(case, problems):
     module = problems.run("load", case.load)
     checked = problems.run(
@@ -377,6 +393,8 @@ def _hir(case, problems):
         if case.syncs is not None:
             problems.expect("syncs", lambda text: text.count("T.sync(") == case.syncs, printed)
         lowered = problems.run("reload TIR", lambda text: reload(text, lowered.name), printed)
+        if case.execute:
+            problems.run("execute", _execute, case, module, lowered)
         problems.run("TIR operands", _tir_checks, lowered, case.path)
         problems.run("host launch", _host_launch, case, lowered, result.function)
     state = Scheduled(result, module, lowered, candidates_report)
@@ -1226,12 +1244,16 @@ EXPECTED = {
         },
     ),
     "hir/register_full_like": dict(
+        execute=True,
+        inputs=lambda: (torch.arange(-4, 4, dtype=torch.float32, device="cuda"),),
         rmem_peaks={
             "thread@0:1#0": RmemPeak(65, "two independent 8-element f32 buffers and a predicate"),
             "cta@0:1#0": RmemPeak(65, "parent envelope of the independent buffers and predicate"),
         },
     ),
     "hir/register_full_like_row": dict(
+        execute=True,
+        inputs=lambda: (torch.arange(-4, 12, dtype=torch.float32, device="cuda").reshape(2, 8),),
         rmem_peaks={
             "thread@0:1#0": RmemPeak(97, "a 2x8 f32 tile, an 8-element f32 fill and a predicate"),
             "cta@0:1#0": RmemPeak(97, "parent envelope of the tile, the fill and the predicate"),

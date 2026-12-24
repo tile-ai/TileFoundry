@@ -20,6 +20,7 @@ CUDA_CPP: Mapping[str, str] = MappingProxyType({
     "fp8e4m3": "__nv_fp8_e4m3",
     "i32": "int",
     "i64": "long long",
+    "bool": "bool",
 })
 
 

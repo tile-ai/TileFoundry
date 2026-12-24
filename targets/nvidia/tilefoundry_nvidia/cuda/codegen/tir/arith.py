@@ -17,7 +17,18 @@ BINARY_TAG = MappingProxyType({
     expr.BinaryKind.ADD: "tilefoundry::primitive::add_op",
     expr.BinaryKind.SUB: "tilefoundry::primitive::sub_op",
     expr.BinaryKind.DIV: "tilefoundry::primitive::div_op",
+    expr.BinaryKind.EQ: "tilefoundry::primitive::eq_op",
+    expr.BinaryKind.NE: "tilefoundry::primitive::ne_op",
+    expr.BinaryKind.LT: "tilefoundry::primitive::lt_op",
+    expr.BinaryKind.LE: "tilefoundry::primitive::le_op",
+    expr.BinaryKind.GT: "tilefoundry::primitive::gt_op",
+    expr.BinaryKind.GE: "tilefoundry::primitive::ge_op",
 })
+
+COMPARE_KINDS = frozenset((
+    expr.BinaryKind.EQ, expr.BinaryKind.NE, expr.BinaryKind.LT,
+    expr.BinaryKind.LE, expr.BinaryKind.GT, expr.BinaryKind.GE,
+))
 
 UNARY_TAG = MappingProxyType({
     expr.UnaryKind.RSQRT: "tilefoundry::primitive::rsqrt_op",
@@ -54,7 +65,7 @@ def broadcast_modes(dst, src, role) -> tuple | None:
     src_strides = types.compact_col_major(tuple(dim for dim, _ in src_axes))
     for axis, (size, local, stride) in enumerate(zip(src.shape, src_axes, src_strides, strict=True), pad):
         if size != 1 and local != dst_axes[axis]:
-            raise ValueError(f"CUDA Binary {role} axis {axis} has a different local extent or split from dst")
+            raise ValueError(f"CUDA pointwise {role} axis {axis} has a different local extent or split from dst")
         strides.append(0 if size == 1 else stride)
     if pad == 0 and src_axes == dst_axes:
         return None
@@ -72,12 +83,29 @@ def broadcast_view(rhs_n: str, modes, ctx: context.Context) -> str:
     return name
 
 
-def binary_fn(tag: str, dst_t: str, in_ts: tuple[str, ...]) -> str:
+def broadcast_operands(dst, operands, ctx: context.Context) -> tuple[str, ...]:
+    """Read each named operand through the destination's local broadcast axes."""
+    names = []
+    for role, value in operands:
+        name, modes = ctx.expr(value), broadcast_modes(dst.type, value.type, role)
+        names.append(name if modes is None else broadcast_view(name, modes, ctx))
+    return tuple(names)
+
+
+def binary_fn(kind: expr.BinaryKind, dst_t: str, in_ts: tuple[str, ...]) -> str:
     """The ``fn`` a binary kind calls with: the op tag, or a lambda."""
-    if len({dst_t, *in_ts}) <= 1:
+    tag = BINARY_TAG[kind]
+    if kind in COMPARE_KINDS:
+        if len(set(in_ts)) == 1:
+            return f"{tag}{{}}"
+        common_ts = tuple("float" if t in ("half", "__nv_bfloat16", "__nv_fp8_e4m3") else t for t in in_ts)
+        cast_t = f"std::common_type_t<{', '.join(common_ts)}>"
+    elif len({dst_t, *in_ts}) <= 1:
         return f"{tag}{{}}"
+    else:
+        cast_t = dst_t
     return (
-        f"[](auto a, auto b) {{ return {tag}{{}}({dst_t}(a), {dst_t}(b)); }}"
+        f"[](auto a, auto b) {{ return {tag}{{}}({cast_t}(a), {cast_t}(b)); }}"
     )
 
 
@@ -95,12 +123,9 @@ def emit_scalar_cast(call, ctx: context.Context) -> str:
 @codegen.register(target.Target, tir.arith.Binary)
 def emit_binary(stmt, ctx: context.Context) -> None:
     lhs, rhs, dst = stmt.args
-    names = []
-    for role, value in (("lhs", lhs), ("rhs", rhs)):
-        name, modes = ctx.expr(value), broadcast_modes(dst.type, value.type, role)
-        names.append(name if modes is None else broadcast_view(name, modes, ctx))
+    names = broadcast_operands(dst, (("lhs", lhs), ("rhs", rhs)), ctx)
     fn = binary_fn(
-        BINARY_TAG[stmt.callable.kind],
+        stmt.callable.kind,
         cpp_dtype(dst.type),
         (cpp_dtype(lhs.type), cpp_dtype(rhs.type)),
     )
@@ -120,4 +145,4 @@ def emit_unary(stmt, ctx: context.Context) -> None:
     ctx.emit_call("tilefoundry::ops::elementwise", dst, f"{UNARY_TAG[kind]}{{}}", src)
 
 
-__all__: list[str] = []
+__all__ = ["broadcast_operands"]

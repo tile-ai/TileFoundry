@@ -52,6 +52,7 @@ REGIONS: dict[str, str] = {
     "tensor-view-shard-tensor": "cuda/tensor_view/shard_tensor.cuh",
     "primitive-unary": "cuda/primitive/unary.h",
     "primitive-binary": "cuda/primitive/binary.h",
+    "primitive-ternary": "cuda/primitive/ternary.h",
     "ops-detail": "cuda/ops/detail.cuh",
     "ops-copy": "cuda/ops/copy.cuh",
     "ops-dot": "cuda/ops/dot.cuh",

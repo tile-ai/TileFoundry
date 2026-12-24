@@ -193,6 +193,7 @@ namespace primitive {
 
 #include "primitive/unary.h"
 #include "primitive/binary.h"
+#include "primitive/ternary.h"
 
 }
 
