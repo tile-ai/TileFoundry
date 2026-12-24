@@ -17,8 +17,10 @@ from tilefoundry.dsl import *
 from tilefoundry.interfaces import schedule
 from tilefoundry.ir import core, dim, expr, tir, types
 from tilefoundry_nvidia import cuda
+from tilefoundry_nvidia.cuda import codegen as cuda_codegen
 
 OPS = Path(__file__).parents[2] / "fixtures" / "ops"
+SCHEDULE_TIR = Path(__file__).parents[2] / "fixtures" / "schedule" / "tir"
 _CUDA = cuda.Target("nvidia.h200_sxm")
 _MESH = Mesh((Topology("thread", 32),), Layout((32,), (1,)), ("t",))
 _OTHER_MESH = Mesh((Topology("thread", 32),), Layout((4, 8), (8, 1)), ("w", "t"))
@@ -178,6 +180,366 @@ def test_reduce_refuses_swizzled_source() -> None:
 def test_refuses_operands_on_different_meshes() -> None:
     with pytest.raises(expr.VerifyError, match=r"does not match \*mesh_shape"):
         verifier.verify_prim_function(_pf(_sharded(8), _sharded(1, mesh=_OTHER_MESH)))
+
+
+def _emit_reduce(
+    src_type: TensorType,
+    dst_type: TensorType,
+    axes: tuple[int, ...],
+    kind: expr.ReduceKind = expr.ReduceKind.SUM,
+) -> str:
+    """Emit one ``T.reduce`` statement and return the generated CUDA call."""
+    stmt = core.Evaluate(
+        callable=tir.reduce.Reduce(axes=axes, keepdim=True, kind=kind),
+        args=(expr.Var(type=src_type, name="src"), expr.Var(type=dst_type, name="dst")),
+    )
+    emitter = cuda_codegen.CudaEmitter(target=_CUDA)
+    ctx = emitter.context()
+    emitter.visit(stmt, ctx)
+    return ctx.source().strip()
+
+
+_FACTORED_MESH = Mesh((Topology("thread", 128),), Layout((4, 8, 4), (32, 4, 1)), ("d0", "d1", "d2"))
+_SYM_M = expr.DimVar("M", 1, 64)
+_SYM_N = expr.DimVar("N", 1, 32)
+_SYM_MN = _SYM_M * _SYM_N
+
+
+@pytest.mark.parametrize(
+    ("src_type", "dst_type", "axes", "expected"),
+    [
+        pytest.param(
+            TensorType.from_shape(
+                (64, 64),
+                DType.f32,
+                storage="rmem",
+                layout=ShardLayout(
+                    Layout((4, 2, 8, 8, 4, 2), (16, 8, 1, 512, 128, 64)),
+                    (Split(0), Split(2), Split(4)),
+                    _FACTORED_MESH,
+                ),
+            ),
+            TensorType.from_shape(
+                (64, 1),
+                DType.f32,
+                storage="rmem",
+                layout=ShardLayout(
+                    Layout((4, 2, 8, 1, 1, 1), (16, 8, 1, 0, 0, 0)),
+                    (Split(0), Split(2), types.Broadcast()),
+                    _FACTORED_MESH,
+                ),
+            ),
+            (1,),
+            "cute::tuple<cute::Int<3>, cute::Int<4>, cute::Int<5>>",
+            id="factored_axis_1",
+        ),
+        pytest.param(
+            TensorType.from_shape(
+                (64, 64),
+                DType.f32,
+                storage="rmem",
+                layout=ShardLayout(
+                    Layout((4, 2, 8, 8, 4, 2), (16, 8, 1, 512, 128, 64)),
+                    (Split(0), Split(2), Split(4)),
+                    _FACTORED_MESH,
+                ),
+            ),
+            TensorType.from_shape(
+                (1, 64),
+                DType.f32,
+                storage="rmem",
+                layout=ShardLayout(
+                    Layout((1, 1, 1, 8, 4, 2), (0, 0, 0, 512, 128, 64)),
+                    (types.Broadcast(), types.Broadcast(), Split(4)),
+                    _FACTORED_MESH,
+                ),
+            ),
+            (0,),
+            "cute::tuple<cute::Int<0>, cute::Int<1>, cute::Int<2>>",
+            id="factored_axis_0",
+        ),
+        pytest.param(
+            TensorType.from_shape(
+                (64, 64),
+                DType.f32,
+                storage="rmem",
+                layout=ShardLayout(
+                    Layout((4, 2, 8, 8, 4, 2), (16, 8, 1, 512, 128, 64)),
+                    (Split(0), Split(2), Split(4)),
+                    _FACTORED_MESH,
+                ),
+            ),
+            TensorType.from_shape(
+                (64, 1),
+                DType.f32,
+                storage="rmem",
+                layout=ShardLayout(
+                    Layout((4, 2, 8, 1, 1, 1), (16, 8, 1, 0, 0, 0)),
+                    (Split(0), Split(2), types.Broadcast()),
+                    _FACTORED_MESH,
+                ),
+            ),
+            (-1, 1),
+            "cute::tuple<cute::Int<3>, cute::Int<4>, cute::Int<5>>",
+            id="factored_negative_duplicate_axes",
+        ),
+        pytest.param(
+            TensorType.from_shape(
+                (64, 8),
+                DType.f32,
+                storage="rmem",
+                layout=ShardLayout(Layout((32, 2, 8), (0, 8, 1)), (Split(0),), _MESH),
+            ),
+            TensorType.from_shape(
+                (64, 1),
+                DType.f32,
+                storage="rmem",
+                layout=ShardLayout(Layout((32, 2, 1), (0, 1, 0)), (Split(0),), _MESH),
+            ),
+            (1,),
+            "cute::tuple<cute::Int<2>>",
+            id="canonical_split_reduce_trailing",
+        ),
+        pytest.param(
+            TensorType.from_shape(
+                (64, 8),
+                DType.f32,
+                storage="rmem",
+                layout=ShardLayout(Layout((32, 2, 8), (0, 8, 1)), (Split(0),), _MESH),
+            ),
+            TensorType.from_shape(
+                (1, 8),
+                DType.f32,
+                storage="rmem",
+                layout=ShardLayout(Layout((1, 8), (0, 1)), (types.Broadcast(),), _MESH),
+            ),
+            (0,),
+            "cute::tuple<cute::Int<0>, cute::Int<1>>",
+            id="canonical_split_reduce_split_axis",
+        ),
+        pytest.param(
+            _split((8, 128), 1),
+            _replicated((8, 1)),
+            (-1,),
+            "cute::tuple<cute::Int<1>>",
+            id="negative_axis_unfactored",
+        ),
+        pytest.param(
+            TensorType.from_shape(
+                (8, 64),
+                DType.f32,
+                storage="gmem",
+                layout=Layout(((4, 2), (8, 8)), ((128, 64), (8, 1))),
+            ),
+            TensorType.from_shape((8, 1), DType.f32, storage="gmem"),
+            (1,),
+            "cute::tuple<cute::Int<1>>",
+            id="plain_nested_modes",
+        ),
+        pytest.param(
+            TensorType.from_shape(
+                (64, 64),
+                DType.f32,
+                storage="gmem",
+                layout=Layout((4, (2, 8), (8, 4), 2), (1024, (512, 64), (8, 2), 1)),
+            ),
+            TensorType.from_shape((64, 1), DType.f32, storage="gmem"),
+            (-1,),
+            "cute::tuple<cute::Int<2>, cute::Int<3>>",
+            id="plain_partially_nested_modes",
+        ),
+        pytest.param(
+            TensorType.from_shape(
+                (8, 64),
+                DType.f32,
+                storage="gmem",
+                layout=ShardLayout(
+                    Layout(((4, 2), (8, 8)), ((128, 64), (8, 1))),
+                    (types.Broadcast(),),
+                    _MESH,
+                ),
+            ),
+            TensorType.from_shape((8, 1), DType.f32, storage="gmem"),
+            (1,),
+            "cute::tuple<cute::Int<2>, cute::Int<3>>",
+            id="full_broadcast_gmem_engine_flattened",
+        ),
+        pytest.param(
+            TensorType.from_shape(
+                (8, 64),
+                DType.f32,
+                storage="gmem",
+                layout=ShardLayout(
+                    Layout(((4, 2), (8, 8)), ((128, 64), (8, 1))),
+                    (types.Varying(),),
+                    _MESH,
+                ),
+            ),
+            TensorType.from_shape((8, 1), DType.f32, storage="gmem"),
+            (1,),
+            "cute::tuple<cute::Int<1>>",
+            id="varying_only_materialises_plain_nested",
+        ),
+        pytest.param(
+            _split((8, 128), 1),
+            _split((8, 128), 1),
+            (),
+            "cute::tuple<>",
+            id="empty_axes",
+        ),
+        pytest.param(
+            TensorType.from_shape(
+                (expr.DimVar("M", 1, 64), 64),
+                DType.f32,
+                storage="rmem",
+                layout=Layout((expr.DimVar("M", 1, 64), 8, 8), (64, 8, 1)),
+            ),
+            TensorType.from_shape((expr.DimVar("M", 1, 64), 1), DType.f32, storage="rmem"),
+            (-1,),
+            "cute::tuple<cute::Int<1>, cute::Int<2>>",
+            id="symbolic_outer_factored_inner",
+        ),
+        pytest.param(
+            TensorType.from_shape(
+                (_SYM_MN, 64),
+                DType.f32,
+                storage="gmem",
+                layout=Layout(((_SYM_M, _SYM_N), 64), ((_SYM_N * 64, 64), 1)),
+            ),
+            TensorType.from_shape((_SYM_MN, 1), DType.f32, storage="gmem"),
+            (1,),
+            "cute::tuple<cute::Int<1>>",
+            id="nested_symbolic_product_mode",
+        ),
+        pytest.param(
+            TensorType.from_shape(
+                (_SYM_MN, 64),
+                DType.f32,
+                storage="gmem",
+                layout=Layout(((1, _SYM_M * _SYM_N), 64), ((0, 64), 1)),
+            ),
+            TensorType.from_shape((1, 64), DType.f32, storage="gmem"),
+            (0,),
+            "cute::tuple<cute::Int<0>>",
+            id="nested_unit_and_symbolic_product_mode",
+        ),
+        pytest.param(
+            TensorType.from_shape(
+                (8, 64),
+                DType.f32,
+                storage="smem",
+                layout=ShardLayout(
+                    Layout(((4, 2), (8, 8)), ((128, 64), (8, 1))),
+                    (types.Partial("sum"),),
+                    _MESH,
+                ),
+            ),
+            TensorType.from_shape((8, 1), DType.f32, storage="smem"),
+            (1,),
+            "cute::tuple<cute::Int<2>, cute::Int<3>>",
+            id="partial_full_broadcast_smem_flattened",
+        ),
+        pytest.param(
+            TensorType.from_shape(
+                (64, 1),
+                DType.f32,
+                storage="rmem",
+                layout=ShardLayout(
+                    Layout((4, 2, 8, 1, 1, 1), (16, 8, 1, 0, 0, 0)),
+                    (Split(0), Split(2), types.Broadcast()),
+                    _FACTORED_MESH,
+                ),
+            ),
+            TensorType.from_shape((64, 1), DType.f32, storage="rmem"),
+            (1,),
+            "cute::tuple<cute::Int<3>, cute::Int<4>, cute::Int<5>>",
+            id="trailing_unit_modes",
+        ),
+        pytest.param(
+            TensorType.from_shape(
+                (1, 64),
+                DType.f32,
+                storage="rmem",
+                layout=ShardLayout(Layout((1, 1, 32, 2), (0, 0, 0, 1)), (Split(2),), _MESH),
+            ),
+            TensorType.from_shape((1, 1), DType.f32, storage="rmem"),
+            (1,),
+            "cute::tuple<cute::Int<1>, cute::Int<2>, cute::Int<3>>",
+            id="leading_unit_modes",
+        ),
+        pytest.param(
+            TensorType.from_shape(
+                (64, 1),
+                DType.f32,
+                storage="rmem",
+                layout=ShardLayout(Layout((32, 2), (0, 1)), (Split(0),), _MESH),
+            ),
+            TensorType.from_shape((64, 1), DType.f32, storage="rmem"),
+            (1,),
+            "cute::tuple<>",
+            id="omitted_unit_trailing_mode",
+        ),
+        pytest.param(
+            TensorType.from_shape((), DType.f32, storage="rmem"),
+            TensorType.from_shape((), DType.f32, storage="rmem"),
+            (),
+            "cute::tuple<>",
+            id="rank_zero_empty_axes",
+        ),
+    ],
+)
+def test_reduce_codegen_maps_logical_axes_to_layout_modes(
+    src_type: TensorType,
+    dst_type: TensorType,
+    axes: tuple[int, ...],
+    expected: str,
+) -> None:
+    """CUDA reduce codegen emits physical ``local_tensor(src)`` mode indices."""
+    emitted = _emit_reduce(src_type, dst_type, axes)
+    assert f"tilefoundry::ops::reduce<tilefoundry::primitive::add_op, {expected}>(" in emitted
+
+
+def test_reduce_codegen_rejects_out_of_range_axes() -> None:
+    """Out-of-range logical axes raise rather than emitting unmatched CuTe indices."""
+    src_type = _split((8, 128), 1)
+    dst_type = _replicated((8, 1))
+    with pytest.raises(ValueError, match="exceed source rank 2"):
+        _emit_reduce(src_type, dst_type, (2,))
+    with pytest.raises(ValueError, match="exceed source rank 2"):
+        _emit_reduce(src_type, dst_type, (-3,))
+    scalar = TensorType.from_shape((), DType.f32, storage="rmem")
+    with pytest.raises(ValueError, match="exceed source rank 0"):
+        _emit_reduce(scalar, scalar, (0,))
+
+
+def test_sparse_decode_reduces_all_column_modes() -> None:
+    """Factored softmax reductions in sparse_decode emit all three column modes."""
+    module = cli.load_authored_ir(f"{SCHEDULE_TIR / 'sparse_decode.py'}:SparseDecode")
+    emitter = cuda_codegen.CudaEmitter(target=_CUDA)
+    ctx = emitter.context()
+
+    def walk(stmt) -> None:
+        if isinstance(stmt, core.Evaluate) and isinstance(stmt.callable, tir.reduce.Reduce):
+            emitter.visit(stmt, ctx)
+            return
+        body = getattr(stmt, "body", None)
+        if isinstance(body, tuple):
+            for child in body:
+                walk(child)
+        elif body is not None:
+            walk(body)
+
+    walk(module.lookup("gemm").body)
+    lines = ctx.source().strip().splitlines()
+    assert len(lines) == 2
+    assert (
+        "tilefoundry::ops::reduce<tilefoundry::primitive::max_op, "
+        "cute::tuple<cute::Int<3>, cute::Int<4>, cute::Int<5>>>("
+    ) in lines[0]
+    assert (
+        "tilefoundry::ops::reduce<tilefoundry::primitive::add_op, "
+        "cute::tuple<cute::Int<3>, cute::Int<4>, cute::Int<5>>>("
+    ) in lines[1]
 
 
 _ENTRY = r"tilefoundry::ops::reduce<tilefoundry::ops::"
