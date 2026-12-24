@@ -51,23 +51,34 @@ def composed_mesh_layout(layout: str, base: int) -> str:
     return f"cute::make_composed_layout(cute::identity{{}}, cute::Int<{base}>{{}}, {layout})"
 
 
-def shard_engine_layout(shard: types.ShardLayout, storage: expr.StorageKind) -> types.LayoutBase:
+def shard_engine_layout(shard: types.ShardLayout, storage: expr.StorageKind) -> types.Layout:
     """Read the physical layout of the storage this shard tensor wraps.
 
-    Global memory and CTA-shared storage retain their declared address steps.
-    Registers use the same local extents and numbering as the emitted shard.
+    Global memory keeps its full extents. CTA-owned storage (shared and tensor
+    memory) divides only by splits at CTA or coarser topologies and retains
+    thread-split extents. Registers use each unit's local extents and strides.
     """
     physical = types.flatten(types.plain_layout(shard.layout))
     if storage is expr.StorageKind.RMEM:
         return types.Layout(types.shard_layout_local_shape(shard), utils.register_strides(shard))
-    if storage is expr.StorageKind.GMEM or (
-        storage is expr.StorageKind.SMEM and stmts.program_topologies(shard.mesh)[0].name == "thread"
-    ):
+    if storage is expr.StorageKind.GMEM:
         return physical
-    local = types.shard_layout_local_shape(shard)
-    if isinstance(physical, types.Layout):
-        return replace(physical, shape=local)
-    return replace(physical, outer=replace(physical.outer, shape=local))
+    stmts.program_topologies(shard.mesh)
+    attrs = shard.attrs
+    if storage in (expr.StorageKind.SMEM, expr.StorageKind.TMEM):
+        if types.plain_layout(shard.mesh.layout) is None:
+            stmts.first_unit(shard.mesh)
+        attrs = tuple(
+            types.Broadcast() if topology == "thread" else attr
+            for attr, (topology, _) in zip(shard.attrs, utils.axis_keys(shard.mesh), strict=True)
+        )
+    if not any(isinstance(attr, types.Split) for attr in attrs):
+        return physical
+    local = types.shard_layout_local_shape(
+        replace(shard, layout=physical, attrs=attrs),
+        require_static=False,
+    )
+    return replace(physical, shape=local)
 
 
 def render_shard_layout_value(sl: types.ShardLayout, storage: expr.StorageKind, ctx: context.Context) -> str:
