@@ -190,10 +190,6 @@ def main(argv: list[str] | None = None) -> int:
     loaded = _loaded(source, args.checkpoint)
     generation = runpy.run_path(str(generation_source))
 
-    prompt_ids = tokenizer(PROMPT, return_tensors="pt").input_ids
-    if prompt_ids.shape[1] < 2:
-        raise SystemExit("a continuation needs a token of context")
-
     got: list[int] = []
     with evaluator.Scope(resource="resident"):
         done = generation["decode"](
