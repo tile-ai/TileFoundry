@@ -39,7 +39,7 @@ shadows stdlib `types` via `tests/types/__init__.py`.
 
 ## 3. Tests
 
-`pytest tests/` runs the **entire** suite — unit, codegen, nvcc-compiled,
+`pytest tests/` runs the **entire source** suite — unit, codegen, nvcc-compiled,
 and GPU end-to-end — with no marker gating. There is no `--gpu` flag or
 `-m nvcc` opt-in. A machine without `nvcc` or a CUDA device fails the
 compile and e2e tests. It does not skip them. End-to-end coverage is never
@@ -64,6 +64,13 @@ pytest tests/core/passes tests/core/ir tests/nvidia/cuda/ir -q  # IR / passes ed
 pytest tests/nvidia/cuda/codegen tests/nvidia/cuda/runtime -q  # codegen-text edits
 pytest tests/nvidia/cuda/integration -q  # runtime header / host wrapper edits
 ```
+
+Before running the installed smoke tests, build the core and target wheels and
+install them with their runtime dependencies in a separate environment. Set
+`TF_SMOKE_VENV` to its absolute path and run pytest from the development
+environment. See **Build the distributions**, **Install the wheel into a clean
+environment**, and **Verify the installed surface** in the
+[CI workflow](../.github/workflows/ci.yml).
 
 ## 4. Development workflow
 

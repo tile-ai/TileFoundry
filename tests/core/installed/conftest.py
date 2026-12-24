@@ -1,8 +1,6 @@
 """One installation, and commands aimed at it.
 
-Named ``smoke_*.py``, so default collection misses them. Use::
-
-    tilefoundry-verify installed
+Named ``smoke_*.py``, these tests use the wheel environment in ``TF_SMOKE_VENV``.
 
 Subprocesses run from outside the checkout with ``PYTHONPATH`` removed.
 """
@@ -53,7 +51,7 @@ def installation() -> Path:
     """Use the wheel environment supplied by the verification driver."""
     supplied = os.environ.get("TF_SMOKE_VENV")
     if not supplied:
-        pytest.fail("TF_SMOKE_VENV is required; run tilefoundry-verify installed")
+        pytest.fail("Set TF_SMOKE_VENV to an environment with the TileFoundry wheels already installed")
     venv = Path(supplied).resolve()
     if not (venv / "bin" / "tilefoundry").is_file():
         pytest.fail(f"TF_SMOKE_VENV={venv} holds no installed tilefoundry")

@@ -53,6 +53,9 @@ jobs:
       UV_CACHE_DIR: /__w/uv-cache
       UV_NO_PROGRESS: "1"
       TILEFOUNDRY_CACHE_DIR: /__w/tf-cache
+      OMP_NUM_THREADS: "4"
+      MKL_NUM_THREADS: "4"
+      OPENBLAS_NUM_THREADS: "4"
     steps:
       - uses: actions/checkout@v4
       - name: Keep pull requests from writing the shared caches
@@ -93,7 +96,7 @@ jobs:
           COVERAGE_FILE: test_results/.coverage
           CCACHE_STATSLOG: ${{ runner.temp }}/ccache-stats.log
         run: |
-          pytest tests/ -n 8 \
+          pytest tests/ -n 48 --dist worksteal \
             --cov \
             --cov-report=xml:test_results/coverage-source.xml --cov-report=
       - name: Report compile cache use
@@ -146,7 +149,8 @@ jobs:
           } > test_results/coveragerc-installed
           COVERAGE_PROCESS_START="$PWD/test_results/coveragerc-installed" \
             TF_SMOKE_VENV="$PWD/.wheel-venv" \
-            pytest tests/core/installed tests/*/*/installed -o python_files='smoke_*.py' -q -n 8
+            pytest tests/core/installed tests/*/*/installed \
+              -o python_files='smoke_*.py' -q -n 48 --dist worksteal
           coverage combine --rcfile=test_results/coveragerc-installed
           coverage xml --rcfile=test_results/coveragerc-installed \
             -o test_results/coverage-installed.xml
