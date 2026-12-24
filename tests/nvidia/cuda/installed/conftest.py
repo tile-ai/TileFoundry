@@ -11,10 +11,8 @@ import pytest
 from tests.core.installed.conftest import (
     REPO,
     installation,
-    outside,
     shipped,
     square_cpu,
-    tf,
 )
 
 

@@ -6,6 +6,8 @@ import shutil
 import subprocess
 from importlib.resources import files
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import ClassVar
 
 from tilefoundry import dump, utils
 
@@ -19,6 +21,8 @@ tvm_ffi = utils.LazyModule("tvm_ffi")
 
 class CMakeProject:
     """One shared project with target-independent build, dump, and link behavior."""
+
+    snapshots: ClassVar[dict[tuple[str, tuple[str, ...]], tuple[Path, TemporaryDirectory[str]]]] = {}
 
     def __init__(self, workdir: str | Path, lib_name: str) -> None:
         self.workdir = Path(workdir)
@@ -57,6 +61,26 @@ class CMakeProject:
         """Append target-owned commands after the shared library declaration."""
         self.appended.append(cmake_text)
 
+    def seed_build(self, key: tuple[str, tuple[str, ...]], build_dir: Path) -> None:
+        """Copy a snapshot, relocating its source path and the build path under it."""
+        snapshot = self.snapshots.get(key)
+        if snapshot is None:
+            return
+        source_dir, directory = snapshot
+        shutil.copytree(directory.name, build_dir)
+        cache = build_dir / "CMakeCache.txt"
+        cache.write_text(cache.read_text().replace(str(source_dir), str(build_dir.parent)))
+
+    def save_build(self, key: tuple[str, tuple[str, ...]], build_dir: Path) -> None:
+        """Publish one complete snapshot per toolchain and discard losing copies."""
+        if key in self.snapshots:
+            return
+        directory = TemporaryDirectory(prefix="tilefoundry-cmake-")
+        shutil.copytree(build_dir, directory.name, dirs_exist_ok=True)
+        snapshot = (build_dir.parent, directory)
+        if self.snapshots.setdefault(key, snapshot) is not snapshot:
+            directory.cleanup()
+
     def build(self, functions: tuple[LinkedFunction, ...]) -> LinkedModule:
         """Configure and build this project once, returning its library and exports."""
         for tool in ("cmake", self.host_cxx):
@@ -71,13 +95,18 @@ class CMakeProject:
             languages=self.languages, sources=self.sources,
         )
         (self.workdir / "CMakeLists.txt").write_text(cmake_text)
-        build_dir = self.workdir / "build"
+        source_dir = self.workdir.resolve()
+        build_dir = source_dir / "build"
+        key = (self.host_cxx, tuple(self.languages))
+        fresh = not build_dir.exists()
+        if fresh:
+            self.seed_build(key, build_dir)
         configure_cmd = [
-            "cmake", "-G", "Ninja", "-S", str(self.workdir), "-B", str(build_dir),
+            "cmake", "-G", "Ninja", "-S", str(source_dir), "-B", str(build_dir),
             f"-DCMAKE_CXX_COMPILER={self.host_cxx}",
         ]
         build_cmd = ["cmake", "--build", str(build_dir), "--verbose"]
-        lib = build_dir / f"lib{self.lib_name}.so"
+        lib = self.workdir / "build" / f"lib{self.lib_name}.so"
         with dump.Scope("build"):
             dump.dump("CMakeLists.txt", cmake_text, dump.Flags.BUILD_LOG)
             for name, source in self.sources.items():
@@ -94,6 +123,8 @@ class CMakeProject:
                         f"stdout:\n{proc.stdout}\n"
                         f"stderr:\n{proc.stderr}"
                     )
+                if step == "cmake-configure" and fresh:
+                    self.save_build(key, build_dir)
         if not lib.exists():
             raise RuntimeError(f"link_module: cmake build did not produce {lib}")
         return LinkedModule(

@@ -225,11 +225,10 @@ CLI calls; the following Python cell loads each fresh report and prints the sele
 ```bash
 set -euo pipefail
 mkdir -p tutorial-reports
-for ctx in 128 512 1024 2048 4096 8192; do
-  tilefoundry analyze attn_layer.py:Stage0_Naive \
-    tutorial-reports/stage0-$ctx.txt \
-    --compute-cost --memory --roofline --operands --dim ctx_len=$ctx
-done
+printf '%s\n' 128 512 1024 2048 4096 8192 |
+  xargs -P 6 -I{} tilefoundry analyze attn_layer.py:Stage0_Naive \
+    tutorial-reports/stage0-{}.txt \
+    --compute-cost --memory --roofline --operands --dim ctx_len={}
 ```
 
 ```python
