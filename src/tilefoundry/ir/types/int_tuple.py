@@ -395,6 +395,9 @@ def compatible(a, b) -> bool:
             compatible(x, y) for x, y in zip(a, b, strict=True)
         )
     b = product(b) if isinstance(b, tuple) else b
+    x, y = expr.static_dim_value(a), expr.static_dim_value(b)
+    if x is not None and y is not None:
+        return x == y
     if a is b or a == b:
         return True
     try:

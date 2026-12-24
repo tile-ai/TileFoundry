@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import os
+import signal
 import sys
 import textwrap
-import threading
+from contextlib import contextmanager
 from pathlib import Path
 from types import MappingProxyType
 from typing import Mapping, Sequence
@@ -27,21 +27,28 @@ ANALYSES: tuple[str, ...] = tuple(EVIDENCE)
 ANALYSIS_TIMEOUT_SECONDS = 300.0
 
 
-def watch(limit: float) -> threading.Event:
-    """Bound the whole analyze command until its caller disarms the timer."""
-    disarmed = threading.Event()
+class AnalysisTimeout(BaseException):
+    """The wall-clock budget expired during the analyze command.
 
-    def stop() -> None:
-        if disarmed.wait(limit):
-            return
-        sys.stderr.write(
-            f"tilefoundry: error: analysis too complex, timed out after {limit:.0f}s\n"
-        )
-        sys.stderr.flush()
-        os._exit(1)
+    While loading the authored source, root selection catches Exception and
+    continues past unrelated statements. The timeout must bypass that handler.
+    """
 
-    threading.Thread(target=stop, daemon=True).start()
-    return disarmed
+
+@contextmanager
+def time_limit(seconds: float):
+    """Raise on expiry in the main thread and disarm the timer on exit."""
+
+    def stop(signum, frame) -> None:
+        raise AnalysisTimeout(f"analysis too complex, timed out after {seconds:.0f}s")
+
+    previous = signal.signal(signal.SIGALRM, stop)
+    try:
+        signal.setitimer(signal.ITIMER_REAL, seconds)
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
 
 
 def guidance() -> str:
@@ -117,8 +124,7 @@ def run_authored_analysis(
     runs once on one view, and Metadata ownership keeps one family from changing
     another's records.
     """
-    disarmed = watch(ANALYSIS_TIMEOUT_SECONDS)
-    try:
+    with time_limit(ANALYSIS_TIMEOUT_SECONDS):
         program = checked_program(
             source, dims, command="analyze", topology=topology if analyses else None
         )
@@ -147,8 +153,6 @@ def run_authored_analysis(
 
         write_report(out_path, f"{inspection.render_text(rendered)}\n\n{rendered.annotated}")
         return 0
-    finally:
-        disarmed.set()
 
 
 def write_report(out_path: str | None, text: str) -> None:
@@ -162,8 +166,9 @@ def write_report(out_path: str | None, text: str) -> None:
 __all__ = [
     "ANALYSES",
     "ANALYSIS_TIMEOUT_SECONDS",
+    "AnalysisTimeout",
     "EVIDENCE",
     "guidance",
     "run_authored_analysis",
-    "watch",
+    "time_limit",
 ]

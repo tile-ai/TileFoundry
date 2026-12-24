@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+import signal
 import subprocess
 import sys
 import tomllib
@@ -38,29 +39,24 @@ def _copy(source: Path, destination: Path) -> Path:
     return destination
 
 
-@pytest.mark.parametrize(
-    ("root", "flags", "expected"),
-    [
-        ("Sound", (), 0),
-        ("Sound", ("--compute-cost",), 0),
-        ("Sound", ("--compute-cost", "--json"), 0),
-        ("Unsound", ("--compute-cost",), 1),
-    ],
-)
-def test_analyze_disarms_watchdog(
-    tmp_path, monkeypatch, root, flags, expected
-) -> None:
-    """Neither successful returns nor raised errors leave a timer armed in the caller."""
+def test_analyze_reports_its_timeout(tmp_path, monkeypatch, capsys) -> None:
+    """A timeout in an unrelated authored statement still interrupts the selection."""
     source = FIXTURES / "cli/neighbours.py"
-    disarmed = cli.analyze.watch(cli.analyze.ANALYSIS_TIMEOUT_SECONDS)
-    monkeypatch.setattr(cli.analyze, "watch", lambda limit: disarmed)
-    assert not disarmed.is_set()
+    slow_source = tmp_path / "slow.py"
+    slow_source.write_text("from time import sleep\nsleep(2)\n" + source.read_text())
+    report = tmp_path / "report.txt"
+    with monkeypatch.context() as patch:
+        patch.setattr(cli.analyze, "ANALYSIS_TIMEOUT_SECONDS", 1.0)
+        assert cli.main(["analyze", f"{slow_source}:Sound", str(report)]) == 1
+    captured = capsys.readouterr()
+    assert captured.err == "tilefoundry: error: analysis too complex, timed out after 1s\n"
+    assert not captured.out
+    assert not report.exists()
+    assert signal.getitimer(signal.ITIMER_REAL) == (0, 0)
 
-    assert (
-        cli.main(["analyze", f"{source}:{root}", str(tmp_path / "report.txt"), *flags])
-        == expected
-    )
-    assert disarmed.is_set()
+    assert cli.main(["analyze", f"{source}:Sound", str(report)]) == 0
+    assert report.is_file()
+    assert signal.getitimer(signal.ITIMER_REAL) == (0, 0)
 
 
 def test_root_selector_ignores_sibling_roots(tmp_path, capsys) -> None:
