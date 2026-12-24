@@ -311,7 +311,7 @@ def _publish(path: Path, write: Callable[[Path], None]) -> Path:
     return path
 
 
-def _materialize_tensor(tensor: torch.Tensor, cache: Path) -> Path:
+def materialize_tensor(tensor: torch.Tensor, cache: Path) -> Path:
     """Write a tensor once per test run and return its content-addressed path."""
     path = cache / "tensors" / f"{_tensor_key(tensor)}.pt"
     return _publish(path, lambda temporary: torch.save(tensor, temporary))
@@ -350,6 +350,7 @@ def compared(
 
     Artifacts are content-addressed inside the run-scoped *cache*, so a stale
     artifact cannot hide disagreement and repeated comparisons do not rewrite it.
+    CLI inputs can also be paths already materialized in that cache.
     Weights travel as a checkpoint because ``check`` accepts non-const parameters
     only through ``--inputs files:...``. An empty selector names host orchestration;
     this test invokes it explicitly and applies the same public comparison layer.
@@ -383,7 +384,10 @@ def compared(
         return report
 
     argv = ["check", static(source, case, selector)]
-    input_paths = [str(_materialize_tensor(tensor, cache)) for tensor in activations]
+    input_paths = [
+        str(value if isinstance(value, Path) else materialize_tensor(value, cache))
+        for value in activations
+    ]
     argv += ["--inputs", f"files:{','.join(input_paths)}"]
 
     if weights:
@@ -393,7 +397,7 @@ def compared(
         argv += ["--weights", "random"]
     argv += dim_args(dims)
     for tensor in expected:
-        path = _materialize_tensor(tensor, cache)
+        path = materialize_tensor(tensor, cache)
         argv += ["--expected", str(path)]
     for position, (predicate, bounds) in enumerate(held):
         out = "output" if len(expected) == 1 else f"output[{position}]"

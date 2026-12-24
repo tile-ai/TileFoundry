@@ -24,26 +24,6 @@ class CMakeProject:
 
     snapshots: ClassVar[dict[tuple[str, tuple[str, ...]], tuple[Path, TemporaryDirectory[str]]]] = {}
 
-    def seed_build(self, key: tuple[str, tuple[str, ...]], build_dir: Path) -> None:
-        """Copy a snapshot, relocating its source path and the build path under it."""
-        snapshot = self.snapshots.get(key)
-        if snapshot is None:
-            return
-        source_dir, directory = snapshot
-        shutil.copytree(directory.name, build_dir)
-        cache = build_dir / "CMakeCache.txt"
-        cache.write_text(cache.read_text().replace(str(source_dir), str(build_dir.parent)))
-
-    def save_build(self, key: tuple[str, tuple[str, ...]], build_dir: Path) -> None:
-        """Publish one complete snapshot per toolchain and discard losing copies."""
-        if key in self.snapshots:
-            return
-        directory = TemporaryDirectory(prefix="tilefoundry-cmake-")
-        shutil.copytree(build_dir, directory.name, dirs_exist_ok=True)
-        snapshot = (build_dir.parent, directory)
-        if self.snapshots.setdefault(key, snapshot) is not snapshot:
-            directory.cleanup()
-
     def __init__(self, workdir: str | Path, lib_name: str) -> None:
         self.workdir = Path(workdir)
         self.workdir.mkdir(parents=True, exist_ok=True)
@@ -80,6 +60,26 @@ class CMakeProject:
     def append(self, cmake_text: str) -> None:
         """Append target-owned commands after the shared library declaration."""
         self.appended.append(cmake_text)
+
+    def seed_build(self, key: tuple[str, tuple[str, ...]], build_dir: Path) -> None:
+        """Copy a snapshot, relocating its source path and the build path under it."""
+        snapshot = self.snapshots.get(key)
+        if snapshot is None:
+            return
+        source_dir, directory = snapshot
+        shutil.copytree(directory.name, build_dir)
+        cache = build_dir / "CMakeCache.txt"
+        cache.write_text(cache.read_text().replace(str(source_dir), str(build_dir.parent)))
+
+    def save_build(self, key: tuple[str, tuple[str, ...]], build_dir: Path) -> None:
+        """Publish one complete snapshot per toolchain and discard losing copies."""
+        if key in self.snapshots:
+            return
+        directory = TemporaryDirectory(prefix="tilefoundry-cmake-")
+        shutil.copytree(build_dir, directory.name, dirs_exist_ok=True)
+        snapshot = (build_dir.parent, directory)
+        if self.snapshots.setdefault(key, snapshot) is not snapshot:
+            directory.cleanup()
 
     def build(self, functions: tuple[LinkedFunction, ...]) -> LinkedModule:
         """Configure and build this project once, returning its library and exports."""

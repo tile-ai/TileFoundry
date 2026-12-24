@@ -1,11 +1,10 @@
 """One installation, and commands aimed at it.
 
-Named ``smoke_*.py``, so default collection misses them::
+Named ``smoke_*.py``, so default collection misses them. Use::
 
-    pytest tests/core/installed tests/*/*/installed -o python_files='smoke_*.py' -q
+    tilefoundry-verify installed
 
-Every command runs from outside the checkout with ``PYTHONPATH`` removed, or it
-would reach unshipped source.
+Subprocesses run from outside the checkout with ``PYTHONPATH`` removed.
 """
 
 from __future__ import annotations
@@ -14,8 +13,6 @@ import json
 import os
 import shutil
 import subprocess
-import sys
-from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -51,60 +48,16 @@ def _run(argv: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
     )
 
 
-@pytest.fixture(scope="session")
-def installation(tmp_path_factory) -> Path:
-    """Build the environment under test or reuse ``TF_SMOKE_VENV``.
-
-    Xdist workers must share a prebuilt environment. Per-worker wheel builds
-    race in setuptools' checkout-local build directory and can remove files
-    another worker is copying.
-    """
-    reused = os.environ.get("TF_SMOKE_VENV")
-    if reused:
-        venv = Path(reused)
-        if not (venv / "bin" / "tilefoundry").is_file():
-            pytest.fail(f"TF_SMOKE_VENV={venv} holds no installed tilefoundry")
-        return venv
-    if os.environ.get("PYTEST_XDIST_WORKER"):
-        pytest.fail(
-            "-n needs one environment for the workers to share: build it and point "
-            "TF_SMOKE_VENV at it, as .github/workflows/ci.yml does"
-        )
-
-    build = tmp_path_factory.mktemp("installation")
-    wheels, venv = build / "wheel", build / "venv"
-    projects = (REPO, *sorted((REPO / "targets").glob("*/")))
-    for project in projects:
-        done = _run(["uv", "build", "--out-dir", wheels, project], build)
-        if done.returncode != 0:
-            pytest.fail(f"building {project}\n{done.stderr}")
-    built = sorted(wheels.glob("tilefoundry*.whl"))
-    if len(built) != len(projects):
-        pytest.fail(f"expected {len(projects)} wheels in {wheels}, found {built}")
-    for argv in (
-        [sys.executable, "-m", "venv", "--system-site-packages", venv],
-        [venv / "bin" / "pip", "install", "--no-deps", *built],
-    ):
-        done = _run(argv, build)
-        if done.returncode != 0:
-            pytest.fail(f"{' '.join(str(p) for p in argv)}\n{done.stderr}")
+@pytest.fixture(scope="session", autouse=True)
+def installation() -> Path:
+    """Use the wheel environment supplied by the verification driver."""
+    supplied = os.environ.get("TF_SMOKE_VENV")
+    if not supplied:
+        pytest.fail("TF_SMOKE_VENV is required; run tilefoundry-verify installed")
+    venv = Path(supplied).resolve()
+    if not (venv / "bin" / "tilefoundry").is_file():
+        pytest.fail(f"TF_SMOKE_VENV={venv} holds no installed tilefoundry")
     return venv
-
-
-@pytest.fixture(scope="session")
-def outside(tmp_path_factory) -> Path:
-    """A directory that is not a checkout, for every command to run from."""
-    return tmp_path_factory.mktemp("outside")
-
-
-@pytest.fixture
-def tf(installation: Path, outside: Path) -> Callable[..., subprocess.CompletedProcess[str]]:
-    """Run the installed command: ``tf("models", "qwen3_1_7b")``."""
-
-    def run(*arguments: object) -> subprocess.CompletedProcess[str]:
-        return _run([installation / "bin" / "tilefoundry", *arguments], outside)
-
-    return run
 
 
 @pytest.fixture(scope="session")
