@@ -29,6 +29,7 @@ def evaluate(
     target: "core.Function | core.Module | core.LoadedModule",
     *inputs: "torch.Tensor",
     context: "EvaluateContext | None" = None,
+    options: "Options | None" = None,
 ) -> "torch.Tensor | tuple[torch.Tensor, ...]":
     ...
 ```
@@ -37,6 +38,25 @@ def evaluate(
 tensor for a single output. It returns a tuple for a `TupleType` result. It
 returns an output in a local view as its `ShardTensor`. Parameter binding, the `LoadedModule`
 entry and the device rule are in [§2](#2-parameters-and-inputs).
+
+```python
+class Options:
+    resource: Literal["stream", "resident"] = "stream"
+
+
+class Scope:
+    def __init__(self, **options) -> None: ...
+    def __enter__(self) -> Scope: ...
+    def __exit__(self, exc_type, exc, tb) -> None: ...
+```
+
+`Options` is immutable. `Scope` overrides its stated fields for the current context. It
+inherits omitted fields from the enclosing scope and restores that scope on
+exit, including when an exception leaves the block. With no active scope, the
+defaults are `Options()`. A new thread starts with those defaults. Explicit
+`evaluate(..., options=...)` takes precedence over the scope. An unknown option
+name is refused with `TypeError`. A resource value other than `"stream"` or
+`"resident"` is refused with `ValueError` when constructing `Options` or `Scope`.
 
 ## 1. `Value`
 
@@ -125,6 +145,12 @@ corresponding positional input:
     having no default step. Another function or child is selected on the
     `LoadedModule` before evaluation; orchestration methods are host Python and
     are not evaluator targets.
+  - Resource options apply to the entry and to all nested calls. With
+    `resource="stream"`, the evaluator releases each weight immediately after
+    reading it, before validation. The function holds the tensor for the
+    duration of its evaluation. With `resource="resident"`, the evaluator
+    reads weights at first use and leaves release to the caller. Resource
+    retention and release are defined in [runtime §1.8](./runtime.md#18-runtimeresourcepy).
   - The run happens where the inputs already are. Inputs on more than one device
     MUST be refused, naming which input is where. For a loaded reading, a weight
     on another device MUST be refused at its first use. The refusal names the
@@ -171,6 +197,7 @@ class EvaluateContext:
         loaded_module: attribute; Runtime module reading, when one is active.
         device: attribute; Where the inputs are, or None to leave it to torch.
         dim_bindings: attribute; concrete values for symbolic ShapeDims.
+        options: attribute; Evaluation options shared by the entry and its callees.
     """
 
     op: Any = None
@@ -180,6 +207,7 @@ class EvaluateContext:
     loaded_module: Any | None = None
     device: str | None = None
     dim_bindings: Mapping[str, int] = field(default_factory=dict)
+    options: Options = Options()
 
     def for_op(self, op: Any, args: tuple[Any, ...], result_type: Any) -> EvaluateContext: ...
 

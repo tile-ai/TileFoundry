@@ -161,16 +161,24 @@ jobs:
             --venv "$PWD/.wheel-venv" \
             --work "$RUNNER_TEMP/l3"
       - name: Publish the coverage report
-        if: always()
+        if: failure()
         run: |
           if [ -f test_results/.coverage ]; then
             coverage html -d test_results/htmlcov \
               --data-file=test_results/.coverage
           fi
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: success()
         with:
           name: coverage-report
+          path: |
+            test_results/coverage-source.xml
+            test_results/coverage-installed.xml
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: test-results
           path: test_results/
           if-no-files-found: ignore
       - uses: codecov/codecov-action@v5

@@ -34,9 +34,8 @@ PAD = 128
 class PinnedResource:
     """A SafetensorsResource view that keeps every tensor it hands out alive.
 
-    The runtime twin reads weights by name on each call; the safetensors
-    resource caches them only weakly. A CUDA graph replays raw pointers, so
-    the weights it captured must not be freed and re-read.
+    This view retains loaded weights for its lifetime so CUDA graph replay can
+    keep using their captured pointers.
     """
 
     def __init__(self, inner, held=None):
@@ -48,6 +47,9 @@ class PinnedResource:
         if key not in self.held:
             self.held[key] = (self.inner, self.inner.load(name))
         return self.held[key][1]
+
+    def release(self, name) -> None:
+        """Keep the weight pinned for CUDA graph replay."""
 
     def load_group(self, name):
         return self.inner.load_group(name)

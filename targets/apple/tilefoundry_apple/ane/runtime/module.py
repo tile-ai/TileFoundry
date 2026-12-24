@@ -83,6 +83,7 @@ class AneCompiledModule(runtime.CompiledModule):
         """Pass logical resource tensors to the compiled entry's SDK."""
         for index, name in enumerate(self.weight_names):
             tensor = resource.load(name)
+            resource.release(name)
             if not isinstance(tensor, utils.torch.Tensor):
                 raise ValueError(f"ANE weight {name} must be a CPU fp16 tensor")
             self.functions["set_weight"](candidate, index, tensor.detach().contiguous())

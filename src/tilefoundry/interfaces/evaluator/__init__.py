@@ -6,6 +6,7 @@ from .dim import resolve_dim
 from .interpreter import Visitor, evaluate, run_bound
 from .kernels import binary, gather
 from .registry import register, registry
+from .scope import Options, Scope
 from .utils import common_placements
 from .value import (
     EvalError,
