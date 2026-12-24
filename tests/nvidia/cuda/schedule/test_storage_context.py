@@ -4,11 +4,12 @@ from pathlib import Path
 
 import pytest
 
-from tilefoundry import analysis, cli
+from tilefoundry import analysis, cli, target
 from tilefoundry.interfaces import valuation
 from tilefoundry.ir import core, dim, expr, types
 from tilefoundry.ir.hir import tensor
 from tilefoundry.passes import transforms
+from tilefoundry_nvidia import cuda
 
 
 def storage_plan(name):
@@ -18,7 +19,16 @@ def storage_plan(name):
     return transforms.StoragePlan(result.function, valuation.Context(result.module, result.function))
 
 
-def test_staged_storage_answer_reserves_two_aligned_physical_slots():
+@pytest.mark.parametrize("required,offsets", ((1, (0, 48)), (128, (0, 128))))
+def test_staged_storage_answer_reserves_two_aligned_physical_slots(monkeypatch, required, offsets):
+    inherited = cuda.Target.get_facts
+
+    def get_facts(self, facts_type, query=None):
+        if facts_type is target.AddressAlignmentFacts and query.type.storage is expr.StorageKind.SMEM:
+            return target.AddressAlignmentFacts(required)
+        return inherited(self, facts_type, query)
+
+    monkeypatch.setattr(cuda.Target, "get_facts", get_facts)
     plan = storage_plan("smem_padded_stages")
     staged = next(
         node
@@ -27,7 +37,7 @@ def test_staged_storage_answer_reserves_two_aligned_physical_slots():
     )
     answer = plan.answers[core.SSAValue(staged)]
     assert answer.partner is None
-    assert answer.offsets == (0, 48)
+    assert answer.offsets == offsets
     assert answer.refusal is None
 
 
@@ -40,14 +50,14 @@ def test_captured_update_keeps_carry_ties_and_requires_its_window_copy():
         for value in values
         if isinstance(value, expr.Call) and isinstance(value.target, tensor.InsertSlice)
     )
-    for source, kind, target in (
+    for source, kind, destination in (
         (loop.params[0], analysis.AliasKind.CARRY_INIT, loop.args[0]),
         (loop.yield_values[0], analysis.AliasKind.CARRY_YIELD, loop.params[0]),
         (insert, analysis.AliasKind.INSERT_SLICE, insert.args[0]),
     ):
         answer = plan.answers[core.SSAValue(source)]
         assert any(
-            alias.kind is kind and alias.target == core.SSAValue(target) for alias in answer.aliases
+            alias.kind is kind and alias.target == core.SSAValue(destination) for alias in answer.aliases
         )
         assert answer.refusal is None
     update = plan.answers[core.SSAValue(insert.args[1])]
@@ -59,13 +69,13 @@ def test_captured_update_keeps_carry_ties_and_requires_its_window_copy():
 
 
 @pytest.mark.parametrize(
-    ("bits", "starts", "phase"), ((2, (8, 16), 16), (3, (16, 0), 0), (3, (0, 16), 16))
+    ("bits", "starts", "offset"), ((2, (8, 16), 528), (3, (16, 0), 1024), (3, (0, 16), 16))
 )
-def test_swizzled_window_phase_is_relative_to_its_pointer(bits, starts, phase):
+def test_swizzled_window_retains_its_full_offset(bits, starts, offset):
     source_type = types.TensorType(
         (32, 64),
         expr.DType.bf16,
-        types.ComposedLayout(types.Swizzle(bits, 4, 3), 0, types.Layout((32, 64), (64, 1))),
+        types.ComposedLayout(types.Swizzle(bits, 3, 3), 0, types.Layout((32, 64), (64, 1))),
         expr.StorageKind.SMEM,
     )
     source = expr.Var("source", type=source_type)
@@ -74,13 +84,13 @@ def test_swizzled_window_phase_is_relative_to_its_pointer(bits, starts, phase):
     desired = types.TensorType(
         (16, 16),
         expr.DType.bf16,
-        types.ComposedLayout(types.Swizzle(bits, 4, 3), 0, types.Layout((16, 16), (64, 1))),
+        types.ComposedLayout(types.Swizzle(bits, 3, 3), 0, types.Layout((16, 16), (64, 1))),
         expr.StorageKind.SMEM,
     )
     coordinates = tuple(dim.i64_const(start) for start in starts)
     actual_starts, actual = plan.window(source, desired, coordinates)
     assert actual_starts == coordinates
-    assert actual.layout.offset == phase
+    assert actual.layout.offset == offset
     assert actual.layout.inner == source_type.layout.inner
 
 

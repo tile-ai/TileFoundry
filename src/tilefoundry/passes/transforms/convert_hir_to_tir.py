@@ -1004,21 +1004,9 @@ class StoragePlan:
         return tensor_view(pointer, desired)
 
     def window(self, target, desired, starts):
-        """Derive a window at already lowered coordinates.
-
-        The layout offset is relative to the sliced pointer: reduce the
-        displacement modulo the swizzle period; the pointer holds its full offset.
-        A reduced offset over a runtime value is put back in normal form.
-        """
+        """Derive a window whose layout retains the complete composed offset."""
         type_ = cut(target, starts, desired.shape).type
-        layout = type_.layout.layout if isinstance(type_.layout, types.ShardLayout) else type_.layout
-        if isinstance(layout, types.ComposedLayout) and isinstance(layout.inner, types.Swizzle):
-            swizzle = layout.inner
-            period = 1 << (swizzle.bits + swizzle.base + swizzle.shift)
-            layout = replace(layout, offset=layout.offset % period)
-        if isinstance(type_.layout, types.ShardLayout):
-            layout = replace(type_.layout, layout=layout)
-        return starts, ir_dim.canonicalize_dims(replace(desired, layout=layout, storage=target.type.storage))
+        return starts, replace(desired, layout=type_.layout, storage=target.type.storage)
 
     def issue_window(self, base, desired, starts, loops):
         """The operand one issue point takes: *base* cut at *starts*, placed as *desired*."""

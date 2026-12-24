@@ -316,7 +316,7 @@ class GEMM_8192X17408X5120_OPTIMAL:
                             lhs_ring = tf.empty(
                                 Tensor[
                                     (128, 64), "bf16",
-                                    (Layout(((2, 8, 8), (4, 16)), ((4096, 512, 64), (16, 1))) | Swizzle(3, 4, 3)) @ {cta.persistent @ V()},
+                                    (Layout(((2, 8, 8), (4, 16)), ((4096, 512, 64), (16, 1))) | Swizzle(3, 3, 3)) @ {cta.persistent @ V()},
                                     "smem",
                                 ],
                                 buffers=STAGES,
@@ -328,7 +328,7 @@ class GEMM_8192X17408X5120_OPTIMAL:
                             rhs_ring = tf.empty(
                                 Tensor[
                                     (64, 256), "bf16",
-                                    (Layout(((4, 2, 8), (4, 64)), ((4096, 512, 64), (1024, 1))) | Swizzle(3, 4, 3)) @ {cta.persistent @ V()},
+                                    (Layout(((4, 2, 8), (4, 64)), ((4096, 512, 64), (1024, 1))) | Swizzle(3, 3, 3)) @ {cta.persistent @ V()},
                                     "smem",
                                 ],
                                 buffers=STAGES,
@@ -350,7 +350,7 @@ class GEMM_8192X17408X5120_OPTIMAL:
                         staged_dst = tf.empty(
                             Tensor[
                                 (128, 256), "bf16",
-                                (Layout((128, (4, 64)), (64, (8192, 1))) | Swizzle(3, 4, 3)) @ {cta.persistent @ V()},
+                                (Layout((128, (4, 64)), (64, (8192, 1))) | Swizzle(3, 3, 3)) @ {cta.persistent @ V()},
                                 "smem",
                             ],
                         )
@@ -368,8 +368,8 @@ class GEMM_8192X17408X5120_OPTIMAL:
 
 ## 6. Finalize HIR into TIR
 
-Finalize the extracted program and inspect the beginning of its TIR, including
-persistent loops and buffer placements:
+Finalize the extracted program and inspect the beginning of its TIR, including the
+analysis report, persistent loops, and buffer placements:
 
 ```bash
 set -euo pipefail
@@ -403,21 +403,21 @@ class GEMM_8192X17408X5120_OPTIMAL:
                     98304,
                     dtype="bf16",
                     storage="smem",
-                    layout=Layout(((2, 8, 8), (4, 16)), ((4096, 512, 64), (16, 1))) | Swizzle(3, 4, 3),
+                    layout=Layout(((2, 8, 8), (4, 16)), ((4096, 512, 64), (16, 1))) | Swizzle(3, 3, 3),
                     shape=(128, 64),
                 )
                 lhs_ring_2 = T.tensor_view(
                     114688,
                     dtype="bf16",
                     storage="smem",
-                    layout=Layout(((2, 8, 8), (4, 16)), ((4096, 512, 64), (16, 1))) | Swizzle(3, 4, 3),
+                    layout=Layout(((2, 8, 8), (4, 16)), ((4096, 512, 64), (16, 1))) | Swizzle(3, 3, 3),
                     shape=(128, 64),
                 )
                 lhs_ring_3 = T.tensor_view(
                     131072,
                     dtype="bf16",
                     storage="smem",
-                    layout=Layout(((2, 8, 8), (4, 16)), ((4096, 512, 64), (16, 1))) | Swizzle(3, 4, 3),
+                    layout=Layout(((2, 8, 8), (4, 16)), ((4096, 512, 64), (16, 1))) | Swizzle(3, 3, 3),
                     shape=(128, 64),
                 )
                 lhs_ring_stages = (
@@ -429,21 +429,21 @@ class GEMM_8192X17408X5120_OPTIMAL:
                     0,
                     dtype="bf16",
                     storage="smem",
-                    layout=Layout(((4, 2, 8), (4, 64)), ((4096, 512, 64), (1024, 1))) | Swizzle(3, 4, 3),
+                    layout=Layout(((4, 2, 8), (4, 64)), ((4096, 512, 64), (1024, 1))) | Swizzle(3, 3, 3),
                     shape=(64, 256),
                 )
                 rhs_ring_2 = T.tensor_view(
                     32768,
                     dtype="bf16",
                     storage="smem",
-                    layout=Layout(((4, 2, 8), (4, 64)), ((4096, 512, 64), (1024, 1))) | Swizzle(3, 4, 3),
+                    layout=Layout(((4, 2, 8), (4, 64)), ((4096, 512, 64), (1024, 1))) | Swizzle(3, 3, 3),
                     shape=(64, 256),
                 )
                 rhs_ring_3 = T.tensor_view(
                     65536,
                     dtype="bf16",
                     storage="smem",
-                    layout=Layout(((4, 2, 8), (4, 64)), ((4096, 512, 64), (1024, 1))) | Swizzle(3, 4, 3),
+                    layout=Layout(((4, 2, 8), (4, 64)), ((4096, 512, 64), (1024, 1))) | Swizzle(3, 3, 3),
                     shape=(64, 256),
                 )
                 rhs_ring_stages = (

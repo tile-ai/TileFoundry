@@ -822,8 +822,12 @@ class MemoryLevelPeak:
     live values in overlapping address intervals MUST belong to the same root.
     Otherwise analysis MUST raise `analysis.Error`. The error MUST identify both
     bindings, intervals, offsets, and level.
-  - Every placed offset MUST be aligned to the greater of 16 bytes and the
-    result element width. The copies of a staged result MUST be contiguous. Copy
+  - Every root's placed offset MUST be aligned to the maximum of 16 bytes,
+    its element width, and the `AddressAlignmentFacts` requirements of all
+    scheduled instruction operands backed by that root. The planner queries
+    the target with `AlignmentQuery(op, operand_name, operand_type)` before
+    allocation and preserves the maximum requirement across accepted aliases.
+    The copies of a staged result MUST be contiguous at that alignment. Copy
     `k` starts at the solved block offset plus `k * buffer_bytes`.
   - If mandatory aliases, alignment, and lifetime interference have no feasible
     joint address assignment, analysis MUST raise `analysis.Error`. Analysis MUST

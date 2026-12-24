@@ -46,7 +46,7 @@ class WGMMA_K_SLICES_OF_WIDE_RUN:
                         lhs_ring = tf.empty(
                             Tensor[
                                 (64, 32), "bf16",
-                                Layout(((8, 8), (2, 16)), ((256, 32), (16, 1))) | Swizzle(2, 4, 3),
+                                Layout(((8, 8), (2, 16)), ((256, 32), (16, 1))) | Swizzle(2, 3, 3),
                                 "smem",
                             ],
                             buffers=STAGES,

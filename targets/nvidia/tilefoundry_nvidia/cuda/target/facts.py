@@ -1,14 +1,37 @@
 """What a CUDA target tells the algorithms that ask it things.
 
 Each conversion answers exactly one aggregate's question, so what a consumer can
-read is visible here rather than spread through the consumers themselves. Nothing
-in this module decides anything: it restates the installed hardware documents in
-the shape the asking analysis declared.
+read is visible here rather than spread through the consumers themselves. It
+restates the hardware documents and instruction address requirements in the shape
+the asking analysis declared.
 """
 
 from __future__ import annotations
 
 from tilefoundry import target
+from tilefoundry.ir import expr, types
+from tilefoundry_nvidia.cuda.ir.tir import memory, nn
+
+
+def shared_alignment(type_: types.TensorType, plain: int) -> int:
+    """The swizzle period in bytes, or the instruction's plain shared alignment."""
+    layout = type_.layout
+    swizzle = types.get_swizzle_portion(layout.layout if isinstance(layout, types.ShardLayout) else layout)
+    width = -(-type_.dtype.bit_width // 8)
+    return width << swizzle.swizzle_code.bit_length() if swizzle is not None and swizzle.bits else plain
+
+
+def address_alignment(query: target.AlignmentQuery) -> target.AddressAlignmentFacts:
+    """The address boundary required by one CUDA instruction's shared operand."""
+    if query.type.storage is not expr.StorageKind.SMEM:
+        return target.AddressAlignmentFacts(1)
+    if isinstance(query.op, (memory.CopyAsyncTensor, memory.CopyAsyncTensorTx, memory.CopyReduceAsyncTensor)) and query.operand in ("src", "dst"):
+        return target.AddressAlignmentFacts(shared_alignment(query.type, 128))
+    if isinstance(query.op, nn.TiledMma) and isinstance(query.op.atom, nn.Wgmma) and query.operand in ("lhs", "rhs"):
+        return target.AddressAlignmentFacts(shared_alignment(query.type, 16))
+    if isinstance(query.op, memory.CopyAsyncBulk) and query.operand in ("src", "dst"):
+        return target.AddressAlignmentFacts(16)
+    return target.AddressAlignmentFacts(1)
 
 
 def memory_hierarchy(tgt: "Target", query: object = None) -> target.MemoryHierarchyFacts:
@@ -184,9 +207,11 @@ def performance_service(tgt: "Target", query: object = None) -> target.Performan
 
 
 __all__ = [
+    "address_alignment",
     "memory_hierarchy",
     "parallel_units",
     "performance_service",
     "rates",
+    "shared_alignment",
     "throughput",
 ]

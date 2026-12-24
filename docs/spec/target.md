@@ -73,7 +73,8 @@ def bind(target: type[Target], base: type) -> Callable[[type[T]], type[T]]: ...
     projection MUST fail when the selected analyzer requests it.
   - `facts_result`, `FactsError`, `TopologyFacts`, `TopologyLimits`,
     `MemoryExecutionFacts`, `MemoryHierarchyFacts`, `ThroughputFacts`, and
-    `PerformanceServiceFacts` MUST be importable from `tilefoundry.target`.
+    `PerformanceServiceFacts`, `AlignmentQuery`, and `AddressAlignmentFacts`
+    MUST be importable from `tilefoundry.target`.
   - `name` MUST be a non-empty class variable declared directly by every
     concrete registered Target class. It is the stable class registration
     identity, not a backend-family selector and not an instance value field.
@@ -435,9 +436,25 @@ class TopologyFacts:
 
 class MemoryExecutionFacts:
     topologies: tuple[str, ...]
+
+
+class AlignmentQuery:
+    op: expr.Op
+    operand: str
+    type: types.TensorType
+
+
+class AddressAlignmentFacts:
+    bytes: int
 ```
 
 - constraints:
+  - `AlignmentQuery` is a frozen dataclass naming the selected instruction,
+    its `ParamDef` operand name, and the operand type. The type's storage names
+    the memory level; its layout retains the swizzle.
+    `get_facts(AddressAlignmentFacts, query).bytes` MUST give the operand's
+    required starting-address alignment in bytes. The base Target MUST return
+    `AddressAlignmentFacts(1)`, imposing no additional requirement.
   - `MemoryExecutionFacts.topologies` MUST list the Target's execution topologies
     admitted for synchronous Copy and Fill. Each name MUST occur in
     `TopologyFacts.topologies`. An empty list admits no memory execution scope.

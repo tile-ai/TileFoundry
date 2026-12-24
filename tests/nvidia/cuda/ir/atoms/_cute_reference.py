@@ -199,13 +199,15 @@ def to_tv_layout(atom, role):
     return types.Layout(tuple(p.shape for p in parts), tuple(p.strides for p in parts))
 
 
-def to_byte_layout(layout, shape, element_bytes, region):
-    """Enumerate a rectangular region; swizzle acts on bytes, including the offset."""
+def to_byte_layout(layout, shape, element_bytes, region, *, byte_swizzle=False):
+    """Enumerate byte addresses; CuTe's reference states its swizzle in bytes."""
     grouped = types.unflatten(types.flatten(layout.outer), int_tuple.compatible_profile(layout.outer.shape, shape))
     addresses = []
     for row, column in itertools.product(range(region[0]), range(region[1])):
         offset = layout.offset + types.crd2idx((row, column), grouped.shape, grouped.strides)
-        addresses.append(layout.inner(offset * element_bytes))
+        addresses.append(
+            layout.inner(offset * element_bytes) if byte_swizzle else layout.inner(offset) * element_bytes
+        )
     return tuple(addresses)
 
 

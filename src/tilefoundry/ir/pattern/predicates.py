@@ -111,7 +111,7 @@ def vector_widths(layout, element_bits: int, widths: tuple[int, ...]) -> tuple[i
     stated = layout.layout if isinstance(layout, types.ShardLayout) else layout
     inner = getattr(stated, "inner", None)
     if inner is not None and hasattr(inner, "base"):
-        widest = min(widest, 1 << inner.base)
+        widest = min(widest, (1 << inner.base) * element_bits // 8)
     held = static_strided_layout(layout)
     if held is None:
         return ()

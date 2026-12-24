@@ -14,6 +14,7 @@ from tilefoundry.ir import expr, types
 
 from .analyzer import Analyzer
 from .facts import (
+    AddressAlignmentFacts,
     FactsT,
     MemoryExecutionFacts,
     MemoryHierarchyFacts,
@@ -195,6 +196,8 @@ class Target:
             return facts_result(self, facts_type, TopologyFacts(()))
         if facts_type is MemoryExecutionFacts and query is None:
             return facts_result(self, facts_type, MemoryExecutionFacts(()))
+        if facts_type is AddressAlignmentFacts:
+            return facts_result(self, facts_type, AddressAlignmentFacts(1))
         raise UnsupportedCapabilityError(
             f"{summary(self)}: no Facts projection for "
             f"{getattr(facts_type, '__name__', facts_type)!r}"

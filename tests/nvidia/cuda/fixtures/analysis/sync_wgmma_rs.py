@@ -24,7 +24,7 @@ class WgmmaRs:
                 kept = tf.zeros(Tensor[(64, 64), "bf16", ((4 @ m.warp, 2, 8 @ m.lane8, 4, 2, 4 @ m.lane4, 2), (16, 8, 1, 1024, 512, 128, 64)), "rmem"])
                 with m[0, 0, 0] as _writer:
                     vs = tf.schedule(
-                        (v, tf.empty(Tensor[(64, 64), "bf16", (Layout(((4, 2, 8), (1, 64)), ((1024, 512, 64), (1024, 1))) | Swizzle(3, 4, 3)), "smem"])), op=T.copy()
+                        (v, tf.empty(Tensor[(64, 64), "bf16", (Layout(((4, 2, 8), (1, 64)), ((1024, 512, 64), (1024, 1))) | Swizzle(3, 3, 3)), "smem"])), op=T.copy()
                     )
                 o = tf.zeros(Tensor[
                     (64, 64), "f32",

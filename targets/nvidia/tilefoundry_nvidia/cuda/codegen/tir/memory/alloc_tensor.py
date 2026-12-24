@@ -7,6 +7,7 @@ from types import MappingProxyType
 from tilefoundry import services
 from tilefoundry.ir import core, expr, types
 from tilefoundry_nvidia.cuda.codegen import abi, context
+from tilefoundry_nvidia.cuda.target import facts
 
 from .tensor_view import shard_engine_layout, tensor_value
 
@@ -38,7 +39,8 @@ def emit_allocate(stmt: core.Allocate, ctx: context.Context) -> None:
         raise NotImplementedError(f"CUDA allocation needs an upper bound for {var.name!r}")
     total = bounds[1] - 1
     name = f"{ctx.name_for(var)}_buf"
-    ctx.emit(f"{space}__align__({abi.ALLOCATION_BYTES}) {abi.dtype_to_cpp(type_.dtype.name)} {name}[{total}];")
+    alignment = facts.shared_alignment(type_, 128) if type_.storage is expr.StorageKind.SMEM else max(16, -(-type_.dtype.bit_width // 8))
+    ctx.emit(f"{space}__align__({alignment}) {abi.dtype_to_cpp(type_.dtype.name)} {name}[{total}];")
     ctx.emit_declaration(var, tensor_value(f"{pointer}({name})", type_, type_.layout, ctx))
 
 

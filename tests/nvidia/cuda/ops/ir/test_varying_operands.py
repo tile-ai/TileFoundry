@@ -45,7 +45,7 @@ def plain(shape, dtype=expr.DType.f32, storage="gmem"):
 
 def _ring_per_cta(outer):
     """A swizzled smem ring that each of two CTAs holds its own copy of."""
-    layout = types.ComposedLayout(inner=types.Swizzle(3, 4, 3), offset=0, outer=types.Layout(*outer))
+    layout = types.ComposedLayout(inner=types.Swizzle(3, 3, 3), offset=0, outer=types.Layout(*outer))
     return types.ShardLayout(layout, (_V,), _TWO_CTAS)
 
 

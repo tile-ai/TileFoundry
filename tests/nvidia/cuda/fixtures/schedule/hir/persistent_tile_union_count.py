@@ -54,7 +54,7 @@ class PersistentTileUnionCount:
                             lhs_ring = tf.empty(
                                 Tensor[
                                     (128, 64), "bf16",
-                                    (Layout(((2, 8, 8), (4, 16)), ((4096, 512, 64), (16, 1))) | Swizzle(3, 4, 3)) @ {_cta.block @ V()},
+                                    (Layout(((2, 8, 8), (4, 16)), ((4096, 512, 64), (16, 1))) | Swizzle(3, 3, 3)) @ {_cta.block @ V()},
                                     "smem",
                                 ],
                                 buffers=STAGES,
@@ -66,7 +66,7 @@ class PersistentTileUnionCount:
                             rhs_ring = tf.empty(
                                 Tensor[
                                     (64, 256), "bf16",
-                                    (Layout(((4, 2, 8), (4, 64)), ((4096, 512, 64), (1024, 1))) | Swizzle(3, 4, 3)) @ {_cta.block @ V()},
+                                    (Layout(((4, 2, 8), (4, 64)), ((4096, 512, 64), (1024, 1))) | Swizzle(3, 3, 3)) @ {_cta.block @ V()},
                                     "smem",
                                 ],
                                 buffers=STAGES,
@@ -88,7 +88,7 @@ class PersistentTileUnionCount:
                         staged_dst = tf.empty(
                             Tensor[
                                 (128, 256), "bf16",
-                                (Layout((128, (4, 64)), (64, (8192, 1))) | Swizzle(3, 4, 3)) @ {_cta.block @ V()},
+                                (Layout((128, (4, 64)), (64, (8192, 1))) | Swizzle(3, 3, 3)) @ {_cta.block @ V()},
                                 "smem",
                             ],
                         )

@@ -252,7 +252,7 @@ class ComposedRankView(LoweringCase):
         ]
         assert any(
             value.type.layout
-            == types.ComposedLayout(types.Swizzle(3, 4, 3), self.offset, types.Layout((8, 8, 16, 4), (512, 64, 4, 1)))
+            == types.ComposedLayout(types.Swizzle(3, 3, 3), self.offset, types.Layout((8, 8, 16, 4), (512, 64, 4, 1)))
             for value in views
         )
 
@@ -279,7 +279,7 @@ class ComposedOuterReshape(LoweringCase):
         verifier.verify_module(reload(inspection.as_script(lowered), lowered.name))
         visitor = _RetainedStatements()
         visitor.visit(lowered.lookup("gemm").body)
-        expected = types.ComposedLayout(types.Swizzle(3, 4, 3), self.offset, types.Layout(self.modes, self.strides))
+        expected = types.ComposedLayout(types.Swizzle(3, 3, 3), self.offset, types.Layout(self.modes, self.strides))
         assert any(
             isinstance(value, expr.Call)
             and isinstance(value.target, memory.TensorView)
@@ -483,21 +483,25 @@ _UNIT =expr.Var("unit", type=types.TensorType.from_scalar(expr.DType.i64))
 
 
 @pytest.mark.parametrize(
-    ("placed_at", "column", "reduced"),
+    ("placed_at", "column", "offset"),
     [
-        pytest.param(services.simplify_dim("mul", (4096, _UNIT)), 16, 16, id="period-multiple"),
+        pytest.param(
+            services.simplify_dim("mul", (4096, _UNIT)), 16,
+            services.simplify_dim("add", (services.simplify_dim("mul", (4096, _UNIT)), 16)),
+            id="period-multiple",
+        ),
         pytest.param(
             services.simplify_dim("sub", (_UNIT, 16)),
             16,
-            services.simplify_dim("mod", (_UNIT, 1024)),
+            _UNIT,
             id="moved-back-to-the-coordinate",
         ),
     ],
 )
-def test_swizzled_window_over_a_mesh_coordinate_stores_its_reduced_offset_normalized(
-    placed_at, column, reduced
+def test_swizzled_window_over_a_mesh_coordinate_stores_its_full_offset_normalized(
+    placed_at, column, offset
 ):
-    swizzled = types.ComposedLayout(types.Swizzle(3, 4, 3), placed_at, types.Layout((64, 64), (64, 1)))
+    swizzled = types.ComposedLayout(types.Swizzle(3, 3, 3), placed_at, types.Layout((64, 64), (64, 1)))
     written = types.TensorType((64, 64), expr.DType.f16, swizzled, expr.StorageKind.SMEM)
     ring = expr.Var("ring", type=written)
     desired = replace(written, shape=(64, 16), layout=types.Layout((64, 16), (64, 1)))
@@ -506,7 +510,7 @@ def test_swizzled_window_over_a_mesh_coordinate_stores_its_reduced_offset_normal
     assert held.type.layout.offset == services.normalize_dim(placed_at)
     starts = (dim.i64_const(0), dim.i64_const(column))
     _, placed = transforms.StoragePlan(function).window(held, desired, starts)
-    assert placed.layout.offset == services.normalize_dim(reduced)
+    assert placed.layout.offset == services.normalize_dim(offset)
     for stored in (held.type.layout.offset, placed.layout.offset):
         assert all(leaf is _UNIT for leaf in _runtime_leaves(stored))
 

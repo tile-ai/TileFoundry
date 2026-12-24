@@ -245,6 +245,9 @@ the ones they are XORed onto
     the Y and Z ranges from overlapping.
   - `swizzle(offset) == offset ^ shiftr(offset & yyy_msk, shift)`, the CuTe
     formula unchanged.
+    Tensor layouts apply it to element indices. A hardware byte swizzle
+    `Swizzle(b, 4, 3)` is `Swizzle(b, 4 - log2(element_bytes), 3)` in an
+    element layout: base 3 for bf16/f16 and base 4 for fp8.
   - A `Swizzle` is an involution (`swizzle(swizzle(offset)) == offset`), so it
     is its own left and right inverse. `bits == 0` is the identity.
   - Swizzle-specialized `composition` and `left_inverse`
@@ -264,7 +267,7 @@ the ones they are XORed onto
     references, and the access relation of an op. These MUST
     equal those of the unswizzled layout. Hence `Transpose`, `Reshape` and `Slice`,
     which only relabel the domain, carry the same `Swizzle` through (a window's
-    start is a constant shift stated by `offset`).
+    start, static or runtime, is the complete shift stated by `offset`).
   - A swizzled `ComposedLayout` MUST NOT serve as a `Mesh` execution scope:
     [§9](#9-layout-construction-and-algebra) admits an identity
     `inner` only.

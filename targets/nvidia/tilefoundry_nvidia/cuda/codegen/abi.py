@@ -10,12 +10,8 @@ from types import MappingProxyType
 from tilefoundry import codegen
 from tilefoundry.ir import types, utils
 
-ALLOCATION_BYTES = 16
-"""The boundary every shared and register allocation starts on.
-
-The memory family places offsets on it ([analysis §1.2.2](docs/spec/analysis.md#122-memory)),
-and the dynamic shared-memory base and every declared buffer are aligned to it.
-"""
+SMEM_BASE_BYTES = 1024
+"""The dynamic shared-memory base alignment, covering SM90 swizzle periods."""
 
 CUDA_CPP: Mapping[str, str] = MappingProxyType({
     "f32": "float",
@@ -109,4 +105,4 @@ def check_parameter_names(path, params) -> None:
             occupied[spelling] = name
 
 
-__all__ = ["ALLOCATION_BYTES", "check_parameter_names", "dtype_to_cpp", "float_literal", "materialised_layout", "topology_enumerator"]
+__all__ = ["SMEM_BASE_BYTES", "check_parameter_names", "dtype_to_cpp", "float_literal", "materialised_layout", "topology_enumerator"]

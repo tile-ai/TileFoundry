@@ -55,7 +55,7 @@ class WGMMA_SWIZZLED_SMEM:
                         rhs_ring = tf.empty(
                             Tensor[
                                 (16, 32), "bf16",
-                                Layout(((2, 8), (1, 32)), ((256, 32), (512, 1))) | Swizzle(2, 4, 3),
+                                Layout(((2, 8), (1, 32)), ((256, 32), (512, 1))) | Swizzle(2, 3, 3),
                                 "smem",
                             ],
                             buffers=STAGES,

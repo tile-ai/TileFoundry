@@ -3,7 +3,7 @@
 from tilefoundry.dsl import *
 from tilefoundry_nvidia import cuda
 
-P_SMEM = ComposedLayout(Swizzle(1, 4, 3), 0, Layout(((4, 2, 8), (3, 16)), ((256, 128, 16), (1024, 1))))
+P_SMEM = ComposedLayout(Swizzle(1, 3, 3), 0, Layout(((4, 2, 8), (3, 16)), ((256, 128, 16), (1024, 1))))
 
 
 @module(entry="gemm", target=cuda.Target("nvidia.h200_sxm"), topologies=(Topology("cta", 1), Topology("thread", 128)))

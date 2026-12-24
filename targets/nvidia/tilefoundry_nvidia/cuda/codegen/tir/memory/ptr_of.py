@@ -23,16 +23,18 @@ def emit(node: expr.Call, ctx: context.Context) -> str:
     source = node.args[0]
     if isinstance(source, expr.Call) and isinstance(source.target, tensor.Slice):
         base = source.args[0]
+        pointer = ctx.expr(expr.Call(memory.PtrOf(), (base,), type=node.type))
         offset = tensor_view.register_start(source)
         if offset is None:
             layout = abi.materialised_layout(base.type.layout)
+            if isinstance(layout, types.ComposedLayout):
+                return pointer
             if not isinstance(layout, types.Layout):
                 raise NotImplementedError(
                     "CUDA pointer slices require a plain source layout or a register shard"
                 )
             coords = ", ".join(ctx.scalar(start) for start in tensor_view.window_starts(source))
             offset = f"{cute_layout.render_layout_value(layout, ctx)}(cute::make_coord({coords}))"
-        pointer = ctx.expr(expr.Call(memory.PtrOf(), (base,), type=node.type))
         return f"({pointer} + {offset})"
     if isinstance(source, expr.Call) and isinstance(source.target, memory.TensorView):
         return ctx.expr(source.args[0])

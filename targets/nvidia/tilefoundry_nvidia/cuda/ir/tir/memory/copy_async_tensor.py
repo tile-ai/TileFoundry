@@ -23,11 +23,6 @@ class TmaSwizzle(Enum):
     SW64 = 64
     SW128 = 128
 
-    @property
-    def swizzle(self) -> types.Swizzle | None:
-        return None if self is TmaSwizzle.NONE else types.Swizzle(self.value.bit_length() - 5, 4, 3)
-
-
 def dim_wildcard(name: str) -> pattern.Wildcard:
     return pattern.Wildcard(name)
 
@@ -62,14 +57,14 @@ def tma_box_pattern(dtype: str, *, allow_partial=False) -> pattern.Switch:
         )
     }
     for index, mode in enumerate(
-        (mode for mode in TmaSwizzle if mode.swizzle is not None),
+        (mode for mode in TmaSwizzle if mode is not TmaSwizzle.NONE),
         TMA_RANK,
     ):
-        swizzle = mode.swizzle
         leading = f"dim{index}"
+        base = pattern.Wildcard("swizzle_base")
         dims = (dim_wildcard(leading), *rest)
         boxes[mode] = pattern.ComposedLayout(
-            pattern.Swizzle(swizzle.bits, swizzle.base, swizzle.shift),
+            pattern.Swizzle(mode.value.bit_length() - 5, base, 3),
             0,
             pattern.Layout(
                 predicates=(
@@ -85,6 +80,7 @@ def tma_box_pattern(dtype: str, *, allow_partial=False) -> pattern.Switch:
                     *rest_formulas,
                 )
             ),
+            predicates=(pattern.Bits(dtype) * pattern.Table((1, 2, 4, 8, 16))[base] == 128,),
         )
     return pattern.Switch(SWIZZLE_PLACE, boxes)
 

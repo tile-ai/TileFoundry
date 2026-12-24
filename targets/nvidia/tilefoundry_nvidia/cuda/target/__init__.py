@@ -1,6 +1,6 @@
 """CUDA target facts."""
 
-from . import spec
+from . import facts, spec
 from .architecture import Architecture
 from .device import Device
 from .spec import SM90_ID

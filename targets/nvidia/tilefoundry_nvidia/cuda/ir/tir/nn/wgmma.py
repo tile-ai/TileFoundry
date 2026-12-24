@@ -130,7 +130,7 @@ def smem_pattern(element_bytes: int, major: Major, *, b_operand=False):
             offset < swizzle_row_elements(sw, element_bytes),
         )
     return pattern.ComposedLayout(
-        pattern.Swizzle(sw, 4, 3),
+        pattern.Swizzle(sw, 4 - (element_bytes.bit_length() - 1), 3),
         origin,
         pattern.Layout(shape[::-1], strides[::-1]) if b_operand else pattern.Layout(shape, strides),
         predicates=((w == swizzle_row_elements(sw, element_bytes),) if major is Major.MN else ())

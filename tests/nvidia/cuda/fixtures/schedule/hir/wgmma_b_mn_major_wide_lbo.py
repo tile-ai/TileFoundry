@@ -2,9 +2,9 @@
 from tilefoundry.dsl import *
 from tilefoundry_nvidia import cuda
 
-A_SMEM = ComposedLayout(Swizzle(3, 4, 3), 0, Layout(((8, 8), 16), ((512, 64), 1)))
-V_SMEM = ComposedLayout(Swizzle(3, 4, 3), 0, Layout((32, (2, 64)), (64, (2048, 1))))
-V_TOP = ComposedLayout(Swizzle(3, 4, 3), 0, Layout(((2, 8), (2, 64)), ((512, 64), (2048, 1))))
+A_SMEM = ComposedLayout(Swizzle(3, 3, 3), 0, Layout(((8, 8), 16), ((512, 64), 1)))
+V_SMEM = ComposedLayout(Swizzle(3, 3, 3), 0, Layout((32, (2, 64)), (64, (2048, 1))))
+V_TOP = ComposedLayout(Swizzle(3, 3, 3), 0, Layout(((2, 8), (2, 64)), ((512, 64), (2048, 1))))
 
 @module(entry="gemm", target=cuda.Target("nvidia.h200_sxm"), topologies=(Topology("cta", 1), Topology("thread", 128)))
 class MnMajorB:

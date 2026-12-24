@@ -2,7 +2,7 @@
 // Which topologies this program names: everything from here to the finest.
 #define TILEFOUNDRY_PROGRAM_TOPOLOGY {{ program_topology }}
 #include <tilefoundry/runtime/cuda/runtime.cuh>
-extern __shared__ __align__({{ allocation_bytes }}) unsigned char tilefoundry_smem_base[];
+extern __shared__ __align__({{ smem_base_bytes }}) unsigned char tilefoundry_smem_base[];
 
 namespace tilefoundry {
 {%- for dim in topology_sizes %}

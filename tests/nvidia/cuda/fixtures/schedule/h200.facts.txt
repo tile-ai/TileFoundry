@@ -106,9 +106,9 @@ T.copy_async_tensor
                storage0=gmem: layout where every strided layout is static, with no swizzle and zero offset, and, where it is sharded, one every unit holds whole; every tensormap: one dim per mode of the tile, the mode at step 1 first; Bits('dtype0') * step1 % 128 == 0; Bits('dtype0') * step2 % 128 == 0; Bits('dtype0') * step3 % 128 == 0; Bits('dtype0') * step4 % 128 == 0
                storage0=smem: switch swizzle:
                    swizzle=TmaSwizzle.NONE: layout where every strided layout is static, with no swizzle and zero offset, and, where it is sharded, one every unit holds whole; every box: each tile axis's modes, contiguous ones joined up to 256 elements, one dim each, in increasing step; dim0 >= 1; dim0 <= 256; Bits('dtype0') * dim0 % 128 == 0; dim1 >= 1; dim1 <= 256; dim2 >= 1; dim2 <= 256; dim3 >= 1; dim3 <= 256; dim4 >= 1; dim4 <= 256
-                   swizzle=TmaSwizzle.SW32: ComposedLayout(Swizzle(1, 4, 3), 0, layout) where every strided layout is static, with no swizzle and zero offset, and, where it is sharded, one every unit holds whole; every box: each tile axis's modes, contiguous ones joined up to 256 elements, one dim each, in increasing step; dim5 >= 1; dim5 <= 256; Bits('dtype0') * dim5 % 128 == 0; Bits('dtype0') * dim5 <= 256; dim1 >= 1; dim1 <= 256; dim2 >= 1; dim2 <= 256; dim3 >= 1; dim3 <= 256; dim4 >= 1; dim4 <= 256
-                   swizzle=TmaSwizzle.SW64: ComposedLayout(Swizzle(2, 4, 3), 0, layout) where every strided layout is static, with no swizzle and zero offset, and, where it is sharded, one every unit holds whole; every box: each tile axis's modes, contiguous ones joined up to 256 elements, one dim each, in increasing step; dim6 >= 1; dim6 <= 256; Bits('dtype0') * dim6 % 128 == 0; Bits('dtype0') * dim6 <= 512; dim1 >= 1; dim1 <= 256; dim2 >= 1; dim2 <= 256; dim3 >= 1; dim3 <= 256; dim4 >= 1; dim4 <= 256
-                   swizzle=TmaSwizzle.SW128: ComposedLayout(Swizzle(3, 4, 3), 0, layout) where every strided layout is static, with no swizzle and zero offset, and, where it is sharded, one every unit holds whole; every box: each tile axis's modes, contiguous ones joined up to 256 elements, one dim each, in increasing step; dim7 >= 1; dim7 <= 256; Bits('dtype0') * dim7 % 128 == 0; Bits('dtype0') * dim7 <= 1024; dim1 >= 1; dim1 <= 256; dim2 >= 1; dim2 <= 256; dim3 >= 1; dim3 <= 256; dim4 >= 1; dim4 <= 256
+                   swizzle=TmaSwizzle.SW32: ComposedLayout(Swizzle(1, swizzle_base, 3), 0, layout) where every strided layout is static, with no swizzle and zero offset, and, where it is sharded, one every unit holds whole; every box: each tile axis's modes, contiguous ones joined up to 256 elements, one dim each, in increasing step; dim5 >= 1; dim5 <= 256; Bits('dtype0') * dim5 % 128 == 0; Bits('dtype0') * dim5 <= 256; dim1 >= 1; dim1 <= 256; dim2 >= 1; dim2 <= 256; dim3 >= 1; dim3 <= 256; dim4 >= 1; dim4 <= 256; Bits('dtype0') * (1, 2, 4, 8, 16)[swizzle_base] == 128
+                   swizzle=TmaSwizzle.SW64: ComposedLayout(Swizzle(2, swizzle_base, 3), 0, layout) where every strided layout is static, with no swizzle and zero offset, and, where it is sharded, one every unit holds whole; every box: each tile axis's modes, contiguous ones joined up to 256 elements, one dim each, in increasing step; dim6 >= 1; dim6 <= 256; Bits('dtype0') * dim6 % 128 == 0; Bits('dtype0') * dim6 <= 512; dim1 >= 1; dim1 <= 256; dim2 >= 1; dim2 <= 256; dim3 >= 1; dim3 <= 256; dim4 >= 1; dim4 <= 256; Bits('dtype0') * (1, 2, 4, 8, 16)[swizzle_base] == 128
+                   swizzle=TmaSwizzle.SW128: ComposedLayout(Swizzle(3, swizzle_base, 3), 0, layout) where every strided layout is static, with no swizzle and zero offset, and, where it is sharded, one every unit holds whole; every box: each tile axis's modes, contiguous ones joined up to 256 elements, one dim each, in increasing step; dim7 >= 1; dim7 <= 256; Bits('dtype0') * dim7 % 128 == 0; Bits('dtype0') * dim7 <= 1024; dim1 >= 1; dim1 <= 256; dim2 >= 1; dim2 <= 256; dim3 >= 1; dim3 <= 256; dim4 >= 1; dim4 <= 256; Bits('dtype0') * (1, 2, 4, 8, 16)[swizzle_base] == 128
            predicates:
              Bits('dtype0') % 8 == 0
              storage0 in {gmem, smem}
@@ -119,9 +119,9 @@ T.copy_async_tensor
                storage1=gmem: layout where every strided layout is static, with no swizzle and zero offset, and, where it is sharded, one every unit holds whole; every tensormap: one dim per mode of the tile, the mode at step 1 first; Bits('dtype1') * step1 % 128 == 0; Bits('dtype1') * step2 % 128 == 0; Bits('dtype1') * step3 % 128 == 0; Bits('dtype1') * step4 % 128 == 0
                storage1=smem: switch swizzle:
                    swizzle=TmaSwizzle.NONE: layout where every strided layout is static, with no swizzle and zero offset, and, where it is sharded, one every unit holds whole; every box: each tile axis's modes, contiguous ones joined up to 256 elements, one dim each, in increasing step; dim0 >= 1; dim0 <= 256; Bits('dtype1') * dim0 % 128 == 0; dim1 >= 1; dim1 <= 256; dim2 >= 1; dim2 <= 256; dim3 >= 1; dim3 <= 256; dim4 >= 1; dim4 <= 256
-                   swizzle=TmaSwizzle.SW32: ComposedLayout(Swizzle(1, 4, 3), 0, layout) where every strided layout is static, with no swizzle and zero offset, and, where it is sharded, one every unit holds whole; every box: each tile axis's modes, contiguous ones joined up to 256 elements, one dim each, in increasing step; dim5 >= 1; dim5 <= 256; Bits('dtype1') * dim5 % 128 == 0; Bits('dtype1') * dim5 <= 256; dim1 >= 1; dim1 <= 256; dim2 >= 1; dim2 <= 256; dim3 >= 1; dim3 <= 256; dim4 >= 1; dim4 <= 256
-                   swizzle=TmaSwizzle.SW64: ComposedLayout(Swizzle(2, 4, 3), 0, layout) where every strided layout is static, with no swizzle and zero offset, and, where it is sharded, one every unit holds whole; every box: each tile axis's modes, contiguous ones joined up to 256 elements, one dim each, in increasing step; dim6 >= 1; dim6 <= 256; Bits('dtype1') * dim6 % 128 == 0; Bits('dtype1') * dim6 <= 512; dim1 >= 1; dim1 <= 256; dim2 >= 1; dim2 <= 256; dim3 >= 1; dim3 <= 256; dim4 >= 1; dim4 <= 256
-                   swizzle=TmaSwizzle.SW128: ComposedLayout(Swizzle(3, 4, 3), 0, layout) where every strided layout is static, with no swizzle and zero offset, and, where it is sharded, one every unit holds whole; every box: each tile axis's modes, contiguous ones joined up to 256 elements, one dim each, in increasing step; dim7 >= 1; dim7 <= 256; Bits('dtype1') * dim7 % 128 == 0; Bits('dtype1') * dim7 <= 1024; dim1 >= 1; dim1 <= 256; dim2 >= 1; dim2 <= 256; dim3 >= 1; dim3 <= 256; dim4 >= 1; dim4 <= 256
+                   swizzle=TmaSwizzle.SW32: ComposedLayout(Swizzle(1, swizzle_base, 3), 0, layout) where every strided layout is static, with no swizzle and zero offset, and, where it is sharded, one every unit holds whole; every box: each tile axis's modes, contiguous ones joined up to 256 elements, one dim each, in increasing step; dim5 >= 1; dim5 <= 256; Bits('dtype1') * dim5 % 128 == 0; Bits('dtype1') * dim5 <= 256; dim1 >= 1; dim1 <= 256; dim2 >= 1; dim2 <= 256; dim3 >= 1; dim3 <= 256; dim4 >= 1; dim4 <= 256; Bits('dtype1') * (1, 2, 4, 8, 16)[swizzle_base] == 128
+                   swizzle=TmaSwizzle.SW64: ComposedLayout(Swizzle(2, swizzle_base, 3), 0, layout) where every strided layout is static, with no swizzle and zero offset, and, where it is sharded, one every unit holds whole; every box: each tile axis's modes, contiguous ones joined up to 256 elements, one dim each, in increasing step; dim6 >= 1; dim6 <= 256; Bits('dtype1') * dim6 % 128 == 0; Bits('dtype1') * dim6 <= 512; dim1 >= 1; dim1 <= 256; dim2 >= 1; dim2 <= 256; dim3 >= 1; dim3 <= 256; dim4 >= 1; dim4 <= 256; Bits('dtype1') * (1, 2, 4, 8, 16)[swizzle_base] == 128
+                   swizzle=TmaSwizzle.SW128: ComposedLayout(Swizzle(3, swizzle_base, 3), 0, layout) where every strided layout is static, with no swizzle and zero offset, and, where it is sharded, one every unit holds whole; every box: each tile axis's modes, contiguous ones joined up to 256 elements, one dim each, in increasing step; dim7 >= 1; dim7 <= 256; Bits('dtype1') * dim7 % 128 == 0; Bits('dtype1') * dim7 <= 1024; dim1 >= 1; dim1 <= 256; dim2 >= 1; dim2 <= 256; dim3 >= 1; dim3 <= 256; dim4 >= 1; dim4 <= 256; Bits('dtype1') * (1, 2, 4, 8, 16)[swizzle_base] == 128
            predicates:
              Bits('dtype1') % 8 == 0
              storage1 in {gmem, smem}
@@ -144,9 +144,9 @@ T.copy_reduce_async_tensor
            storage=smem
            layout=switch swizzle:
                swizzle=TmaSwizzle.NONE: layout where every strided layout is static, with no swizzle and zero offset, and, where it is sharded, one every unit holds whole; every box: each tile axis's modes, contiguous ones joined up to 256 elements, one dim each, in increasing step; dim0 >= 1; dim0 <= 256; Bits('dtype0') * dim0 % 128 == 0; dim1 >= 1; dim1 <= 256; dim2 >= 1; dim2 <= 256; dim3 >= 1; dim3 <= 256; dim4 >= 1; dim4 <= 256
-               swizzle=TmaSwizzle.SW32: ComposedLayout(Swizzle(1, 4, 3), 0, layout) where every strided layout is static, with no swizzle and zero offset, and, where it is sharded, one every unit holds whole; every box: each tile axis's modes, contiguous ones joined up to 256 elements, one dim each, in increasing step; dim5 >= 1; dim5 <= 256; Bits('dtype0') * dim5 % 128 == 0; Bits('dtype0') * dim5 <= 256; dim1 >= 1; dim1 <= 256; dim2 >= 1; dim2 <= 256; dim3 >= 1; dim3 <= 256; dim4 >= 1; dim4 <= 256
-               swizzle=TmaSwizzle.SW64: ComposedLayout(Swizzle(2, 4, 3), 0, layout) where every strided layout is static, with no swizzle and zero offset, and, where it is sharded, one every unit holds whole; every box: each tile axis's modes, contiguous ones joined up to 256 elements, one dim each, in increasing step; dim6 >= 1; dim6 <= 256; Bits('dtype0') * dim6 % 128 == 0; Bits('dtype0') * dim6 <= 512; dim1 >= 1; dim1 <= 256; dim2 >= 1; dim2 <= 256; dim3 >= 1; dim3 <= 256; dim4 >= 1; dim4 <= 256
-               swizzle=TmaSwizzle.SW128: ComposedLayout(Swizzle(3, 4, 3), 0, layout) where every strided layout is static, with no swizzle and zero offset, and, where it is sharded, one every unit holds whole; every box: each tile axis's modes, contiguous ones joined up to 256 elements, one dim each, in increasing step; dim7 >= 1; dim7 <= 256; Bits('dtype0') * dim7 % 128 == 0; Bits('dtype0') * dim7 <= 1024; dim1 >= 1; dim1 <= 256; dim2 >= 1; dim2 <= 256; dim3 >= 1; dim3 <= 256; dim4 >= 1; dim4 <= 256
+               swizzle=TmaSwizzle.SW32: ComposedLayout(Swizzle(1, swizzle_base, 3), 0, layout) where every strided layout is static, with no swizzle and zero offset, and, where it is sharded, one every unit holds whole; every box: each tile axis's modes, contiguous ones joined up to 256 elements, one dim each, in increasing step; dim5 >= 1; dim5 <= 256; Bits('dtype0') * dim5 % 128 == 0; Bits('dtype0') * dim5 <= 256; dim1 >= 1; dim1 <= 256; dim2 >= 1; dim2 <= 256; dim3 >= 1; dim3 <= 256; dim4 >= 1; dim4 <= 256; Bits('dtype0') * (1, 2, 4, 8, 16)[swizzle_base] == 128
+               swizzle=TmaSwizzle.SW64: ComposedLayout(Swizzle(2, swizzle_base, 3), 0, layout) where every strided layout is static, with no swizzle and zero offset, and, where it is sharded, one every unit holds whole; every box: each tile axis's modes, contiguous ones joined up to 256 elements, one dim each, in increasing step; dim6 >= 1; dim6 <= 256; Bits('dtype0') * dim6 % 128 == 0; Bits('dtype0') * dim6 <= 512; dim1 >= 1; dim1 <= 256; dim2 >= 1; dim2 <= 256; dim3 >= 1; dim3 <= 256; dim4 >= 1; dim4 <= 256; Bits('dtype0') * (1, 2, 4, 8, 16)[swizzle_base] == 128
+               swizzle=TmaSwizzle.SW128: ComposedLayout(Swizzle(3, swizzle_base, 3), 0, layout) where every strided layout is static, with no swizzle and zero offset, and, where it is sharded, one every unit holds whole; every box: each tile axis's modes, contiguous ones joined up to 256 elements, one dim each, in increasing step; dim7 >= 1; dim7 <= 256; Bits('dtype0') * dim7 % 128 == 0; Bits('dtype0') * dim7 <= 1024; dim1 >= 1; dim1 <= 256; dim2 >= 1; dim2 <= 256; dim3 >= 1; dim3 <= 256; dim4 >= 1; dim4 <= 256; Bits('dtype0') * (1, 2, 4, 8, 16)[swizzle_base] == 128
            predicates:
              Bits('dtype0') % 8 == 0
     dst  Tensor(dtype=dtype1, storage=gmem, layout=layout where every strided layout is static, with no swizzle and zero offset, and, where it is sharded, one every unit holds whole; every tensormap: one dim per mode of the tile, the mode at step 1 first; Bits('dtype1') * step1 % 128 == 0; Bits('dtype1') * step2 % 128 == 0; Bits('dtype1') * step3 % 128 == 0; Bits('dtype1') * step4 % 128 == 0) where Bits('dtype1') % 8 == 0
@@ -271,7 +271,7 @@ T.cuda.sm90.Wgmma
          layout=switch dtype:
              dtype=bf16: switch form:
                  form=T.cuda.sm90.Form.SS: ShardLayout(switch a_major:
-                     a_major=T.cuda.sm90.Major.MN: ComposedLayout(Swizzle(a_swizzle, 4, 3), 0, Layout(((W, r), (8, 2)), ((a_stride_00, switch a_swizzle:
+                     a_major=T.cuda.sm90.Major.MN: ComposedLayout(Swizzle(a_swizzle, 3, 3), 0, Layout(((W, r), (8, 2)), ((a_stride_00, switch a_swizzle:
                          a_swizzle=0: s
                          a_swizzle=1: l
                          a_swizzle=2: l
@@ -287,7 +287,7 @@ T.cuda.sm90.Wgmma
                            a_stride_10 == W
                            l % 8 == 0
                            s % 8 == 0
-                     a_major=T.cuda.sm90.Major.K: ComposedLayout(Swizzle(a_swizzle, 4, 3), k0, Layout(((8, r), (8, 2)), ((a_stride_00, s), (a_stride_10, a_stride_11)))) where 8 * r == 64; a_stride_00 == (8, 16, 32, 64)[a_swizzle]; a_stride_10 == 1; (a_swizzle == 0) | (a_stride_11 == 8); a_stride_11 % 8 == 0; s % 8 == 0; k0 % 16 == 0; k0 >= 0; k0 < (8, 16, 32, 64)[a_swizzle], (B(), B(), B()), Mesh(('thread',), ComposedLayout(None, p0, Layout(((4, 8, 4),), ((32, 4, 1),)))))
+                     a_major=T.cuda.sm90.Major.K: ComposedLayout(Swizzle(a_swizzle, 3, 3), k0, Layout(((8, r), (8, 2)), ((a_stride_00, s), (a_stride_10, a_stride_11)))) where 8 * r == 64; a_stride_00 == (8, 16, 32, 64)[a_swizzle]; a_stride_10 == 1; (a_swizzle == 0) | (a_stride_11 == 8); a_stride_11 % 8 == 0; s % 8 == 0; k0 % 16 == 0; k0 >= 0; k0 < (8, 16, 32, 64)[a_swizzle], (B(), B(), B()), Mesh(('thread',), ComposedLayout(None, p0, Layout(((4, 8, 4),), ((32, 4, 1),)))))
                      predicates:
                        each top-level mode has no backward step
                        each top-level mode reaches each of its own slots exactly once
@@ -295,7 +295,7 @@ T.cuda.sm90.Wgmma
                  form=T.cuda.sm90.Form.RS: ShardLayout(Layout((4, 2, 8, 2, 4, 2), (16, 8, 1, 512, 128, 64)), (S(0), S(2), S(4)), Mesh(('thread',), ComposedLayout(None, p0, Layout(((4, 8, 4),), ((32, 4, 1),))))) where each top-level mode has no backward step; each top-level mode reaches each of its own slots exactly once; p0 % 128 == 0
              dtype=f16: switch form:
                  form=T.cuda.sm90.Form.SS: ShardLayout(switch a_major:
-                     a_major=T.cuda.sm90.Major.MN: ComposedLayout(Swizzle(a_swizzle, 4, 3), 0, Layout(((W, r), (8, 2)), ((a_stride_00, switch a_swizzle:
+                     a_major=T.cuda.sm90.Major.MN: ComposedLayout(Swizzle(a_swizzle, 3, 3), 0, Layout(((W, r), (8, 2)), ((a_stride_00, switch a_swizzle:
                          a_swizzle=0: s
                          a_swizzle=1: l
                          a_swizzle=2: l
@@ -311,7 +311,7 @@ T.cuda.sm90.Wgmma
                            a_stride_10 == W
                            l % 8 == 0
                            s % 8 == 0
-                     a_major=T.cuda.sm90.Major.K: ComposedLayout(Swizzle(a_swizzle, 4, 3), k0, Layout(((8, r), (8, 2)), ((a_stride_00, s), (a_stride_10, a_stride_11)))) where 8 * r == 64; a_stride_00 == (8, 16, 32, 64)[a_swizzle]; a_stride_10 == 1; (a_swizzle == 0) | (a_stride_11 == 8); a_stride_11 % 8 == 0; s % 8 == 0; k0 % 16 == 0; k0 >= 0; k0 < (8, 16, 32, 64)[a_swizzle], (B(), B(), B()), Mesh(('thread',), ComposedLayout(None, p0, Layout(((4, 8, 4),), ((32, 4, 1),)))))
+                     a_major=T.cuda.sm90.Major.K: ComposedLayout(Swizzle(a_swizzle, 3, 3), k0, Layout(((8, r), (8, 2)), ((a_stride_00, s), (a_stride_10, a_stride_11)))) where 8 * r == 64; a_stride_00 == (8, 16, 32, 64)[a_swizzle]; a_stride_10 == 1; (a_swizzle == 0) | (a_stride_11 == 8); a_stride_11 % 8 == 0; s % 8 == 0; k0 % 16 == 0; k0 >= 0; k0 < (8, 16, 32, 64)[a_swizzle], (B(), B(), B()), Mesh(('thread',), ComposedLayout(None, p0, Layout(((4, 8, 4),), ((32, 4, 1),)))))
                      predicates:
                        each top-level mode has no backward step
                        each top-level mode reaches each of its own slots exactly once
@@ -337,7 +337,7 @@ T.cuda.sm90.Wgmma
          storage=smem
          layout=switch dtype:
              dtype=bf16: ShardLayout(switch b_major:
-                 b_major=T.cuda.sm90.Major.MN: ComposedLayout(Swizzle(b_swizzle, 4, 3), 0, Layout(((8, 2), (Wb, rb)), ((b_stride_10, switch b_swizzle:
+                 b_major=T.cuda.sm90.Major.MN: ComposedLayout(Swizzle(b_swizzle, 3, 3), 0, Layout(((8, 2), (Wb, rb)), ((b_stride_10, switch b_swizzle:
                      b_swizzle=0: lb
                      b_swizzle=1: sb
                      b_swizzle=2: sb
@@ -353,13 +353,13 @@ T.cuda.sm90.Wgmma
                        b_stride_10 == Wb
                        lb % 8 == 0
                        sb % 8 == 0
-                 b_major=T.cuda.sm90.Major.K: ComposedLayout(Swizzle(b_swizzle, 4, 3), k0b, Layout(((8, 2), (8, rb)), ((b_stride_10, b_stride_11), (b_stride_00, sb)))) where 8 * rb == n; b_stride_00 == (8, 16, 32, 64)[b_swizzle]; b_stride_10 == 1; (b_swizzle == 0) | (b_stride_11 == 8); b_stride_11 % 8 == 0; sb % 8 == 0; k0b % 16 == 0; k0b >= 0; k0b < (8, 16, 32, 64)[b_swizzle], (B(), B(), B()), Mesh(('thread',), ComposedLayout(None, p0, Layout(((4, 8, 4),), ((32, 4, 1),)))))
+                 b_major=T.cuda.sm90.Major.K: ComposedLayout(Swizzle(b_swizzle, 3, 3), k0b, Layout(((8, 2), (8, rb)), ((b_stride_10, b_stride_11), (b_stride_00, sb)))) where 8 * rb == n; b_stride_00 == (8, 16, 32, 64)[b_swizzle]; b_stride_10 == 1; (b_swizzle == 0) | (b_stride_11 == 8); b_stride_11 % 8 == 0; sb % 8 == 0; k0b % 16 == 0; k0b >= 0; k0b < (8, 16, 32, 64)[b_swizzle], (B(), B(), B()), Mesh(('thread',), ComposedLayout(None, p0, Layout(((4, 8, 4),), ((32, 4, 1),)))))
                  predicates:
                    each top-level mode has no backward step
                    each top-level mode reaches each of its own slots exactly once
                    p0 % 128 == 0
              dtype=f16: ShardLayout(switch b_major:
-                 b_major=T.cuda.sm90.Major.MN: ComposedLayout(Swizzle(b_swizzle, 4, 3), 0, Layout(((8, 2), (Wb, rb)), ((b_stride_10, switch b_swizzle:
+                 b_major=T.cuda.sm90.Major.MN: ComposedLayout(Swizzle(b_swizzle, 3, 3), 0, Layout(((8, 2), (Wb, rb)), ((b_stride_10, switch b_swizzle:
                      b_swizzle=0: lb
                      b_swizzle=1: sb
                      b_swizzle=2: sb
@@ -375,7 +375,7 @@ T.cuda.sm90.Wgmma
                        b_stride_10 == Wb
                        lb % 8 == 0
                        sb % 8 == 0
-                 b_major=T.cuda.sm90.Major.K: ComposedLayout(Swizzle(b_swizzle, 4, 3), k0b, Layout(((8, 2), (8, rb)), ((b_stride_10, b_stride_11), (b_stride_00, sb)))) where 8 * rb == n; b_stride_00 == (8, 16, 32, 64)[b_swizzle]; b_stride_10 == 1; (b_swizzle == 0) | (b_stride_11 == 8); b_stride_11 % 8 == 0; sb % 8 == 0; k0b % 16 == 0; k0b >= 0; k0b < (8, 16, 32, 64)[b_swizzle], (B(), B(), B()), Mesh(('thread',), ComposedLayout(None, p0, Layout(((4, 8, 4),), ((32, 4, 1),)))))
+                 b_major=T.cuda.sm90.Major.K: ComposedLayout(Swizzle(b_swizzle, 3, 3), k0b, Layout(((8, 2), (8, rb)), ((b_stride_10, b_stride_11), (b_stride_00, sb)))) where 8 * rb == n; b_stride_00 == (8, 16, 32, 64)[b_swizzle]; b_stride_10 == 1; (b_swizzle == 0) | (b_stride_11 == 8); b_stride_11 % 8 == 0; sb % 8 == 0; k0b % 16 == 0; k0b >= 0; k0b < (8, 16, 32, 64)[b_swizzle], (B(), B(), B()), Mesh(('thread',), ComposedLayout(None, p0, Layout(((4, 8, 4),), ((32, 4, 1),)))))
                  predicates:
                    each top-level mode has no backward step
                    each top-level mode reaches each of its own slots exactly once

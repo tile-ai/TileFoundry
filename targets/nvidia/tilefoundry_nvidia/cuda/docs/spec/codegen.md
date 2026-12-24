@@ -51,7 +51,10 @@ class Context(EmitContext):
     emits no object and stays off the stack. A reference to a mesh uses the
     innermost enclosing object with the same generated C++ mesh type.
   - Each CUDA source file includes one declaration of the byte-addressed
-    dynamic shared-memory base `tilefoundry_smem_base` in its preamble. Numeric
+    dynamic shared-memory base `tilefoundry_smem_base`, aligned to 1024 bytes,
+    in its preamble. Static shared arrays use the swizzle period for a nonzero
+    swizzle, otherwise 128 bytes. Register arrays use the greater of 16 bytes
+    and the element width. Numeric
     `TensorView` addresses add byte offsets to this base before conversion to
     CuTe shared-memory pointers.
   - Handlers obtain type spellings from `abi.py` and hardware counters
@@ -71,14 +74,17 @@ class Context(EmitContext):
   - Sharded views, allocations and parameter wrappers construct their shard
     layout with `make_shard_layout` and reuse an enclosing mesh value when it
     matches. Otherwise they construct a mesh from its layout.
-  - A `PtrOf` of a `Slice` points at the first element of the window. Over a
-    plain layout it adds the offset that layout gives the starts. Over a register
+  - A `PtrOf` of a `Slice` over a swizzled `ComposedLayout` preserves the base
+    pointer: the window's layout holds its full offset in element units, even
+    for runtime starts. Over a plain layout it adds the offset that layout
+    gives the starts. Over a register
     `ShardLayout` it adds the register the base holds the starts in
     ([runtime §2.6.2](runtime.md#262-opscopycuh)), so the starts MUST be static.
     A view over that pointer reads its own layout from that address, in
     registers as in memory. The author supplies a layout that reaches valid
-    elements from the pointer. A `Slice` value over registers is written as
-    a view with the `Slice` type. A `Slice` value over any other storage is refused.
+    elements from the pointer. A `Slice` value is written as a view with the
+    `Slice` type for any storage. Handwritten TIR addresses are emitted without
+    alignment checks.
 
 Every `LetStmt` binding a `Tuple` declares one C++ variable:
 `cute::array<decltype(e0), N>` when the elements share one type, otherwise
