@@ -15,6 +15,7 @@ from tilefoundry.ir import core, expr, types
 from tilefoundry_nvidia import cuda
 from tilefoundry_nvidia.cuda import codegen as cuda_codegen
 from tilefoundry_nvidia.cuda.codegen.tir import memory, stmts
+from tilefoundry_nvidia.cuda.codegen.tir.memory import tensor_view
 
 _SLICES = Path(__file__).parents[1] / "fixtures" / "codegen" / "mesh_slices.py"
 
@@ -303,3 +304,265 @@ def test_a_static_mesh_type_refuses_a_symbolic_extent() -> None:
     mesh = types.Mesh((types.Topology("cta", blocks),), types.Layout((blocks,), (1,)), ("b",))
     with pytest.raises(NotImplementedError, match="not a static int"):
         stmts.mesh_type(mesh)
+
+
+_CTA_THREAD = types.Mesh(
+    (types.Topology("cta", 4), types.Topology("thread", 32)),
+    types.Layout(((4,), (32,)), ((32,), (1,))),
+    ("c", "t"),
+)
+_GPU_CTA_THREAD = types.Mesh(
+    (types.Topology("gpu", 2), types.Topology("cta", 4), types.Topology("thread", 32)),
+    types.Layout(((2,), (4,), (32,)), ((128,), (32,), (1,))),
+    ("g", "c", "t"),
+)
+_CTA_ONLY = types.Mesh(
+    (types.Topology("cta", 4),),
+    types.Layout((4,), (1,)),
+    ("c",),
+)
+_THREAD_ONLY = types.Mesh(
+    (types.Topology("thread", 32),),
+    types.Layout((32,), (1,)),
+    ("t",),
+)
+
+
+@pytest.mark.parametrize(
+    ("mesh", "shape", "attrs", "expected_shape", "expected_elements"),
+    [
+        pytest.param(
+            _CTA_THREAD,
+            (32, 16),
+            (types.Broadcast(), types.Split(0)),
+            (32, 16),
+            512,
+            id="cta_broadcast_thread_split",
+        ),
+        pytest.param(
+            _CTA_THREAD,
+            (4, 32, 16),
+            (types.Split(0), types.Split(1)),
+            (1, 32, 16),
+            512,
+            id="cta_split_and_thread_split",
+        ),
+        pytest.param(
+            _CTA_THREAD,
+            (4, 32, 16),
+            (types.Split(0), types.Broadcast()),
+            (1, 32, 16),
+            512,
+            id="cta_split_thread_broadcast",
+        ),
+        pytest.param(
+            _GPU_CTA_THREAD,
+            (2, 4, 32, 16),
+            (types.Split(0), types.Split(1), types.Split(2)),
+            (1, 1, 32, 16),
+            512,
+            id="gpu_cta_thread_splits",
+        ),
+        pytest.param(
+            _CTA_ONLY,
+            (4, 16),
+            (types.Split(0),),
+            (1, 16),
+            16,
+            id="cta_only_split",
+        ),
+        pytest.param(
+            _THREAD_ONLY,
+            (32, 16),
+            (types.Split(0),),
+            (32, 16),
+            512,
+            id="thread_only_split",
+        ),
+    ],
+)
+def test_smem_engine_layout_keeps_thread_split_extents(
+    mesh: types.Mesh,
+    shape: tuple[int, ...],
+    attrs: tuple[types.ShardAttr, ...],
+    expected_shape: tuple[int, ...],
+    expected_elements: int,
+) -> None:
+    """Shared memory divides only by CTA or coarser splits and keeps thread-split extents."""
+    target = cuda.Target("nvidia.h200_sxm")
+    shard = types.ShardLayout.from_modes(
+        shape, mesh, attrs, storage=expr.StorageKind.SMEM, owners=target.storage_owners
+    )
+    engine = tensor_view.shard_engine_layout(shard, expr.StorageKind.SMEM)
+    assert engine.shape == expected_shape
+    assert types.cosize(engine) == expected_elements
+
+    tensor_type = types.TensorType(
+        shape=shape, dtype=expr.DType.f32, layout=shard, storage=expr.StorageKind.SMEM
+    )
+    emitter = cuda_codegen.CudaEmitter(target=target)
+    ctx = emitter.context()
+    emitter.visit(core.Allocate(expr.Var(name="stage", type=tensor_type)), ctx)
+    assert f"__shared__ __align__(16) float stage_1_buf[{expected_elements}];" in ctx.source()
+
+
+def test_smem_engine_layout_handles_swizzle_and_shared_mode_split() -> None:
+    """CTA-split swizzled SMEM allocates one CTA share; shared-mode splits divide only by CTA."""
+    target = cuda.Target("nvidia.h200_sxm")
+    canonical = types.ComposedLayout(
+        types.Swizzle(2, 2, 2), 0, types.Layout((4, 32, 16), (0, 16, 1))
+    )
+    canonical_shard = types.ShardLayout(canonical, (types.Split(0), types.Split(1)), _CTA_THREAD)
+    assert tensor_view.shard_engine_layout(canonical_shard, expr.StorageKind.SMEM) == types.Layout(
+        (1, 32, 16), (0, 16, 1)
+    )
+    tensor_type = types.TensorType(
+        shape=(4, 32, 16), dtype=expr.DType.f32, layout=canonical_shard, storage=expr.StorageKind.SMEM
+    )
+    emitter = cuda_codegen.CudaEmitter(target=target)
+    ctx = emitter.context()
+    emitter.visit(core.Allocate(expr.Var(name="tile", type=tensor_type)), ctx)
+    assert "__shared__ __align__(16) float tile_1_buf[512];" in ctx.source()
+
+    shared_mode = types.ShardLayout(
+        types.Layout((128, 16), (16, 1)), (types.Split(0), types.Split(0)), _CTA_THREAD
+    )
+    assert tensor_view.shard_engine_layout(shared_mode, expr.StorageKind.SMEM) == types.Layout(
+        (32, 16), (16, 1)
+    )
+
+
+def test_smem_engine_layout_handles_sliced_nested_partial_varying_and_tmem() -> None:
+    """Sliced meshes, nested layouts, Partial/Varying attrs, and TMEM keep thread extents."""
+    sliced_two = _TWO_CTAS[1:2, 1:3, :]
+    sliced_shard = types.ShardLayout(
+        types.Layout((2, 32, 16), (512, 16, 1)),
+        (types.Broadcast(), types.Split(0), types.Split(1)),
+        sliced_two,
+    )
+    assert tensor_view.shard_engine_layout(sliced_shard, expr.StorageKind.SMEM) == types.Layout(
+        (2, 32, 16), (512, 16, 1)
+    )
+
+    sliced_four = _FOUR_CTAS[1:3, :]
+    four_shard = types.ShardLayout(
+        types.Layout((2, 128, 8), (0, 8, 1)),
+        (types.Split(0), types.Split(1)),
+        sliced_four,
+    )
+    assert tensor_view.shard_engine_layout(four_shard, expr.StorageKind.SMEM) == types.Layout(
+        (1, 128, 8), (0, 8, 1)
+    )
+
+    nested_shard = types.ShardLayout(
+        types.Layout(((4, 2), (32, 16)), ((0, 512), (16, 1))),
+        (types.Split(0), types.Split(2)),
+        _CTA_THREAD,
+    )
+    assert tensor_view.shard_engine_layout(nested_shard, expr.StorageKind.SMEM) == types.Layout(
+        (1, 2, 32, 16), (0, 512, 16, 1)
+    )
+
+    pv_shard = types.ShardLayout(
+        types.Layout((32, 16), (16, 1)),
+        (types.Varying(), types.Partial("sum")),
+        _CTA_THREAD,
+    )
+    assert tensor_view.shard_engine_layout(pv_shard, expr.StorageKind.SMEM) == types.Layout(
+        (32, 16), (16, 1)
+    )
+
+    tmem_cta_thread = types.ShardLayout(
+        types.Layout((4, 32, 16), (0, 16, 1)),
+        (types.Split(0), types.Split(1)),
+        _CTA_THREAD,
+    )
+    assert tensor_view.shard_engine_layout(tmem_cta_thread, expr.StorageKind.TMEM) == types.Layout(
+        (1, 32, 16), (0, 16, 1)
+    )
+    tmem_thread = types.ShardLayout(
+        types.Layout((32, 16), (16, 1)),
+        (types.Split(0),),
+        _THREAD_ONLY,
+    )
+    assert tensor_view.shard_engine_layout(tmem_thread, expr.StorageKind.TMEM) == types.Layout(
+        (32, 16), (16, 1)
+    )
+
+
+def test_smem_engine_layout_dynamic_cta_splits_and_mesh_refusals() -> None:
+    """Decidable symbolic CTA splits divide cleanly; undecidable or malformed meshes raise."""
+    blocks = expr.DimVar("blocks", 1, 8)
+    other = expr.DimVar("other", 1, 8)
+    dyn_mesh = types.Mesh(
+        (types.Topology("cta", blocks), types.Topology("thread", 32)),
+        types.Layout(((blocks,), (32,)), ((32,), (1,))),
+        ("c", "t"),
+    )
+    decidable = types.ShardLayout(
+        types.Layout((blocks, 32, 16), (0, 16, 1)),
+        (types.Split(0), types.Split(1)),
+        dyn_mesh,
+    )
+    assert tensor_view.shard_engine_layout(decidable, expr.StorageKind.SMEM) == types.Layout(
+        (1, 32, 16), (0, 16, 1)
+    )
+    undecidable = types.ShardLayout(
+        types.Layout((other, 32, 16), (0, 16, 1)),
+        (types.Split(0), types.Split(1)),
+        dyn_mesh,
+    )
+    with pytest.raises(ValueError, match="divisibility relation"):
+        tensor_view.shard_engine_layout(undecidable, expr.StorageKind.SMEM)
+
+    identity_mesh = types.Mesh(
+        _THREADS,
+        types.ComposedLayout(
+            inner=types.Layout(shape=(4, 32), strides=(32, 1)), offset=0, outer=None
+        ),
+        ("w", "t"),
+    )
+    identity_shard = _shard_layout(identity_mesh)
+    identity_type = types.TensorType(
+        shape=(4, 32), dtype=expr.DType.f32, layout=identity_shard, storage=expr.StorageKind.SMEM
+    )
+    ctx = cuda_codegen.CudaEmitter(cuda.Target("nvidia.h200_sxm")).context()
+    with pytest.raises(NotImplementedError, match="states an identity box"):
+        tensor_view.tensor_value("ptr", identity_type, identity_shard, ctx)
+
+    bare_mesh = types.Mesh(("thread",), types.Layout((32,), (1,)), ("t",))
+    bare_shard = types.ShardLayout(types.Layout((32, 16), (16, 1)), (types.Split(0),), bare_mesh)
+    with pytest.raises(RuntimeError, match="still a bare name"):
+        tensor_view.shard_engine_layout(bare_shard, expr.StorageKind.SMEM)
+
+
+def test_smem_engine_layout_supports_symbolic_unsplit_extent_and_rmem_local_shape() -> None:
+    """Symbolic unsplit dimensions survive CTA division for SMEM; RMEM still divides by threads."""
+    target = cuda.Target("nvidia.h200_sxm")
+    rows = expr.DimVar("rows", 1, 8)
+    smem_shard = types.ShardLayout(
+        types.Layout((4, rows, 32), (0, 32, 1)),
+        (types.Split(0), types.Split(2)),
+        _CTA_THREAD,
+    )
+    engine = tensor_view.shard_engine_layout(smem_shard, expr.StorageKind.SMEM)
+    assert engine.shape == (1, rows, 32)
+    smem_type = types.TensorType(
+        shape=(4, rows, 32), dtype=expr.DType.f32, layout=smem_shard, storage=expr.StorageKind.SMEM
+    )
+    emitter = cuda_codegen.CudaEmitter(target=target)
+    ctx = emitter.context()
+    ctx.bind_extents((expr.Var(name="src", type=types.TensorType.from_shape((rows,), expr.DType.f32)),))
+    emitter.visit(core.Allocate(expr.Var(name="buf", type=smem_type)), ctx)
+    assert "__shared__ __align__(16) float buf_1_buf[256];" in ctx.source()
+
+    rmem_shard = types.ShardLayout.from_modes(
+        (4, 32, 16),
+        _CTA_THREAD,
+        (types.Split(0), types.Split(1)),
+        storage=expr.StorageKind.RMEM,
+        owners=target.storage_owners,
+    )
+    rmem_engine = tensor_view.shard_engine_layout(rmem_shard, expr.StorageKind.RMEM)
+    assert rmem_engine.shape == (1, 1, 16)
+    assert types.cosize(rmem_engine) == 16
