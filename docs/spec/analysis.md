@@ -355,7 +355,9 @@ counts one slice per index as an upper bound.
     unit performs. Projecting an operand's Type is not enough. A value that
     nobody sharded projects to the whole of itself. So a broadcast operand costs
     its own size. A `Reshard` costs the distinct coordinates it reaches, not a
-    full source per unit.
+    full source per unit. For a collective into private copies, project reads
+    onto the source shard and writes onto the destination shard independently.
+    A shared destination still receives each unit's own contribution.
   - Each leaf's bytes are charged at the level that leaf sits at. A `UMAT` leaf
     in `Call.args` charges its own bytes at `rmem`. A leaf that appears only in an
     Op attribute charges nothing. Readers MUST NOT assume a whole traffic amount equals an `operands`
@@ -381,7 +383,11 @@ counts one slice per index as an upper bound.
     is that share times the added units.
   - When a same-mesh `Reshard` resolves a `Partial` mesh axis across multiple
     units, communication MUST be recorded at that topology boundary. This holds
-    even when every `Split` mesh axis is unchanged. An extent-one mesh axis contributes no communication.
+    even when every `Split` mesh axis is unchanged. Across `n` participants,
+    reduce-scatter and all-to-all move `(n - 1) / n` of each unit's source
+    bytes per direction. All-gather moves that fraction of its result bytes.
+    All-reduce charges both reduce-scatter and all-gather. A single participant
+    contributes no communication.
   - A duration MUST take whichever of compute, storage movement and crossing is
     longest. It MUST NOT sum them. One movement spends two resources over one
     span of time. A crossing at a topology the target publishes no rate for MUST
