@@ -50,6 +50,17 @@ def is_structural_occurrence(
     )
 
 
+def work_rate(services: target.PerformanceServiceFacts, kind: expr.DType | str) -> int:
+    """Require a positive one-unit rate for a dtype or service in use."""
+    rate = services.ops(kind) if isinstance(kind, str) else services.flops(kind)
+    if rate is None or rate <= 0:
+        work = f"{kind!r} work" if isinstance(kind, str) else f"dtype {kind.name!r}"
+        raise Error(
+            f"performance: target states no one-unit throughput for {work} at {services.topology!r}"
+        )
+    return rate
+
+
 def local_duration_ns(
     cost_value: ComputeCostMetadata,
     facts: target.ThroughputFacts,
@@ -82,23 +93,13 @@ def local_duration_ns(
         dtype = getattr(expr.DType, name, None)
         if dtype is None:
             raise Error(f"performance: unknown compute dtype {name!r}")
-        throughput = services.flops(dtype)
-        if throughput is None or throughput <= 0:
-            raise Error(
-                f"performance: target states no one-unit throughput for dtype "
-                f"{name!r} at {topology!r}"
-            )
+        throughput = work_rate(services, dtype)
         compute_ns += -(-(value * scale * 1_000_000_000) // throughput)
 
     for kind, value in level_value(cost_value.other_ops, cost_value.topologies, topology):
         if not value:
             continue
-        throughput = services.ops(kind)
-        if throughput is None or throughput <= 0:
-            raise Error(
-                f"performance: target states no one-unit throughput for {kind!r} "
-                f"work at {topology!r}"
-            )
+        throughput = work_rate(services, kind)
         compute_ns += -(-(value * scale * 1_000_000_000) // throughput)
 
     memory_ns = 0
@@ -407,4 +408,5 @@ __all__ = [
     "inflight_bytes",
     "local_duration_ns",
     "with_dependencies",
+    "work_rate",
 ]

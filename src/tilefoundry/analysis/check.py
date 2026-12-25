@@ -11,9 +11,10 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 
 from tilefoundry import target
-from tilefoundry.interfaces import typeinfer, valuation, verify
+from tilefoundry.interfaces import cost, typeinfer, valuation, verify
 from tilefoundry.ir import core, dim, expr, types
 
+from .compute_cost import work_rate
 from .errors import Error
 from .metadata import (
     ComputeCostMetadata,
@@ -71,14 +72,8 @@ def check_context(
     )
 
 
-class PerformanceChecker:
-    """What `performance` needs before anything measures the program.
-
-    Rates it can put on a clock, and nothing about storage: where the buffers go
-    is not this question, and nothing here decides it. Where an occurrence runs
-    is a fact the program states, so there is nothing left to establish
-    occurrence by occurrence and this walks nothing.
-    """
+class PerformanceChecker(valuation.Visitor[None]):
+    """Check the selected topology and the rates needed by each primitive."""
 
     def check_target_facts(self, ctx: CheckContext) -> None:
         """Require a machine whose stated capacity and rates fit the question."""
@@ -112,9 +107,19 @@ class PerformanceChecker:
                 f"performance: selected topology {ctx.topology!r}, but "
                 f"the target's one-unit throughputs are stated for {services.topology!r}"
             )
+        self.services = services
 
-    def visit(self, node: expr.Expr, ctx: CheckContext) -> None:
-        """Ask nothing of any single occurrence."""
+    def default_visit_leaf(self, node, operands, ctx: CheckContext) -> None:
+        if not isinstance(node, expr.Call) or isinstance(node.target, core.FunctionRef):
+            return
+        try:
+            work = cost.Visitor().visit(node, cost.Context(**vars(ctx)))
+        except (ValueError, expr.VerifyError) as error:
+            raise Error(str(error)) from None
+        for counts in (work.flops, work.service):
+            for kind, count in counts.items():
+                if count:
+                    work_rate(self.services, kind)
 
 
 def program_dim_vars(module: core.Module, function: core.Function) -> dict[str, object]:
