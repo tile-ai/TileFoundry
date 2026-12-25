@@ -2,7 +2,7 @@
 """Finalize policy-generated regions in an authored plan.
 
 Input is an authored plan file under the plans directory.
-The `# <path>` lines of a milestone's Delivered blocks select its criteria and gates.
+The `# <path>` lines of a milestone's Target State Design select its criteria and gates.
 Handwritten content is preserved; a plan that breaks the template's structure
 fails validation instead of being rewritten.
 
@@ -36,19 +36,12 @@ GATE_START, GATE_END = "<!-- final_gate:start -->", "<!-- final_gate:end -->"
 
 HEADINGS: dict[int, set[str]] = {
     2: {"Description", "Milestones", "Final Gate"},
-    4: {"Depends", "Target State Design"},
-    5: {"Delivered", "Accepted by"},
+    4: {"Depends", "Target State Design", "Accepted by"},
 }
-CODE_LANGS = frozenset(
-    "bash c c++ cc cpp cs csharp diff go java javascript js kotlin py python rs "
-    "rust sh shell swift ts typescript zsh".split()
-)
-
 CHECKBOX_RE = re.compile(r"^\s*-\s+\[([ xX])\].*<!--\s+policy_(?:ac|final):\s+([\w\-]+)\s+-->")
 COMMENT_RE = re.compile(r"<!--.*?-->", re.S)
 CITATION_RE = re.compile(r"`[^`\s]*/[^`\s]*\.[^`\s]*`")
 DECISION_RE = re.compile(r"^D(\d+)\s+.*?\s--\s+\S")
-DIFF_HEADER_RE = re.compile(r"^#\s+[A-Za-z0-9._/-]+\s*$")
 PATH_HEADER_RE = re.compile(r"^#\s+((?:[A-Za-z0-9._-]+/)+[A-Za-z0-9._-]+|[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+)\s*$")
 SUPERSEDES_RE = re.compile(r"\bSupersedes\s+D(\d+)\b")
 
@@ -132,26 +125,13 @@ class Plan:
         text = COMMENT_RE.sub("", "\n".join(self.lines[section.head + 1 : section.end]))
         return [line for line in text.split("\n") if line.strip()]
 
-    def _tokens_in(self, section: Section, kind: str) -> list[Any]:
+    def fences(self, section: Section) -> list[str]:
+        """The body of each fenced block in *section*."""
         return [
-            t
+            t.content
             for t in self.tokens
-            if t.type == kind and t.map is not None and section.head < t.map[0] < section.end
+            if t.type == "fence" and t.map is not None and section.head < t.map[0] < section.end
         ]
-
-    def fences(self, section: Section) -> list[tuple[str, str, int]]:
-        """Each fenced block in *section* as ``(language, body, first line)``."""
-        return [
-            (
-                t.info.strip().split()[0].lower() if t.info.strip() else "",
-                t.content,
-                t.map[0] + 1,
-            )
-            for t in self._tokens_in(section, "fence")
-        ]
-
-    def fence_languages(self, section: Section) -> list[str]:
-        return [language for language, _, _ in self.fences(section)]
 
     def bullets(self, section: Section) -> list[str]:
         """One entry per list item in *section*, comments and markup stripped.
@@ -198,13 +178,12 @@ class Plan:
         return states
 
     def related_files(self, milestone: Section) -> list[str]:
-        """The files *milestone* touches: each `# <path>` line of its Delivered blocks."""
+        """The files *milestone* touches: each `# <path>` line of its Target State Design."""
         design = self.find(4, "Target State Design", milestone)
-        delivered = None if design is None else self.find(5, "Delivered", design)
-        if delivered is None:
+        if design is None:
             return []
         out: list[str] = []
-        for _, body, _ in self.fences(delivered):
+        for body in self.fences(design):
             for line in body.split("\n"):
                 match = PATH_HEADER_RE.match(line)
                 if match and match.group(1) not in out:
@@ -248,7 +227,7 @@ def check_skeleton(plan: Plan) -> None:
             f"{plan.path}: `## Milestones` block contains no `### Milestone …` entries."
         )
     for milestone in plan.milestones():
-        for title in ("Depends", "Target State Design"):
+        for title in ("Depends", "Target State Design", "Accepted by"):
             if plan.find(4, title, milestone) is None:
                 raise FinalizeError(
                     f"{plan.path}: milestone {milestone.title!r} has no `#### {title}`."
@@ -256,107 +235,22 @@ def check_skeleton(plan: Plan) -> None:
 
 
 def check_acceptance(plan: Plan, policies: list[dict[str, Any]]) -> None:
-    """Every milestone states how its target state is accepted.
+    """Every milestone states its target state and how it is accepted.
 
-    The delivered shape and the way it is accepted are settled together while the
+    The target state and the way it is accepted are settled together while the
     plan is written. A milestone that omits the second half would leave that choice
     to whoever implements it, so finalizing fails and prints the contract.
     """
     guidance = next((p["guidance"] for p in policies if p.get("guidance")), [])
     for milestone in plan.milestones():
-        design = plan.find(4, "Target State Design", milestone)
-        assert design is not None
-        for title in ("Delivered", "Accepted by"):
-            section = plan.find(5, title, design)
+        for title in ("Target State Design", "Accepted by"):
+            section = plan.find(4, title, milestone)
             if section is None or not plan.body(section):
                 detail = "\n".join(guidance)
                 raise FinalizeError(
-                    f"{plan.path}: milestone {milestone.title!r} has no `##### {title}` "
-                    f"under `#### Target State Design`." + (f"\n\n{detail}" if detail else "")
+                    f"{plan.path}: milestone {milestone.title!r} has an empty "
+                    f"`#### {title}`." + (f"\n\n{detail}" if detail else "")
                 )
-
-
-def check_delivered_shape(plan: Plan) -> None:
-    """Every milestone shows its delivered surface as code.
-
-    A predicate or an access map written as prose makes each reader rebuild it, and
-    two readers rebuild it differently -- which is how a milestone gets built as
-    something the plan never said. A `text` block is printed output, which is what
-    the shape produces rather than the shape.
-    """
-    for milestone in plan.milestones():
-        design = plan.find(4, "Target State Design", milestone)
-        section = None if design is None else plan.find(5, "Delivered", design)
-        if section is None:
-            continue
-        languages = plan.fence_languages(section)
-        if any(language in CODE_LANGS for language in languages):
-            continue
-        seen = (
-            "no fenced block at all"
-            if not languages
-            else "only " + ", ".join(f"```{lang or '<untagged>'}" for lang in languages)
-        )
-        raise FinalizeError(
-            f"{plan.path}: milestone {milestone.title!r} states its `##### Delivered` in "
-            f"prose ({seen}). The template asks for the delivered surface in code or "
-            f"compact pseudocode, in a block tagged with a programming language "
-            f"({', '.join(sorted(CODE_LANGS))})."
-        )
-
-
-def check_delivered_diff(plan: Plan) -> None:
-    """A milestone shows its change as a diff, not as the code it ends up with.
-
-    Plain code states the end state but not which lines are new, which are the
-    context around them, and which go away -- so each reader reconstructs the
-    change, and two readers reconstruct it differently. The `+` and `-` say it
-    once. Blocks that are not diffs stay welcome beside it: a whole new file, the
-    shape a caller sees, a `text` block of the output it produces.
-    """
-    for milestone in plan.milestones():
-        design = plan.find(4, "Target State Design", milestone)
-        delivered = None if design is None else plan.find(5, "Delivered", design)
-        if delivered is None:
-            continue
-        diffs = [entry for entry in plan.fences(delivered) if entry[0] == "diff"]
-        if not diffs:
-            raise FinalizeError(
-                f"{plan.path}:{delivered.head + 1}: milestone {milestone.title!r} states its "
-                f"`##### Delivered` without one ```diff block. Show the change itself: a "
-                f"`# <path>` header, then `+` for what is added, `-` for what goes away, and "
-                f"a leading space for the context that locates them."
-            )
-        for _, body, first_line in diffs:
-            _read_diff(plan.path, milestone.title, body, first_line)
-
-
-def _read_diff(path: Path, milestone: str, body: str, first_line: int) -> None:
-    """One ```diff block: a path heads it, and at least one line changes."""
-    headed = False
-    changed = False
-    for line, text in enumerate(body.split("\n"), start=first_line + 1):
-        if not text.strip():
-            continue
-        if DIFF_HEADER_RE.match(text):
-            headed = True
-        elif not headed:
-            raise FinalizeError(
-                f"{path}:{line}: milestone {milestone!r} opens a ```diff block with {text[:60]!r} "
-                f"rather than a `# <path>` header naming the file it changes."
-            )
-        elif text[0] not in "+- ":
-            raise FinalizeError(
-                f"{path}:{line}: milestone {milestone!r} has a ```diff line that is neither "
-                f"added (`+`), removed (`-`), nor context (a leading space): {text[:60]!r}"
-            )
-        else:
-            changed = changed or text[0] != " "
-    if not changed:
-        raise FinalizeError(
-            f"{path}:{first_line}: milestone {milestone!r} has a ```diff block of context only. "
-            f"A block with no `+` and no `-` states no change."
-        )
 
 
 def check_current_state(plan: Plan) -> None:
@@ -478,8 +372,6 @@ def finalize_plan(
     check_headings(plan)
     check_skeleton(plan)
     check_acceptance(plan, policies)
-    check_delivered_shape(plan)
-    check_delivered_diff(plan)
     check_current_state(plan)
     check_decisions(plan)
 
@@ -520,7 +412,7 @@ def finalize_plan(
 
 
 def _paired_marker(plan: Plan, milestone: Section, literal: str) -> int:
-    """The one occurrence of *literal* inside *milestone*'s `##### Accepted by`."""
+    """The one occurrence of *literal* inside *milestone*'s `#### Accepted by`."""
     found = [
         t.map[0]
         for t in plan.tokens
@@ -532,7 +424,7 @@ def _paired_marker(plan: Plan, milestone: Section, literal: str) -> int:
     if len(found) != 1:
         raise FinalizeError(
             f"{plan.path}: milestone {milestone.title!r} holds {len(found)} {literal!r} "
-            "markers; the template pairs them exactly once inside `##### Accepted by`."
+            "markers; the template pairs them exactly once inside `#### Accepted by`."
         )
     return found[0]
 
