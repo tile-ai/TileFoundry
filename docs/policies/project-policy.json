@@ -75,7 +75,7 @@
         "a hypothetical rewrite is not a plausible future change.",
         "Anything else is run once and not committed.",
         "",
-        "`##### Accepted by` states which of the two answers this milestone takes:",
+        "`#### Accepted by` states which of the two answers this milestone takes:",
         "  - nothing new; name the existing suites that must still pass unchanged",
         "  - the test that earns its place; say which bar it clears and what breaks it"
       ]

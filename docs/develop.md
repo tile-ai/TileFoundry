@@ -129,7 +129,7 @@ short bullet list — keep it that way.
 ### Spec impact
 
 - A milestone that changes a public contract lists its owning `docs/spec/*.md`
-  files as `# <path>` headers in its `##### Delivered`; one that changes none
+  files as `# <path>` headers in its `#### Target State Design`; one that changes none
   names no spec path. There is no separate declaration to keep in step with them.
 - Contract-changing implementation and its specification ship in the same
   milestone.
@@ -147,14 +147,14 @@ short bullet list — keep it that way.
 ### Tests
 
 - Settle with the author how a milestone is accepted, while the plan is
-  written, in its `##### Accepted by`.
+  written, in its `#### Accepted by`.
   `scripts/finalize_plan_context.py` refuses to finalize a plan that leaves that choice open.
   It prints the contract from `docs/policies/project-policy.json`.
-- Each milestone defines its own Target State Design before implementation.
-  Show every part the milestone settles in its delivered form as code or compact
-  pseudocode. Implementation and review match that design.
-- A Target State Design covers every step its milestone lists. A step with no
-  delivered shape is a reviewer's finding before implementation begins.
+- Each milestone defines its own Target State Design before implementation: the
+  files, interfaces, data flow, constraints and failure behavior it settles.
+  Coding details are left to the implementer. Implementation and review match that design.
+- A Target State Design covers every step its milestone lists. A step it leaves
+  out is a reviewer's finding before implementation begins.
 - One workflow may evidence several acceptance criteria. An acceptance criterion
   describes behaviour, not a one-test obligation.
 - Lock contracts, not implementation detail. Do not test source text, AST shape,
