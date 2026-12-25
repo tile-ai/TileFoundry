@@ -39,7 +39,7 @@
         ]
       },
       "ac": [
-        "A milestone that changes a public contract MUST name the owning `docs/spec/*.md` path as a `# <path>` header in its `##### Delivered`; one that changes none names no spec path."
+        "A milestone that changes a public contract MUST name the owning `docs/spec/*.md` path as a `# <path>` header in its `#### Target State Design`; one that changes none names no spec path."
       ],
       "rules": {
         "implementer": [
