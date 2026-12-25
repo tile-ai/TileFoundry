@@ -181,6 +181,7 @@ runtime = SimpleNamespace(
     Broadcast=types.Broadcast,
     Partial=types.Partial,
     PointerType=types.PointerType,
+    ObjectType=types.ObjectType,
     Binary=math.Binary,
     BinaryKind=expr.BinaryKind,
     Constant=expr.Constant,

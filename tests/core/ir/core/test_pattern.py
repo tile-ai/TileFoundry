@@ -10,6 +10,21 @@ def _tensor(shape: tuple[int, ...], dtype: expr.DType = expr.DType.f32) -> types
     return types.TensorType.from_umat_tensor(shape, dtype)
 
 
+@pytest.mark.parametrize("index", (1, 2, -1), ids=("valid", "past-end", "negative"))
+@pytest.mark.parametrize("operation", ("comparison", "not", "or", "in", "arithmetic"))
+def test_bound_table_index_domain_applies_to_the_whole_formula(index, operation):
+    position = pattern.Wildcard("position")
+    element = pattern.Table((3, 7))[position]
+    formula = {
+        "comparison": element == 7,
+        "not": ~(element == 3),
+        "or": (element == 3) | (pattern.Wildcard("other") == 1),
+        "in": pattern.In(element, (3, 7)),
+        "arithmetic": element * 2 == 14,
+    }[operation]
+    assert (formula.match(0, {"other": 1, "position": index}) is not None) is (index == 1)
+
+
 def test_pattern_match_contract() -> None:
     """Singletons + parametric patterns + And combinator share one contract."""
     assert pattern.is_scalar_tensor().match(types.TensorType.from_umat_scalar())

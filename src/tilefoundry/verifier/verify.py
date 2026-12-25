@@ -702,8 +702,10 @@ def verify_launch(stmt: core.Evaluate, fn, ctx):
         verify_launch_extent(extent, extent_params, ref.name)
     for i, arg in enumerate(forwarded):
         arg_type = ctx.type_of(arg)
+        if isinstance(arg_type, types.ObjectType):
+            continue
         if not isinstance(arg_type, types.TensorType):
-            raise expr.VerifyError(f"Launch of {ref.name!r}: forwarded arg[{i}] must be a tensor")
+            raise expr.VerifyError(f"Launch of {ref.name!r}: forwarded arg[{i}] must be a tensor or object")
         if arg_type.storage not in (expr.StorageKind.GMEM, expr.StorageKind.HOST):
             raise expr.VerifyError(
                 f"Launch of {ref.name!r} in {fn.name!r}: forwarded arg[{i}] {arg.name!r} "

@@ -2,7 +2,7 @@
 
 from tilefoundry import target
 from tilefoundry.codegen import emitter, registry, scalar_expr
-from tilefoundry.ir import core, expr, tir
+from tilefoundry.ir import core, expr, tir, types
 from tilefoundry.target import cpu
 
 from .context import Context
@@ -65,6 +65,9 @@ def emit_launch(node: core.Evaluate, ctx: Context) -> None:
     forwarded = node.args[7:]
     arguments = [unit_id.name for unit_id in launcher.signature.leading]
     for arg, param in zip(forwarded, callee.params, strict=True):
+        if isinstance(param.type, types.ObjectType):
+            arguments.append(f"&{ctx.expr(arg)}")
+            continue
         ctx.emit(storage_check_line(arg.name, param.type.storage, callee.target))
         arguments.append(f"{arg.name}.data_ptr()")
         arguments.extend(f"static_cast<long long>({arg.name}.shape()[{axis}])" for axis in emitter.dynamic_axes(arg))
@@ -73,4 +76,4 @@ def emit_launch(node: core.Evaluate, ctx: Context) -> None:
         ctx.emit(f'TVM_FFI_THROW(RuntimeError) << "tilefoundry: launch of {callee.name} failed: " << error;')
 
 
-__all__: list[str] = []
+__all__ = []

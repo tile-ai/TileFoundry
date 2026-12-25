@@ -252,11 +252,14 @@ tensor                ::= tensor-head '[' '(' (tensor-shape-layout ',' dtype | s
                           tensor-optional-slot | tensor-shape-layout ',' dtype ','
                           tensor-optional-slot | shape ',' dtype ',' tensor-optional-slot ','
                           tensor-optional-slot) ')' ']'
+object-type           ::= 'Object' '[' (None | Ellipsis | boolean-literal | integer-literal |
+                          float-literal | complex-literal | string-literal | bytes-literal) ']'
 tuple-type            ::= 'Tuple' '[' '(' (type-annotation (',' type-annotation)*)? ')' ']'
                           | 'Tuple' '[' type-annotation ']'
 scalar-type           ::= primary
                           | call
 type-annotation       ::= tensor
+                          | object-type
                           | tuple-type
                           | scalar-type
 signature             ::= (name ':' type-annotation (',' name ':' type-annotation)*)?

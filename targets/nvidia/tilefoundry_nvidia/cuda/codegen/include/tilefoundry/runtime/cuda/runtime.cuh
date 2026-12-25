@@ -12,8 +12,12 @@
 #include <cute/algorithm/gemm.hpp>
 #include <cute/atom/mma_atom.hpp>
 #include <cute/atom/mma_traits_sm80.hpp>
+#include <cute/atom/mma_traits_sm90_gmma.hpp>
+#include <cute/arch/mma_sm90_gmma_ext.hpp>
 #include <cute/arch/mma_sm80.hpp>
 #include <cute/arch/mma_sm89.hpp>
+#include <cute/arch/copy_sm90_tma.hpp>
+#include <cuda.h>
 #include <cstdint>
 #include <cassert>
 #include <cuda_fp8.h>
@@ -193,6 +197,7 @@ namespace primitive {
 
 #include "primitive/unary.h"
 #include "primitive/binary.h"
+#include "primitive/ternary.h"
 
 }
 
@@ -204,11 +209,13 @@ namespace ops {
 #include "ops/copy.cuh"
 
 #include "ops/copy_async_bulk.cuh"
+#include "ops/copy_async_tensor.cuh"
 #include "ops/ldmatrix.cuh"
 #include "ops/reduce.cuh"
 /// dot after reduce: it reuses reduce's no-workspace tag.
 #include "ops/dot.cuh"
 #include "ops/mma.cuh"
+#include "ops/wgmma.cuh"
 
 }
 }

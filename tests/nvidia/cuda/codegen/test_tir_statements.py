@@ -518,3 +518,9 @@ def test_a_fill_writes_the_least_i64_as_a_literal_it_has() -> None:
     context = emitter.context()
     emitter.visit(core.MeshScope(mesh, binding, body), context)
     assert f"[]() {{ return {LEAST_I64}; }});" in context.source()
+
+
+def test_codegen_rejects_unscoped_device_copy():
+    module = cli.load_authored_ir(str(FIXTURES / "diagnostics/codegen_unscoped_device_copy.py"))
+    with pytest.raises(NotImplementedError, match="CUDA device Copy requires an execution mesh"):
+        core_codegen.build_module(module)

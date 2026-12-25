@@ -29,7 +29,7 @@ flowchart TB
 ## 1. `Type`
 
 ```python
-Type = TensorType | TupleType | CallableType | PointerType
+Type = TensorType | TupleType | CallableType | PointerType | ObjectType
 ```
 
 ---
@@ -49,6 +49,25 @@ class PointerType:
   - `storage` is concrete and normalized to `StorageKind`; `None` is invalid.
   - A pointer carries no logical shape or layout. `TensorView` supplies those
     facts when it reconstructs a tensor value.
+
+---
+
+### 1.2 `ObjectType`
+
+```python
+class ObjectType:
+    kind: str
+```
+
+- constraints:
+  - An object is opaque: equality and hashing use only `kind`. It carries no
+    shape, element type, layout or storage. The target owns its representation.
+  - The DSL and canonical printer use `Object["kind"]`, for example
+    `Object["cuda.tensor_map"]`. Type visitors and mutators treat it as a leaf.
+  - An object can be a TIR binding or parameter. Host launch forwards its
+    address through a `const void*` C ABI parameter, without tensor device or
+    extent checks. Runtime tensor signatures omit object parameters;
+    `output_count` counts the trailing tensor parameters.
 
 ---
 

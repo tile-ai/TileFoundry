@@ -16,6 +16,10 @@ cp_model = utils.LazyModule("ortools.sat.python.cp_model")
 MISSING = object()
 
 
+class UndefinedTableIndexError(Exception):
+    """A formula reads a Table outside its index domain."""
+
+
 class Unknown:
     """A truthy result when the solver cannot prove success or failure."""
 
@@ -40,7 +44,11 @@ def value_of(term: Term, env: dict, local: dict | None = None):
     if term.op == "element":
         values, index = term.args
         index = value_of(index, env, local)
-        return MISSING if index is MISSING else values[index]
+        if index is MISSING:
+            return MISSING
+        if not 0 <= index < len(values):
+            raise UndefinedTableIndexError
+        return values[index]
     if term.op in {"sum", "count"}:
         value = value_of(term.args[0], env, local)
         if value is MISSING:
@@ -102,7 +110,10 @@ def truth_of(formula: Formula, env: dict, local: dict | None = None) -> bool | N
 
 def evaluate(formula: Formula, env) -> bool | None:
     """Evaluate *formula*, returning None when a named value is unbound."""
-    return truth_of(formula, dict(env or {}))
+    try:
+        return truth_of(formula, dict(env or {}))
+    except UndefinedTableIndexError:
+        return False
 
 
 class CpBuilder:
@@ -121,7 +132,11 @@ class CpBuilder:
 
     def term(self, term: Term, local=None):
         local = {} if local is None else local
-        known = value_of(term, self.env, local)
+        try:
+            known = value_of(term, self.env, local)
+        except UndefinedTableIndexError:
+            self.model.add(False)
+            return 0
         if known is not MISSING:
             if type(known) is not int:
                 raise TypeError(f"CP-SAT arithmetic requires integers, got {known!r}")
@@ -161,7 +176,11 @@ class CpBuilder:
 
     def formula(self, formula: Formula, local=None):
         local = {} if local is None else local
-        known = truth_of(formula, self.env, local)
+        try:
+            known = truth_of(formula, self.env, local)
+        except UndefinedTableIndexError:
+            self.model.add(False)
+            return self.model.new_constant(False)
         if known is not None:
             return self.model.new_constant(known)
         if formula.op == "not":

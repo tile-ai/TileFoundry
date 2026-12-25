@@ -92,10 +92,32 @@ class CudaLowering(Lowering):
     Their emitters MUST finish each copy before the operation ends. A load
     needs an mbarrier wait. A store or reduction needs a full bulk wait (not
     `.read`). The threads of the execution mesh meet after each wait.
-  - `visit_T_CopyAsyncTensor` lowers a load from global to shared memory to
-    `CopyAsyncTensorTx` wherever `default_visit_T` would issue the load. It
-    passes as `barrier` the words that `SyncPlanMetadata.barriers` places:
-    `count` words of 8 bytes from `offset`. `default_visit_T` lowers a store.
+  - TMA lowering replaces the global operand with an explicit map object and
+    a linear element offset. A load emits `T.cuda.copy_async_tensor_tx` using
+    `SyncPlanMetadata.barriers`; a store emits `T.cuda.copy_async_tensor_store`,
+    and reduce-add emits `T.cuda.copy_reduce_async_tensor_store`.
+  - Lowering MUST refuse TMA in a callee, a global provenance root that is not
+    a kernel parameter, a parameter with no upper bound or more than `INT_MAX` elements, or a
+    start outside signed 32 bits. Global scratch passed as a kernel parameter
+    can have a map. The selected instruction checks the TMA layout contract.
+  - Shared `box_runs`, ordered by physical stride, define `box`. The global
+    layout supplies each run's stride. Lowering MUST refuse `stride[0] != 1`. The map dimensions
+    are `(parameter_numel - sum((box[d]-1)*stride[d], d>=1), *box[1:])`.
+    Swizzle stays in element units. Identical `(parameter, layout, box, swizzle)`
+    bindings share one extra `Object["cuda.tensor_map"]` kernel parameter.
+  - After function lowering, `CudaConvertHIRToTIR.run` rewrites host launches
+    at module scope: build each `T.cuda.tensor_map` from the corresponding
+    launch argument immediately before the launch, then append the map values
+    to its arguments. The host function's public parameters remain unchanged.
+    TMA legality is not rechecked after lowering. The new device Ops retain
+    their execution-mesh pattern, real shared/state access relations and
+    admitting verifier to satisfy the ordinary core TIR rules.
+  - Lowering MUST prove that a TMA shared window's complete element displacement
+    from its aligned storage root, multiplied by the element byte width, is a
+    multiple of 128. This includes plain pointer slices and composed-layout
+    offsets; an unprovable dynamic displacement raises `LoweringError`.
+    WGMMA shared operands require the same proof with a 16-byte multiple,
+    including offsets hidden by broadcast instruction matching.
 
 ### 7.3 `insert_default_host_entry`
 

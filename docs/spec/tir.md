@@ -189,8 +189,8 @@ class PrimFunction(Stmt):
     display_name: str | None = None
 ```
 
-The DSL spelling `prim_func(output_count=N)` records the trailing output
-parameters; omitting it means one output.
+The DSL spelling `prim_func(output_count=N)` records the trailing output tensor
+parameters, omitting opaque object parameters; omitting it means one output.
 
 - constraints:
   - itself a `Stmt`, not a separate top-level node; returns no value.
@@ -273,8 +273,8 @@ The `callable` is one of:
   [§1.3](#13-primfunction).
 - a `FunctionRef` ([§2.1](#21-functionref)) naming a callee `PrimFunction`
   in the caller's `Module` tree ([§1.3](#13-primfunction)). `args` follow
-  [core-ir §2.1](./core-ir.md#21-call), the final `output_count` positions
-  binding output buffers. These device calls remain in one Module tree; they
+  [core-ir §2.1](./core-ir.md#21-call), the final `output_count` tensor positions
+  binding output buffers (opaque object parameters are omitted). These device calls remain in one Module tree; they
   MUST NOT become launches. Printing follows
   [inspection §2.5](./inspection.md#25-mesh-bindings-and-file-header).
 
@@ -507,7 +507,7 @@ class TensorView(Op):
   - `T.ptr_of` MAY point at an allocated `ShardTensor`. The view rebuilds over
     the engine pointer. It does not reuse the existing shard layout.
 
-Copy and Fill use a shared mesh wildcard, specialized from the Target's
+Mesh-scoped Copy and Fill use a shared mesh wildcard, specialized from the Target's
 `MemoryExecutionFacts`. They require a contiguous run and sharded register
 operands on that same topology. The module's Target Facts validate topology names
 and extents; memory declarations do not enumerate backend topology names.
@@ -524,11 +524,16 @@ class Copy(Op):
 
     src: Tensor
     dst: Tensor
-    execution_mesh: pattern.Mesh
+    execution_mesh: pattern.Mesh | None
 ```
 - constraints:
   - `src` declares `READ`; `dst` declares `WRITE`.
-  - both operands are whole-byte tensors in gmem, smem, or rmem, with equal
+  - Without an execution mesh, Copy executes once for the entire function on
+    whole tensors; only equal shape and dtype are required, without Target Facts.
+    Each Target's codegen decides which forms it can emit and MUST refuse
+    unsupported forms clearly.
+  - With an execution mesh, the copy is split among its executing threads.
+  - With a mesh, both operands are whole-byte tensors in gmem, smem, or rmem, with equal
     dtype. Their storages MAY be equal; same-storage copy is still a byte move.
   - `src` and `dst` MUST have equal logical shapes for every storage direction.
     Copy's access relation pairs the same logical coordinate on both ends.

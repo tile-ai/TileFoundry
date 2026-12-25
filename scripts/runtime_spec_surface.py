@@ -52,14 +52,18 @@ REGIONS: dict[str, str] = {
     "tensor-view-shard-tensor": "cuda/tensor_view/shard_tensor.cuh",
     "primitive-unary": "cuda/primitive/unary.h",
     "primitive-binary": "cuda/primitive/binary.h",
+    "primitive-ternary": "cuda/primitive/ternary.h",
     "ops-detail": "cuda/ops/detail.cuh",
     "ops-copy": "cuda/ops/copy.cuh",
     "ops-dot": "cuda/ops/dot.cuh",
     "ops-elementwise": "cuda/ops/elementwise.cuh",
     "ops-mma": "cuda/ops/mma.cuh",
+    "ops-wgmma": "cuda/ops/wgmma.cuh",
     "ops-reduce": "cuda/ops/reduce.cuh",
     "ops-sync": "cuda/ops/sync.cuh",
     "ops-copy-async-bulk": "cuda/ops/copy_async_bulk.cuh",
+    "ops-copy-async-tensor": "cuda/ops/copy_async_tensor.cuh",
+    "host-tensor-map": "cuda/host/tensor_map.h",
     "ops-ldmatrix": "cuda/ops/ldmatrix.cuh",
     "utility-warp": "cuda/utility/warp.cuh",
 }
@@ -102,7 +106,8 @@ KINDS = {
     CI.CursorKind.UNEXPOSED_DECL,
 }
 
-PRELUDE = """using size_t = decltype(sizeof(0));
+PRELUDE = """struct CUtensorMap;
+using size_t = decltype(sizeof(0));
 namespace std {
 template <class T> struct remove_const { using type = T; };
 template <class T> struct remove_const<T const> { using type = T; };
@@ -123,6 +128,7 @@ template <unsigned long...> struct index_sequence {};
 template <unsigned long N> using make_index_sequence = index_sequence<N>;
 }
 namespace cute {
+namespace SM90::GMMA { enum class Major { K, MN }; }
 template <class...> struct Layout; template <class...> struct ComposedLayout;
 template <class...> struct tuple; template <int> struct Int; struct identity;
 template <class> struct remove_cvref { using type = int; };

@@ -403,7 +403,7 @@ def test_smem_engine_layout_keeps_thread_split_extents(
     emitter = cuda_codegen.CudaEmitter(target=target)
     ctx = emitter.context()
     emitter.visit(core.Allocate(expr.Var(name="stage", type=tensor_type)), ctx)
-    assert f"__shared__ __align__(16) float stage_1_buf[{expected_elements}];" in ctx.source()
+    assert f"__shared__ __align__(128) float stage_1_buf[{expected_elements}];" in ctx.source()
 
 
 def test_smem_engine_layout_handles_swizzle_and_shared_mode_split() -> None:
@@ -422,7 +422,7 @@ def test_smem_engine_layout_handles_swizzle_and_shared_mode_split() -> None:
     emitter = cuda_codegen.CudaEmitter(target=target)
     ctx = emitter.context()
     emitter.visit(core.Allocate(expr.Var(name="tile", type=tensor_type)), ctx)
-    assert "__shared__ __align__(16) float tile_1_buf[512];" in ctx.source()
+    assert "__shared__ __align__(256) float tile_1_buf[512];" in ctx.source()
 
     shared_mode = types.ShardLayout(
         types.Layout((128, 16), (16, 1)), (types.Split(0), types.Split(0)), _CTA_THREAD
@@ -554,7 +554,7 @@ def test_smem_engine_layout_supports_symbolic_unsplit_extent_and_rmem_local_shap
     ctx = emitter.context()
     ctx.bind_extents((expr.Var(name="src", type=types.TensorType.from_shape((rows,), expr.DType.f32)),))
     emitter.visit(core.Allocate(expr.Var(name="buf", type=smem_type)), ctx)
-    assert "__shared__ __align__(16) float buf_1_buf[256];" in ctx.source()
+    assert "__shared__ __align__(128) float buf_1_buf[256];" in ctx.source()
 
     rmem_shard = types.ShardLayout.from_modes(
         (4, 32, 16),

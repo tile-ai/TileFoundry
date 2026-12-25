@@ -5,7 +5,7 @@ from __future__ import annotations
 from tilefoundry import codegen
 from tilefoundry.ir import core, expr, types
 
-from .abi import dtype_to_cpp
+from .abi import OBJECT_CPP, dtype_to_cpp
 from .context import Context
 from .launcher import PLACEMENT, PLACEMENT_CTYPE
 from .tir import memory, stmts
@@ -20,6 +20,9 @@ class CudaEmitter(codegen.CppEmitter):
     def visit_PrimFunction(self, node: core.PrimFunction, ctx: Context) -> None:
         declared = [f"{PLACEMENT_CTYPE} {PLACEMENT}"] if ctx.unit_ids else []
         for param in node.params:
+            if isinstance(param.type, types.ObjectType):
+                declared.append(f"const __grid_constant__ {OBJECT_CPP[param.type.kind]} {param.name}")
+                continue
             declared.append(f"{dtype_to_cpp(param.type.dtype.name)}* {param.name}")
             declared.extend(f"int {codegen.extent_name(param, axis)}" for axis in codegen.dynamic_axes(param))
         with ctx.cpp_scope(f"__global__ void {ctx.symbol}_kernel({', '.join(declared)})"):
@@ -35,6 +38,8 @@ class CudaEmitter(codegen.CppEmitter):
             return
         for param in fn.params:
             ctx.name_parameter(param)
+            if isinstance(param.type, types.ObjectType):
+                continue
             pointer = f"cute::make_gmem_ptr({param.name})"
             ctx.emit_declaration(param, memory.tensor_view.tensor_value(pointer, param.type, param.type.layout, ctx))
         if fn.body.body:

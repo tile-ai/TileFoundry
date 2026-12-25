@@ -10,12 +10,10 @@ from types import MappingProxyType
 from tilefoundry import codegen
 from tilefoundry.ir import types, utils
 
-ALLOCATION_BYTES = 16
-"""The boundary every shared and register allocation starts on.
+SMEM_BASE_BYTES = 1024
+"""The dynamic shared-memory base alignment, covering SM90 swizzle periods."""
 
-The memory family places offsets on it ([analysis §1.2.2](docs/spec/analysis.md#122-memory)),
-and the dynamic shared-memory base and every declared buffer are aligned to it.
-"""
+OBJECT_CPP = MappingProxyType({"cuda.tensor_map": "CUtensorMap"})
 
 CUDA_CPP: Mapping[str, str] = MappingProxyType({
     "f32": "float",
@@ -24,6 +22,7 @@ CUDA_CPP: Mapping[str, str] = MappingProxyType({
     "fp8e4m3": "__nv_fp8_e4m3",
     "i32": "int",
     "i64": "long long",
+    "bool": "bool",
 })
 
 
@@ -98,7 +97,7 @@ def check_parameter_names(path, params) -> None:
             or name.startswith("tilefoundry_")
         ):
             raise ValueError(f"codegen: invalid parameter {name!r} in {path!r}")
-        generated = [f"{name}_tensor"]
+        generated = [] if isinstance(param.type, types.ObjectType) else [f"{name}_tensor"]
         generated += [codegen.extent_name(param, axis) for axis in codegen.dynamic_axes(param)]
         for spelling in (name, *generated):
             if spelling in occupied:
@@ -109,4 +108,4 @@ def check_parameter_names(path, params) -> None:
             occupied[spelling] = name
 
 
-__all__ = ["ALLOCATION_BYTES", "check_parameter_names", "dtype_to_cpp", "float_literal", "materialised_layout", "topology_enumerator"]
+__all__ = ["OBJECT_CPP", "SMEM_BASE_BYTES", "check_parameter_names", "dtype_to_cpp", "float_literal", "materialised_layout", "topology_enumerator"]

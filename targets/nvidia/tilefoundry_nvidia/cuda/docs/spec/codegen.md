@@ -17,8 +17,19 @@ exception crosses the C ABI and a refused launch never returns as though the
 kernel ran. The caller MUST meet the source alignment required by
 `copy_async` ([runtime §2.6](./runtime.md#26-cudaops)). A misaligned source
 address has undefined behavior and the launcher performs no alignment check.
-A host unit MUST NOT reference CUDA or CuTe
-types.
+A host unit uses CUDA types only through plugin-registered host value
+emitters and their requested headers; it does not use CuTe.
+
+For `Object["cuda.tensor_map"]`, the kernel parameter is
+`const __grid_constant__ CUtensorMap`; the C ABI launcher parameter is
+`const void*`, dereferenced and passed by value to the kernel. Host launch
+passes the address of an `alignas(64) CUtensorMap`. The CUDA plugin registers
+`T.cuda.tensor_map` emission on `cpu.Target`, requests
+`tilefoundry/runtime/cuda/host/tensor_map.h`, and calls the fixed
+`tilefoundry::cuda::encode_tensor_map`. Symbolic dimensions use host scalar
+expression emission. The generic CPU context collects include paths and
+object declaration spellings supplied by plugins; core contains no CUDA
+names. Functions without TMA keep their host and launcher source unchanged.
 
 `CudaEmitter` visits a function to write its kernel, and `CudaLauncherEmitter`
 visits the same function to write its launcher, with the C ABI
@@ -51,7 +62,10 @@ class Context(EmitContext):
     emits no object and stays off the stack. A reference to a mesh uses the
     innermost enclosing object with the same generated C++ mesh type.
   - Each CUDA source file includes one declaration of the byte-addressed
-    dynamic shared-memory base `tilefoundry_smem_base` in its preamble. Numeric
+    dynamic shared-memory base `tilefoundry_smem_base`, aligned to 1024 bytes,
+    in its preamble. Static shared arrays use the swizzle period for a nonzero
+    swizzle, otherwise 128 bytes. Register arrays use the greater of 16 bytes
+    and the element width. Numeric
     `TensorView` addresses add byte offsets to this base before conversion to
     CuTe shared-memory pointers.
   - Handlers obtain type spellings from `abi.py` and hardware counters
@@ -71,14 +85,17 @@ class Context(EmitContext):
   - Sharded views, allocations and parameter wrappers construct their shard
     layout with `make_shard_layout` and reuse an enclosing mesh value when it
     matches. Otherwise they construct a mesh from its layout.
-  - A `PtrOf` of a `Slice` points at the first element of the window. Over a
-    plain layout it adds the offset that layout gives the starts. Over a register
+  - A `PtrOf` of a `Slice` over a swizzled `ComposedLayout` preserves the base
+    pointer: the window's layout holds its full offset in element units, even
+    for runtime starts. Over a plain layout it adds the offset that layout
+    gives the starts. Over a register
     `ShardLayout` it adds the register the base holds the starts in
     ([runtime §2.6.2](runtime.md#262-opscopycuh)), so the starts MUST be static.
     A view over that pointer reads its own layout from that address, in
     registers as in memory. The author supplies a layout that reaches valid
-    elements from the pointer. A `Slice` value over registers is written as
-    a view with the `Slice` type. A `Slice` value over any other storage is refused.
+    elements from the pointer. A `Slice` value is written as a view with the
+    `Slice` type for any storage. Handwritten TIR addresses are emitted without
+    alignment checks.
 
 Every `LetStmt` binding a `Tuple` declares one C++ variable:
 `cute::array<decltype(e0), N>` when the elements share one type, otherwise
@@ -125,3 +142,12 @@ there is no umbrella header or target-selection macro.
     fail naming the variable and searched paths.
   - CUDA derives `_launch` and `_kernel` from the core's mangled symbol root;
     it MUST NOT rebuild function paths independently.
+
+
+The CUDA `memory.Copy` emitter emits `cudaMemcpyAsync` for whole compact GMEM
+tensors in a CPU host Context, and retains the mesh-scoped CuTe copy in device
+Contexts. Host copies and kernels use the same default stream, so copies
+precede all CTA writes. CUDA errors become host RuntimeErrors. A device Copy
+without an execution mesh MUST fail during codegen. Seeding an independent
+read/write result adds one device copy per call; zero-copy aliases are deferred
+to [#441](https://github.com/tile-ai/TileFoundry/issues/441).

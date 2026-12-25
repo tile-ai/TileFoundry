@@ -20,6 +20,7 @@ class HostLinkableFunction(linkable_function.LinkableFunction):
     """A host entry, and the declarations of the launchers it calls."""
 
     launchers: tuple[str, ...]
+    includes: tuple[str, ...] = ()
 
     @classmethod
     def create(cls, target, ctx, name, symbol, written) -> HostLinkableFunction:
@@ -44,6 +45,7 @@ class HostLinkableFunction(linkable_function.LinkableFunction):
             function=fn,
             signature=signature.callable_signature(symbol, fn, emitted.unit_ids),
             exported=True,
+            includes=tuple(sorted(emitted.includes)),
             launchers=tuple(launcher.declaration.rstrip("\n") for launcher in emitted.launchers),
         )
 
@@ -55,7 +57,10 @@ class HostLinkableModule(linkable_module.LinkableModule):
     @classmethod
     def create(cls, target, root, functions) -> HostLinkableModule:
         launchers = dict.fromkeys(launcher for function in functions for launcher in function.launchers)
-        return cls("cpu", "cpp", template.render(TEMPLATES, "cpu_preamble.cpp.j2", launcher_decls=launchers), functions)
+        includes = sorted({header for function in functions for header in function.includes})
+        preamble = "".join(f"#include <{header}>\n" for header in includes)
+        preamble += template.render(TEMPLATES, "cpu_preamble.cpp.j2", launcher_decls=launchers)
+        return cls("cpu", "cpp", preamble, functions)
 
     def link(self, project) -> None:
         project.add_source("host.cpp", self.source)

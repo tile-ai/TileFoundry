@@ -81,3 +81,24 @@ def test_composed_layout_predicates_read_the_received_subject():
 
     assert declared.match(bare) is not None
     assert declared.match(types.ComposedLayout(None, 0, bare)) is None
+
+
+@pytest.mark.parametrize("form", ("constant", "parameter", "factory"))
+def test_matching_execution_mesh_selects_unscoped_declarations(form):
+    declared = pattern.Or(pattern.thread_execution_mesh(), None)
+
+    class Instruction:
+        if form == "constant":
+            execution_mesh = declared
+        elif form == "parameter":
+            execution_mesh = expr.ParamDef(kind="attribute", pattern=declared)
+        else:
+            @staticmethod
+            def execution_mesh_pattern():
+                return declared
+
+    mesh = types.Mesh((types.Topology("thread", 32),), types.Layout((32,), (1,)))
+    assert pattern.matching_execution_mesh(Instruction, None) is None
+    scoped = pattern.matching_execution_mesh(Instruction, mesh)
+    assert pattern.Matcher().match(scoped, mesh)
+    assert not pattern.Matcher().match(scoped, CTA)

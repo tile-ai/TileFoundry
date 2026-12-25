@@ -66,7 +66,7 @@ def render_layout_value(layout: types.LayoutBase, ctx: context.Context) -> str:
         return (
             f"cute::make_composed_layout("
             f"cute::Swizzle<{swizzle.bits}, {swizzle.base}, {swizzle.shift}>{{}}, "
-            f"cute::Int<{int(layout.offset)}>{{}}, {render_layout_value(layout.outer, ctx)})"
+            f"{entry_value(layout.offset, ctx)}, {render_layout_value(layout.outer, ctx)})"
         )
     if not isinstance(layout, types.Layout):
         raise NotImplementedError(f"no CuTe layout value for {type(layout).__name__}")

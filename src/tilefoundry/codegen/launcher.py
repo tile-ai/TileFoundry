@@ -1,6 +1,6 @@
 """Write the C ABI shared by launcher declarations and definitions."""
 
-from tilefoundry.ir import core
+from tilefoundry.ir import core, types
 
 from .context import EmitContext
 from .emitter import CppEmitter, dynamic_axes, extent_name
@@ -12,7 +12,8 @@ class LauncherEmitter(CppEmitter):
     def parameters(self, fn: core.PrimFunction, ctx: EmitContext) -> str:
         declared = [f"long long {unit_id.name}" for unit_id in ctx.unit_ids]
         for param in fn.params:
-            declared.append(f"void* {param.name}")
+            pointer = "const void*" if isinstance(param.type, types.ObjectType) else "void*"
+            declared.append(f"{pointer} {param.name}")
             declared.extend(f"long long {extent_name(param, axis)}" for axis in dynamic_axes(param))
         declared.extend(("int grid_x", "int block_x", "int dynamic_smem"))
         return ", ".join(declared)

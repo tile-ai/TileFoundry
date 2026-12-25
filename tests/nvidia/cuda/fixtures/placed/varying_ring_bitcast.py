@@ -8,9 +8,9 @@ nested, as a TMA ring of a K-major tile is.
 from tilefoundry.dsl import *
 from tilefoundry_nvidia import cuda
 
-Q_SMEM = ComposedLayout(Swizzle(3, 4, 3), 0, Layout(((8, 8), (3, 4, 16)), ((512, 64), (4096, 16, 1))))
-K_SMEM = ComposedLayout(Swizzle(3, 4, 3), 0, Layout((32, (3, 64)), (64, (2048, 1))))
-K_T16 = ComposedLayout(Swizzle(3, 4, 3), 0, Layout(((3, 4, 16), (4, 8)), ((2048, 16, 1), (512, 64))))
+Q_SMEM = ComposedLayout(Swizzle(3, 3, 3), 0, Layout(((8, 8), (3, 4, 16)), ((512, 64), (4096, 16, 1))))
+K_SMEM = ComposedLayout(Swizzle(3, 3, 3), 0, Layout((32, (3, 64)), (64, (2048, 1))))
+K_T16 = ComposedLayout(Swizzle(3, 3, 3), 0, Layout(((3, 4, 16), (4, 8)), ((2048, 16, 1), (512, 64))))
 
 
 @module(entry="gemm", target=cuda.Target("nvidia.h200_sxm"), topologies=(Topology("cta", 2), Topology("thread", 384)))

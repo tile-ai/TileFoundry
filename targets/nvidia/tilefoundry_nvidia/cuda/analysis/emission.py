@@ -21,17 +21,19 @@ def operand_roles(
 ) -> tuple[tuple[expr.ParamDef, ...], tuple[expr.ParamDef, ...]]:
     """The parameters *call*'s arguments supply, in order, and those its result fills.
 
-    A scheduled call supplies every parameter, its destination included; an
-    automatically selected one supplies the parameters it reads.
+    A scheduled call supplies every parameter and fills only its tied result
+    parameter; other state writes remain operands. An automatically selected
+    call supplies the parameters it reads.
     """
     reads = tuple(param for param in params if param.effect & expr.MemoryEffect.READ)
     writes = tuple(param for param in params if param.effect & expr.MemoryEffect.WRITE)
-    produced = tuple(param for param in writes if not param.effect & expr.MemoryEffect.READ)
-    return (tuple(params) if isinstance(call.target, hir.schedule.ScheduleOp) else reads), produced
+    if isinstance(call.target, hir.schedule.ScheduleOp):
+        return tuple(params), (result_param(params),)
+    return reads, tuple(param for param in writes if not param.effect & expr.MemoryEffect.READ)
 
 
 def result_param(params: Sequence[expr.ParamDef]) -> expr.ParamDef:
-    """The parameter an instruction's result is; one it also reads is written in place."""
+    """The first WRITE parameter, tied to the scheduled call's result storage."""
     return next(param for param in params if param.effect & expr.MemoryEffect.WRITE)
 
 

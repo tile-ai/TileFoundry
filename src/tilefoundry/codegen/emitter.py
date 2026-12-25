@@ -135,6 +135,8 @@ def extent_name(param: expr.Var, axis: int) -> str:
 
 def dynamic_axes(param: expr.Var) -> tuple[int, ...]:
     ty = param.type
+    if isinstance(ty, types.ObjectType):
+        return ()
     assert isinstance(ty, types.TensorType), (
         f"param {param.name!r} must be TensorType, got {type(ty).__name__}"
     )

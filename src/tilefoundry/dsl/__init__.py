@@ -58,6 +58,7 @@ from tilefoundry.ir.types import (
     partial_reductions_by_axis,
     shard_layout_of,
 )
+from tilefoundry.ir.types import ObjectType as Object
 from tilefoundry.ir.utils import make_shard_tensor_type
 from tilefoundry.parser import func, module, prim_func
 from tilefoundry.passes.transforms.differentiate import differentiate
@@ -68,6 +69,7 @@ from . import T, namespace, tf
 from .tensor import ConstTensor, Tensor
 
 __all__ = [
+    "Object",
     "Varying",
     "V",
     "tf",

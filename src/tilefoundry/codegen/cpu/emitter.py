@@ -16,7 +16,7 @@ class HostEmitter(emitter.CppEmitter):
         if not isinstance(node.body, core.Sequential) or not node.body.body:
             raise ValueError(f"entry {node.name!r} body must contain statements")
         for stmt in node.body.body:
-            if not isinstance(stmt, core.Evaluate):
+            if not isinstance(stmt, (core.Evaluate, core.LetStmt)):
                 raise ValueError(f"host entry: expected Evaluate, got {type(stmt).__name__}")
         self.visit(node.body, ctx)
 

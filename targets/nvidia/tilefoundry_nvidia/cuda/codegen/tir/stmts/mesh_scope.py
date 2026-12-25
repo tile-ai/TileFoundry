@@ -134,7 +134,9 @@ def mesh_coord_value(call: expr.Call, ctx: context.Context) -> str:
         raise NotImplementedError("CUDA MeshCoord requires a static mesh axis")
     mesh = mesh_name(call.target.mesh, ctx)
     if mesh is None:
-        raise ValueError("CUDA MeshCoord requires its enclosing mesh binding")
+        if is_dynamic_mesh(call.target.mesh):
+            raise ValueError("CUDA MeshCoord requires its enclosing mesh binding")
+        mesh = f"{mesh_type(call.target.mesh)}{{}}"
     return f"cute::get<{mesh_axis}>(cute::flatten(tilefoundry::mesh_coords({mesh}, tilefoundry::unit_ids())))"
 
 

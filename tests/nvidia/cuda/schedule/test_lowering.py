@@ -252,7 +252,7 @@ class ComposedRankView(LoweringCase):
         ]
         assert any(
             value.type.layout
-            == types.ComposedLayout(types.Swizzle(3, 4, 3), self.offset, types.Layout((8, 8, 16, 4), (512, 64, 4, 1)))
+            == types.ComposedLayout(types.Swizzle(3, 3, 3), self.offset, types.Layout((8, 8, 16, 4), (512, 64, 4, 1)))
             for value in views
         )
 
@@ -279,7 +279,7 @@ class ComposedOuterReshape(LoweringCase):
         verifier.verify_module(reload(inspection.as_script(lowered), lowered.name))
         visitor = _RetainedStatements()
         visitor.visit(lowered.lookup("gemm").body)
-        expected = types.ComposedLayout(types.Swizzle(3, 4, 3), self.offset, types.Layout(self.modes, self.strides))
+        expected = types.ComposedLayout(types.Swizzle(3, 3, 3), self.offset, types.Layout(self.modes, self.strides))
         assert any(
             isinstance(value, expr.Call)
             and isinstance(value.target, memory.TensorView)
@@ -483,21 +483,25 @@ _UNIT =expr.Var("unit", type=types.TensorType.from_scalar(expr.DType.i64))
 
 
 @pytest.mark.parametrize(
-    ("placed_at", "column", "reduced"),
+    ("placed_at", "column", "offset"),
     [
-        pytest.param(services.simplify_dim("mul", (4096, _UNIT)), 16, 16, id="period-multiple"),
+        pytest.param(
+            services.simplify_dim("mul", (4096, _UNIT)), 16,
+            services.simplify_dim("add", (services.simplify_dim("mul", (4096, _UNIT)), 16)),
+            id="period-multiple",
+        ),
         pytest.param(
             services.simplify_dim("sub", (_UNIT, 16)),
             16,
-            services.simplify_dim("mod", (_UNIT, 1024)),
+            _UNIT,
             id="moved-back-to-the-coordinate",
         ),
     ],
 )
-def test_swizzled_window_over_a_mesh_coordinate_stores_its_reduced_offset_normalized(
-    placed_at, column, reduced
+def test_swizzled_window_over_a_mesh_coordinate_stores_its_full_offset_normalized(
+    placed_at, column, offset
 ):
-    swizzled = types.ComposedLayout(types.Swizzle(3, 4, 3), placed_at, types.Layout((64, 64), (64, 1)))
+    swizzled = types.ComposedLayout(types.Swizzle(3, 3, 3), placed_at, types.Layout((64, 64), (64, 1)))
     written = types.TensorType((64, 64), expr.DType.f16, swizzled, expr.StorageKind.SMEM)
     ring = expr.Var("ring", type=written)
     desired = replace(written, shape=(64, 16), layout=types.Layout((64, 16), (64, 1)))
@@ -506,7 +510,7 @@ def test_swizzled_window_over_a_mesh_coordinate_stores_its_reduced_offset_normal
     assert held.type.layout.offset == services.normalize_dim(placed_at)
     starts = (dim.i64_const(0), dim.i64_const(column))
     _, placed = transforms.StoragePlan(function).window(held, desired, starts)
-    assert placed.layout.offset == services.normalize_dim(reduced)
+    assert placed.layout.offset == services.normalize_dim(offset)
     for stored in (held.type.layout.offset, placed.layout.offset):
         assert all(leaf is _UNIT for leaf in _runtime_leaves(stored))
 
@@ -909,3 +913,71 @@ CASES = special(LoweringCase)
 @pytest.mark.parametrize("case", CASES, ids=lambda case: case.id)
 def test_lowering_case(case: LoweringCase) -> None:
     check_case(case)
+
+
+def test_tensor_map_lowering_refuses_nonunit_leading_stride(monkeypatch):
+    operand = passes_transforms.CudaLowering.tensor_map_operand
+
+    def strided(visitor, global_, global_type, shared_type, ctx):
+        layout = global_type.layout
+        global_type = replace(global_type, layout=types.Layout(layout.shape, tuple(2 * stride for stride in layout.strides)))
+        return operand(visitor, global_, global_type, shared_type, ctx)
+
+    monkeypatch.setattr(passes_transforms.CudaLowering, "tensor_map_operand", strided)
+    source = Path(__file__).parents[1] / "fixtures/schedule/hir/grouped_persistent_store.py"
+    with pytest.raises(transforms.LoweringError, match="TMA leading global stride must be 1, got 2"):
+        _finalized(cli.load_authored_ir(str(source)))
+
+
+@pytest.mark.parametrize("start, aligned", (("1", False), ("i", False), ("4 * i", True)))
+def test_tensor_map_lowering_checks_plain_shared_window_start(start, aligned):
+    source = '''
+from tilefoundry.dsl import *
+from tilefoundry_nvidia import cuda
+
+@module(entry="copy", target=cuda.Target("nvidia.h200_sxm"), topologies=(Topology("cta", 1), Topology("thread", 32)))
+class UnalignedTmaWindow:
+    @func
+    def copy(x: Tensor[(8, 16), "bf16"]) -> Tensor[(8, 16), "bf16"]:
+        with Mesh(("cta",), layout=(1,), names=("block",)) as cta:
+            with Mesh(("thread",), layout=(32,), names=("lane",)) as threads:
+                root = tf.empty(Tensor[(12, 16), "bf16", (12, 16), "smem"])
+                result = tf.empty(Tensor[(8, 16), "bf16"])
+                for i in tf.tile(2, 1):
+                    base = i + 0
+                    value = tf.schedule((x, root[START:START + 8, :]), op=T.copy_async_tensor())
+                    result = tf.schedule((value, result), op=T.copy_async_tensor())
+                return result
+'''
+    module = reload(source.replace("START", start.replace("i", "base")), "UnalignedTmaWindow")
+    if aligned:
+        verifier.verify_module(_finalized(module))
+    else:
+        with pytest.raises(transforms.LoweringError, match="TMA shared window element offset .* requires 128-byte alignment"):
+            _finalized(module)
+
+
+@pytest.mark.parametrize("offset", (4, 8))
+def test_wgmma_lowering_checks_full_shared_window_start(offset):
+    source = (FIXTURES / "schedule/hir/wgmma_b_mn_major_wide_lbo.py").read_text()
+    for old, new in (
+        ('"f16"', '"bf16"'),
+        ('Layout(((8, 8), 16), ((512, 64), 1))', 'Layout(((8, 8), 32), ((512, 64), 1))'),
+        ('tf.empty(Tensor[(64, 16), "bf16", A_SMEM, "smem"])',
+         f'tf.empty(Tensor[(64, 32), "bf16", A_SMEM, "smem"])[:, {offset}:{offset + 16}]'),
+    ):
+        replaced = source.replace(old, new)
+        assert replaced != source
+        source = replaced
+    module = reload(source, "MnMajorB")
+    if offset == 4:
+        with pytest.raises(transforms.LoweringError, match="WGMMA shared window element offset 4 requires 16-byte alignment"):
+            _finalized(module)
+    else:
+        verifier.verify_module(_finalized(module))
+
+
+def test_lowering_rejects_readwrite_input_window_seed_copy():
+    module = cli.load_authored_ir(str(FIXTURES / "diagnostics/lowering_readwrite_input_window.py"))
+    with pytest.raises(transforms.LoweringError, match="caller-owned read/write operand requires a whole compact global tensor copy before launch"):
+        _finalized(module)

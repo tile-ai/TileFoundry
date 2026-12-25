@@ -16,6 +16,7 @@ from tilefoundry import target, utils
 from tilefoundry.interfaces import access, cost, valuation
 from tilefoundry.ir import core, dim, expr, types
 from tilefoundry.ir import utils as ir_utils
+from tilefoundry.ir.hir import schedule
 
 from .access import (
     SEMANTIC_KINDS,
@@ -135,6 +136,7 @@ class AllocationSummaryMetadata(expr.IRMetadata):
 
     windows: tuple[ValueLifetime, ...] = field(default=(), repr=False)
     sizes: dict[AllocationValue, int] = field(default_factory=dict, repr=False)
+    need: dict[core.SSAValue, int] = field(default_factory=dict, repr=False)
 
     def resolve(self, ctx):
         if ctx.callee_scope is None:
@@ -169,10 +171,15 @@ class AllocationSummaryMetadata(expr.IRMetadata):
             )
             for window in self.windows
         )
+        need = {}
+        for key, amount in self.need.items():
+            root = mapped.get(self.root(key), key)
+            need[root] = max(need.get(root, 1), amount)
         result = replace(
             self,
             values=tuple(value for value in self.values if self.root(value) not in mapped),
             windows=windows,
+            need=need,
         )
         cache[id(self)] = self, result
         return result
@@ -462,6 +469,7 @@ class AllocationConstraintVisitor(valuation.Visitor[None]):
 
     liveness: LivenessMetadata | None = None
     quantities: dict[core.SSAValue, tuple[str, int]] = field(default_factory=dict)
+    need: dict[core.SSAValue, int] = field(default_factory=dict)
     persistent: frozenset[core.SSAValue] = frozenset()
     by_value: dict[core.SSAValue, AllocationValue] = field(default_factory=dict)
     windows: list[ValueLifetime] = field(default_factory=list)
@@ -713,10 +721,22 @@ class AllocationConstraintVisitor(valuation.Visitor[None]):
             tuple(self.address_decisions),
             tuple(self.windows),
             {value: self.size(value) for value in self.roots()},
+            dict(self.need),
         )
 
     def run(self, function, context):
         self.context = context
+        for node in core.collect_exprs(function.body):
+            if not isinstance(node, expr.Call) or not isinstance(node.target, schedule.ScheduleOp):
+                continue
+            ctx = self.context_of(node)
+            params, _ = schedule.instruction_schema(node.target.op, len(node.args))
+            for param, operand in zip(params, node.args, strict=True):
+                root = ctx.scope.provenance.lookup(core.SSAValue(operand)).root
+                query = target.AlignmentQuery(node.target.op, param.name, ctx.local_type_of(operand))
+                amount = ctx.target.get_facts(target.AddressAlignmentFacts, query).bytes
+                if amount > 1:
+                    self.need[root] = max(self.need.get(root, 1), amount)
         liveness = self.liveness = expr.get_metadata(function, LivenessMetadata, ctx=context)
         facts = context.target.get_facts(target.MemoryHierarchyFacts)
         quantities = {}
@@ -795,6 +815,8 @@ class AllocationConstraintVisitor(valuation.Visitor[None]):
                 self.by_value.setdefault(value.value, value)
             imported = {value.value for value in resolved.values}
             self.windows.extend(window for window in resolved.windows if window.value in imported)
+            for root, amount in resolved.need.items():
+                self.need[root] = max(self.need.get(root, 1), amount)
         self.member_groups = self.occupancy_index = None
         return self.summary()
 
@@ -818,7 +840,14 @@ class AllocationConstraintVisitor(valuation.Visitor[None]):
                     cached.forward, access.identity(len(leaf.shape)), AliasKind.FORWARD
                 )
             elif view is not None and cached is not None and cached.root != key:
-                source = storage_source(key, core.SSAValue(node.args[view]), ctx)
+                operand = self.by_value.get(core.SSAValue(node.args[view]))
+                parameter = (
+                    isinstance(node.target, schedule.ScheduleOp)
+                    and operand is not None
+                    and any(self.root(operand).value.expr is param for param in self.context.function.params)
+                )
+                if not parameter:
+                    source = storage_source(key, core.SSAValue(node.args[view]), ctx)
             forwarding = source is not None and source.target != key
             tgt = self.by_value.get(source.target) if forwarding else None
             quantity = self.quantities.get(key)
@@ -838,7 +867,8 @@ class AllocationConstraintVisitor(valuation.Visitor[None]):
                         ),
                     )
                     if copies > 1:
-                        size = aligned(size, alignment_of(node))
+                        root = ctx.scope.provenance.lookup(key).root
+                        size = aligned(size, max(alignment_of(node), self.need.get(root, 1)))
                     amount = size * copies
             else:
                 continue
@@ -1271,7 +1301,10 @@ def solve_allocation(
     if not values:
         return AllocationResult(0, "optimal")
 
-    alignments = tuple(item.alignment for item in values)
+    alignments = tuple(
+        max(item.alignment, *(summary.need.get(member.value, 1) for member in groups[item]))
+        for item in values
+    )
     largest = max(sizes[item] for item in values)
     limit = sum(
         aligned(sizes[item], alignment) for item, alignment in zip(values, alignments, strict=True)

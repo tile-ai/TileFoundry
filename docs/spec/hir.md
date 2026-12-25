@@ -715,8 +715,9 @@ second presentation of the result.
   without introducing a `ComposedLayout` offset. Analysis and lowering derive
   the address from the start operands, including through nested slices. If the
   source already has a `ComposedLayout`, the result preserves it and updates its
-  offset; a swizzle acts on the address including that offset. The window retains
-  the source strides, multiplied by any slice step.
+  offset with the full displacement, including runtime starts. A swizzle acts
+  on the element index including that offset; slicing leaves its base pointer
+  unchanged. The window retains the source strides, multiplied by any slice step.
 - A whole logical axis MUST keep its authored mode tree. A cut axis MUST use
   `composition` with a tiler built from that axis's own modes, retaining authored
   unit modes. Inner modes MUST divide; the outermost mode takes the remaining

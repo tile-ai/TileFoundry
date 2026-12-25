@@ -15,5 +15,6 @@ from . import (
     sync,
     tuple_get_item,
     wgmma,
+    where,
 )
 from .reduce import REDUCE_TAG

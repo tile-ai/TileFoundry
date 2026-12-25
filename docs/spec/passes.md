@@ -400,10 +400,20 @@ class ConvertHIRToTIR(ModulePass):
     refusal.
     Each external output's address is the caller's responsibility; host entry,
     automatic runtime outputs and the codegen signature add no alias contract.
+    Storage planning MUST give a scheduled result its own storage when the
+    WRITE operand belongs to a function parameter. A returned result uses its
+    independent output parameter. If that operand also declares READ, the host
+    MUST issue an explicit whole-tensor `T.copy(input, result_storage)` before
+    launch; the kernel writes the result storage and leaves the input unchanged.
+    This seed copy currently requires a whole, compact GMEM parameter of the
+    result's exact type and launch-visible destination storage; otherwise lowering
+    MUST raise `LoweringError`. Function-owned buffers retain their existing
+    storage reuse, including rings and accumulators. Cross-boundary coalescing
+    is not performed.
     `Zeros` and `FullLike` share fill lowering; the scalar constant uses the
     destination dtype and requested value. Each fill is emitted in its producer's
-    scope; `Empty` emits no fill. Lowering does not add output or retained-call
-    copies. Carry entry and backedge copies execute the analyzed storage decisions.
+    scope; `Empty` emits no fill. Except for seeding an independent read/write result
+    before launch, lowering does not add output or retained-call copies. Carry entry and backedge copies execute the analyzed storage decisions.
     Slice starts MUST materialize on-demand Call results as TIR scalar operands,
     including Calls nested in dimension expressions. The materialized binding
     MUST be visible where the slice key is emitted.

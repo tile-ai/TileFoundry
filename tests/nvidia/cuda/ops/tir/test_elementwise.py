@@ -105,7 +105,7 @@ def test_binary_broadcasts_by_axis() -> None:
 
 def test_binary_rejects_different_local_broadcast_axes():
     module = cli.load_authored_ir(f"{OPS / 'binary_broadcast.py'}:ShardBroadcast")
-    with pytest.raises(ValueError, match="CUDA Binary rhs axis 1 has a different local extent or split"):
+    with pytest.raises(ValueError, match="CUDA pointwise rhs axis 1 has a different local extent or split"):
         tilefoundry.compile(module)
 
 

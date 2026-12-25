@@ -54,4 +54,4 @@ class MmHandwritten:
         32,
         1,
         1,
-    ))  # noqa: F821
+    ))

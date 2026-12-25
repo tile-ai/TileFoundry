@@ -1,9 +1,9 @@
 """Write the CUDA definitions of the C ABI launchers."""
 
 from tilefoundry import codegen
-from tilefoundry.ir import core
+from tilefoundry.ir import core, types
 
-from .abi import dtype_to_cpp, topology_enumerator
+from .abi import OBJECT_CPP, dtype_to_cpp, topology_enumerator
 
 DEFAULT_DYNAMIC_SMEM = 48 * 1024
 PLACEMENT_CTYPE = "tilefoundry::Placement"
@@ -48,6 +48,9 @@ class CudaLauncherEmitter(codegen.LauncherEmitter):
     def kernel_arguments(self, fn: core.PrimFunction, ctx: codegen.EmitContext) -> str:
         args = [PLACEMENT] if ctx.unit_ids else []
         for param in fn.params:
+            if isinstance(param.type, types.ObjectType):
+                args.append(f"*static_cast<const {OBJECT_CPP[param.type.kind]}*>({param.name})")
+                continue
             element = dtype_to_cpp(param.type.dtype.name)
             args.append(f"static_cast<{element}*>({param.name})")
             args.extend(f"static_cast<int>({codegen.extent_name(param, axis)})" for axis in codegen.dynamic_axes(param))

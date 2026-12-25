@@ -15,7 +15,7 @@ from tilefoundry.interfaces import valuation
 from tilefoundry.ir import core, expr, tir, types
 from tilefoundry_nvidia.cuda import target
 
-from .abi import ALLOCATION_BYTES, check_parameter_names, topology_enumerator
+from .abi import SMEM_BASE_BYTES, check_parameter_names, topology_enumerator
 from .emitter import CudaEmitter
 from .launcher import CudaLauncherEmitter
 
@@ -41,7 +41,7 @@ def preamble(launches, topologies, grid_barrier_state) -> str:
     return codegen.template.render(
         Path(__file__).parent / "templates",
         "cuda_preamble.cu.j2",
-        allocation_bytes=ALLOCATION_BYTES,
+        smem_base_bytes=SMEM_BASE_BYTES,
         program_topology=topology_enumerator(topologies[0].name if topologies else "cta"),
         topology_sizes=topology_sizes(geometry),
         dynamic_cta=geometry[0][0] is None,
@@ -159,6 +159,7 @@ class CudaLinkableModule(codegen.LinkableModule):
         project.enable_language("CUDA")
         project.include(files(__package__).joinpath("include"), cutlass_include())
         project.append(
+            "target_include_directories(${PROJECT_NAME} PRIVATE ${CMAKE_CUDA_TOOLKIT_INCLUDE_DIRECTORIES})\n"
             "set_target_properties(${PROJECT_NAME} PROPERTIES\n"
             "  CUDA_ARCHITECTURES OFF\n"
             "  CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON CUDA_EXTENSIONS OFF)\n"
@@ -170,4 +171,4 @@ class CudaLinkableModule(codegen.LinkableModule):
         )
 
 
-__all__ = ["CudaLinkableFunction", "CudaLinkableModule", "preamble"]
+__all__ = ["CudaLinkableFunction", "CudaLinkableModule", "cutlass_include", "preamble"]

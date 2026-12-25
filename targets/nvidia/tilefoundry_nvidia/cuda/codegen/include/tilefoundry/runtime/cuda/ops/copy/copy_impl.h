@@ -239,6 +239,14 @@ struct Copy {
             using SL = typename cute::remove_cvref_t<TDst>::shard_layout_type;
             move_slice<projected_step<TSrc, SL>(), slice_step<TDst>()>(
                 whole(src), whole(dst), s, d);
+        } else if constexpr (!tilefoundry::ShardTensorLike<TSrc> &&
+                             !tilefoundry::ShardTensorLike<TDst>) {
+            auto s = cute::make_tensor(src.data(),
+                                       reverse(cute::flatten(src.layout())));
+            auto d = cute::make_tensor(dst.data(),
+                                       reverse(cute::flatten(dst.layout())));
+            move_slice<slice_step<TSrc>(), slice_step<TDst>()>(
+                whole(src), whole(dst), s, d);
         } else {
             auto &&s = tilefoundry::local_tensor(src);
             auto &&d = tilefoundry::local_tensor(dst);
@@ -286,8 +294,12 @@ CUTE_HOST_DEVICE constexpr int async_bytes() {
 struct CopyAsync {
     template <class TSrc, class TDst>
     __device__ void operator()(TSrc const &src, TDst &dst) const {
-        auto &&s = tilefoundry::local_tensor(src);
-        auto &&d = tilefoundry::local_tensor(dst);
+        auto &&source = tilefoundry::local_tensor(src);
+        auto &&destination = tilefoundry::local_tensor(dst);
+        auto s = cute::make_tensor(source.data(),
+                                   reverse(cute::flatten(source.layout())));
+        auto d = cute::make_tensor(
+            destination.data(), reverse(cute::flatten(destination.layout())));
         using value_type =
             typename cute::remove_cvref_t<decltype(d)>::value_type;
         constexpr int bytes = async_bytes<decltype(s), decltype(d)>();

@@ -189,8 +189,6 @@ exempt = [
     "targets/nvidia/tilefoundry_nvidia/cuda/models/",
     "examples/",
     "src/tilefoundry/orchestrator/",
-    # Canonical printer output; the TIR printer ends every launch line with a noqa comment.
-    "tests/nvidia/cuda/fixtures/tir/",
 ]
 # Comment prefixes that address a tool; every one is a violation (C8).
 directive_prefixes = ["noqa", "type:", "pragma:", "ruff:", "pylint:", "pyright:", "mypy:", "fmt:", "isort:", "hygiene:"]
