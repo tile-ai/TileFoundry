@@ -31,7 +31,10 @@ STEPS = MappingProxyType({
 
 def tensor_layout(type_):
     """The element-address layout underlying a tensor's shard declaration."""
-    return type_.layout.layout if isinstance(type_.layout, types.ShardLayout) else type_.layout
+    layout = type_.layout
+    while isinstance(layout, types.ShardLayout):
+        layout = layout.layout
+    return layout
 
 
 def layout_offset(value):
@@ -458,14 +461,37 @@ class CudaLowering(transforms.Lowering):
         if not any(root is parameter for parameter in parameters):
             raise transforms.LoweringError("TMA global operand provenance root must be a kernel parameter")
         start = dim.as_dimension(services.normalize_dim(start))
-        elements = 1
-        for extent in root.type.shape:
-            elements = elements * extent if isinstance(elements, int) and isinstance(extent, int) else services.simplify_dim("mul", (elements, extent))
+        root_layout = types.plain_layout(tensor_layout(root.type))
+        while isinstance(root_layout, types.ShardLayout):
+            root_layout = root_layout.layout
+        if not isinstance(root_layout, types.Layout):
+            raise transforms.LoweringError(f"TMA global root must have a plain strided layout, got {root_layout}")
+        root_extents = types.flatten_to_tuple(root_layout.shape)
+        root_strides = types.flatten_to_tuple(root_layout.strides)
+        if any(
+            expr.static_dim_value(extent) != 1
+            and (static_stride := expr.static_dim_value(stride)) is not None
+            and static_stride < 0
+            for extent, stride in zip(root_extents, root_strides, strict=True)
+        ):
+            raise transforms.LoweringError(f"TMA global strides must be nonnegative, got {root_layout.strides}")
+        if any(expr.static_dim_value(extent) == 0 for extent in root_extents):
+            elements = 0
+        else:
+            root_span = types.cosize(root_layout)
+            root_offset = layout_offset(root)
+            if root_offset == 0:
+                elements = root_span
+            elif isinstance(root_offset, int) and isinstance(root_span, int):
+                elements = root_offset + root_span
+            else:
+                elements = services.simplify_dim("add", (root_offset, root_span))
+            elements = services.normalize_dim(elements)
         bounds = services.dim_range(elements)
         if bounds is None:
-            raise transforms.LoweringError("TMA kernel parameter element count has no upper bound")
+            raise transforms.LoweringError("TMA kernel parameter element span has no upper bound")
         if bounds[1] - 1 > 2**31 - 1:
-            raise transforms.LoweringError("TMA kernel parameter element count exceeds INT_MAX")
+            raise transforms.LoweringError("TMA kernel parameter element span exceeds INT_MAX")
         start_bounds = services.dim_range(start)
         if start_bounds is not None and (start_bounds[0] < -(2**31) or start_bounds[1] - 1 > 2**31 - 1):
             raise transforms.LoweringError("TMA start does not fit in 32 bits")
@@ -481,8 +507,20 @@ class CudaLowering(transforms.Lowering):
         strides = tuple(steps[id(run)] for run in runs)
         if strides[0] != 1:
             raise transforms.LoweringError(f"TMA leading global stride must be 1, got {strides[0]}")
+        if any(
+            (static_stride := expr.static_dim_value(stride)) is not None and static_stride < 0
+            for stride in strides[1:]
+        ):
+            raise transforms.LoweringError(f"TMA global strides must be nonnegative, got {strides}")
         span = sum((extent - 1) * stride for extent, stride in zip(box[1:], strides[1:], strict=True))
-        leading = elements - span if isinstance(elements, int) else services.simplify_dim("sub", (elements, span))
+        leading = (
+            elements - span
+            if isinstance(elements, int) and isinstance(span, int)
+            else services.normalize_dim(services.simplify_dim("sub", (elements, span)))
+        )
+        leading_bounds = services.dim_range(leading)
+        if leading_bounds is not None and leading_bounds[1] - 1 < 1:
+            raise transforms.LoweringError(f"TMA leading global dimension must be positive, got {leading}")
         layout = types.Layout((leading, *box[1:]), (1, *strides[1:]))
         for binding in self.map_bindings:
             if binding.root is root and (binding.layout, binding.box, binding.swizzle) == (layout, box, swizzle):
@@ -776,7 +814,13 @@ class CudaConvertHIRToTIR(transforms.ConvertHIRToTIR):
                                 if isinstance(dimension, expr.DimVar):
                                     sources[id(dimension)] = (actual, axis)
                     mutator = tir.launch.LaunchExtentMutator(sources, tir.launch.DIM_OPS, transforms.INDEX, core.ShapeOf)
-                    layout = types.Layout(tuple(mutator.visit(dimension) if isinstance(dimension, expr.Expr) else dimension for dimension in binding.layout.shape), binding.layout.strides)
+                    layout = types.Layout(
+                        tuple(
+                            mutator.visit(dimension) if isinstance(dimension, (expr.Expr, expr.DimVar)) else dimension
+                            for dimension in binding.layout.shape
+                        ),
+                        binding.layout.strides,
+                    )
                     call = expr.Call(cuda_memory.TensorMap(layout=layout, box=binding.box, swizzle=binding.swizzle), (tensor,), type=map_.type)
                     call.attach_metadata(expr.BindingMetadata(map_.name))
                     statements.append(core.LetStmt(map_, call))
