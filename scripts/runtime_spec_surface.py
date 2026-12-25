@@ -58,6 +58,7 @@ REGIONS: dict[str, str] = {
     "ops-dot": "cuda/ops/dot.cuh",
     "ops-elementwise": "cuda/ops/elementwise.cuh",
     "ops-mma": "cuda/ops/mma.cuh",
+    "ops-wgmma": "cuda/ops/wgmma.cuh",
     "ops-reduce": "cuda/ops/reduce.cuh",
     "ops-sync": "cuda/ops/sync.cuh",
     "ops-copy-async-bulk": "cuda/ops/copy_async_bulk.cuh",
@@ -127,6 +128,7 @@ template <unsigned long...> struct index_sequence {};
 template <unsigned long N> using make_index_sequence = index_sequence<N>;
 }
 namespace cute {
+namespace SM90::GMMA { enum class Major { K, MN }; }
 template <class...> struct Layout; template <class...> struct ComposedLayout;
 template <class...> struct tuple; template <int> struct Int; struct identity;
 template <class> struct remove_cvref { using type = int; };

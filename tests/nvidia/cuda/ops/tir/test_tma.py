@@ -14,6 +14,7 @@ import torch
 import tilefoundry
 from tilefoundry import cli, verifier
 from tilefoundry.dsl import *
+from tilefoundry.interfaces import schedule, verify
 from tilefoundry.ir import core, expr, types
 from tilefoundry_nvidia import cuda
 from tilefoundry_nvidia.cuda.ir.tir import memory
@@ -35,6 +36,22 @@ def test_tensor_map_box_swizzle_uses_element_indices(dtype, mode):
     assert declared.match(layout, captures) is not None
     wrong_units = replace(layout, inner=replace(layout.inner, base=layout.inner.base + 1))
     assert declared.match(wrong_units, captures) is None
+
+
+@pytest.mark.parametrize("offset", (0, 32, 64, 256))
+def test_tensor_map_window_requires_128_byte_alignment(offset):
+    """A SW64 window may start inside its period, at a 128-byte boundary."""
+    src = TensorType.from_shape((8, 32), DType.bf16, storage="gmem")
+    dst = replace(src, storage=expr.StorageKind.SMEM,
+                  layout=ComposedLayout(Swizzle(2, 3, 3), offset, Layout((8, 32), (32, 1))))
+    operands = tuple(expr.Var(name=name, type=type_) for name, type_ in (("src", src), ("dst", dst)))
+    mesh = Mesh((Topology("thread", 32),), Layout((32,), (1,)))
+    if offset == 32:
+        with pytest.raises(schedule.RefusalError, match=r"offset.*128") as refusal:
+            schedule.check_call(memory.CopyAsyncTensor(), operands, mesh, ctx=verify.Context())
+        assert dict(refusal.value.path)["offset"] == offset
+    else:
+        schedule.check_call(memory.CopyAsyncTensor(), operands, mesh, ctx=verify.Context())
 
 
 def _pf(src, dst, bar=_BAR) -> core.PrimFunction:

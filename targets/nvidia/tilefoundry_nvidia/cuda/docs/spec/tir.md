@@ -240,8 +240,9 @@ T.tiled_mma(acc, lhs, rhs, atom=T.cuda.sm80.Mma())
 
 There is one TIR MMA op: `T.tiled_mma`. There is no optional-atom or bare-MMA
 path. Per-target emission dispatches on the atom ([target](./target.md)). The
-current CUDA emitter accepts the SM80 and SM89 declarations. It rejects WGMMA,
-because this stage provides no WGMMA runtime emitter.
+CUDA emitter accepts SM80, SM89, and SM90 WGMMA declarations through their
+runtime entries. SM90 uses one CuTe instruction for every supported `n`, dtype,
+form and major combination.
 
 Completion ([analysis §2](./analysis.md#2-completion-registry))
 follows the atom. The SM80 and SM89 MMAs complete on return. Every effect of a
@@ -328,6 +329,9 @@ class CopyAsyncTensor(Op):
     It has one contiguous mode, and every other byte stride is a multiple of 16.
     The shared end is an at-most-five-dimensional box, each extent at most
     256, optionally using a 32-, 64-, or 128-byte TMA swizzle.
+    A swizzled shared window MUST have `offset * element_bytes % 128 == 0`;
+    its offset need not be a multiple of the swizzle period. Admission MUST
+    reject offsets that do not meet this 128-byte alignment requirement.
   - Both ends walk the same tile modes. The execution mesh is one aligned warp,
     preceded by zero or more size-one modes with arbitrary strides. The whole
     matched layout MUST be forward and injective; its offset is a multiple of 32.

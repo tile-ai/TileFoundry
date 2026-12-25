@@ -8,12 +8,11 @@ backing cute tensor / gmem pointer).
 from __future__ import annotations
 
 from tilefoundry import codegen
-from tilefoundry.ir import expr, types
+from tilefoundry.ir import dim, expr, types
 from tilefoundry.ir.hir import tensor
 from tilefoundry.ir.tir import memory
 from tilefoundry_nvidia.cuda import target
 from tilefoundry_nvidia.cuda.codegen import abi, context
-from tilefoundry_nvidia.cuda.codegen.tir import cute_layout
 
 from . import tensor_view
 
@@ -33,8 +32,7 @@ def emit(node: expr.Call, ctx: context.Context) -> str:
                 raise NotImplementedError(
                     "CUDA pointer slices require a plain source layout or a register shard"
                 )
-            coords = ", ".join(ctx.scalar(start) for start in tensor_view.window_starts(source))
-            offset = f"{cute_layout.render_layout_value(layout, ctx)}(cute::make_coord({coords}))"
+            offset = ctx.scalar(dim.as_dimension(layout(tensor_view.window_starts(source))))
         return f"({pointer} + {offset})"
     if isinstance(source, expr.Call) and isinstance(source.target, memory.TensorView):
         return ctx.expr(source.args[0])

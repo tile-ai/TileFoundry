@@ -3,7 +3,8 @@
 The transfer layout states each descriptor's contiguous run. B spans 32 bf16
 values across N and therefore uses its widest 64-byte swizzle; A remains the
 unswizzled K-major descriptor, whose 16-element K row is 32 bytes. The atom and
-accumulator otherwise match the K-major baseline fixture.
+accumulator otherwise match the K-major baseline fixture. B uses a window 128
+bytes into its allocation, outside the 512-byte swizzle period boundary.
 """
 
 from tilefoundry.dsl import *
@@ -54,14 +55,14 @@ class WGMMA_SWIZZLED_SMEM:
                         )
                         rhs_ring = tf.empty(
                             Tensor[
-                                (16, 32), "bf16",
-                                Layout(((2, 8), (1, 32)), ((256, 32), (512, 1))) | Swizzle(2, 3, 3),
+                                (18, 32), "bf16",
+                                Layout((18, 32), (32, 1)) | Swizzle(2, 3, 3),
                                 "smem",
                             ],
                             buffers=STAGES,
                         )
                         rhs = tf.schedule(
-                            (b[k, :], rhs_ring),
+                            (b[k, :], rhs_ring[2:18, :]),
                             op=T.copy_async_tensor(),
                         )
 

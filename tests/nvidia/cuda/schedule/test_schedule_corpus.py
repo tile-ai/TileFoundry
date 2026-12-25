@@ -6,6 +6,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from math import prod
 from pathlib import Path
+from shutil import which
 from types import MappingProxyType
 
 import pytest
@@ -366,6 +367,15 @@ def _host_launch(case, lowered, function):
         assert lowered.entry == function.name
 
 
+def _gemm_inputs(m, n, k, *, dtype=torch.bfloat16, a_mn=False, b_k=False, transpose_a=False):
+    def matrix(rows, columns, column_major):
+        shape = (columns, rows) if column_major else (rows, columns)
+        values = (torch.arange(rows * columns, device="cuda", dtype=torch.float32) % 11 - 5).reshape(shape)
+        return values.T.to(dtype) if column_major else values.to(dtype)
+    a, b = matrix(m, k, a_mn), matrix(k, n, b_k)
+    return (a.T.contiguous() if transpose_a else a), b
+
+
 def _execute(case, module, lowered):
     if not torch.cuda.is_available():
         pytest.skip("requires CUDA")
@@ -373,7 +383,11 @@ def _execute(case, module, lowered):
     original_inputs = tuple(value.clone() for value in inputs)
     reference = case.reference(module, *inputs)
     runtime = tilefoundry.compile(lowered)
-    actual = runtime(*inputs)
+    scratch = tuple(
+        torch.empty(param.type.shape, dtype=evaluator.to_torch_dtype(param.type.dtype), device="cuda")
+        for param in runtime.type.input_params[len(inputs):]
+    )
+    actual = runtime(*inputs, *scratch)
     torch.cuda.synchronize()
     torch.testing.assert_close(actual, reference, rtol=0, atol=0, check_device=False)
     for value, original in zip(inputs, original_inputs, strict=True):
@@ -657,6 +671,9 @@ class GemmTmaStore(ScheduleCase):
     )
 
     def guard(self, state, problems):
+        if which("nvcc") is None:
+            pytest.skip("requires the CUDA compiler")
+        tilefoundry.compile(state.lowered)
         result = state.result
         liveness = expr.get_metadata(result.function, analysis.LivenessMetadata)
         local = {id(node) for node in core.collect_exprs(result.function.body)}
@@ -887,6 +904,11 @@ class WgmmaBMnMajorGroupedN64(PhysicalSlots):
 
 @case
 class WgmmaBMnMajorWideLbo(PhysicalSlots):
+    execute: bool = True
+    inputs: Callable = lambda: (
+        _gemm_inputs(64, 128, 16, dtype=torch.float16)[0],
+        _gemm_inputs(64, 128, 32, dtype=torch.float16)[1],
+    )
     path: Path = ROOT / "hir/wgmma_b_mn_major_wide_lbo.py"
     smem_peak: int = 16384
     rmem_peaks: Mapping[str, RmemPeak] = MappingProxyType(
@@ -1089,6 +1111,11 @@ class WgmmaRepeatAlongNOrder(WgmmaPrice):
 
 @case
 class WgmmaRsAFromAccumulator(WgmmaPrice):
+    execute: bool = True
+    inputs: Callable = lambda: (
+        *_gemm_inputs(64, 16, 32),
+        _gemm_inputs(64, 32, 16)[1],
+    )
     path: Path = ROOT / "hir/wgmma_rs_a_from_accumulator.py"
     smem_peak: int = 5_120
     mbarriers: int = 8
@@ -1470,6 +1497,8 @@ EXPECTED = {
         candidates_refusal="source has no unscheduled candidate site",
     ),
     "hir/wgmma_a_k_major": dict(
+        execute=True,
+        inputs=lambda: _gemm_inputs(64, 32, 64, dtype=torch.float8_e4m3fn, b_k=True, transpose_a=True),
         smem_peak=6_144,
         mbarriers=8,
         rmem_peaks={
@@ -1480,6 +1509,8 @@ EXPECTED = {
         },
     ),
     "hir/wgmma_a_mn_major": dict(
+        execute=True,
+        inputs=lambda: _gemm_inputs(64, 32, 32, a_mn=True),
         smem_peak=6_144,
         mbarriers=8,
         rmem_peaks={
@@ -1524,6 +1555,8 @@ EXPECTED = {
         },
     ),
     "hir/wgmma_cp_async_loads": dict(
+        execute=True,
+        inputs=lambda: _gemm_inputs(64, 32, 32),
         smem_peak=6_144,
         rmem_peaks={
             "thread@128:128#0": RmemPeak(8_192, "64x32 f32 zero accumulator"),
@@ -1553,7 +1586,9 @@ EXPECTED = {
         },
     ),
     "hir/wgmma_k_slices_of_wide_run": dict(
-        smem_peak=12_288,
+        execute=True,
+        inputs=lambda: _gemm_inputs(64, 32, 64),
+        smem_peak=20_480,
         mbarriers=8,
         rmem_peaks={
             "thread@128:128#0": RmemPeak(8_192, "64x32 f32 zero accumulator"),
@@ -1583,6 +1618,8 @@ EXPECTED = {
         },
     ),
     "hir/wgmma_rs_a_from_smem": dict(
+        execute=True,
+        inputs=lambda: _gemm_inputs(64, 32, 64, dtype=torch.float8_e4m3fn, b_k=True),
         smem_peak=6_144,
         mbarriers=8,
         rmem_peaks={
@@ -1596,7 +1633,9 @@ EXPECTED = {
         },
     ),
     "hir/wgmma_swizzled_smem": dict(
-        smem_peak=6_144,
+        execute=True,
+        inputs=lambda: _gemm_inputs(64, 32, 32),
+        smem_peak=7_168,
         mbarriers=8,
         rmem_peaks={
             "thread@128:128#0": RmemPeak(8_192, "64x32 f32 zero accumulator"),

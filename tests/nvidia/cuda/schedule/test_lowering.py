@@ -957,6 +957,26 @@ class UnalignedTmaWindow:
             _finalized(module)
 
 
+@pytest.mark.parametrize("offset", (4, 8))
+def test_wgmma_lowering_checks_full_shared_window_start(offset):
+    source = (FIXTURES / "schedule/hir/wgmma_b_mn_major_wide_lbo.py").read_text()
+    for old, new in (
+        ('"f16"', '"bf16"'),
+        ('Layout(((8, 8), 16), ((512, 64), 1))', 'Layout(((8, 8), 32), ((512, 64), 1))'),
+        ('tf.empty(Tensor[(64, 16), "bf16", A_SMEM, "smem"])',
+         f'tf.empty(Tensor[(64, 32), "bf16", A_SMEM, "smem"])[:, {offset}:{offset + 16}]'),
+    ):
+        replaced = source.replace(old, new)
+        assert replaced != source
+        source = replaced
+    module = reload(source, "MnMajorB")
+    if offset == 4:
+        with pytest.raises(transforms.LoweringError, match="WGMMA shared window element offset 4 requires 16-byte alignment"):
+            _finalized(module)
+    else:
+        verifier.verify_module(_finalized(module))
+
+
 def test_lowering_rejects_readwrite_input_window_seed_copy():
     module = cli.load_authored_ir(str(FIXTURES / "diagnostics/lowering_readwrite_input_window.py"))
     with pytest.raises(transforms.LoweringError, match="caller-owned read/write operand requires a whole compact global tensor copy before launch"):

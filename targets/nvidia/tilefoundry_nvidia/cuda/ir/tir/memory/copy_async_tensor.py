@@ -65,9 +65,10 @@ def tma_box_pattern(dtype: str, *, allow_partial=False) -> pattern.Switch:
         leading = f"dim{index}"
         base = pattern.Wildcard("swizzle_base")
         dims = (dim_wildcard(leading), *rest)
+        offset = pattern.Wildcard("offset")
         boxes[mode] = pattern.ComposedLayout(
             pattern.Swizzle(mode.value.bit_length() - 5, base, 3),
-            0,
+            offset,
             pattern.Layout(
                 predicates=(
                     pattern.Strided(allow_partial=allow_partial),
@@ -82,9 +83,17 @@ def tma_box_pattern(dtype: str, *, allow_partial=False) -> pattern.Switch:
                     *rest_formulas,
                 )
             ),
-            predicates=(pattern.Bits(dtype) * pattern.Table((1, 2, 4, 8, 16))[base] == 128,),
+            predicates=(
+                pattern.Bits(dtype) * pattern.Table((1, 2, 4, 8, 16))[base] == 128,
+            ),
         )
-    return pattern.Switch(SWIZZLE_PLACE, boxes)
+    return pattern.Switch(
+        SWIZZLE_PLACE, boxes,
+        predicates=(
+            pattern.In(pattern.Wildcard(SWIZZLE_PLACE), (TmaSwizzle.NONE,))
+            | (pattern.Wildcard("offset") * (pattern.Bits(dtype) // 8) % 128 == 0),
+        ),
+    )
 
 
 def tensor_map_box(type_):

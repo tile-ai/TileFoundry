@@ -41,15 +41,15 @@ class WGMMA_K_SLICES_OF_WIDE_RUN:
                     4096,
                     dtype="bf16",
                     storage="smem",
-                    layout=Layout(((8, 8), (2, 16)), ((256, 32), (16, 1))) | Swizzle(2, 3, 3),
-                    shape=(64, 32),
+                    layout=Layout(((16, 8), (2, 16)), ((256, 32), (16, 1))) | Swizzle(2, 3, 3),
+                    shape=(128, 32),
                 )
                 lhs_ring_2 = T.tensor_view(
-                    8192,
+                    12288,
                     dtype="bf16",
                     storage="smem",
-                    layout=Layout(((8, 8), (2, 16)), ((256, 32), (16, 1))) | Swizzle(2, 3, 3),
-                    shape=(64, 32),
+                    layout=Layout(((16, 8), (2, 16)), ((256, 32), (16, 1))) | Swizzle(2, 3, 3),
+                    shape=(128, 32),
                 )
                 lhs_ring_stages = (
                 lhs_ring_1,
@@ -79,13 +79,18 @@ class WGMMA_K_SLICES_OF_WIDE_RUN:
                     T.sync(scope)
                     with scope[:1, :32] as scope_2:
                         lhs_ring_3 = lhs_ring_stages[(k // 32) % 2]
-                        mbarriers = T.tensor_view(
-                            12288, dtype="i64", storage="smem", layout=(8,), shape=(8,)
+                        value = T.tensor_view(
+                            T.ptr_of(lhs_ring_3),
+                            layout=(64, 32) + 2048 | Swizzle(2, 3, 3),
+                            shape=(64, 32),
                         )
-                        T.cuda.copy_async_tensor_tx(a_map, k, lhs_ring_3, mbarriers)
+                        mbarriers = T.tensor_view(
+                            20480, dtype="i64", storage="smem", layout=(8,), shape=(8,)
+                        )
+                        T.cuda.copy_async_tensor_tx(a_map, k, value, mbarriers)
                         rhs_ring_3 = rhs_ring_stages[(k // 32) % 2]
                         mbarriers_1 = T.tensor_view(
-                            12288, dtype="i64", storage="smem", layout=(8,), shape=(8,)
+                            20480, dtype="i64", storage="smem", layout=(8,), shape=(8,)
                         )
                         T.cuda.copy_async_tensor_tx(b_map, 32 * k, rhs_ring_3, mbarriers_1)
                     T.sync(scope)
@@ -94,13 +99,27 @@ class WGMMA_K_SLICES_OF_WIDE_RUN:
                     ) as scope_3:
                         T.wgmma_fence()
                         lhs_ring_4 = lhs_ring_stages[(k // 32) % 2]
+                        value_1 = T.tensor_view(
+                            T.ptr_of(lhs_ring_4),
+                            layout=(64, 32) + 2048 | Swizzle(2, 3, 3),
+                            shape=(64, 32),
+                        )
+                        tile = T.tensor_view(
+                            T.ptr_of(value_1),
+                            layout=Layout(((8, 8), (2, 16)), ((256, 32), (16, 1))) + 2048 | Swizzle(2, 3, 3),
+                            shape=(64, 32),
+                        )
                         rhs_ring_4 = rhs_ring_stages[(k // 32) % 2]
                         acc_view = T.tensor_view(
                             T.ptr_of(acc),
                             layout=((4 @ scope_3.warp, 2, 8 @ scope_3.lane8, 4, 4 @ scope_3.lane4, 2), (16, 8, 1, 512, 128, 64)),
                             shape=(64, 32),
                         )
-                        lhs_view = lhs_ring_4[0:0 + 64, 0:0 + 16]
+                        lhs_view = T.tensor_view(
+                            T.ptr_of(tile[0:0 + 64, 0:0 + 16]),
+                            layout=Layout(((8, 8), 16), ((256, 32), 1)) + 2048 | Swizzle(2, 3, 3),
+                            shape=(64, 16),
+                        )
                         rhs_view = rhs_ring_4[0:0 + 16, 0:0 + 32]
                         T.tiled_mma(
                             acc_view,
@@ -114,8 +133,8 @@ class WGMMA_K_SLICES_OF_WIDE_RUN:
                             shape=(64, 32),
                         )
                         lhs_view_1 = T.tensor_view(
-                            T.ptr_of(lhs_ring_4[0:0 + 64, 16:16 + 16]),
-                            layout=Layout(((8, 8), 16), ((256, 32), 1)) + 16 | Swizzle(2, 3, 3),
+                            T.ptr_of(tile[0:0 + 64, 16:16 + 16]),
+                            layout=Layout(((8, 8), 16), ((256, 32), 1)) + 2064 | Swizzle(2, 3, 3),
                             shape=(64, 16),
                         )
                         rhs_view_1 = rhs_ring_4[16:16 + 16, 0:0 + 32]
@@ -156,4 +175,4 @@ class WGMMA_K_SLICES_OF_WIDE_RUN:
         256,
         1,
         1,
-    ), dynamic_smem=12352)
+    ), dynamic_smem=20544)

@@ -454,6 +454,8 @@ layouts without recovering the source tensor.
 The entry takes tensors. It reads the transfer shape, the strides, the element types and the share that this unit owns from the operand `ShardLayout`s. The move width comes from those layouts and from where the two slices start.
 
 - constraints:
+  - When both operands are unsharded, pair their row-major logical indices,
+    including when their nested mode profiles differ.
   - **The move width is a property of the operands, not of the call.** The widest candidate is the run over which both *projected* layouts are contiguous, when both hold the same element type, capped by the alignment of both layouts and by 16 bytes. CuTe recasts each mode by the width as the mode stands, so the candidate narrows until every stride of both layouts is a multiple or a divisor of it. [§2.4.1](#241-tensor_viewshard_tensorcuh) derives those layouts statically from the shard layout and the mesh.
   - Operands of different element types share no run, so a dtype change takes the element path.
   - The implementation derives each projected slice's offset divisibility from
@@ -720,6 +722,36 @@ inline void encode_tensor_map(CUtensorMap *out, DType dtype, void *pointer,
   - Encoding failure raises a host RuntimeError that identifies the map and
     includes the driver's numeric error code. Entry-point lookup errors also
     report runtime and query status codes.
+
+#### 2.6.12 `ops/wgmma.cuh`
+
+<!-- generated: ops-wgmma -->
+```cpp
+// targets/nvidia/tilefoundry_nvidia/cuda/codegen/include/tilefoundry/runtime/cuda/ops/wgmma.cuh
+template <class Op, cute::SM90::GMMA::Major AMajor,
+          cute::SM90::GMMA::Major BMajor, class A, class B, class C>
+__device__ __forceinline__ void wgmma(A const &a, B const &b, C &c);
+```
+<!-- /generated -->
+
+- constraints:
+  - `Op` is a CuTe `MMA_64x{n}x{k}` F32-accumulating operation, selected by
+    `n`, dtype, SS/RS form and major modes. Both the main and extended SM90
+    CuTe headers are included, covering every multiple of 8 from 8 to 256.
+    The operation is one asynchronous instruction; surrounding TIR provides
+    fence, commit and wait group steps.
+  - Shared descriptors use `local_tensor` and its full element offset. Each
+    logical axis's nested modes reverse to CuTe's first-mode-fast order;
+    B then swaps its logical axes to `(N,K)`. Swizzle alone converts to bytes
+    with `cute::downcast<sizeof(T)>` on the pointer, while layout strides stay
+    in elements. `make_gmma_desc<Major>` checks the canonical layout.
+    Roots are aligned to the swizzle period; descriptors retain CuTe's zero
+    `base_offset`, so swizzling uses absolute shared addresses even for
+    windows whose offsets are not multiples of that period.
+  - Accumulator registers exchange their stride-8 and stride-64 modes before
+    `Op::fma`. RS A packs each pair of 16-bit or group of four 8-bit K values
+    into a register, retaining the row and high-K modes in CuTe order.
+    FMA arguments refer directly to the accumulator's registers.
 
 ### 2.7 `cuda/utility/`
 

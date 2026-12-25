@@ -3,16 +3,6 @@
 
 namespace detail::tensor_map {
 
-template <class Tensor> __device__ auto shared_pointer(Tensor const &tensor) {
-    auto local = tilefoundry::local_tensor(tensor);
-    auto pointer = local.data();
-    if constexpr (cute::is_composed_layout<
-                      cute::remove_cvref_t<decltype(local.layout())>>::value)
-        return cute::raw_pointer_cast(pointer + local.layout().offset());
-    else
-        return cute::raw_pointer_cast(pointer);
-}
-
 template <size_t... Is>
 __device__ void load(CUtensorMap const &map, int start, void *shared,
                      uint64_t *bar, std::index_sequence<Is...>) {
@@ -29,7 +19,7 @@ template <class ExecutionMesh, int Rank, class Op, class Shared>
 __device__ void complete_store(CUtensorMap const &map, int start,
                                Shared const &shared) {
     if (copy_async_bulk_impl::first_thread<ExecutionMesh>()) {
-        store<Op>(map, start, shared_pointer(shared),
+        store<Op>(map, start, detail::shared_pointer(shared),
                   std::make_index_sequence<Rank - 1>{});
         asm volatile("cp.async.bulk.commit_group;" ::: "memory");
         asm volatile("cp.async.bulk.wait_group 0;" ::: "memory");
@@ -57,8 +47,7 @@ __device__ void copy_async_tensor_tx(CUtensorMap const &map, int start,
             "state, [%0], %1; }" ::"r"(address),
             "r"(bytes)
             : "memory");
-        detail::tensor_map::load(map, start,
-                                 detail::tensor_map::shared_pointer(shared),
+        detail::tensor_map::load(map, start, detail::shared_pointer(shared),
                                  bar, std::make_index_sequence<Rank - 1>{});
         int complete;
         do {

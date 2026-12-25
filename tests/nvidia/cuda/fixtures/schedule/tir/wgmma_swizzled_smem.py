@@ -38,14 +38,14 @@ class WGMMA_SWIZZLED_SMEM:
                 with Mesh(scope[1:], layout=(4, 8, 4), names=("warp", "lane8", "lane4")) as scope_1:
                     T.fill(acc, 0.0)
                 lhs_ring_1 = T.tensor_view(
-                    2048,
+                    3072,
                     dtype="bf16",
                     storage="smem",
                     layout=Layout(((8, 8), (2, 8)), ((128, 8), (64, 1))),
                     shape=(64, 16),
                 )
                 lhs_ring_2 = T.tensor_view(
-                    4096,
+                    5120,
                     dtype="bf16",
                     storage="smem",
                     layout=Layout(((8, 8), (2, 8)), ((128, 8), (64, 1))),
@@ -59,15 +59,15 @@ class WGMMA_SWIZZLED_SMEM:
                     0,
                     dtype="bf16",
                     storage="smem",
-                    layout=Layout(((2, 8), (1, 32)), ((256, 32), (0, 1))) | Swizzle(2, 3, 3),
-                    shape=(16, 32),
+                    layout=(18, 32) | Swizzle(2, 3, 3),
+                    shape=(18, 32),
                 )
                 rhs_ring_2 = T.tensor_view(
-                    1024,
+                    1536,
                     dtype="bf16",
                     storage="smem",
-                    layout=Layout(((2, 8), (1, 32)), ((256, 32), (0, 1))) | Swizzle(2, 3, 3),
-                    shape=(16, 32),
+                    layout=(18, 32) | Swizzle(2, 3, 3),
+                    shape=(18, 32),
                 )
                 rhs_ring_stages = (
                 rhs_ring_1,
@@ -80,14 +80,19 @@ class WGMMA_SWIZZLED_SMEM:
                     with scope[:1, :32] as scope_2:
                         lhs_ring_3 = lhs_ring_stages[(k // 16) % 2]
                         mbarriers = T.tensor_view(
-                            6144, dtype="i64", storage="smem", layout=(8,), shape=(8,)
+                            7168, dtype="i64", storage="smem", layout=(8,), shape=(8,)
                         )
                         T.cuda.copy_async_tensor_tx(a_map, k, lhs_ring_3, mbarriers)
                         rhs_ring_3 = rhs_ring_stages[(k // 16) % 2]
-                        mbarriers_1 = T.tensor_view(
-                            6144, dtype="i64", storage="smem", layout=(8,), shape=(8,)
+                        value = T.tensor_view(
+                            T.ptr_of(rhs_ring_3),
+                            layout=(16, 32) + 64 | Swizzle(2, 3, 3),
+                            shape=(16, 32),
                         )
-                        T.cuda.copy_async_tensor_tx(b_map, 32 * k, rhs_ring_3, mbarriers_1)
+                        mbarriers_1 = T.tensor_view(
+                            7168, dtype="i64", storage="smem", layout=(8,), shape=(8,)
+                        )
+                        T.cuda.copy_async_tensor_tx(b_map, 32 * k, value, mbarriers_1)
                     T.sync(scope)
                     with Mesh(
                         scope[1:], layout=(4, 8, 4), names=("warp", "lane8", "lane4")
@@ -95,15 +100,25 @@ class WGMMA_SWIZZLED_SMEM:
                         T.wgmma_fence()
                         lhs_ring_4 = lhs_ring_stages[(k // 16) % 2]
                         rhs_ring_4 = rhs_ring_stages[(k // 16) % 2]
+                        value_1 = T.tensor_view(
+                            T.ptr_of(rhs_ring_4),
+                            layout=(16, 32) + 64 | Swizzle(2, 3, 3),
+                            shape=(16, 32),
+                        )
                         acc_view = T.tensor_view(
                             T.ptr_of(acc),
                             layout=((4 @ scope_3.warp, 2, 8 @ scope_3.lane8, 4, 4 @ scope_3.lane4, 2), (16, 8, 1, 512, 128, 64)),
                             shape=(64, 32),
                         )
+                        rhs_view = T.tensor_view(
+                            T.ptr_of(value_1),
+                            layout=(16, 32) + 64 | Swizzle(2, 3, 3),
+                            shape=(16, 32),
+                        )
                         T.tiled_mma(
                             acc_view,
                             lhs_ring_4,
-                            rhs_ring_4,
+                            rhs_view,
                             atom=T.cuda.sm90.Wgmma(n=32, dtype="bf16", form=T.cuda.sm90.Form.SS, a_major=T.cuda.sm90.Major.K, b_major=T.cuda.sm90.Major.MN),
                         )
                 T.fill(out, 0.0)
@@ -137,4 +152,4 @@ class WGMMA_SWIZZLED_SMEM:
         256,
         1,
         1,
-    ), dynamic_smem=6208)
+    ), dynamic_smem=7232)

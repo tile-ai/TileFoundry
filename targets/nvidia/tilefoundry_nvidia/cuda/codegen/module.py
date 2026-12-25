@@ -171,4 +171,4 @@ class CudaLinkableModule(codegen.LinkableModule):
         )
 
 
-__all__ = ["CudaLinkableFunction", "CudaLinkableModule", "preamble"]
+__all__ = ["CudaLinkableFunction", "CudaLinkableModule", "cutlass_include", "preamble"]

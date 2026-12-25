@@ -116,6 +116,8 @@ class CudaLowering(Lowering):
     from its aligned storage root, multiplied by the element byte width, is a
     multiple of 128. This includes plain pointer slices and composed-layout
     offsets; an unprovable dynamic displacement raises `LoweringError`.
+    WGMMA shared operands require the same proof with a 16-byte multiple,
+    including offsets hidden by broadcast instruction matching.
 
 ### 7.3 `insert_default_host_entry`
 

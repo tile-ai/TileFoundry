@@ -18,7 +18,7 @@ from tilefoundry.passes.transforms import convert_hir_to_tir
 from tilefoundry_nvidia.cuda import analysis
 from tilefoundry_nvidia.cuda import target as cuda_target
 from tilefoundry_nvidia.cuda.ir.tir import memory as cuda_memory
-from tilefoundry_nvidia.cuda.ir.tir import sync
+from tilefoundry_nvidia.cuda.ir.tir import nn, sync
 
 STEPS = MappingProxyType({
     (analysis.StepKind.COMMIT, analysis.Group.CP_ASYNC): lambda step: tir.async_copy.CpAsyncCommit(),
@@ -384,6 +384,16 @@ class CudaLowering(transforms.Lowering):
             locals_ = self.local_operands(op, issue, ctx)
             self.issue_at_points(call, op, issue, locals_, ctx, emit)
         return self.result_value(call, issue)
+
+    def visit_T_TiledMma(self, call, op, operands, ctx):
+        def emit(issued_op, issued):
+            if isinstance(op.atom, nn.wgmma.Wgmma):
+                for value in issued[1:3]:
+                    if value.type.storage is expr.StorageKind.SMEM:
+                        self.check_shared_alignment(value, 16, "WGMMA", ctx)
+            ctx.builder.add(core.Evaluate(issued_op, issued))
+
+        return self.default_visit_T(call, op, operands, ctx, emit)
 
     def origin(self, value, ctx):
         """The storage root and complete element displacement of one address recipe.
