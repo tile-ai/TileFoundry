@@ -18,8 +18,7 @@ from tests.nvidia.cuda.schedule._support import (
     _UnstatedInstruction,
     entry_function,
 )
-from tilefoundry import analysis, build, cli, inspection, services, verifier
-from tilefoundry.codegen.cpu.emitter import HostEmitter
+from tilefoundry import analysis, build, cli, codegen, inspection, services, verifier
 from tilefoundry.interfaces import access, schedule, typeinfer
 from tilefoundry.ir import core, dim, expr, hir, types
 from tilefoundry.ir.hir import tensor
@@ -29,7 +28,6 @@ from tilefoundry.schedule import finalize
 from tilefoundry.target import cpu
 from tilefoundry_nvidia import cuda
 from tilefoundry_nvidia.cuda import codegen as cuda_codegen
-from tilefoundry_nvidia.cuda.codegen.tir.memory import copy_async_tensor as tma_cg
 from tilefoundry_nvidia.cuda.ir.tir import nn
 from tilefoundry_nvidia.cuda.passes import transforms as passes_transforms
 
@@ -989,14 +987,14 @@ def test_lowering_rejects_readwrite_input_window_seed_copy():
 
 def _emitted_tma_maps_and_cuda(lowered):
     maps = {}
+    built = codegen.build_module(lowered)
+    host_src = "\n".join(part.source for part in built if part.language == "cpp")
     for fn in lowered.functions:
         if isinstance(fn.target, cpu.Target):
-            em = HostEmitter(target=fn.target)
             for stmt in fn.body.body:
                 val = getattr(stmt, "value", None)
                 if val is not None and type(getattr(val, "target", None)).__name__ == "TensorMap":
-                    ctx = em.context(module=lowered)
-                    maps[stmt.var.name] = (val.target, tma_cg.emit_map(val, ctx))
+                    maps[stmt.var.name] = (val.target, host_src)
     dev_fn = next(f for f in lowered.functions if not isinstance(f.target, cpu.Target))
     cuda_src = "\n".join(cuda_codegen.CudaEmitter(target=dev_fn.target).write(dev_fn).lines)
     return maps, cuda_src
@@ -1004,7 +1002,7 @@ def _emitted_tma_maps_and_cuda(lowered):
 
 @pytest.mark.parametrize("ld", (72, 128))
 def test_tensor_map_lowering_strided_single_cta_uses_physical_span(ld):
-    """Non-compact strided GMEM `(64, 64):(ld, 1)` must emit leading dim `64`, not negative `64*64 - 63*ld`."""
+    """Non-compact strided GMEM (64, 64):(ld, 1) emits leading dim 64, not a negative value."""
     source = f'''
 from tilefoundry.dsl import *
 from tilefoundry_nvidia import cuda
@@ -1030,7 +1028,7 @@ class StridedTmaSingle:
 
 @pytest.mark.parametrize("ld", (72, 128))
 def test_tensor_map_lowering_strided_two_ctas_covers_cta1_without_overrun(ld):
-    """Two-CTA strided GMEM `(128, 64):(ld, 1)` must keep CTA 1 in-bounds and cap at `cosize - 1`."""
+    """Two-CTA strided GMEM (128, 64):(ld, 1) keeps CTA 1 in-bounds and caps at cosize - 1."""
     source = f'''
 from tilefoundry.dsl import *
 from tilefoundry_nvidia import cuda
@@ -1055,7 +1053,7 @@ class StridedTmaTwoCtas:
     maps, cuda_src = _emitted_tma_maps_and_cuda(lowered)
     x_op, x_cpp = maps["x_map"]
     expected_cosize = 127 * ld + 63 + 1
-    expected_leading = expected_cosize - 63 * ld  # 64 * ld + 64
+    expected_leading = expected_cosize - 63 * ld
     cta1_max_coord0 = 64 * ld + 63
     assert x_op.layout == types.Layout((expected_leading, 64), (1, ld))
     assert cta1_max_coord0 < x_op.layout.shape[0]
@@ -1065,7 +1063,7 @@ class StridedTmaTwoCtas:
 
 
 def test_tensor_map_lowering_strided_3d_padded_batch():
-    """3D padded-batch strided GMEM `(2, 64, 64):(16384, 128, 1)` keeps batch 1 in-bounds."""
+    """3D padded-batch strided GMEM (2, 64, 64):(16384, 128, 1) keeps batch 1 in-bounds."""
     source = '''
 from tilefoundry.dsl import *
 from tilefoundry_nvidia import cuda
@@ -1091,8 +1089,8 @@ class StridedTma3D:
     verifier.verify_module(lowered)
     maps, cuda_src = _emitted_tma_maps_and_cuda(lowered)
     x_op, x_cpp = maps["x_map"]
-    expected_cosize = 16384 + 63 * 128 + 63 + 1  # 24512
-    expected_leading = expected_cosize - 63 * 128  # 16448
+    expected_cosize = 16384 + 63 * 128 + 63 + 1
+    expected_leading = expected_cosize - 63 * 128
     assert x_op.layout == types.Layout((expected_leading, 64), (1, 128))
     assert 16384 + 63 < x_op.layout.shape[0]
     assert f"{{{expected_leading}, 64}}, {{1, 128}}, {{64, 64}}, 0" in x_cpp
@@ -1100,7 +1098,7 @@ class StridedTma3D:
 
 
 def test_tensor_map_lowering_refuses_strided_physical_span_over_int_max():
-    """Physical backing span > INT_MAX must be refused even when logical prod(shape) <= INT_MAX."""
+    """Physical backing span > INT_MAX is refused even when logical prod(shape) <= INT_MAX."""
     source = '''
 from tilefoundry.dsl import *
 from tilefoundry_nvidia import cuda
@@ -1123,7 +1121,7 @@ class StridedTmaOverflow:
 
 
 def test_tensor_map_lowering_refuses_negative_global_strides():
-    """Negative global strides on either the box or an outer root axis are refused without monkeypatching."""
+    """Negative global strides on box or outer root axes are refused directly from HIR."""
     box_neg = '''
 from tilefoundry.dsl import *
 from tilefoundry_nvidia import cuda
@@ -1186,7 +1184,7 @@ def test_tensor_map_lowering_refuses_nonpositive_leading_dim(monkeypatch):
 
 
 def test_tensor_map_lowering_symbolic_dimvar_and_strided_host_emission():
-    """Symbolic `DimVar` parameters (both bare-DimVar 1D and 2D strided) lower cleanly through host TMA codegen."""
+    """Symbolic DimVar parameters lower cleanly through host TMA codegen."""
     base_1d = '''
 from tilefoundry.dsl import *
 from tilefoundry_nvidia import cuda
@@ -1223,8 +1221,6 @@ class ConcreteStridedTma2D:
         authored = reload(source, name)
         checked, fn = analysis.check_program(authored, authored.entry_function())
         result = analysis.analyze(checked, fn, analysis=("memory", "sync"))
-        # Swap only the GMEM parameter's type to a symbolic DimVar layout after analysis
-        # so CudaLowering.tensor_map_operand + CudaConvertHIRToTIR.run + emit_map run end-to-end.
         result.function.params[0].type = sym_type
         lowered = finalize(result)
         maps, _ = _emitted_tma_maps_and_cuda(lowered)
@@ -1247,7 +1243,7 @@ class ConcreteStridedTma2D:
 
 
 def test_tensor_map_lowering_broadcast_stride_zero_uses_cosize():
-    """Broadcast stride-0 outer mode `(64, 64):(0, 1)` caps leading dim at `cosize = 64` instead of `4096`."""
+    """Broadcast stride-0 outer mode (64, 64):(0, 1) caps leading dim at cosize = 64."""
     source = '''
 from tilefoundry.dsl import *
 from tilefoundry_nvidia import cuda
