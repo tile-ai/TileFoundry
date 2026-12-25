@@ -97,14 +97,19 @@ class CudaLowering(Lowering):
     `SyncPlanMetadata.barriers`; a store emits `T.cuda.copy_async_tensor_store`,
     and reduce-add emits `T.cuda.copy_reduce_async_tensor_store`.
   - Lowering MUST refuse TMA in a callee, a global provenance root that is not
-    a kernel parameter, a parameter with no upper bound or more than `INT_MAX` elements, or a
-    start outside signed 32 bits. Global scratch passed as a kernel parameter
-    can have a map. The selected instruction checks the TMA layout contract.
+    a kernel parameter, a parameter with no upper bound or a physical element
+    span exceeding `INT_MAX`, or a start outside signed 32 bits. Global scratch
+    passed as a kernel parameter can have a map. The selected instruction checks
+    the TMA layout contract.
   - Shared `box_runs`, ordered by physical stride, define `box`. The global
-    layout supplies each run's stride. Lowering MUST refuse `stride[0] != 1`. The map dimensions
-    are `(parameter_numel - sum((box[d]-1)*stride[d], d>=1), *box[1:])`.
-    Swizzle stays in element units. Identical `(parameter, layout, box, swizzle)`
-    bindings share one extra `Object["cuda.tensor_map"]` kernel parameter.
+    layout supplies each run's stride. Lowering MUST refuse `stride[0] != 1`,
+    negative global strides (on nontrivial root parameter modes or box modes),
+    or a provably non-positive leading map dimension. The map dimensions are
+    `(parameter_span - sum((box[d]-1)*stride[d], d>=1), *box[1:])`, where
+    `parameter_span` is the root parameter's physical backing element span
+    (`layout_offset + cosize`, or `0` when empty). Swizzle stays in element units.
+    Identical `(parameter, layout, box, swizzle)` bindings share one extra
+    `Object["cuda.tensor_map"]` kernel parameter.
   - After function lowering, `CudaConvertHIRToTIR.run` rewrites host launches
     at module scope: build each `T.cuda.tensor_map` from the corresponding
     launch argument immediately before the launch, then append the map values

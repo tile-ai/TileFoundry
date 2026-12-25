@@ -18,14 +18,16 @@ from tests.nvidia.cuda.schedule._support import (
     _UnstatedInstruction,
     entry_function,
 )
-from tilefoundry import analysis, build, cli, inspection, services, verifier
+from tilefoundry import analysis, build, cli, codegen, inspection, services, verifier
 from tilefoundry.interfaces import access, schedule, typeinfer
 from tilefoundry.ir import core, dim, expr, hir, types
 from tilefoundry.ir.hir import tensor
 from tilefoundry.ir.tir import memory
 from tilefoundry.passes import transforms
 from tilefoundry.schedule import finalize
+from tilefoundry.target import cpu
 from tilefoundry_nvidia import cuda
+from tilefoundry_nvidia.cuda import codegen as cuda_codegen
 from tilefoundry_nvidia.cuda.ir.tir import nn
 from tilefoundry_nvidia.cuda.passes import transforms as passes_transforms
 
@@ -981,3 +983,285 @@ def test_lowering_rejects_readwrite_input_window_seed_copy():
     module = cli.load_authored_ir(str(FIXTURES / "diagnostics/lowering_readwrite_input_window.py"))
     with pytest.raises(transforms.LoweringError, match="caller-owned read/write operand requires a whole compact global tensor copy before launch"):
         _finalized(module)
+
+
+def _emitted_tma_maps_and_cuda(lowered):
+    maps = {}
+    built = codegen.build_module(lowered)
+    host_src = "\n".join(part.source for part in built if part.language == "cpp")
+    for fn in lowered.functions:
+        if isinstance(fn.target, cpu.Target):
+            for stmt in fn.body.body:
+                val = getattr(stmt, "value", None)
+                if val is not None and type(getattr(val, "target", None)).__name__ == "TensorMap":
+                    maps[stmt.var.name] = (val.target, host_src)
+    dev_fn = next(f for f in lowered.functions if not isinstance(f.target, cpu.Target))
+    cuda_src = "\n".join(cuda_codegen.CudaEmitter(target=dev_fn.target).write(dev_fn).lines)
+    return maps, cuda_src
+
+
+@pytest.mark.parametrize("ld", (72, 128))
+def test_tensor_map_lowering_strided_single_cta_uses_physical_span(ld):
+    """Non-compact strided GMEM (64, 64):(ld, 1) emits leading dim 64, not a negative value."""
+    source = f'''
+from tilefoundry.dsl import *
+from tilefoundry_nvidia import cuda
+
+@module(entry="copy", target=cuda.Target("nvidia.h200_sxm"), topologies=(Topology("cta", 1), Topology("thread", 32)))
+class StridedTmaSingle:
+    @func
+    def copy(x: Tensor[(64, 64), "bf16", Layout((64, 64), ({ld}, 1))]) -> Tensor[(64, 64), "bf16"]:
+        with Mesh(("cta",), layout=(1,), names=("block",)) as _cta:
+            with Mesh(("thread",), layout=(32,), names=("lane",)) as _warp:
+                smem = tf.empty(Tensor[(64, 64), "bf16", (64, 64), "smem"])
+                staged = tf.schedule((x, smem), op=T.copy_async_tensor())
+                out = tf.empty(Tensor[(64, 64), "bf16"])
+                return tf.schedule((staged, out), op=T.copy_async_tensor())
+'''
+    lowered = _finalized(reload(source, "StridedTmaSingle"))
+    verifier.verify_module(lowered)
+    maps, _ = _emitted_tma_maps_and_cuda(lowered)
+    x_op, x_cpp = maps["x_map"]
+    assert x_op.layout == types.Layout((64, 64), (1, ld))
+    assert f"{{64, 64}}, {{1, {ld}}}, {{64, 64}}, 0" in x_cpp
+
+
+@pytest.mark.parametrize("ld", (72, 128))
+def test_tensor_map_lowering_strided_two_ctas_covers_cta1_without_overrun(ld):
+    """Two-CTA strided GMEM (128, 64):(ld, 1) keeps CTA 1 in-bounds and caps at cosize - 1."""
+    source = f'''
+from tilefoundry.dsl import *
+from tilefoundry_nvidia import cuda
+
+@module(entry="copy", target=cuda.Target("nvidia.h200_sxm"), topologies=(Topology("cta", 2), Topology("thread", 32)))
+class StridedTmaTwoCtas:
+    @func
+    def copy(x: Tensor[(128, 64), "bf16", Layout((128, 64), ({ld}, 1))]) -> Tensor[(128, 64), "bf16"]:
+        with Mesh(("cta",), layout=(2,), names=("block",)) as ctas:
+            with Mesh(("thread",), layout=(32,), names=("lane",)) as _warp:
+                out = tf.empty(Tensor[(128, 64), "bf16"])
+                for row in range(ctas.block * 64, 128, 128):
+                    smem = tf.empty(Tensor[(64, 64), "bf16", (64, 64) @ {{ctas.block @ V()}}, "smem"])
+                    staged = tf.schedule((x[row : row + 64, :], smem), op=T.copy_async_tensor())
+                    tile = tf.empty(Tensor[(64, 64), "bf16", (64, 64)])
+                    tile = tf.schedule((staged, tile), op=T.copy_async_tensor())
+                    out = tf.insert_slice(out, tile, (row, 0))
+                return out
+'''
+    lowered = _finalized(reload(source, "StridedTmaTwoCtas"))
+    verifier.verify_module(lowered)
+    maps, cuda_src = _emitted_tma_maps_and_cuda(lowered)
+    x_op, x_cpp = maps["x_map"]
+    expected_cosize = 127 * ld + 63 + 1
+    expected_leading = expected_cosize - 63 * ld
+    cta1_max_coord0 = 64 * ld + 63
+    assert x_op.layout == types.Layout((expected_leading, 64), (1, ld))
+    assert cta1_max_coord0 < x_op.layout.shape[0]
+    assert (x_op.layout.shape[0] - 1) + 63 * ld == expected_cosize - 1
+    assert f"{{{expected_leading}, 64}}, {{1, {ld}}}, {{64, 64}}, 0" in x_cpp
+    assert "copy_async_tensor_tx<" in cuda_src and f"({ld} * row_" in cuda_src
+
+
+def test_tensor_map_lowering_strided_3d_padded_batch():
+    """3D padded-batch strided GMEM (2, 64, 64):(16384, 128, 1) keeps batch 1 in-bounds."""
+    source = '''
+from tilefoundry.dsl import *
+from tilefoundry_nvidia import cuda
+
+@module(entry="copy", target=cuda.Target("nvidia.h200_sxm"), topologies=(Topology("cta", 2), Topology("thread", 32)))
+class StridedTma3D:
+    @func
+    def copy(
+        x: Tensor[(2, 64, 64), "bf16", Layout((2, 64, 64), (16384, 128, 1))],
+    ) -> Tensor[(2, 64, 64), "bf16"]:
+        with Mesh(("cta",), layout=(2,), names=("block",)) as ctas:
+            with Mesh(("thread",), layout=(32,), names=("lane",)) as _warp:
+                out = tf.empty(Tensor[(2, 64, 64), "bf16"])
+                for batch in range(ctas.block, 2, 2):
+                    smem = tf.empty(Tensor[(1, 64, 64), "bf16", (1, 64, 64) @ {ctas.block @ V()}, "smem"])
+                    staged = tf.schedule((x[batch : batch + 1, :, :], smem), op=T.copy_async_tensor())
+                    tile = tf.empty(Tensor[(1, 64, 64), "bf16", (1, 64, 64)])
+                    tile = tf.schedule((staged, tile), op=T.copy_async_tensor())
+                    out = tf.insert_slice(out, tile, (batch, 0, 0))
+                return out
+'''
+    lowered = _finalized(reload(source, "StridedTma3D"))
+    verifier.verify_module(lowered)
+    maps, cuda_src = _emitted_tma_maps_and_cuda(lowered)
+    x_op, x_cpp = maps["x_map"]
+    expected_cosize = 16384 + 63 * 128 + 63 + 1
+    expected_leading = expected_cosize - 63 * 128
+    assert x_op.layout == types.Layout((expected_leading, 64), (1, 128))
+    assert 16384 + 63 < x_op.layout.shape[0]
+    assert f"{{{expected_leading}, 64}}, {{1, 128}}, {{64, 64}}, 0" in x_cpp
+    assert "16384 * batch_" in cuda_src
+
+
+def test_tensor_map_lowering_refuses_strided_physical_span_over_int_max():
+    """Physical backing span > INT_MAX is refused even when logical prod(shape) <= INT_MAX."""
+    source = '''
+from tilefoundry.dsl import *
+from tilefoundry_nvidia import cuda
+
+@module(entry="copy", target=cuda.Target("nvidia.h200_sxm"), topologies=(Topology("cta", 1), Topology("thread", 32)))
+class StridedTmaOverflow:
+    @func
+    def copy(
+        x: Tensor[(1048576, 64), "bf16", Layout((1048576, 64), (4096, 1))],
+    ) -> Tensor[(64, 64), "bf16"]:
+        with Mesh(("cta",), layout=(1,), names=("block",)) as _cta:
+            with Mesh(("thread",), layout=(32,), names=("lane",)) as _warp:
+                smem = tf.empty(Tensor[(64, 64), "bf16", (64, 64), "smem"])
+                staged = tf.schedule((x[:64, :], smem), op=T.copy_async_tensor())
+                out = tf.empty(Tensor[(64, 64), "bf16"])
+                return tf.schedule((staged, out), op=T.copy_async_tensor())
+'''
+    with pytest.raises(transforms.LoweringError, match="TMA kernel parameter element span exceeds INT_MAX"):
+        _finalized(reload(source, "StridedTmaOverflow"))
+
+
+def test_tensor_map_lowering_refuses_negative_global_strides():
+    """Negative global strides on box or outer root axes are refused directly from HIR."""
+    box_neg = '''
+from tilefoundry.dsl import *
+from tilefoundry_nvidia import cuda
+
+@module(entry="copy", target=cuda.Target("nvidia.h200_sxm"), topologies=(Topology("cta", 1), Topology("thread", 32)))
+class NegativeBoxStrideTma:
+    @func
+    def copy(
+        x: Tensor[(64, 64), "bf16", Layout((64, 64), (-128, 1))],
+    ) -> Tensor[(64, 64), "bf16"]:
+        with Mesh(("cta",), layout=(1,), names=("block",)) as _cta:
+            with Mesh(("thread",), layout=(32,), names=("lane",)) as _warp:
+                smem = tf.empty(Tensor[(64, 64), "bf16", (64, 64), "smem"])
+                staged = tf.schedule((x, smem), op=T.copy_async_tensor())
+                out = tf.empty(Tensor[(64, 64), "bf16"])
+                return tf.schedule((staged, out), op=T.copy_async_tensor())
+'''
+    with pytest.raises(transforms.LoweringError, match="TMA global strides must be nonnegative"):
+        _finalized(reload(box_neg, "NegativeBoxStrideTma"))
+
+    outer_neg = '''
+from tilefoundry.dsl import *
+from tilefoundry_nvidia import cuda
+
+@module(entry="copy", target=cuda.Target("nvidia.h200_sxm"), topologies=(Topology("cta", 2), Topology("thread", 32)))
+class NegativeOuterStrideTma:
+    @func
+    def copy(
+        x: Tensor[(2, 64, 64), "bf16", Layout((2, 64, 64), (-16384, 128, 1))],
+    ) -> Tensor[(2, 64, 64), "bf16"]:
+        with Mesh(("cta",), layout=(2,), names=("block",)) as ctas:
+            with Mesh(("thread",), layout=(32,), names=("lane",)) as _warp:
+                out = tf.empty(Tensor[(2, 64, 64), "bf16"])
+                for batch in range(ctas.block, 2, 2):
+                    smem = tf.empty(Tensor[(1, 64, 64), "bf16", (1, 64, 64) @ {ctas.block @ V()}, "smem"])
+                    staged = tf.schedule((x[batch : batch + 1, :, :], smem), op=T.copy_async_tensor())
+                    tile = tf.empty(Tensor[(1, 64, 64), "bf16", (1, 64, 64)])
+                    tile = tf.schedule((staged, tile), op=T.copy_async_tensor())
+                    out = tf.insert_slice(out, tile, (batch, 0, 0))
+                return out
+'''
+    with pytest.raises(transforms.LoweringError, match="TMA global strides must be nonnegative"):
+        _finalized(reload(outer_neg, "NegativeOuterStrideTma"))
+
+
+def test_tensor_map_lowering_refuses_nonpositive_leading_dim(monkeypatch):
+    """Defensive guard refuses an impossible non-positive leading map dimension."""
+    operand = passes_transforms.CudaLowering.tensor_map_operand
+    source = Path(__file__).parents[1] / "fixtures/schedule/hir/grouped_persistent_store.py"
+
+    def oversized_stride(visitor, global_, global_type, shared_type, ctx):
+        layout = global_type.layout
+        strides = tuple(stride * 100000 if stride != 1 else 1 for stride in layout.strides)
+        global_type = replace(global_type, layout=types.Layout(layout.shape, strides))
+        return operand(visitor, global_, global_type, shared_type, ctx)
+
+    monkeypatch.setattr(passes_transforms.CudaLowering, "tensor_map_operand", oversized_stride)
+    with pytest.raises(transforms.LoweringError, match="TMA leading global dimension must be positive"):
+        _finalized(cli.load_authored_ir(str(source)))
+
+
+def test_tensor_map_lowering_symbolic_dimvar_and_strided_host_emission():
+    """Symbolic DimVar parameters lower cleanly through host TMA codegen."""
+    base_1d = '''
+from tilefoundry.dsl import *
+from tilefoundry_nvidia import cuda
+
+@module(entry="copy", target=cuda.Target("nvidia.h200_sxm"), topologies=(Topology("cta", 1), Topology("thread", 32)))
+class ConcreteTma1D:
+    @func
+    def copy(x: Tensor[(64,), "bf16"]) -> Tensor[(64,), "bf16"]:
+        with Mesh(("cta",), layout=(1,), names=("block",)) as _cta:
+            with Mesh(("thread",), layout=(32,), names=("lane",)) as _warp:
+                smem = tf.empty(Tensor[(64,), "bf16", (64,), "smem"])
+                staged = tf.schedule((x, smem), op=T.copy_async_tensor())
+                out = tf.empty(Tensor[(64,), "bf16"])
+                return tf.schedule((staged, out), op=T.copy_async_tensor())
+'''
+    base_2d = '''
+from tilefoundry.dsl import *
+from tilefoundry_nvidia import cuda
+
+@module(entry="copy", target=cuda.Target("nvidia.h200_sxm"), topologies=(Topology("cta", 1), Topology("thread", 32)))
+class ConcreteStridedTma2D:
+    @func
+    def copy(x: Tensor[(64, 64), "bf16", Layout((64, 64), (128, 1))]) -> Tensor[(64, 64), "bf16"]:
+        with Mesh(("cta",), layout=(1,), names=("block",)) as _cta:
+            with Mesh(("thread",), layout=(32,), names=("lane",)) as _warp:
+                smem = tf.empty(Tensor[(64, 64), "bf16", (64, 64), "smem"])
+                staged = tf.schedule((x, smem), op=T.copy_async_tensor())
+                out = tf.empty(Tensor[(64, 64), "bf16"])
+                return tf.schedule((staged, out), op=T.copy_async_tensor())
+'''
+    m_var = expr.DimVar("M", 64, 4096)
+
+    def _run_symbolic_case(source, name, sym_type, expected_substrs):
+        authored = reload(source, name)
+        checked, fn = analysis.check_program(authored, authored.entry_function())
+        result = analysis.analyze(checked, fn, analysis=("memory", "sync"))
+        result.function.params[0].type = sym_type
+        lowered = finalize(result)
+        maps, _ = _emitted_tma_maps_and_cuda(lowered)
+        _, x_cpp = maps["x_map"]
+        for substr in expected_substrs:
+            assert substr in x_cpp, f"Expected {substr!r} in {x_cpp}"
+
+    _run_symbolic_case(
+        base_1d,
+        "ConcreteTma1D",
+        types.TensorType((m_var,), expr.DType.bf16, types.Layout((m_var,), (1,)), expr.StorageKind.GMEM),
+        ("{x.shape()[0]}, {1}, {64}, 0",),
+    )
+    _run_symbolic_case(
+        base_2d,
+        "ConcreteStridedTma2D",
+        types.TensorType((m_var, 64), expr.DType.bf16, types.Layout((m_var, 64), (128, 1)), expr.StorageKind.GMEM),
+        ("((128 * x.shape()[0]) - 8128), 64}", "{1, 128}, {64, 64}, 0"),
+    )
+
+
+def test_tensor_map_lowering_broadcast_stride_zero_uses_cosize():
+    """Broadcast stride-0 outer mode (64, 64):(0, 1) caps leading dim at cosize = 64."""
+    source = '''
+from tilefoundry.dsl import *
+from tilefoundry_nvidia import cuda
+
+@module(entry="copy", target=cuda.Target("nvidia.h200_sxm"), topologies=(Topology("cta", 1), Topology("thread", 32)))
+class BroadcastTma:
+    @func
+    def copy(x: Tensor[(64, 64), "bf16", Layout((64, 64), (0, 1))]) -> Tensor[(64, 64), "bf16"]:
+        with Mesh(("cta",), layout=(1,), names=("block",)) as _cta:
+            with Mesh(("thread",), layout=(32,), names=("lane",)) as _warp:
+                smem = tf.empty(Tensor[(64, 64), "bf16", (64, 64), "smem"])
+                staged = tf.schedule((x, smem), op=T.copy_async_tensor())
+                out = tf.empty(Tensor[(64, 64), "bf16"])
+                return tf.schedule((staged, out), op=T.copy_async_tensor())
+'''
+    lowered = _finalized(reload(source, "BroadcastTma"))
+    verifier.verify_module(lowered)
+    maps, _ = _emitted_tma_maps_and_cuda(lowered)
+    x_op, x_cpp = maps["x_map"]
+    assert x_op.layout == types.Layout((64, 64), (1, 0))
+    assert "{64, 64}, {1, 0}, {64, 64}, 0" in x_cpp
