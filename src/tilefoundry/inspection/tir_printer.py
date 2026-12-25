@@ -294,7 +294,7 @@ def print_launch(stmt: core.Evaluate, printer: TirPrinter) -> list[str]:
         if getattr(stmt.callable, param.name) != param.default
     )
     return [
-        f"{indent}launch({printer.visit(callee)}, {printer.join_args(forwarded)}, grid={printer.visit(expr.Tuple(type=grid[0].type, elements=tuple(grid)))}, block={printer.visit(expr.Tuple(type=block[0].type, elements=tuple(block)))}{options})  # noqa: F821"
+        f"{indent}launch({printer.visit(callee)}, {printer.join_args(forwarded)}, grid={printer.visit(expr.Tuple(type=grid[0].type, elements=tuple(grid)))}, block={printer.visit(expr.Tuple(type=block[0].type, elements=tuple(block)))}{options})"
     ]
 
 
@@ -367,7 +367,7 @@ def definition_lines(fn: core.PrimFunction, name: str, ctx: TirPrintContext) -> 
             type_ = (
                 printer.visit(param.annotation, ctx)
                 if isinstance(
-                    param.annotation, (types.TensorType, types.TupleType, types.PointerType)
+                    param.annotation, (types.TensorType, types.TupleType, types.PointerType, types.ObjectType)
                 )
                 else repr(param.annotation)
             )

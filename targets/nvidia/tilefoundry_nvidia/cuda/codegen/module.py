@@ -159,6 +159,7 @@ class CudaLinkableModule(codegen.LinkableModule):
         project.enable_language("CUDA")
         project.include(files(__package__).joinpath("include"), cutlass_include())
         project.append(
+            "target_include_directories(${PROJECT_NAME} PRIVATE ${CMAKE_CUDA_TOOLKIT_INCLUDE_DIRECTORIES})\n"
             "set_target_properties(${PROJECT_NAME} PROPERTIES\n"
             "  CUDA_ARCHITECTURES OFF\n"
             "  CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON CUDA_EXTENSIONS OFF)\n"

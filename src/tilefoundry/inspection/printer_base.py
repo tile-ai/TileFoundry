@@ -669,6 +669,9 @@ class PythonPrinter(core.PrinterBase, expr.Functor[str], types.TypeFunctor[str])
             return "Tuple[()]"
         return f"Tuple[{', '.join(self.visit(field, ctx) for field in value.fields)}]"
 
+    def visit_ObjectType(self, value: types.ObjectType, ctx=None) -> str:
+        return f"Object[{json.dumps(value.kind)}]"
+
     def visit_PointerType(self, value: types.PointerType, ctx=None) -> str:
         return f"PointerType(DType.{value.dtype.name}, StorageKind.{value.storage.name})"
 
@@ -840,7 +843,7 @@ class PythonPrinter(core.PrinterBase, expr.Functor[str], types.TypeFunctor[str])
         """
         if isinstance(value, expr.DType):
             return json.dumps(value.name)
-        if isinstance(value, (types.TensorType, types.PointerType, types.Mesh, types.LayoutBase)):
+        if isinstance(value, (types.TensorType, types.ObjectType, types.PointerType, types.Mesh, types.LayoutBase)):
             with self.type_surface(indent=indent):
                 return self.visit(value, ctx)
         if not isinstance(value, enum.Enum) and dim.is_dimension(value):

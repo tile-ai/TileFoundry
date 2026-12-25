@@ -4,6 +4,7 @@ from . import (
     alloc_tensor,
     copy,
     copy_async_bulk,
+    copy_async_tensor,
     fill,
     ldmatrix,
     ptr_of,

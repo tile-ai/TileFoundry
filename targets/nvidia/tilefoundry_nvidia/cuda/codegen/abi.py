@@ -13,6 +13,8 @@ from tilefoundry.ir import types, utils
 SMEM_BASE_BYTES = 1024
 """The dynamic shared-memory base alignment, covering SM90 swizzle periods."""
 
+OBJECT_CPP = MappingProxyType({"cuda.tensor_map": "CUtensorMap"})
+
 CUDA_CPP: Mapping[str, str] = MappingProxyType({
     "f32": "float",
     "bf16": "__nv_bfloat16",
@@ -95,7 +97,7 @@ def check_parameter_names(path, params) -> None:
             or name.startswith("tilefoundry_")
         ):
             raise ValueError(f"codegen: invalid parameter {name!r} in {path!r}")
-        generated = [f"{name}_tensor"]
+        generated = [] if isinstance(param.type, types.ObjectType) else [f"{name}_tensor"]
         generated += [codegen.extent_name(param, axis) for axis in codegen.dynamic_axes(param)]
         for spelling in (name, *generated):
             if spelling in occupied:
@@ -106,4 +108,4 @@ def check_parameter_names(path, params) -> None:
             occupied[spelling] = name
 
 
-__all__ = ["SMEM_BASE_BYTES", "check_parameter_names", "dtype_to_cpp", "float_literal", "materialised_layout", "topology_enumerator"]
+__all__ = ["OBJECT_CPP", "SMEM_BASE_BYTES", "check_parameter_names", "dtype_to_cpp", "float_literal", "materialised_layout", "topology_enumerator"]

@@ -13,7 +13,7 @@ from tilefoundry_nvidia import cuda
 class WGMMA_EXPLICIT_WINDOWS:
     @prim_func(target=cuda.Target("nvidia.h200_sxm"))
     def gemm(
-        a: Tensor[(128, 32), "bf16"], b: Tensor[(32, 64), "bf16", ((32, 64), (1, 32))], out: Tensor[(128, 64), "bf16"]
+        a: Tensor[(128, 32), "bf16"], b: Tensor[(32, 64), "bf16", ((32, 64), (1, 32))], out: Tensor[(128, 64), "bf16"], a_map: Object["cuda.tensor_map"], b_map: Object["cuda.tensor_map"]
     ):
         with Mesh((Topology("cta", 1),), layout=(1,), names=("block",)) as cta:
             with Mesh(
@@ -83,26 +83,26 @@ class WGMMA_EXPLICIT_WINDOWS:
                             T.wgmma_wait_group(n=0)
                             T.sync(scope)
                             with scope[:1, :32] as scope_2:
+                                lhs_ring_3 = lhs_ring_stages[(((((m // 64) * 2) + (n // 32)) * 2) + (k // 16)) % 2]
                                 mbarriers = T.tensor_view(
                                     6144, dtype="i64", storage="smem", layout=(8,), shape=(8,)
                                 )
-                                value = T.tensor_view(
-                                    T.ptr_of(a[m:m + 1, k:k + 1]),
-                                    layout=((64, 16), (32, 1)),
-                                    shape=(64, 16),
+                                T.cuda.copy_async_tensor_tx(
+                                    a_map,
+                                    k + (32 * m),
+                                    lhs_ring_3,
+                                    mbarriers,
                                 )
-                                lhs_ring_3 = lhs_ring_stages[(((((m // 64) * 2) + (n // 32)) * 2) + (k // 16)) % 2]
-                                T.copy_async_tensor_tx(value, lhs_ring_3, mbarriers)
+                                rhs_ring_3 = rhs_ring_stages[(((((m // 64) * 2) + (n // 32)) * 2) + (k // 16)) % 2]
                                 mbarriers_1 = T.tensor_view(
                                     6144, dtype="i64", storage="smem", layout=(8,), shape=(8,)
                                 )
-                                value_1 = T.tensor_view(
-                                    T.ptr_of(b[k:k + 1, n:n + 1]),
-                                    layout=((16, 32), (1, 32)),
-                                    shape=(16, 32),
+                                T.cuda.copy_async_tensor_tx(
+                                    b_map,
+                                    (32 * n) + k,
+                                    rhs_ring_3,
+                                    mbarriers_1,
                                 )
-                                rhs_ring_3 = rhs_ring_stages[(((((m // 64) * 2) + (n // 32)) * 2) + (k // 16)) % 2]
-                                T.copy_async_tensor_tx(value_1, rhs_ring_3, mbarriers_1)
                             T.sync(scope)
                             with Mesh(
                                 scope[1:], layout=(4, 8, 4), names=("warp", "lane8", "lane4")
@@ -146,7 +146,9 @@ class WGMMA_EXPLICIT_WINDOWS:
     def gemm_host(
         a: Tensor[(128, 32), "bf16"], b: Tensor[(32, 64), "bf16", ((32, 64), (1, 32))], out: Tensor[(128, 64), "bf16"]
     ):
-        launch(gemm, a, b, out, grid=(
+        a_map = T.cuda.tensor_map(a, layout=((2072, 8, 2, 8), (1, 32, 8, 256)), box=(8, 8, 2, 8))
+        b_map = T.cuda.tensor_map(b, layout=((1048, 8, 2, 4), (1, 32, 8, 256)), box=(8, 8, 2, 4))
+        launch(gemm, a, b, out, a_map, b_map, grid=(
         1,
         1,
         1,
@@ -154,4 +156,4 @@ class WGMMA_EXPLICIT_WINDOWS:
         256,
         1,
         1,
-    ), dynamic_smem=6208)  # noqa: F821
+    ), dynamic_smem=6208)

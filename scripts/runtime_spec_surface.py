@@ -61,6 +61,8 @@ REGIONS: dict[str, str] = {
     "ops-reduce": "cuda/ops/reduce.cuh",
     "ops-sync": "cuda/ops/sync.cuh",
     "ops-copy-async-bulk": "cuda/ops/copy_async_bulk.cuh",
+    "ops-copy-async-tensor": "cuda/ops/copy_async_tensor.cuh",
+    "host-tensor-map": "cuda/host/tensor_map.h",
     "ops-ldmatrix": "cuda/ops/ldmatrix.cuh",
     "utility-warp": "cuda/utility/warp.cuh",
 }
@@ -103,7 +105,8 @@ KINDS = {
     CI.CursorKind.UNEXPOSED_DECL,
 }
 
-PRELUDE = """using size_t = decltype(sizeof(0));
+PRELUDE = """struct CUtensorMap;
+using size_t = decltype(sizeof(0));
 namespace std {
 template <class T> struct remove_const { using type = T; };
 template <class T> struct remove_const<T const> { using type = T; };

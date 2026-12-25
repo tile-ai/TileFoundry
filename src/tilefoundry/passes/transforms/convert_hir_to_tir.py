@@ -550,6 +550,28 @@ class StoragePlan:
     mesh: types.Mesh | None = None
 
     @cached_property
+    def copies(self):
+        """Seed independent scheduled results whose tied input is caller-owned."""
+        copies = []
+        for result, answer in self.answers.items():
+            call = result.expr
+            if not isinstance(call, expr.Call) or not isinstance(call.target, hir.schedule.ScheduleOp):
+                continue
+            if answer.kind is analysis.AliasKind.VIEW:
+                continue
+            position = access.aliased_operand(call, self.context.target.storage_owners)
+            params, _ = hir.schedule.instruction_schema(call.target.op, len(call.args))
+            if not params[position].effect & expr.MemoryEffect.READ:
+                continue
+            operand = call.args[position]
+            source = self.answers[core.SSAValue(operand)].chain[-1].expr
+            if any(source is parameter for parameter in self.function.params):
+                if source.type != operand.type or operand.type != call.type or operand.type.storage is not expr.StorageKind.GMEM or operand.type.layout != types.Layout(operand.type.shape):
+                    raise LoweringError("caller-owned read/write operand requires a whole compact global tensor copy before launch")
+                copies.append((source, result))
+        return tuple(copies)
+
+    @cached_property
     def regions(self):
         values = (*self.function.params, *core.collect_exprs(self.function.body))
         memo = {id(node): (node, node.type) for node in values}
@@ -576,7 +598,10 @@ class StoragePlan:
             if forwarded is not None:
                 partner = forwarded[leaf.index]
                 kind = analysis.AliasKind.FORWARD
-            elif position is not None:
+            elif position is not None and (
+                not isinstance(leaf.expr.target, hir.schedule.ScheduleOp)
+                or any(alias.kind is analysis.AliasKind.VIEW for alias in value.aliases)
+            ):
                 partner = core.SSAValue(leaf.expr.args[position])
                 kind = analysis.AliasKind.VIEW
             else:
@@ -1664,6 +1689,36 @@ class ConvertHIRToTIR(pass_base.ModulePass):
             node.replace_functions(
                 lowered[id(fn)].lowered if id(fn) in lowered else fn for fn in node.functions
             )
+        copies = {}
+        for visitor in lowered.values():
+            ctx = visitor.context
+            indices = {id(param): index for index, param in enumerate(visitor.lowered.params)}
+            copies[id(visitor.lowered)] = []
+            for source, result in ctx.storage.copies:
+                destination = ctx.value(result)
+                if id(destination) not in indices:
+                    raise LoweringError("caller-owned read/write result requires launch-visible storage for its seed copy")
+                copies[id(visitor.lowered)].append((indices[id(ctx.parameters[id(source)])], indices[id(destination)]))
+        launched = set()
+        for context in valuation.collect_functions(module).values():
+            function = context.function
+            if not isinstance(function, core.PrimFunction) or not isinstance(function.target, cpu.Target):
+                continue
+            statements = []
+            for stmt in function.body.body:
+                if isinstance(stmt, core.Evaluate) and isinstance(stmt.callable, tir.launch.Launch):
+                    kernel = core.resolve(context.module, stmt.args[0])[1]
+                    arguments = stmt.args[7:]
+                    launched.add(id(kernel))
+                    statements.extend(
+                        core.Evaluate(memory.Copy(), (arguments[source], arguments[destination]))
+                        for source, destination in copies.get(id(kernel), ())
+                    )
+                statements.append(stmt)
+            replacement = replace(function, body=core.Sequential(tuple(statements)))
+            context.module.replace_functions(replacement if fn is function else fn for fn in context.module.functions)
+        if any(pairs and kernel not in launched for kernel, pairs in copies.items()):
+            raise LoweringError("caller-owned read/write result requires a host launch for its seed copy")
         return module
 
     def without_bodies(self, module: core.Module) -> core.Module:
@@ -1698,6 +1753,8 @@ class ConvertHIRToTIR(pass_base.ModulePass):
 
 
 __all__ = [
+    "Names",
+    "device_root",
     "BINDING",
     "ConvertHIRToTIR",
     "INDEX",

@@ -105,4 +105,4 @@ class MnMajorB:
         128,
         1,
         1,
-    ), dynamic_smem=16384)  # noqa: F821
+    ), dynamic_smem=16384)

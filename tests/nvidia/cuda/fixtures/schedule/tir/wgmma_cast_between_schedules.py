@@ -13,7 +13,7 @@ from tilefoundry_nvidia import cuda
 class WGMMA_CAST_BETWEEN_SCHEDULES:
     @prim_func(target=cuda.Target("nvidia.h200_sxm"))
     def gemm(
-        a: Tensor[(64, 32), "bf16"], b_f32: Tensor[(32, 32), "f32"], bias: Tensor[(64, 32), "f32"], out: Tensor[(64, 1), "bf16"]
+        a: Tensor[(64, 32), "bf16"], b_f32: Tensor[(32, 32), "f32"], bias: Tensor[(64, 32), "f32"], out: Tensor[(64, 1), "bf16"], a_map: Object["cuda.tensor_map"]
     ):
         with Mesh((Topology("cta", 1),), layout=(1,), names=("block",)) as cta:
             with Mesh(
@@ -78,16 +78,11 @@ class WGMMA_CAST_BETWEEN_SCHEDULES:
                     T.wgmma_wait_group(n=0)
                     T.sync(scope)
                     with Mesh(scope[:1, :32], layout=(32,), names=("lane",)) as scope_2:
+                        lhs_ring_3 = lhs_ring_stages[(k // 16) % 2]
                         mbarriers = T.tensor_view(
                             6144, dtype="i64", storage="smem", layout=(8,), shape=(8,)
                         )
-                        value = T.tensor_view(
-                            T.ptr_of(a[0:0 + 1, k:k + 1]),
-                            layout=((64, 16), (32, 1)),
-                            shape=(64, 16),
-                        )
-                        lhs_ring_3 = lhs_ring_stages[(k // 16) % 2]
-                        T.copy_async_tensor_tx(value, lhs_ring_3, mbarriers)
+                        T.cuda.copy_async_tensor_tx(a_map, k, lhs_ring_3, mbarriers)
                     with Mesh(scope[:1, :32], layout=(32,), names=("lane",)) as scope_3:
                         b_tile_dst = T.alloc_tensor(
                             tensor_type=Tensor[
@@ -101,10 +96,10 @@ class WGMMA_CAST_BETWEEN_SCHEDULES:
                                 "rmem",
                             ]
                         )
-                        value_1 = T.tensor_view(
+                        value = T.tensor_view(
                             T.ptr_of(b_f32[k:k + 1, 0:0 + 1]), layout=(16, 32), shape=(16, 32)
                         )
-                        T.copy(value_1, b_tile_dst)
+                        T.copy(value, b_tile_dst)
                         b = T.alloc_tensor(
                             tensor_type=Tensor[
                                 (16, 32),
@@ -168,7 +163,7 @@ class WGMMA_CAST_BETWEEN_SCHEDULES:
                         ]
                     )
                     T.copy(bias, bias_r_dst)
-                    value_2 = T.alloc_tensor(
+                    value_1 = T.alloc_tensor(
                         tensor_type=Tensor[
                             (64, 32),
                             "f32",
@@ -176,8 +171,8 @@ class WGMMA_CAST_BETWEEN_SCHEDULES:
                             "rmem",
                         ]
                     )
-                    T.binary(acc, bias_r_dst, value_2, kind=BinaryKind.ADD)
-                    T.relu(value_2, acc_1)
+                    T.binary(acc, bias_r_dst, value_1, kind=BinaryKind.ADD)
+                    T.relu(value_1, acc_1)
                     explicit_dst = T.alloc_tensor(
                         tensor_type=Tensor[
                             (64, 1),
@@ -187,7 +182,7 @@ class WGMMA_CAST_BETWEEN_SCHEDULES:
                         ]
                     )
                     T.reduce(acc_1, explicit_dst, axes=(1,), keepdim=True, kind=ReduceKind.SUM)
-                    value_3 = T.alloc_tensor(
+                    value_2 = T.alloc_tensor(
                         tensor_type=Tensor[
                             (64, 1),
                             "f32",
@@ -195,7 +190,7 @@ class WGMMA_CAST_BETWEEN_SCHEDULES:
                             "rmem",
                         ]
                     )
-                    T.reduce(acc_1, value_3, axes=(1,), keepdim=True, kind=ReduceKind.SUM)
+                    T.reduce(acc_1, value_2, axes=(1,), keepdim=True, kind=ReduceKind.SUM)
                     automatic = T.alloc_tensor(
                         tensor_type=Tensor[
                             (64, 1),
@@ -204,8 +199,8 @@ class WGMMA_CAST_BETWEEN_SCHEDULES:
                             "rmem",
                         ]
                     )
-                    T.reduce(value_3, automatic, axes=(), keepdim=True, kind=ReduceKind.SUM)
-                    value_4 = T.alloc_tensor(
+                    T.reduce(value_2, automatic, axes=(), keepdim=True, kind=ReduceKind.SUM)
+                    value_3 = T.alloc_tensor(
                         tensor_type=Tensor[
                             (64, 1),
                             "f32",
@@ -213,7 +208,7 @@ class WGMMA_CAST_BETWEEN_SCHEDULES:
                             "rmem",
                         ]
                     )
-                    T.binary(explicit_dst, automatic, value_4, kind=BinaryKind.ADD)
+                    T.binary(explicit_dst, automatic, value_3, kind=BinaryKind.ADD)
                     result = T.alloc_tensor(
                         tensor_type=Tensor[
                             (64, 1),
@@ -222,14 +217,15 @@ class WGMMA_CAST_BETWEEN_SCHEDULES:
                             "rmem",
                         ]
                     )
-                    T.cast(value_4, result, dtype="bf16")
+                    T.cast(value_3, result, dtype="bf16")
                     T.copy(result, out)
 
     @prim_func(target=cpu.Target())
     def gemm_host(
         a: Tensor[(64, 32), "bf16"], b_f32: Tensor[(32, 32), "f32"], bias: Tensor[(64, 32), "f32"], out: Tensor[(64, 1), "bf16"]
     ):
-        launch(gemm, a, b_f32, bias, out, grid=(
+        a_map = T.cuda.tensor_map(a, layout=((24, 8, 2, 8), (1, 32, 8, 256)), box=(8, 8, 2, 8))
+        launch(gemm, a, b_f32, bias, out, a_map, grid=(
         1,
         1,
         1,
@@ -237,4 +233,4 @@ class WGMMA_CAST_BETWEEN_SCHEDULES:
         256,
         1,
         1,
-    ), dynamic_smem=6208)  # noqa: F821
+    ), dynamic_smem=6208)

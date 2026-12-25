@@ -10,10 +10,11 @@ from math import prod
 from types import MappingProxyType
 
 from tilefoundry import services, target
-from tilefoundry.interfaces import schedule
+from tilefoundry.interfaces import schedule, valuation
 from tilefoundry.ir import core, dim, expr, hir, tir, types, utils
 from tilefoundry.ir.tir import memory
 from tilefoundry.passes import transforms
+from tilefoundry.passes.transforms import convert_hir_to_tir
 from tilefoundry_nvidia.cuda import analysis
 from tilefoundry_nvidia.cuda import target as cuda_target
 from tilefoundry_nvidia.cuda.ir.tir import memory as cuda_memory
@@ -26,6 +27,17 @@ STEPS = MappingProxyType({
     (analysis.StepKind.WAIT, analysis.Group.WGMMA): lambda step: sync.WgmmaWaitGroup(n=step.n),
     (analysis.StepKind.FENCE, analysis.Group.WGMMA): lambda step: sync.WgmmaFence(),
 })
+
+
+def tensor_layout(type_):
+    """The element-address layout underlying a tensor's shard declaration."""
+    return type_.layout.layout if isinstance(type_.layout, types.ShardLayout) else type_.layout
+
+
+def layout_offset(value):
+    """The element displacement carried by a composed tensor layout, else zero."""
+    layout = tensor_layout(value.type) if isinstance(value.type, types.TensorType) else None
+    return layout.offset if isinstance(layout, types.ComposedLayout) else 0
 
 
 def staged_scalar(type_) -> bool:
@@ -99,6 +111,24 @@ class Moved(core.StmtExprMutator):
         return core.For(self.rebound(stmt.induction_var), *bounds, self.visit(stmt.body))
 
 
+@dataclass(frozen=True)
+class TensorMapBinding:
+    """One kernel object parameter and the tensor parameter its host map encodes."""
+
+    parameter: expr.Var
+    root: expr.Var
+    layout: types.Layout
+    box: tuple[int, ...]
+    swizzle: types.Swizzle | None
+
+
+@dataclass(frozen=True)
+class TensorMapBindings(expr.IRMetadata):
+    """Lowering-only handoff to the module step that rewrites host launches."""
+
+    bindings: tuple[tuple[int, TensorMapBinding], ...]
+
+
 class CudaLowering(transforms.Lowering):
     """The core lowering, emitting the steps the ``sync`` analysis attached to each node."""
 
@@ -109,7 +139,16 @@ class CudaLowering(transforms.Lowering):
                 f"{function.name!r}: needs the result of analyze(..., analysis=('sync',))"
             )
         self.issuing: dict[int, Issuing] = {}
-        return super().run()
+        self.map_bindings: list[TensorMapBinding] = []
+        lowered = super().run()
+        if self.map_bindings:
+            lowered = replace(lowered, params=(*lowered.params, *(binding.parameter for binding in self.map_bindings)))
+            lowered.attach_metadata(TensorMapBindings(tuple(
+                (next(index for index, param in enumerate(lowered.params) if param is binding.root), binding)
+                for binding in self.map_bindings
+            )))
+            self.lowered = lowered
+        return lowered
 
     def moved(self, template, induction, value, ctx) -> tuple:
         """*template*'s statements, issued for the iteration where the induction is *value*."""
@@ -346,29 +385,149 @@ class CudaLowering(transforms.Lowering):
             self.issue_at_points(call, op, issue, locals_, ctx, emit)
         return self.result_value(call, issue)
 
-    def visit_T_CopyAsyncTensor(self, call: expr.Call, op, operands, ctx) -> expr.Expr:
-        """Issue a tensor-map load as ``CopyAsyncTensorTx`` on the mbarrier words.
+    def origin(self, value, ctx):
+        """The storage root and complete element displacement of one address recipe.
 
-        The words are the ones ``SyncPlanMetadata.barriers`` places. A store
-        keeps ``CopyAsyncTensor``. Either emitter completes the copy before the
-        operation ends.
+        PtrOf strips a composed layout's offset because its data pointer stays
+        at the base. TensorView restores the new layout's offset. Plain Slice
+        moves the pointer; composed Slice replaces the complete layout offset.
         """
-        if not analysis.tensor_map_load(op, transforms.operand_types(call, op)):
-            return self.default_visit_T(call, op, operands, ctx)
-        plan = expr.get_metadata(self.context.function, analysis.SyncPlanMetadata)
-        if plan is None or plan.barriers is None:
-            raise transforms.LoweringError(f"{transforms.label(call)} has no mbarrier words to complete on")
-        offset, count = plan.barriers
-        type_ = sync.mbarrier_words(count)
-        words = ctx.builder.bind(
-            expr.Var(ctx.names.fresh("mbarriers"), type=type_), ctx.storage.view(offset, None, type_)
-        )
+        if isinstance(value, transforms.View):
+            root, offset = self.origin(value.base, ctx)
+            layout = tensor_layout(value.base.type)
+            if isinstance(layout, types.ComposedLayout):
+                offset = services.simplify_dim("sub", (offset, layout.offset))
+            elif not value.whole_tensor:
+                offset = services.simplify_dim("add", (offset, layout(value.starts)))
+            return root, services.simplify_dim("add", (offset, layout_offset(value)))
+        if isinstance(value, expr.Var):
+            for block in reversed(ctx.builder.blocks):
+                for entry in reversed(block.entries):
+                    if isinstance(entry, tuple) and entry[0] is value:
+                        return self.origin(entry[1], ctx)
+            return value, layout_offset(value)
+        if isinstance(value, expr.Constant):
+            return value, 0
+        if isinstance(value, expr.Tuple):
+            origins = tuple(self.origin(item, ctx) for item in value.elements)
+            if origins:
+                offset = services.normalize_dim(origins[0][1])
+                if all(services.normalize_dim(other) == offset for _, other in origins):
+                    root = origins[0][0]
+                    return (root if all(other is root for other, _ in origins) else value), offset
+        if isinstance(value, expr.Call):
+            if isinstance(value.target, hir.tensor.TupleGetItem):
+                return self.origin(value.args[0], ctx)
+            if isinstance(value.target, memory.TensorView):
+                root, offset = self.origin(value.args[0], ctx)
+                return root, services.simplify_dim("add", (offset, layout_offset(value)))
+            if isinstance(value.target, memory.PtrOf):
+                root, offset = self.origin(value.args[0], ctx)
+                return root, services.simplify_dim("sub", (offset, layout_offset(value.args[0])))
+            if isinstance(value.target, hir.tensor.Slice):
+                base = value.args[0]
+                root, offset = self.origin(base, ctx)
+                layout = tensor_layout(base.type)
+                if isinstance(layout, types.ComposedLayout):
+                    offset = services.simplify_dim("sub", (offset, layout.offset))
+                    delta = layout_offset(value)
+                else:
+                    delta = layout(tuple(value.args[1].elements))
+                return root, services.simplify_dim("add", (offset, delta))
+        raise transforms.LoweringError("cannot resolve tensor storage origin")
 
-        def emit(load, issued) -> None:
-            tx = cuda_memory.CopyAsyncTensorTx(execution_mesh=load.execution_mesh)
-            ctx.builder.add(core.Evaluate(tx, (*issued, words)))
+    def tensor_map_operand(self, global_, global_type, shared_type, ctx):
+        """Check the selected box and record the host descriptor, keeping element units."""
+        if ctx.function is not convert_hir_to_tir.device_root(ctx.module):
+            raise transforms.LoweringError("TMA in a callee is unsupported: global provenance root must be a kernel parameter")
+        try:
+            root, start = self.origin(global_, ctx)
+        except transforms.LoweringError as error:
+            raise transforms.LoweringError("TMA global operand provenance root must be a kernel parameter") from error
+        parameters = (*ctx.parameters.values(), *ctx.storage.scratch[0], *(output for _, output in ctx.outputs))
+        if not any(root is parameter for parameter in parameters):
+            raise transforms.LoweringError("TMA global operand provenance root must be a kernel parameter")
+        start = dim.as_dimension(services.normalize_dim(start))
+        elements = 1
+        for extent in root.type.shape:
+            elements = elements * extent if isinstance(elements, int) and isinstance(extent, int) else services.simplify_dim("mul", (elements, extent))
+        bounds = services.dim_range(elements)
+        if bounds is None:
+            raise transforms.LoweringError("TMA kernel parameter element count has no upper bound")
+        if bounds[1] - 1 > 2**31 - 1:
+            raise transforms.LoweringError("TMA kernel parameter element count exceeds INT_MAX")
+        start_bounds = services.dim_range(start)
+        if start_bounds is not None and (start_bounds[0] < -(2**31) or start_bounds[1] - 1 > 2**31 - 1):
+            raise transforms.LoweringError("TMA start does not fit in 32 bits")
+        runs, swizzle = cuda_memory.copy_async_tensor.tensor_map_box(shared_type)
+        global_layout = types.plain_layout(tensor_layout(global_type))
+        inner, steps = {}, {}
+        for run in sorted(runs, key=lambda run: (run.axis, -run.mode)):
+            coordinate = [0] * len(global_type.shape)
+            coordinate[run.axis] = inner.get(run.axis, 1)
+            steps[id(run)] = global_layout(tuple(coordinate)) - global_layout((0,) * len(coordinate))
+            inner[run.axis] = coordinate[run.axis] * run.extent
+        box = tuple(run.extent for run in runs)
+        strides = tuple(steps[id(run)] for run in runs)
+        if strides[0] != 1:
+            raise transforms.LoweringError(f"TMA leading global stride must be 1, got {strides[0]}")
+        span = sum((extent - 1) * stride for extent, stride in zip(box[1:], strides[1:], strict=True))
+        leading = elements - span if isinstance(elements, int) else services.simplify_dim("sub", (elements, span))
+        layout = types.Layout((leading, *box[1:]), (1, *strides[1:]))
+        for binding in self.map_bindings:
+            if binding.root is root and (binding.layout, binding.box, binding.swizzle) == (layout, box, swizzle):
+                return binding.parameter, dim.as_dimension(start)
+        parameter = expr.Var(ctx.names.fresh(f"{root.name}_map"), type=types.ObjectType("cuda.tensor_map"))
+        self.map_bindings.append(TensorMapBinding(parameter, root, layout, box, swizzle))
+        return parameter, dim.as_dimension(start)
 
-        return self.default_visit_T(call, op, operands, ctx, emit)
+    def visit_T_CopyAsyncTensor(self, call: expr.Call, op, operands, ctx) -> expr.Expr:
+        return self.issue_tensor_map(call, op, operands, ctx)
+
+    def visit_T_CopyReduceAsyncTensor(self, call: expr.Call, op, operands, ctx) -> expr.Expr:
+        return self.issue_tensor_map(call, op, operands, ctx)
+
+    def check_shared_alignment(self, value, alignment, instruction, ctx):
+        """Refuse a shared window unless its full byte displacement is aligned."""
+        _, offset = self.origin(value, ctx)
+        offset = services.normalize_dim(offset)
+        byte_offset = services.simplify_dim("mul", (offset, value.type.dtype.bit_width // 8))
+        remainder = services.normalize_dim(services.simplify_dim("mod", (byte_offset, alignment)))
+        if expr.static_dim_value(dim.as_dimension(remainder)) != 0:
+            raise transforms.LoweringError(
+                f"{instruction} shared window element offset {offset} requires {alignment}-byte alignment"
+            )
+
+    def issue_tensor_map(self, call, op, operands, ctx):
+        """Replace the scheduled global operand by an explicit map and linear start."""
+        issue = self.prepare_operands(call, op, operands, ctx)
+        if issue.mesh_scope is None:
+            raise transforms.LoweringError(f"{transforms.label(call)} instruction issue has no lexical mesh")
+        load = issue.types[0].storage is expr.StorageKind.GMEM
+        global_index, shared_index = (0, 1) if load else (1, 0)
+        global_ = ctx.storage.operand(issue.operands[global_index][1], issue.types[global_index])
+        map_, start = self.tensor_map_operand(global_, global_.type, issue.types[shared_index], ctx)
+        with ctx.builder.region(mesh=issue.execution_mesh, binding=expr.Var(ctx.names.fresh("threads"), type=transforms.BINDING)):
+            shared = ctx.builder.value(ctx.storage.operand(issue.operands[shared_index][1], issue.types[shared_index], stem="shared_view"), ctx=ctx)
+            self.check_shared_alignment(shared, 128, "TMA", ctx)
+            args = (map_, start, shared)
+            if load:
+                plan = expr.get_metadata(self.context.function, analysis.SyncPlanMetadata)
+                if plan is None or plan.barriers is None:
+                    raise transforms.LoweringError(f"{transforms.label(call)} has no mbarrier words to complete on")
+                offset, count = plan.barriers
+                type_ = sync.mbarrier_words(count)
+                words = ctx.builder.bind(expr.Var(ctx.names.fresh("mbarriers"), type=type_), ctx.storage.view(offset, None, type_))
+                lowered = cuda_memory.CopyAsyncTensorTx()
+                args = (*args, words)
+            elif isinstance(op, cuda_memory.CopyReduceAsyncTensor):
+                lowered = cuda_memory.CopyReduceAsyncTensorStore(kind=op.kind)
+            else:
+                lowered = cuda_memory.CopyAsyncTensorStore()
+            self.emit_steps(call, "issue", ctx)
+            ctx.builder.add(core.Evaluate(lowered, args))
+            self.emit_steps(call, "after", ctx)
+        return self.result_value(call, issue)
 
     def result_value(self, call: expr.Call, issue: Issue) -> expr.Expr:
         """The value lowering gives *call*: the operand written in place, else its result."""
@@ -577,6 +736,48 @@ class CudaConvertHIRToTIR(transforms.ConvertHIRToTIR):
 
     visitor = CudaLowering
     analyses = ("memory", "sync")
+
+    def run(self, module):
+        module = super().run(module)
+        contexts = valuation.collect_functions(module)
+        if not any(expr.get_metadata(ctx.function, TensorMapBindings) is not None for ctx in contexts.values()):
+            return module
+        rewritten = {}
+        for ctx in contexts.values():
+            function = ctx.function
+            if not isinstance(function, core.PrimFunction):
+                continue
+            statements = []
+            names = convert_hir_to_tir.Names({parameter.name for parameter in function.params})
+            for stmt in function.body.body:
+                if not isinstance(stmt, core.Evaluate) or not isinstance(stmt.callable, tir.launch.Launch):
+                    statements.append(stmt)
+                    continue
+                kernel = core.resolve(ctx.module, stmt.args[0])[1]
+                record = expr.get_metadata(kernel, TensorMapBindings)
+                maps = []
+                for tensor_index, binding in () if record is None else record.bindings:
+                    tensor = stmt.args[7 + tensor_index]
+                    map_ = expr.Var(names.fresh(binding.parameter.name), type=binding.parameter.type)
+                    sources = {}
+                    for parameter, actual in zip(kernel.params, stmt.args[7:]):
+                        if isinstance(parameter.type, types.TensorType):
+                            for axis, dimension in enumerate(parameter.type.shape):
+                                if isinstance(dimension, expr.DimVar):
+                                    sources[id(dimension)] = (actual, axis)
+                    mutator = tir.launch.LaunchExtentMutator(sources, tir.launch.DIM_OPS, transforms.INDEX, core.ShapeOf)
+                    layout = types.Layout(tuple(mutator.visit(dimension) if isinstance(dimension, expr.Expr) else dimension for dimension in binding.layout.shape), binding.layout.strides)
+                    call = expr.Call(cuda_memory.TensorMap(layout=layout, box=binding.box, swizzle=binding.swizzle), (tensor,), type=map_.type)
+                    call.attach_metadata(expr.BindingMetadata(map_.name))
+                    statements.append(core.LetStmt(map_, call))
+                    maps.append(map_)
+                statements.append(replace(stmt, args=(*stmt.args, *maps)))
+            rewritten[id(function)] = replace(function, body=core.Sequential(tuple(statements)))
+        for node in core.module_definition_order(module):
+            node.replace_functions(rewritten.get(id(fn), fn) for fn in node.functions)
+        for ctx in valuation.collect_functions(module).values():
+            ctx.function.detach_metadata(TensorMapBindings)
+        return module
 
 
 __all__ = ["CudaConvertHIRToTIR", "CudaLowering"]

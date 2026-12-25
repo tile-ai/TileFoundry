@@ -332,32 +332,48 @@ class CopyAsyncTensor(Op):
     preceded by zero or more size-one modes with arbitrary strides. The whole
     matched layout MUST be forward and injective; its offset is a multiple of 32.
   - The declaration requires the target's `cp.async.bulk.tensor` capability.
-    CUDA codegen MUST reject it until host-encoded tensor-map construction
-    exists. This stage does not silently lower it to another copy instruction.
+    This is a HIR scheduling instruction. In TIR, codegen MUST reject it and
+    name `T.cuda.copy_async_tensor_tx` and `T.cuda.copy_async_tensor_store`.
 
-### CopyAsyncTensorTx
+### Tensor map copy Ops
 
 ```python
-class CopyAsyncTensorTx(Op):
-    src: Tensor      # gmem
-    dst: Tensor      # smem
-    barrier: Tensor  # smem, one mbarrier word per warp of the CTA
-    execution_mesh: Mesh | None = None
+# Host value operation, on cpu.Target:
+T.cuda.tensor_map(tensor, layout=Layout(...), box=(...), swizzle=None)  # Object["cuda.tensor_map"]
+# Device effect operations:
+T.cuda.copy_async_tensor_tx(map, start, dst, barrier, execution_mesh=None)
+T.cuda.copy_async_tensor_store(map, start, src, execution_mesh=None)
+T.cuda.copy_reduce_async_tensor_store(map, start, src, kind="add", execution_mesh=None)
 ```
 
 - constraints:
-  - It is the load form of `CopyAsyncTensor` with the mbarrier words its bytes
-    complete on. CUDA lowering emits it ([passes §7.1](./passes.md#71-converthirtotir));
-    schedules never name it, and it declares no capability.
-  - `src`, `dst` and `execution_mesh` follow the `CopyAsyncTensor` rules with
-    `src` in gmem and `dst` in smem.
-  - It is one whole operation: the box is in `dst` for every executing thread
-    when it ends. Its emitter MUST use the first executing thread `t`. With `W`
-    the target's `architecture.max_threads_per_warp`, that thread takes word
-    `t // W` of `barrier` and initialises it for one arrival. It expects the
-    box's bytes, executes the copy on the word, waits for phase 0 and invalidates
-    it. Then the threads of the execution mesh meet.
-  - CUDA codegen MUST reject it until host-encoded tensor-map construction exists.
+  - `tensor_map` builds a host object in element units. `layout` describes its
+    global dimensions and strides, `box` the shared box dimensions, and
+    `swizzle` is a `Swizzle` or `None`. The host passes the object to an opaque
+    kernel parameter. No global tensor view remains on the device operation.
+  - `start` is a signed 32-bit linear element offset from the encoded parameter,
+    used as map coordinate zero; all higher coordinates are zero. Its column
+    origin MUST be 16-byte aligned. Misalignment is a hardware error; codegen
+    adds no alignment check.
+  - TMA-specific legality (box, swizzle, strides, and map consistency) is checked
+    only by lowering ([passes §7.1](./passes.md#71-converthirtotir)). The opaque
+    object carries no information with which to recheck map consistency.
+  - The three device Ops retain `warp_scope()` as their `execution_mesh`
+    pattern: one aligned warp, with optional size-one modes. They register
+    access relations that read or write the shared operand's whole shape.
+    `barrier` is state. In all three Ops, `map` and `start` are value inputs
+    with effect `READ`, like `MBarrierWaitParity.phase`; their access relations
+    read no memory data. Their registered
+    verifiers admit the TMA legality established by lowering. Core scope and
+    execution-mesh checks still apply; there is no core exemption.
+  - A load uses the first executing thread `t` and word `t // 32` of `barrier`.
+    It initializes one arrival, expects the box's bytes, issues the load,
+    waits for phase zero, invalidates the word, then synchronizes the mesh.
+  - A store or reduce-add issues on the first executing thread, commits, and
+    waits for complete global visibility with `cp.async.bulk.wait_group 0`
+    before synchronizing the mesh. A `.read` wait is insufficient.
+  - Shared pointers include the complete composed layout offset. Swizzle
+    offsets remain in element units ([codegen](./codegen.md)).
 
 ### CopyReduceAsyncTensor
 
@@ -383,7 +399,8 @@ class CopyReduceAsyncTensor(Op):
   - Cost MUST charge one source read and one destination write per unit, no
     destination read and no FLOPs. The hardware addition occurs in L2; analysis
     reports the write as gmem traffic under the existing leaf-storage rule.
-  - CUDA codegen MUST reject it until host-encoded tensor-map support exists.
+  - This is a HIR scheduling instruction. In TIR, codegen MUST reject it and
+    name `T.cuda.copy_reduce_async_tensor_store`.
 
 ### LdMatrix
 

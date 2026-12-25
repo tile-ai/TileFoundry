@@ -4,7 +4,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 from tilefoundry import codegen
-from tilefoundry.ir import core, expr
+from tilefoundry.ir import core, expr, types
 
 NAMED_BARRIERS = 15
 
@@ -37,7 +37,7 @@ class Context(codegen.EmitContext):
 
     def name_parameter(self, param: expr.Var) -> None:
         """Name the tensor the body reads through the pointer parameter."""
-        self.names[id(param)] = f"{param.name}_tensor"
+        self.names[id(param)] = param.name if isinstance(param.type, types.ObjectType) else f"{param.name}_tensor"
 
     def require_grid_barrier(self) -> None:
         self.grid_barrier = True

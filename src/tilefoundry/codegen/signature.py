@@ -64,7 +64,7 @@ def callable_signature(
     symbol: str, fn: core.PrimFunction, leading: tuple[UnitIdSignature, ...] = ()
 ) -> CallableSignature:
     """How C++ calls *symbol*, written for *fn*."""
-    return CallableSignature(symbol, tuple(map(tensor_signature_of, fn.params)), fn.output_count, leading)
+    return CallableSignature(symbol, tuple(tensor_signature_of(param) for param in fn.params if not isinstance(param.type, types.ObjectType)), fn.output_count, leading)
 
 
 def mangle(root: core.Module, ref: core.FunctionRef) -> str:

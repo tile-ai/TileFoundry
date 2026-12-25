@@ -660,6 +660,67 @@ fragment consumed by `ops::mma`'s SM80 atom.
   - The TIR declaration fixes the source shape/dtype and destination fragment;
     the runtime entry does not choose an atom or a fragment layout.
 
+#### 2.6.10 `ops/copy_async_tensor.cuh`
+
+<!-- generated: ops-copy-async-tensor -->
+```cpp
+// targets/nvidia/tilefoundry_nvidia/cuda/codegen/include/tilefoundry/runtime/cuda/ops/copy_async_tensor.cuh
+template <class ExecutionMesh, int Rank, class Shared>
+__device__ void copy_async_tensor_tx(CUtensorMap const &map, int start,
+                                     Shared const &shared, uint64_t *words);
+
+template <class ExecutionMesh, int Rank, class Shared>
+__device__ void copy_async_tensor_store(CUtensorMap const &map, int start,
+                                        Shared const &shared);
+
+template <class ExecutionMesh, int Rank, class Shared>
+__device__ void copy_reduce_async_tensor_store(CUtensorMap const &map,
+                                               int start,
+                                               Shared const &shared);
+```
+<!-- /generated -->
+
+- constraints:
+  - The load, store and reduce-add entries take an explicit tensor map and
+    linear element start, plus a shared tensor. `Rank` is the map's box rank.
+    Higher map coordinates are zero. Lowering establishes TMA legality;
+    runtime does not revalidate the map or box.
+  - All participating threads call the entry. The first executing thread
+    initializes its warp's barrier word for a load, issues `SM90_TMA_LOAD`,
+    waits for phase zero and invalidates it. Stores use `SM90_TMA_STORE` or
+    `SM90_TMA_REDUCE_ADD`, commit, and wait with full `wait_group 0`.
+    Every entry then synchronizes its execution mesh.
+  - The shared address is `local_tensor(t).data()` plus its composed layout's
+    offset, if present, before swizzling. The scheduled proxy fences precede
+    the transfer. Map starts must meet the 16-byte column-origin requirement.
+
+#### 2.6.11 `host/tensor_map.h`
+
+<!-- generated: host-tensor-map -->
+```cpp
+// targets/nvidia/tilefoundry_nvidia/cuda/codegen/include/tilefoundry/runtime/cuda/host/tensor_map.h
+enum class DType { bf16, f16, fp8e4m3, f32, i32, i64 };
+
+inline void encode_tensor_map(CUtensorMap *out, DType dtype, void *pointer,
+                              std::initializer_list<uint64_t> dims,
+                              std::initializer_list<uint64_t> strides,
+                              std::initializer_list<uint32_t> box,
+                              int swizzle_bits);
+```
+<!-- /generated -->
+
+- constraints:
+  - `encode_tensor_map(out, dtype, ptr, dims, strides, box, swizzle_bits)` uses
+    element units at its boundary. It converts global strides to bytes,
+    dtype to driver data type, and swizzle bits to driver swizzle enum.
+    Element strides are one, with no interleave, L2 promotion or NaN fill.
+  - `cudaGetDriverEntryPoint` obtains `cuTensorMapEncodeTiled` once and caches
+    the function pointer. This header uses no CuTe and requires no libcuda
+    linkage. Encoding occurs before every launch without a descriptor cache.
+  - Encoding failure raises a host RuntimeError that identifies the map and
+    includes the driver's numeric error code. Entry-point lookup errors also
+    report runtime and query status codes.
+
 ### 2.7 `cuda/utility/`
 
 Warp primitives operate on computed scalar values and lane participation,

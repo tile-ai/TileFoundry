@@ -306,6 +306,7 @@ class TensorMap(Predicate):
 
 
 __all__ = [
+    "box_runs",
     "BoxDims",
     "Forward",
     "Injective",

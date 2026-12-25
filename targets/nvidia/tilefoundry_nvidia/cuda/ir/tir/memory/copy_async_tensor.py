@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from enum import Enum
 
-from tilefoundry.interfaces import access, typeinfer
+from tilefoundry.interfaces import access, typeinfer, verify
 from tilefoundry.ir import expr, pattern, types
+from tilefoundry.ir.pattern import predicates
 from tilefoundry.ir.tir import memory
+from tilefoundry.ir.types import int_tuple
 
 TMA_RANK = 5
 BOX_EXTENT = 256
@@ -83,6 +85,17 @@ def tma_box_pattern(dtype: str, *, allow_partial=False) -> pattern.Switch:
             predicates=(pattern.Bits(dtype) * pattern.Table((1, 2, 4, 8, 16))[base] == 128,),
         )
     return pattern.Switch(SWIZZLE_PLACE, boxes)
+
+
+def tensor_map_box(type_):
+    """The shared box's physical runs and swizzle, in element units."""
+    layout = type_.layout.layout if isinstance(type_.layout, types.ShardLayout) else type_.layout
+    plain = types.plain_layout(layout)
+    swizzle = types.get_swizzle_portion(layout)
+    span = None if swizzle is None or not swizzle.bits else 16 << swizzle.bits
+    profile = int_tuple.compatible_profile(plain.shape, type_.shape)
+    box = types.unflatten(types.flatten(plain), profile)
+    return predicates.box_runs(box, type_.dtype.bit_width, span, BOX_EXTENT), swizzle
 
 
 def tma_global_pattern(dtype: str) -> pattern.Layout:
@@ -163,77 +176,72 @@ class CopyAsyncTensor(expr.Op):
 memory.register_copy_semantics(CopyAsyncTensor, verify=False)
 
 
-@expr.register_op(dialect="T", category="async", name="copy_async_tensor_tx")
+@expr.register_op(dialect="T", category="async", namespace="cuda", name="tensor_map")
+class TensorMap(expr.Op):
+    """Encode an opaque CUDA tensor map on the host, in element units."""
+
+    tensor = expr.ParamDef(kind="input")
+    layout = expr.ParamDef(kind="attribute", annotation=types.Layout)
+    box = expr.ParamDef(kind="attribute", annotation=tuple)
+    swizzle = expr.ParamDef(kind="attribute", default=None)
+
+
+@expr.register_op(dialect="T", category="async", namespace="cuda", name="copy_async_tensor_tx")
 class CopyAsyncTensorTx(expr.Op):
-    """Load one tensor-map box into shared memory, completing its bytes on an mbarrier word.
+    """Load a box from an explicit tensor map and complete on a warp's barrier."""
 
-    Lowering emits it for a selected ``CopyAsyncTensor`` from global to shared
-    memory; a schedule never names it. ``barrier`` holds one word per warp; the
-    first executing thread completes the load on its own warp's word. The box is
-    in ``dst`` for every executing thread when the operation ends.
+    execution_mesh = expr.ParamDef(kind="attribute", annotation=types.Mesh, pattern=warp_scope(), optional=True, default=None)
+    map = expr.ParamDef(kind="input", effect=expr.MemoryEffect.READ)
+    start = expr.ParamDef(kind="input", effect=expr.MemoryEffect.READ)
+    dst = expr.ParamDef(kind="input", effect=expr.MemoryEffect.WRITE)
+    barrier = expr.ParamDef(kind="input", effect=expr.MemoryEffect.READ | expr.MemoryEffect.WRITE)
+
+
+@expr.register_op(dialect="T", category="async", namespace="cuda", name="copy_async_tensor_store")
+class CopyAsyncTensorStore(expr.Op):
+    """Store a shared box through an explicit tensor map, completing before return."""
+
+    execution_mesh = expr.ParamDef(kind="attribute", annotation=types.Mesh, pattern=warp_scope(), optional=True, default=None)
+    map = expr.ParamDef(kind="input", effect=expr.MemoryEffect.READ)
+    start = expr.ParamDef(kind="input", effect=expr.MemoryEffect.READ)
+    src = expr.ParamDef(kind="input", effect=expr.MemoryEffect.READ)
+
+
+@verify.register(CopyAsyncTensorTx)
+@verify.register(CopyAsyncTensorStore)
+def admit_tensor_map_transfer(call, ctx):
+    """Admit the TMA legality established only by lowering (D4).
+
+    See [TMA](targets/nvidia/tilefoundry_nvidia/cuda/docs/spec/tir.md#tensor-map-copy-ops).
     """
-
-    src = expr.ParamDef(
-        kind="input",
-        effect=expr.MemoryEffect.READ,
-        pattern=pattern.operand_tile(
-            0,
-            expr.StorageKind.GMEM,
-            tma_operand_pattern(pattern.storage_place(0), pattern.dtype_place(0)),
-        ),
-    )
-    dst = expr.ParamDef(
-        kind="input",
-        effect=expr.MemoryEffect.WRITE,
-        pattern=pattern.operand_tile(
-            1,
-            expr.StorageKind.SMEM,
-            tma_operand_pattern(pattern.storage_place(1), pattern.dtype_place(1)),
-        ),
-    )
-    barrier = expr.ParamDef(
-        kind="input",
-        effect=expr.MemoryEffect.READ | expr.MemoryEffect.WRITE,
-        pattern=pattern.tensor_in(expr.StorageKind.SMEM),
-    )
-    between = (
-        pattern.SameConstraint("shape", "src", "dst"),
-        pattern.SameConstraint("dtype", "src", "dst"),
-        pattern.SameModesConstraint("src", "dst"),
-    )
-    execution_mesh = expr.ParamDef(
-        kind="attribute",
-        annotation=types.Mesh,
-        pattern=warp_scope(),
-        optional=True,
-        default=None,
-    )
-
-
-@typeinfer.register(CopyAsyncTensorTx)
-def _(call: "Call", ctx: "TypeInferContext") -> types.TupleType:
-    return types.TupleType.Void
+    return None
 
 
 @access.register_relation(CopyAsyncTensorTx)
+@access.register_relation(CopyAsyncTensorStore)
 def tensor_tx_access(call, ctx):
-    source = ctx.type_of(call.args[0])
-    data = access.identity(len(source.shape))
-    barrier = access.state(ctx.type_of(call.args[2]), len(source.shape))
-    return access.iterating(source.shape, (data, data, barrier, data))
+    shared = ctx.type_of(call.args[2])
+    rank = len(shared.shape)
+    boundaries = (access.unread(rank, 0), access.unread(rank, 0), access.identity(rank))
+    if isinstance(call.target, CopyAsyncTensorTx):
+        boundaries = (*boundaries, access.state(ctx.type_of(call.args[3]), rank))
+    return access.iterating(shared.shape, (*boundaries, access.unread(rank, 0)))
+
+
+@typeinfer.register(TensorMap)
+def _(call, ctx):
+    return types.ObjectType("cuda.tensor_map")
+
+
+@typeinfer.register(CopyAsyncTensorTx)
+@typeinfer.register(CopyAsyncTensorStore)
+def _(call, ctx):
+    return types.TupleType.Void
 
 
 __all__ = [
-    "BOX_EXTENT",
-    "CopyAsyncTensor",
-    "CopyAsyncTensorTx",
-    "SWIZZLE_PLACE",
-    "TMA_RANK",
-    "TMA_STORAGES",
-    "TMA_UNIT_BITS",
-    "tma_box_pattern",
-    "tma_global_pattern",
-    "tma_operand_pattern",
-    "TmaSwizzle",
-    "warp_scope",
+    "admit_tensor_map_transfer", "tensor_tx_access", "tensor_map_box",
+    "BOX_EXTENT", "CopyAsyncTensor", "CopyAsyncTensorTx", "CopyAsyncTensorStore", "TensorMap",
+    "SWIZZLE_PLACE", "TMA_RANK", "TMA_STORAGES", "TMA_UNIT_BITS", "tma_box_pattern",
+    "tma_global_pattern", "tma_operand_pattern", "TmaSwizzle", "warp_scope",
 ]

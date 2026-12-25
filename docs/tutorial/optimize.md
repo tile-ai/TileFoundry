@@ -77,7 +77,7 @@ class Naive:
     @func
     def rms_norm_quant(a: Tensor[(ROWS, H), "bf16"], gamma: ConstTensor[(1, H), "bf16"]):
         with Mesh(("cta",), (CTAS,), ("tile",)) as cta:
-            normed = norm(a, gamma)  # noqa: F821
+            normed = norm(a, gamma)
             with Mesh(("thread",), (PAIR, 4, 32), ("x", "y", "t")) as m:
                 held = tf.reshard(normed, (ROWS @ (cta.tile, m.x), BLOCKS @ m.y, BLOCK @ m.t), "rmem")
                 blocks = tf.reshape(tf.cast(held, "f32"), (ROWS, BLOCKS, BLOCK))

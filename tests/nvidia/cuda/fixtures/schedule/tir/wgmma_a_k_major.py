@@ -13,7 +13,7 @@ from tilefoundry_nvidia import cuda
 class WGMMA_A_K_MAJOR:
     @prim_func(target=cuda.Target("nvidia.h200_sxm"))
     def gemm(
-        at: Tensor[(64, 64), "fp8e4m3"], b: Tensor[(64, 32), "fp8e4m3", ((64, 32), (1, 64))], scratch: Tensor[(2048,), "fp8e4m3"], out: Tensor[(64, 32), "bf16"]
+        at: Tensor[(64, 64), "fp8e4m3"], b: Tensor[(64, 32), "fp8e4m3", ((64, 32), (1, 64))], scratch: Tensor[(2048,), "fp8e4m3"], out: Tensor[(64, 32), "bf16"], scratch_map: Object["cuda.tensor_map"], b_map: Object["cuda.tensor_map"]
     ):
         with Mesh((Topology("cta", 1),), layout=(1,), names=("block",)) as cta:
             with Mesh(
@@ -88,21 +88,16 @@ class WGMMA_A_K_MAJOR:
                         T.copy(tile, a_1)
                         T.fence_proxy_async(storage="gmem")
                         T.sync(scope_2)
+                        lhs_ring_3 = lhs_ring_stages[(k // 32) % 2]
                         mbarriers = T.tensor_view(
                             6144, dtype="i64", storage="smem", layout=(8,), shape=(8,)
                         )
-                        lhs_ring_3 = lhs_ring_stages[(k // 32) % 2]
-                        T.copy_async_tensor_tx(a_1, lhs_ring_3, mbarriers)
+                        T.cuda.copy_async_tensor_tx(scratch_map, 0, lhs_ring_3, mbarriers)
+                        rhs_ring_3 = rhs_ring_stages[(k // 32) % 2]
                         mbarriers_1 = T.tensor_view(
                             6144, dtype="i64", storage="smem", layout=(8,), shape=(8,)
                         )
-                        value_1 = T.tensor_view(
-                            T.ptr_of(b[k:k + 1, 0:0 + 1]),
-                            layout=((32, 32), (1, 64)),
-                            shape=(32, 32),
-                        )
-                        rhs_ring_3 = rhs_ring_stages[(k // 32) % 2]
-                        T.copy_async_tensor_tx(value_1, rhs_ring_3, mbarriers_1)
+                        T.cuda.copy_async_tensor_tx(b_map, k, rhs_ring_3, mbarriers_1)
                     T.sync(scope)
                     with Mesh(
                         scope[1:], layout=(4, 8, 4), names=("warp", "lane8", "lane4")
@@ -140,7 +135,11 @@ class WGMMA_A_K_MAJOR:
     def gemm_host(
         at: Tensor[(64, 64), "fp8e4m3"], b: Tensor[(64, 32), "fp8e4m3", ((64, 32), (1, 64))], scratch: Tensor[(2048,), "fp8e4m3"], out: Tensor[(64, 32), "bf16"]
     ):
-        launch(gemm, at, b, scratch, out, grid=(
+        scratch_map = T.cuda.tensor_map(
+            scratch, layout=((16, 8, 2, 8), (1, 32, 16, 256)), box=(16, 8, 2, 8)
+        )
+        b_map = T.cuda.tensor_map(b, layout=((48, 8, 2, 4), (1, 64, 16, 512)), box=(16, 8, 2, 4))
+        launch(gemm, at, b, scratch, out, scratch_map, b_map, grid=(
         1,
         1,
         1,
@@ -148,4 +147,4 @@ class WGMMA_A_K_MAJOR:
         256,
         1,
         1,
-    ), dynamic_smem=6208)  # noqa: F821
+    ), dynamic_smem=6208)

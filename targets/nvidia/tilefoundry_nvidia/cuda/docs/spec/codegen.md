@@ -17,8 +17,19 @@ exception crosses the C ABI and a refused launch never returns as though the
 kernel ran. The caller MUST meet the source alignment required by
 `copy_async` ([runtime §2.6](./runtime.md#26-cudaops)). A misaligned source
 address has undefined behavior and the launcher performs no alignment check.
-A host unit MUST NOT reference CUDA or CuTe
-types.
+A host unit uses CUDA types only through plugin-registered host value
+emitters and their requested headers; it does not use CuTe.
+
+For `Object["cuda.tensor_map"]`, the kernel parameter is
+`const __grid_constant__ CUtensorMap`; the C ABI launcher parameter is
+`const void*`, dereferenced and passed by value to the kernel. Host launch
+passes the address of an `alignas(64) CUtensorMap`. The CUDA plugin registers
+`T.cuda.tensor_map` emission on `cpu.Target`, requests
+`tilefoundry/runtime/cuda/host/tensor_map.h`, and calls the fixed
+`tilefoundry::cuda::encode_tensor_map`. Symbolic dimensions use host scalar
+expression emission. The generic CPU context collects include paths and
+object declaration spellings supplied by plugins; core contains no CUDA
+names. Functions without TMA keep their host and launcher source unchanged.
 
 `CudaEmitter` visits a function to write its kernel, and `CudaLauncherEmitter`
 visits the same function to write its launcher, with the C ABI
@@ -131,3 +142,12 @@ there is no umbrella header or target-selection macro.
     fail naming the variable and searched paths.
   - CUDA derives `_launch` and `_kernel` from the core's mangled symbol root;
     it MUST NOT rebuild function paths independently.
+
+
+The CUDA `memory.Copy` emitter emits `cudaMemcpyAsync` for whole compact GMEM
+tensors in a CPU host Context, and retains the mesh-scoped CuTe copy in device
+Contexts. Host copies and kernels use the same default stream, so copies
+precede all CTA writes. CUDA errors become host RuntimeErrors. A device Copy
+without an execution mesh MUST fail during codegen. Seeding an independent
+read/write result adds one device copy per call; zero-copy aliases are deferred
+to [#441](https://github.com/tile-ai/TileFoundry/issues/441).

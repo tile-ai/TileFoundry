@@ -393,7 +393,7 @@ from tilefoundry_nvidia import cuda
 class GEMM_8192X17408X5120_OPTIMAL:
     @prim_func(target=cuda.Target("nvidia.h200_sxm"))
     def gemm(
-        a: Tensor[(8192, 5120), "bf16"], b: Tensor[(5120, 17408), "bf16"], out: Tensor[(8192, 17408), "bf16"]
+        a: Tensor[(8192, 5120), "bf16"], b: Tensor[(5120, 17408), "bf16"], out: Tensor[(8192, 17408), "bf16"], a_map: Object["cuda.tensor_map"], b_map: Object["cuda.tensor_map"], out_map: Object["cuda.tensor_map"]
     ):
         with Mesh((Topology("cta", 132),), layout=(132,), names=("persistent",)) as cta:
             with Mesh(
@@ -477,16 +477,16 @@ class GEMM_8192X17408X5120_OPTIMAL:
                         T.wgmma_wait_group(n=0)
                         T.sync(scope)
                         with scope[:1, :32] as scope_2:
+                            lhs_ring_4 = lhs_ring_stages[((((task - cta.persistent) // 132) * 80) + (k // 64)) % 3]
                             mbarriers = T.tensor_view(
                                 212992, dtype="i64", storage="smem", layout=(12,), shape=(12,)
                             )
-                            value = T.tensor_view(
-                                T.ptr_of(a[(((task // (68 * 16)) * 16) + (task % 16)) * 128:(((task // (68 * 16)) * 16) + (task % 16)) * 128 + 1, k:k + 1]),
-                                layout=((128, 64), (5120, 1)) @ {cta.persistent @ V()},
-                                shape=(128, 64),
+                            T.cuda.copy_async_tensor_tx(
+                                a_map,
+                                ((k + (655360 * task)) - (10485760 * (task // 16))) + (10485760 * (task // 1088)),
+                                lhs_ring_4,
+                                mbarriers,
                             )
-                            lhs_ring_4 = lhs_ring_stages[((((task - cta.persistent) // 132) * 80) + (k // 64)) % 3]
-                            T.copy_async_tensor_tx(value, lhs_ring_4, mbarriers)
 ```
 
 The three `g / bn / mi` loops and `cta.d0` survive lowering. The three RHS slots

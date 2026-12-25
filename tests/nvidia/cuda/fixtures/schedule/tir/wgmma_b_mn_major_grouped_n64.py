@@ -103,4 +103,4 @@ class GroupedMnMajorB:
         256,
         1,
         1,
-    ), dynamic_smem=18432)  # noqa: F821
+    ), dynamic_smem=18432)

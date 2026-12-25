@@ -840,7 +840,14 @@ class AllocationConstraintVisitor(valuation.Visitor[None]):
                     cached.forward, access.identity(len(leaf.shape)), AliasKind.FORWARD
                 )
             elif view is not None and cached is not None and cached.root != key:
-                source = storage_source(key, core.SSAValue(node.args[view]), ctx)
+                operand = self.by_value.get(core.SSAValue(node.args[view]))
+                parameter = (
+                    isinstance(node.target, schedule.ScheduleOp)
+                    and operand is not None
+                    and any(self.root(operand).value.expr is param for param in self.context.function.params)
+                )
+                if not parameter:
+                    source = storage_source(key, core.SSAValue(node.args[view]), ctx)
             forwarding = source is not None and source.target != key
             tgt = self.by_value.get(source.target) if forwarding else None
             quantity = self.quantities.get(key)

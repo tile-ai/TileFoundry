@@ -234,7 +234,7 @@ def physical_line_count(lines: list[str]) -> int:
 
 def compact_type(ty: object, printer: PythonPrinter, ctx) -> str:
     """One physical-line, DSL-shaped type annotation for inspection output."""
-    if isinstance(ty, (types.TensorType, types.TupleType)):
+    if isinstance(ty, (types.TensorType, types.TupleType, types.ObjectType)):
         with printer.type_surface():
             rendered = printer.visit(ty, ctx)
         return " ".join(rendered.split())
@@ -674,7 +674,7 @@ def emit_def(
     params: list[str] = []
     for param in fn.params:
         name = names[id(param)]
-        if isinstance(param.type, (types.TensorType, types.TupleType)):
+        if isinstance(param.type, (types.TensorType, types.TupleType, types.ObjectType)):
             with printer.type_surface(indent=indent, const=param.is_const):
                 annotation = printer.visit(param.annotation, ctx)
             params.append(f"{indent}{name}: {annotation}")

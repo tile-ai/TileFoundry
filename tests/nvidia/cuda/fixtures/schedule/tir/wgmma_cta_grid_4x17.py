@@ -13,7 +13,7 @@ from tilefoundry_nvidia import cuda
 class WGMMA_CTA_GRID_4X17:
     @prim_func(target=cuda.Target("nvidia.h200_sxm"))
     def gemm(
-        a: Tensor[(128, 64), "bf16"], b: Tensor[(64, 16), "bf16"], out: Tensor[(512, 272), "bf16"]
+        a: Tensor[(128, 64), "bf16"], b: Tensor[(64, 16), "bf16"], out: Tensor[(512, 272), "bf16"], a_map: Object["cuda.tensor_map"], b_map: Object["cuda.tensor_map"]
     ):
         with Mesh((Topology("cta", 68),), layout=(4, 17), names=("bm", "bn")) as cta:
             with Mesh(
@@ -96,24 +96,16 @@ class WGMMA_CTA_GRID_4X17:
                     T.wgmma_wait_group(n=0)
                     T.sync(scope)
                     with scope[:1, :32] as scope_2:
+                        lhs_ring_4 = lhs_ring_stages[(k // 16) % 3]
                         mbarriers = T.tensor_view(
                             13824, dtype="i64", storage="smem", layout=(12,), shape=(12,)
                         )
-                        value = T.tensor_view(
-                            T.ptr_of(a[0:0 + 1, k:k + 1]),
-                            layout=((128, 16), (64, 1)),
-                            shape=(128, 16),
-                        )
-                        lhs_ring_4 = lhs_ring_stages[(k // 16) % 3]
-                        T.copy_async_tensor_tx(value, lhs_ring_4, mbarriers)
+                        T.cuda.copy_async_tensor_tx(a_map, k, lhs_ring_4, mbarriers)
+                        rhs_ring_4 = rhs_ring_stages[(k // 16) % 3]
                         mbarriers_1 = T.tensor_view(
                             13824, dtype="i64", storage="smem", layout=(12,), shape=(12,)
                         )
-                        value_1 = T.tensor_view(
-                            T.ptr_of(b[k:k + 1, 0:0 + 1]), layout=(16, 16), shape=(16, 16)
-                        )
-                        rhs_ring_4 = rhs_ring_stages[(k // 16) % 3]
-                        T.copy_async_tensor_tx(value_1, rhs_ring_4, mbarriers_1)
+                        T.cuda.copy_async_tensor_tx(b_map, 16 * k, rhs_ring_4, mbarriers_1)
                     T.sync(scope)
                     with Mesh(
                         scope[1:], layout=(2, 4, 8, 4), names=("group", "warp", "lane8", "lane4")
@@ -170,7 +162,9 @@ class WGMMA_CTA_GRID_4X17:
     def gemm_host(
         a: Tensor[(128, 64), "bf16"], b: Tensor[(64, 16), "bf16"], out: Tensor[(512, 272), "bf16"]
     ):
-        launch(gemm, a, b, out, grid=(
+        a_map = T.cuda.tensor_map(a, layout=((56, 8, 2, 16), (1, 64, 8, 512)), box=(8, 8, 2, 16))
+        b_map = T.cuda.tensor_map(b, layout=((776, 16, 2), (1, 16, 8)), box=(8, 16, 2))
+        launch(gemm, a, b, out, a_map, b_map, grid=(
         68,
         1,
         1,
@@ -178,4 +172,4 @@ class WGMMA_CTA_GRID_4X17:
         384,
         1,
         1,
-    ), dynamic_smem=13920)  # noqa: F821
+    ), dynamic_smem=13920)

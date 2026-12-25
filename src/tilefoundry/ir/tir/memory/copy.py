@@ -20,17 +20,17 @@ class Copy(expr.Op):
 
     capability = expr.OpCapability(None)
 
-    execution_mesh = pattern.memory_execution_mesh()
+    execution_mesh = pattern.Or(pattern.memory_execution_mesh(), None)
 
     src = expr.ParamDef(
         kind="input",
         effect=expr.MemoryEffect.READ,
-        pattern=pattern.operand_tile(0, execution_mesh=execution_mesh),
+        pattern=pattern.operand_tile(0, execution_mesh=execution_mesh.patterns[0]),
     )
     dst = expr.ParamDef(
         kind="input",
         effect=expr.MemoryEffect.WRITE,
-        pattern=pattern.operand_tile(1, execution_mesh=execution_mesh),
+        pattern=pattern.operand_tile(1, execution_mesh=execution_mesh.patterns[0]),
     )
 
     between = (pattern.SameConstraint("shape", "src", "dst"), pattern.SameConstraint("dtype", "src", "dst"))

@@ -13,7 +13,7 @@ from tilefoundry_nvidia import cuda
 class FP8_BLOCK_SCALED_GEMM:
     @prim_func(target=cuda.Target("nvidia.h200_sxm"))
     def gemm(
-        a: Tensor[(128, 512), "fp8e4m3"], b: Tensor[(512, 128), "fp8e4m3", ((512, 128), (1, 512))], a_scale: Tensor[(128, 4), "f32"], b_scale: Tensor[(4, 1), "f32"], out: Tensor[(128, 128), "bf16"]
+        a: Tensor[(128, 512), "fp8e4m3"], b: Tensor[(512, 128), "fp8e4m3", ((512, 128), (1, 512))], a_scale: Tensor[(128, 4), "f32"], b_scale: Tensor[(4, 1), "f32"], out: Tensor[(128, 128), "bf16"], a_map: Object["cuda.tensor_map"], b_map: Object["cuda.tensor_map"]
     ):
         with Mesh((Topology("cta", 1),), layout=(1,), names=("block",)) as cta:
             with Mesh(
@@ -78,26 +78,16 @@ class FP8_BLOCK_SCALED_GEMM:
                 for kb in range(0, 4, 1):
                     T.sync(scope)
                     with scope[:1, :32] as scope_2:
+                        lhs_ring_3 = lhs_ring_stages[kb % 2]
                         mbarriers = T.tensor_view(
                             65536, dtype="i64", storage="smem", layout=(12,), shape=(12,)
                         )
-                        value = T.tensor_view(
-                            T.ptr_of(a[0:0 + 1, kb * 128:kb * 128 + 1]),
-                            layout=((128, 128), (512, 1)),
-                            shape=(128, 128),
-                        )
-                        lhs_ring_3 = lhs_ring_stages[kb % 2]
-                        T.copy_async_tensor_tx(value, lhs_ring_3, mbarriers)
+                        T.cuda.copy_async_tensor_tx(a_map, 128 * kb, lhs_ring_3, mbarriers)
+                        rhs_ring_3 = rhs_ring_stages[kb % 2]
                         mbarriers_1 = T.tensor_view(
                             65536, dtype="i64", storage="smem", layout=(12,), shape=(12,)
                         )
-                        value_1 = T.tensor_view(
-                            T.ptr_of(b[kb * 128:kb * 128 + 1, 0:0 + 1]),
-                            layout=((128, 128), (1, 512)),
-                            shape=(128, 128),
-                        )
-                        rhs_ring_3 = rhs_ring_stages[kb % 2]
-                        T.copy_async_tensor_tx(value_1, rhs_ring_3, mbarriers_1)
+                        T.cuda.copy_async_tensor_tx(b_map, 128 * kb, rhs_ring_3, mbarriers_1)
                     T.sync(scope)
                     with Mesh(
                         scope[1:], layout=(2, 4, 8, 4), names=("group", "warp", "lane8", "lane4")
@@ -195,15 +185,15 @@ class FP8_BLOCK_SCALED_GEMM:
                                 "rmem",
                             ]
                         )
-                        value_2 = T.tensor_view(
+                        value = T.tensor_view(
                             T.ptr_of(a_scale[0:0 + 1, kb:kb + 1]),
                             layout=((128, 1), (4, 0)),
                             shape=(128, 1),
                         )
-                        T.copy(value_2, row_scale_dst)
+                        T.copy(value, row_scale_dst)
                         T.wgmma_commit_group()
                         T.wgmma_wait_group(n=0)
-                        value_3 = T.alloc_tensor(
+                        value_1 = T.alloc_tensor(
                             tensor_type=Tensor[
                                 (128, 128),
                                 "f32",
@@ -211,12 +201,12 @@ class FP8_BLOCK_SCALED_GEMM:
                                 "rmem",
                             ]
                         )
-                        T.binary(part, row_scale_dst, value_3, kind=BinaryKind.MUL)
+                        T.binary(part, row_scale_dst, value_1, kind=BinaryKind.MUL)
                         tile_scale_dst = T.alloc_tensor(tensor_type=Tensor[(1, 1), "f32", "rmem"])
-                        value_4 = T.tensor_view(
+                        value_2 = T.tensor_view(
                             T.ptr_of(b_scale[kb:kb + 1, 0:0 + 1]), layout=(1, 1), shape=(1, 1)
                         )
-                        T.copy(value_4, tile_scale_dst)
+                        T.copy(value_2, tile_scale_dst)
                         scaled = T.alloc_tensor(
                             tensor_type=Tensor[
                                 (128, 128),
@@ -225,7 +215,7 @@ class FP8_BLOCK_SCALED_GEMM:
                                 "rmem",
                             ]
                         )
-                        T.binary(value_3, tile_scale_dst, scaled, kind=BinaryKind.MUL)
+                        T.binary(value_1, tile_scale_dst, scaled, kind=BinaryKind.MUL)
                         T.binary(acc, scaled, acc, kind=BinaryKind.ADD)
                 T.fill(out, 0.0)
                 with Mesh(
@@ -246,7 +236,13 @@ class FP8_BLOCK_SCALED_GEMM:
     def gemm_host(
         a: Tensor[(128, 512), "fp8e4m3"], b: Tensor[(512, 128), "fp8e4m3", ((512, 128), (1, 512))], a_scale: Tensor[(128, 4), "f32"], b_scale: Tensor[(4, 1), "f32"], out: Tensor[(128, 128), "bf16"]
     ):
-        launch(gemm, a, b, a_scale, b_scale, out, grid=(
+        a_map = T.cuda.tensor_map(
+            a, layout=((512, 128), (1, 512)), box=(128, 128), swizzle=Swizzle(3, 4, 3)
+        )
+        b_map = T.cuda.tensor_map(
+            b, layout=((512, 128), (1, 512)), box=(128, 128), swizzle=Swizzle(3, 4, 3)
+        )
+        launch(gemm, a, b, a_scale, b_scale, out, a_map, b_map, grid=(
         1,
         1,
         1,
@@ -254,4 +250,4 @@ class FP8_BLOCK_SCALED_GEMM:
         384,
         1,
         1,
-    ), dynamic_smem=65632)  # noqa: F821
+    ), dynamic_smem=65632)

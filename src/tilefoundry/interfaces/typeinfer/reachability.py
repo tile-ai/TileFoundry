@@ -18,9 +18,9 @@ def check_input_reachability(op, operand_types, mesh, ctx=None):
     *mesh* holds the value when the value is Varying there, each of its units keeps
     its own copy of the storage, and every executing unit is one that holds a copy.
     """
-    owners = None if ctx is None or ctx.target is None else ctx.target.storage_owners
     if mesh is None:
         return
+    owners = None if ctx is None or ctx.target is None else ctx.target.storage_owners
     scope = set(utils.topology_names(mesh))
     names = getattr(op, "scope_inputs", None)
     params = getattr(expr.schema_of(type(op)), "signature", ())

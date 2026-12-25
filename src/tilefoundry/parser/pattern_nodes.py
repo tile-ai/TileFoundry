@@ -1616,7 +1616,7 @@ class ScalarTypePattern(ElementPattern):
         )
         if not isinstance(
             value,
-            (runtime.TensorType, runtime.TupleType, runtime.PointerType),
+            (runtime.TensorType, runtime.TupleType, runtime.PointerType, runtime.ObjectType),
         ):
             raise ParseError.from_node(match.node, context, "annotation did not resolve to IR Type")
         return value
@@ -1704,11 +1704,31 @@ class TupleTypePattern(ElementPattern):
     RULES: ClassVar[tuple[AstRule[Any], ...]] = ()
 
 
+class ObjectTypePattern(ElementPattern):
+    """Parse an opaque ``Object["kind"]`` annotation."""
+
+    element_name = "object_type"
+    syntax = AstNodePattern(
+        ast.Subscript,
+        FieldPattern("value", AstNodePattern(ast.Name, FieldPattern("id", LiteralPattern("Object")))),
+        FieldPattern("slice", AstNodePattern(ast.Constant, CapturePattern("kind", lambda node, context: node.value))),
+    )
+
+    def construct(self, match, children, context):
+        kind = match.captures["kind"]
+        if not isinstance(kind, str):
+            raise ParseError.from_node(match.node, context, "Object kind must be a string")
+        return runtime.ObjectType(kind)
+
+    RULES: ClassVar[tuple[AstRule[Any], ...]] = ()
+
+
 class TypeAnnotationPattern(ElementPattern):
     element_name = "type_annotation"
     syntax = LazyPattern(
         lambda: ChoicePattern(
             TensorPattern(),
+            ObjectTypePattern(),
             TupleTypePattern(),
             ScalarTypePattern(),
         )
@@ -1940,8 +1960,12 @@ def enter_signature(
         if context.function.dialect == "hir":
             position = "hir_input"
         else:
-            first_output = max(0, len(node.args) - context.function.output_count)
-            position = "tir_output" if index >= first_output else "tir_input"
+            tensor_indices = [
+                ordinal for ordinal, param in enumerate(node.args)
+                if not (isinstance(param.annotation, ast.Subscript) and tensor_head(param.annotation.value) == "Object")
+            ]
+            outputs = tensor_indices[-context.function.output_count:] if context.function.output_count else ()
+            position = "tir_output" if index in outputs else "tir_input"
         children.append(
             AstChild(
                 f"parameter_{index}",
@@ -6329,6 +6353,7 @@ __all__ = [
     "TupleAssignmentPattern",
     "TupleExpressionPattern",
     "TupleTypePattern",
+    "ObjectTypePattern",
     "TypeAnnotationPattern",
     "UnaryExpressionPattern",
     "CallVariadicInputFormRule",

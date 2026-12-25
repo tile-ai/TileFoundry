@@ -531,15 +531,11 @@ def test_sparse_decode_reduces_all_column_modes() -> None:
 
     walk(module.lookup("gemm").body)
     lines = ctx.source().strip().splitlines()
-    assert len(lines) == 2
-    assert (
-        "tilefoundry::ops::reduce<tilefoundry::primitive::max_op, "
-        "cute::tuple<cute::Int<3>, cute::Int<4>, cute::Int<5>>>("
-    ) in lines[0]
-    assert (
-        "tilefoundry::ops::reduce<tilefoundry::primitive::add_op, "
-        "cute::tuple<cute::Int<3>, cute::Int<4>, cute::Int<5>>>("
-    ) in lines[1]
+    assert len(lines) == 4
+    for kind, pair in zip(("max_op", "add_op"), (lines[:2], lines[2:]), strict=True):
+        prefix = f"tilefoundry::ops::reduce<tilefoundry::primitive::{kind}, "
+        assert prefix + "cute::tuple<cute::Int<3>, cute::Int<4>, cute::Int<5>>>(" in pair[0]
+        assert prefix + "cute::tuple<>>(" in pair[1]
 
 
 _ENTRY = r"tilefoundry::ops::reduce<tilefoundry::ops::"

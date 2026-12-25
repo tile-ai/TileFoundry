@@ -95,8 +95,13 @@ def _analysis_metadata(case, result, analysis_value, metadata_type):
                 continue
             record = expr.get_metadata(node, analysis.MemoryMetadata)
             if access.aliased_operand(node, target.StorageOwners()) is not None:
-                assert record.buffer_bytes is None
-                assert not record.offsets
+                allocation = expr.get_metadata(result.function, analysis.AllocationSummaryMetadata)
+                value = next(value for value in allocation.values if value.value == core.SSAValue(node))
+                if value.aliases:
+                    assert record.buffer_bytes is None
+                    assert not record.offsets
+                else:
+                    assert record.buffer_bytes == prod(node.type.shape) * node.type.dtype.bit_width // 8
             elif isinstance(node.target, tensor.Transpose) and node.type.storage is not expr.StorageKind.RMEM:
                 assert record.buffer_bytes == prod(node.type.shape) * node.type.dtype.bit_width // 8
                 assert record.offsets
@@ -259,8 +264,12 @@ def _tir_checks(lowered, source):
     found = []
     for function in functions:
         _assert_live_smem_views_do_not_overlap(function, source)
-        found.extend(_direct_operand_matches(function))
-    assert found
+        matches = _direct_operand_matches(function)
+        statements = _RetainedStatements()
+        statements.visit(function.body)
+        if any(isinstance(stmt.callable, nn.TiledMma) for stmt in statements.statements):
+            assert matches
+        found.extend(matches)
     lhs = [
         captures
         for op, name, captures in found
@@ -361,11 +370,14 @@ def _execute(case, module, lowered):
     if not torch.cuda.is_available():
         pytest.skip("requires CUDA")
     inputs = case.inputs()
+    original_inputs = tuple(value.clone() for value in inputs)
     reference = case.reference(module, *inputs)
     runtime = tilefoundry.compile(lowered)
     actual = runtime(*inputs)
     torch.cuda.synchronize()
     torch.testing.assert_close(actual, reference, rtol=0, atol=0, check_device=False)
+    for value, original in zip(inputs, original_inputs, strict=True):
+        torch.testing.assert_close(value, original, rtol=0, atol=0)
 
 
 def _hir(case, problems):
@@ -505,7 +517,18 @@ class PhysicalSlots(ScheduleCase):
 
 
 @case
+class InplaceInputResult(ScheduleCase):
+    path: Path = ROOT / "hir/inplace_input_result.py"
+    execute: bool = True
+    inputs: Callable = lambda: (torch.arange(-8, 8, device="cuda", dtype=torch.float32).reshape(4, 4),)
+    smem_peak: int = 128
+    candidates_refusal: str | None = "source has no unscheduled candidate site"
+
+
+@case
 class BulkReduceIntoInput(ScheduleCase):
+    execute: bool = True
+    inputs: Callable = lambda: (torch.arange(-2048, 2048, device="cuda", dtype=torch.float32).reshape(64, 64),)
     path: Path = ROOT / "hir/bulk_reduce_into_input.py"
     smem_peak: int = 16_384
     candidates_refusal: str | None = "source has no unscheduled candidate site"
@@ -524,7 +547,7 @@ class BulkReduceIntoInput(ScheduleCase):
                 self.scopes.pop()
 
             def visit_Evaluate(self, stmt, ctx=None):
-                if isinstance(stmt.callable, tir_memory.CopyReduceAsyncTensor):
+                if isinstance(stmt.callable, tir_memory.CopyReduceAsyncTensorStore):
                     assert tuple(topology.name for topology in self.scopes[-1].topologies) == (
                         "thread",
                     )
@@ -655,14 +678,38 @@ class GemmTmaStore(ScheduleCase):
 
 @case
 class GroupedPersistentStore(ScheduleCase):
+    execute: bool = True
+    inputs: Callable = lambda: (torch.arange(-2048, 2048, device="cuda", dtype=torch.float32).reshape(64, 64),)
     path: Path = ROOT / "hir/grouped_persistent_store.py"
     smem_peak: int = 16_384
     mbarriers: int = 2
     candidates_refusal: str | None = "source has no unscheduled candidate site"
 
+    def reference(self, module, x):
+        return x.repeat(4, 3)
+
     def guard(self, state, problems):
         kernel = state.lowered.lookup(state.result.function.name)
-        assert [param.name for param in kernel.params] == ["x", "out"]
+        assert [param.name for param in kernel.params if isinstance(param.type, types.TensorType)] == ["x", "out"]
+        host = state.lowered.entry_function()
+        maps = [stmt.value for stmt in host.body.body if isinstance(stmt, core.LetStmt)]
+        assert len(maps) == 2
+        assert maps[0].target.layout == types.Layout((64, 64), (1, 64))
+        assert maps[1].target.layout == types.Layout((37056, 64), (1, 192))
+
+
+@case
+class TmaStoreCtaSlice(ScheduleCase):
+    path: Path = ROOT / "hir/tma_store_cta_slice.py"
+    execute: bool = True
+    inputs: Callable = lambda: (torch.arange(-4096, 4096, device="cuda", dtype=torch.float32).reshape(128, 64),)
+    smem_peak: int = 16_384
+    mbarriers: int = 1
+    syncs: int | None = 2
+    candidates_refusal: str | None = "source has no unscheduled candidate site"
+
+    def reference(self, module, x):
+        return x.clone()
 
 
 @case
@@ -994,9 +1041,9 @@ class WgmmaN16WithinWarpgroupShare(ScheduleCase):
         c_root = pointer_root(issues[0].args[0])
         b_root = pointer_root(issues[0].args[2])
         copied_k = next(
-            stmt.args[1]
+            stmt.args[2]
             for stmt in visitor.statements
-            if isinstance(stmt.callable, tir_memory.CopyAsyncTensorTx) and stmt.args[0] is function.params[1]
+            if isinstance(stmt.callable, tir_memory.CopyAsyncTensorTx) and stmt.args[0].name.startswith(function.params[1].name + "_map")
         )
         assert isinstance(b_root, expr.Constant)
         assert b_root.value == pointer_root(copied_k).value
@@ -1389,12 +1436,6 @@ EXPECTED = {
     "hir/tma_store_cta_rows": dict(
         sync_refusal="CopyAsyncTensor dst and CopyAsyncTensor dst reach one global element",
         smem_peak=16_384,
-        candidates_refusal="source has no unscheduled candidate site",
-    ),
-    "hir/tma_store_cta_slice": dict(
-        smem_peak=16_384,
-        mbarriers=1,
-        syncs=2,
         candidates_refusal="source has no unscheduled candidate site",
     ),
     "hir/tma_store_cta_windows": dict(

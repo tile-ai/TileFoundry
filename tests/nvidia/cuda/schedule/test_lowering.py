@@ -913,3 +913,51 @@ CASES = special(LoweringCase)
 @pytest.mark.parametrize("case", CASES, ids=lambda case: case.id)
 def test_lowering_case(case: LoweringCase) -> None:
     check_case(case)
+
+
+def test_tensor_map_lowering_refuses_nonunit_leading_stride(monkeypatch):
+    operand = passes_transforms.CudaLowering.tensor_map_operand
+
+    def strided(visitor, global_, global_type, shared_type, ctx):
+        layout = global_type.layout
+        global_type = replace(global_type, layout=types.Layout(layout.shape, tuple(2 * stride for stride in layout.strides)))
+        return operand(visitor, global_, global_type, shared_type, ctx)
+
+    monkeypatch.setattr(passes_transforms.CudaLowering, "tensor_map_operand", strided)
+    source = Path(__file__).parents[1] / "fixtures/schedule/hir/grouped_persistent_store.py"
+    with pytest.raises(transforms.LoweringError, match="TMA leading global stride must be 1, got 2"):
+        _finalized(cli.load_authored_ir(str(source)))
+
+
+@pytest.mark.parametrize("start, aligned", (("1", False), ("i", False), ("4 * i", True)))
+def test_tensor_map_lowering_checks_plain_shared_window_start(start, aligned):
+    source = '''
+from tilefoundry.dsl import *
+from tilefoundry_nvidia import cuda
+
+@module(entry="copy", target=cuda.Target("nvidia.h200_sxm"), topologies=(Topology("cta", 1), Topology("thread", 32)))
+class UnalignedTmaWindow:
+    @func
+    def copy(x: Tensor[(8, 16), "bf16"]) -> Tensor[(8, 16), "bf16"]:
+        with Mesh(("cta",), layout=(1,), names=("block",)) as cta:
+            with Mesh(("thread",), layout=(32,), names=("lane",)) as threads:
+                root = tf.empty(Tensor[(12, 16), "bf16", (12, 16), "smem"])
+                result = tf.empty(Tensor[(8, 16), "bf16"])
+                for i in tf.tile(2, 1):
+                    base = i + 0
+                    value = tf.schedule((x, root[START:START + 8, :]), op=T.copy_async_tensor())
+                    result = tf.schedule((value, result), op=T.copy_async_tensor())
+                return result
+'''
+    module = reload(source.replace("START", start.replace("i", "base")), "UnalignedTmaWindow")
+    if aligned:
+        verifier.verify_module(_finalized(module))
+    else:
+        with pytest.raises(transforms.LoweringError, match="TMA shared window element offset .* requires 128-byte alignment"):
+            _finalized(module)
+
+
+def test_lowering_rejects_readwrite_input_window_seed_copy():
+    module = cli.load_authored_ir(str(FIXTURES / "diagnostics/lowering_readwrite_input_window.py"))
+    with pytest.raises(transforms.LoweringError, match="caller-owned read/write operand requires a whole compact global tensor copy before launch"):
+        _finalized(module)

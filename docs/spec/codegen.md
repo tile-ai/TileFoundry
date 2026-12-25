@@ -375,7 +375,11 @@ class CallableSignature:
 ```
 
 - constraints:
-  - `params` lists tensors in declaration order. `output_count` counts the
+  - `params` lists tensors in declaration order, omitting opaque object
+    parameters. Launchers pass objects as `const void*`; CPU launch passes
+    their addresses without tensor storage checks. Host value emitters may
+    request headers and object declaration spellings through the CPU context.
+    `output_count` counts the
     trailing outputs. `input_count` is `len(params) - output_count`;
     `input_params` and `output_params` are the corresponding slices.
   - A `TensorSignature` retains its IR `TensorType`. Source emitters read
@@ -449,3 +453,10 @@ variant runs is decided on the device.
     the call already carries -- the parameter the open axis expands into. A
     shape outside every variant's range is a call-contract violation and the
     kernel traps.
+
+
+CPU Copy emission delegates device tensors through the existing codegen
+registry to the program's unique device Target, taken from the written device
+functions. The device emitter receives the host Context and supplies the copy
+call and error handling; core contains no device-specific API names. Unsupported
+forms MUST fail during codegen.
