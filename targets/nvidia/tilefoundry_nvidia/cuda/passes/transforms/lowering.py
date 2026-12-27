@@ -458,9 +458,7 @@ class CudaLowering(transforms.Lowering):
         if not any(root is parameter for parameter in parameters):
             raise transforms.LoweringError("TMA global operand provenance root must be a kernel parameter")
         start = dim.as_dimension(services.normalize_dim(start))
-        elements = 1
-        for extent in root.type.shape:
-            elements = elements * extent if isinstance(elements, int) and isinstance(extent, int) else services.simplify_dim("mul", (elements, extent))
+        elements = services.normalize_dim(services.simplify_dim("add", (layout_offset(root), types.cosize(tensor_layout(root.type)))))
         bounds = services.dim_range(elements)
         if bounds is None:
             raise transforms.LoweringError("TMA kernel parameter element count has no upper bound")
@@ -482,7 +480,7 @@ class CudaLowering(transforms.Lowering):
         if strides[0] != 1:
             raise transforms.LoweringError(f"TMA leading global stride must be 1, got {strides[0]}")
         span = sum((extent - 1) * stride for extent, stride in zip(box[1:], strides[1:], strict=True))
-        leading = elements - span if isinstance(elements, int) else services.simplify_dim("sub", (elements, span))
+        leading = services.normalize_dim(services.simplify_dim("sub", (elements, span)))
         layout = types.Layout((leading, *box[1:]), (1, *strides[1:]))
         for binding in self.map_bindings:
             if binding.root is root and (binding.layout, binding.box, binding.swizzle) == (layout, box, swizzle):
@@ -776,7 +774,7 @@ class CudaConvertHIRToTIR(transforms.ConvertHIRToTIR):
                                 if isinstance(dimension, expr.DimVar):
                                     sources[id(dimension)] = (actual, axis)
                     mutator = tir.launch.LaunchExtentMutator(sources, tir.launch.DIM_OPS, transforms.INDEX, core.ShapeOf)
-                    layout = types.Layout(tuple(mutator.visit(dimension) if isinstance(dimension, expr.Expr) else dimension for dimension in binding.layout.shape), binding.layout.strides)
+                    layout = types.Layout(tuple(mutator.visit(dimension) if isinstance(dimension, (expr.Expr, expr.DimVar)) else dimension for dimension in binding.layout.shape), binding.layout.strides)
                     call = expr.Call(cuda_memory.TensorMap(layout=layout, box=binding.box, swizzle=binding.swizzle), (tensor,), type=map_.type)
                     call.attach_metadata(expr.BindingMetadata(map_.name))
                     statements.append(core.LetStmt(map_, call))
