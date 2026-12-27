@@ -90,13 +90,13 @@ def cost_bound(
     """Price footprint bytes and directional link traffic at their aggregate rates."""
     link_ns = 0
     for name, rate in facts.link_bandwidth_bytes_per_second:
-        traffic = moved.traffic.communication.of(name)
+        traffic = moved.communication.of(name)
         if traffic is None:
             continue
         if rate <= 0:
             raise Error(f"roofline: nonpositive link bandwidth for {name!r}")
         link_ns = max(link_ns, -(-(traffic.total.total_bytes * 1_000_000_000) // rate))
-    reached = moved.traffic.storage.of(facts.bandwidth_level)
+    reached = moved.traffic.of(facts.bandwidth_level)
     crossed = 0 if reached is None else reached.total.total_bytes
     unique = None if moved.footprint is None else moved.footprint.bytes_at(facts.bandwidth_level)
     crossed = crossed if unique is None else unique[1]

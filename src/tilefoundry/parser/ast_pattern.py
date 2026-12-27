@@ -174,12 +174,14 @@ def attach_authored_metadata(value: object, node: ast.AST, context: "MatchContex
 
 
 runtime = SimpleNamespace(
+    Allocate=core.Allocate,
     Call=expr.Call,
     CallableType=types.CallableType,
     BindingSubstitutionCloner=core.BindingSubstitutionCloner,
     Broadcast=types.Broadcast,
     Partial=types.Partial,
     PointerType=types.PointerType,
+    ObjectType=types.ObjectType,
     Binary=math.Binary,
     BinaryKind=expr.BinaryKind,
     Constant=expr.Constant,
@@ -1570,6 +1572,18 @@ def resolve_reference(node: ast.AST, context: MatchContext) -> object:
     raise ParseError.from_node(node, context, "expected static Name or Attribute")
 
 
+def is_allocation_callee(node: object, context: MatchContext) -> bool:
+    """Recognize the allocation spelling on the T dialect, including imported aliases."""
+    if not isinstance(node, ast.Attribute) or node.attr != "alloc_tensor":
+        return False
+    try:
+        return resolve_reference(node.value, context) is sys.modules.get("tilefoundry.dsl.T")
+    except DeclarationOrderError:
+        raise
+    except ParseError:
+        return False
+
+
 BINARY_OPERATORS: Mapping[type[ast.operator], Callable[[Any, Any], Any]] = MappingProxyType(
     {
         ast.Add: operator.add,
@@ -1744,6 +1758,7 @@ __all__ = [
     "consume_module_context",
     "create_module_context",
     "infer_call",
+    "is_allocation_callee",
     "module_context_for_frame",
     "parse_node",
     "register_module_context",

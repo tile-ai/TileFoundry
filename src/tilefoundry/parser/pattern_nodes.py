@@ -65,12 +65,21 @@ from .ast_pattern import (
     authored_source_range,
     constant,
     infer_call,
+    is_allocation_callee,
     parse_node,
     resolve_mesh_topologies_at,
     resolve_reference,
     runtime,
     slice_size,
 )
+
+DIMENSION_OPERATORS: Mapping[type[ast.operator], str] = MappingProxyType({
+    ast.Add: "add",
+    ast.Sub: "sub",
+    ast.Mult: "mul",
+    ast.FloorDiv: "floordiv",
+    ast.Mod: "mod",
+})
 
 
 def integer_literal(node: ast.Constant, context) -> bool:
@@ -195,13 +204,7 @@ class DimExprPattern(ElementPattern):
             try:
                 left, right = children["left"], children["right"]
                 if isinstance(left, runtime.Expr) or isinstance(right, runtime.Expr):
-                    dimension_op = {
-                        ast.Add: "add",
-                        ast.Sub: "sub",
-                        ast.Mult: "mul",
-                        ast.FloorDiv: "floordiv",
-                        ast.Mod: "mod",
-                    }.get(type(match.node.op))
+                    dimension_op = DIMENSION_OPERATORS.get(type(match.node.op))
                     if dimension_op is not None:
                         return runtime.simplify_dim(dimension_op, (left, right))
                 return match.captures["operator"](left, right)
@@ -682,18 +685,6 @@ def unit_set_text(mesh: types.Mesh) -> str:
     )
 
 
-def unit_set_in_scope(unit: types.Mesh, scope: types.Mesh) -> types.Mesh:
-    """*scope* with the topologies *unit* names replaced by *unit*'s; its other topologies stay."""
-    held, named = utils.topology_names(scope), utils.topology_names(unit)
-    if set(named) >= set(held):
-        return unit
-    if held[-len(named):] == named:
-        return utils.from_meshes(scope, unit)
-    return utils.from_meshes(
-        *(utils.topology_mesh(unit if name in named else scope, name) for name in held)
-    )
-
-
 @dataclass(frozen=True)
 class UnitSetRule:
     STATEMENT: ClassVar[str] = (
@@ -777,7 +768,7 @@ class ShardLayoutScopeRule:
                     context,
                     f"the layout's units ({unit_set_text(value.unit_set)}) are outside the current mesh scope",
                 )
-            mesh = value.unit_set if mesh is None else unit_set_in_scope(value.unit_set, mesh)
+            mesh = value.unit_set if mesh is None else utils.unit_set_in_scope(value.unit_set, mesh)
         meshes = shard_layout_meshes(value, context, match)
         if mesh is None:
             mesh = utils.from_meshes(*meshes_outermost_first(meshes, context))
@@ -832,8 +823,9 @@ class ShardLayoutConstructionRule:
     STATEMENT: ClassVar[str] = (
         "Shard layout sugar must construct a valid shard layout. Without splits, partials "
         "or stated strides, it uses row-major strides; Broadcast states do not "
-        "affect this default. A composed operand is retained directly without "
-        "canonical split decomposition."
+        "affect this default. A split axis is factored by its mesh extents, and a stated "
+        "stride spreads row-major over its factors. A composed operand is retained directly "
+        "without canonical split decomposition."
     )
 
     def apply(self, value, *, match, context):
@@ -846,13 +838,6 @@ class ShardLayoutConstructionRule:
             return PlacedLayout(
                 shape=value.shape, layout=runtime.Layout(shape=value.shape, strides=value.strides)
             )
-        if value.strides is not None:
-            return PlacedLayout(
-                value.shape,
-                runtime.ShardLayout(
-                    runtime.Layout(value.shape, value.strides), value.attrs, value.mesh
-                ),
-            )
         try:
             storage = context.values.get("layout_storage", runtime.StorageKind.GMEM)
             target = None if context.function is None else context.function.target
@@ -862,9 +847,12 @@ class ShardLayoutConstructionRule:
                 value.attrs,
                 storage=storage,
                 owners=target.storage_owners if target else tilefoundry_target.StorageOwners(),
+                strides=value.strides,
             )
         except (TypeError, ValueError) as error:
             raise ParseError.from_node(match.node, context, str(error)) from error
+        if value.strides is not None:
+            return PlacedLayout(value.shape, layout)
         return PlacedLayout(value.shape, layout if value.unit_set is None else utils.canonical_layout(layout))
 
 
@@ -1628,7 +1616,7 @@ class ScalarTypePattern(ElementPattern):
         )
         if not isinstance(
             value,
-            (runtime.TensorType, runtime.TupleType, runtime.PointerType),
+            (runtime.TensorType, runtime.TupleType, runtime.PointerType, runtime.ObjectType),
         ):
             raise ParseError.from_node(match.node, context, "annotation did not resolve to IR Type")
         return value
@@ -1716,11 +1704,31 @@ class TupleTypePattern(ElementPattern):
     RULES: ClassVar[tuple[AstRule[Any], ...]] = ()
 
 
+class ObjectTypePattern(ElementPattern):
+    """Parse an opaque ``Object["kind"]`` annotation."""
+
+    element_name = "object_type"
+    syntax = AstNodePattern(
+        ast.Subscript,
+        FieldPattern("value", AstNodePattern(ast.Name, FieldPattern("id", LiteralPattern("Object")))),
+        FieldPattern("slice", AstNodePattern(ast.Constant, CapturePattern("kind", lambda node, context: node.value))),
+    )
+
+    def construct(self, match, children, context):
+        kind = match.captures["kind"]
+        if not isinstance(kind, str):
+            raise ParseError.from_node(match.node, context, "Object kind must be a string")
+        return runtime.ObjectType(kind)
+
+    RULES: ClassVar[tuple[AstRule[Any], ...]] = ()
+
+
 class TypeAnnotationPattern(ElementPattern):
     element_name = "type_annotation"
     syntax = LazyPattern(
         lambda: ChoicePattern(
             TensorPattern(),
+            ObjectTypePattern(),
             TupleTypePattern(),
             ScalarTypePattern(),
         )
@@ -1952,8 +1960,12 @@ def enter_signature(
         if context.function.dialect == "hir":
             position = "hir_input"
         else:
-            first_output = max(0, len(node.args) - context.function.output_count)
-            position = "tir_output" if index >= first_output else "tir_input"
+            tensor_indices = [
+                ordinal for ordinal, param in enumerate(node.args)
+                if not (isinstance(param.annotation, ast.Subscript) and tensor_head(param.annotation.value) == "Object")
+            ]
+            outputs = tensor_indices[-context.function.output_count:] if context.function.output_count else ()
+            position = "tir_output" if index in outputs else "tir_input"
         children.append(
             AstChild(
                 f"parameter_{index}",
@@ -2374,6 +2386,8 @@ def enter_static_call(
     node: object, context: MatchContext, matched: AstMatch[Any]
 ) -> AstMatch[Any] | MatchFailure | None:
     assert isinstance(node, ast.Call)
+    if is_allocation_callee(node.func, context):
+        return allocation_position_failure(node)
     keyword_names = [keyword.arg for keyword in node.keywords]
     if len(set(keyword_names)) != len(keyword_names):
         repeated = sorted(
@@ -3287,6 +3301,8 @@ def enter_call(
     node: object, context: MatchContext, matched: AstMatch[Any]
 ) -> AstMatch[Any] | MatchFailure | None:
     assert isinstance(node, ast.Call)
+    if is_allocation_callee(node.func, context):
+        return allocation_position_failure(node)
     if reference := slot_reference(node.func, context):
         if context.function.dialect != "tir" and any(kind == "attr" for kind, _ in reference[1]):
             return PatternFailure(
@@ -3637,6 +3653,9 @@ class BinaryExpressionPattern(ElementPattern):
 
     def construct(self, match, children, context):
         args = (children["left"], children["right"])
+        dimension_op = DIMENSION_OPERATORS.get(type(getattr(match.node, "op", None)))
+        if dimension_op is not None and tir_dimensions(args, context):
+            return runtime.simplify_dim(dimension_op, args)
         placeholder_type = next(
             (arg.type for arg in args if getattr(arg, "type", None) is not None),
             runtime.TensorType.from_scalar(runtime.DType.f32),
@@ -3651,6 +3670,24 @@ class BinaryExpressionPattern(ElementPattern):
         CallBindingRule(),
         AuthoredCallScopeRule(),
         CallTypeInferenceRule(),
+    )
+
+
+def tir_dimensions(args, context) -> bool:
+    """Whether *args* are integer scalars inside a prim_func, where infix arithmetic is a dimension.
+
+    Lowering writes scalar arithmetic with the dimension ops, so the parser reads it back with
+    the same ``simplify_dim``.
+    """
+    return (
+        context.function is not None
+        and context.function.dialect == "tir"
+        and all(
+            isinstance(getattr(arg, "type", None), types.TensorType)
+            and arg.type.shape == ()
+            and isinstance(arg.type.dtype, expr.IntegerDType)
+            for arg in args
+        )
     )
 
 
@@ -5519,7 +5556,7 @@ class IfPattern(ElementPattern):
             "if",
             AstNodePattern(
                 ast.If,
-                CapturePattern("cond_node", lambda node, context: node.test),
+                FieldPattern("test", ChildPattern("cond", ExpressionPattern(), "expression")),
                 FieldPattern(
                     "body",
                     ChildPattern("then", BlockPattern(), "block", transform=body_as_ast_module),
@@ -5537,7 +5574,7 @@ class IfPattern(ElementPattern):
 
     def construct(self, match, children, context):
         return runtime.If(
-            tir_scalar_expr(match.captures["cond_node"], context),
+            children["cond"],
             children["then"],
             children.get("else", runtime.Sequential(body=())),
         )
@@ -5552,7 +5589,7 @@ class WhilePattern(ElementPattern):
             "while",
             AstNodePattern(
                 ast.While,
-                CapturePattern("cond_node", lambda node, context: node.test),
+                FieldPattern("test", ChildPattern("cond", ExpressionPattern(), "expression")),
                 FieldPattern(
                     "body",
                     ChildPattern("body", BlockPattern(), "block", transform=body_as_ast_module),
@@ -5563,35 +5600,9 @@ class WhilePattern(ElementPattern):
     )
 
     def construct(self, match, children, context):
-        return runtime.While(
-            tir_scalar_expr(match.captures["cond_node"], context), children["body"]
-        )
+        return runtime.While(children["cond"], children["body"])
 
     RULES: ClassVar[tuple[AstRule[Any], ...]] = (TirOnlyStatementRule(),)
-
-
-def tir_scalar_expr(node: ast.expr, context):
-    if isinstance(node, ast.Name):
-        value = context.lexical_scope.lookup(node.id)
-        if isinstance(value, runtime.Expr):
-            return value
-    if isinstance(node, ast.Constant) and isinstance(node.value, (bool, int)):
-        return constant(node.value)
-    if isinstance(node, ast.Compare) and len(node.ops) == 1 and len(node.comparators) == 1:
-        kind = EXPR_BINARY_KINDS.get(type(node.ops[0]))
-        if kind is not None:
-            lhs = tir_scalar_expr(node.left, context)
-            rhs = tir_scalar_expr(node.comparators[0], context)
-            return runtime.Call(
-                type=runtime.TensorType.from_scalar(runtime.DType.bool),
-                target=runtime.Binary(kind=runtime.BinaryKind[kind]),
-                args=(lhs, rhs),
-            )
-    raise ParseError.from_node(
-        node,
-        context,
-        "TIR if predicate must be an integer/bool constant, scalar variable, or supported comparison",
-    )
 
 
 class TupleAssignmentPattern(ElementPattern):
@@ -5684,6 +5695,61 @@ def resolved_mesh(value, match, context):
     return dataclasses.replace(value, topologies=topologies)
 
 
+def allocation_position_failure(node: ast.Call) -> PatternFailure:
+    return PatternFailure(
+        "allocate", node, "T.alloc_tensor may only appear as the entire right-hand side of an assignment"
+    )
+
+
+def bind_allocation(node: ast.Call, context: MatchContext, matched: AstMatch[Any]) -> AstMatch[Any]:
+    if len(node.args) == 1 and not node.keywords and not isinstance(node.args[0], ast.Starred):
+        argument = node.args[0]
+    elif not node.args and len(node.keywords) == 1 and node.keywords[0].arg == "tensor_type":
+        argument = node.keywords[0].value
+    else:
+        raise ParseError.from_node(
+            node, context, "T.alloc_tensor requires one tensor type argument, positional or tensor_type="
+        )
+    tensor_type = AstChild(
+        "tensor_type",
+        ChoicePattern(TensorPattern(), StaticValuePattern()),
+        argument,
+        "call_attribute",
+        "allocation",
+    )
+    return dataclasses.replace(matched, children=(tensor_type,))
+
+
+class AllocatePattern(ElementPattern):
+    element_name = "allocate"
+    syntax = BindPattern(
+        AstNodePattern(
+            ast.Call,
+            FieldPattern(
+                "func",
+                AstNodePattern(
+                    ast.Attribute,
+                    FieldPattern("attr", LiteralPattern("alloc_tensor")),
+                    PredicatePattern("T dialect", is_allocation_callee),
+                ),
+            ),
+            FieldPattern("args", RepeatPattern(AstNodePattern(ast.expr))),
+            FieldPattern("keywords", RepeatPattern(AstNodePattern(ast.keyword))),
+        ),
+        bind_allocation,
+    )
+
+    def construct(self, match, children, context):
+        if context.function.dialect != "tir":
+            raise ParseError.from_node(match.node, context, "T.alloc_tensor is a TIR statement")
+        tensor_type = children["tensor_type"]
+        if not isinstance(tensor_type, runtime.TensorType):
+            raise ParseError.from_node(match.node, context, "T.alloc_tensor requires a TensorType")
+        return runtime.Allocate(runtime.Var(type=tensor_type, name=context.binding_name))
+
+    RULES: ClassVar[tuple[AstRule[Any], ...]] = ()
+
+
 class StatementPattern(ElementPattern):
     element_name = "statement"
     syntax = LazyPattern(
@@ -5713,7 +5779,7 @@ class StatementPattern(ElementPattern):
                         "value",
                         ChildPattern(
                             "value",
-                            ChoicePattern(ExpressionPattern(), StaticValuePattern()),
+                            ChoicePattern(AllocatePattern(), ExpressionPattern(), StaticValuePattern()),
                             "expression",
                             "assignment_value",
                         ),
@@ -5749,7 +5815,7 @@ class StatementPattern(ElementPattern):
                         OptionalPattern(
                             ChildPattern(
                                 "value",
-                                ChoicePattern(ExpressionPattern(), StaticValuePattern()),
+                                ChoicePattern(AllocatePattern(), ExpressionPattern(), StaticValuePattern()),
                                 "expression",
                                 "assignment_value",
                             )
@@ -5802,9 +5868,17 @@ class StatementPattern(ElementPattern):
             annotation = children.get("annotation")
             if value is None:
                 raise ParseError.from_node(match.node, context, "assignment requires a value")
+            name = match.captures["name"]
+            if isinstance(value, runtime.Allocate):
+                if annotation is not None and value.var.type != annotation:
+                    raise ParseError.from_node(
+                        match.node, context, "annotated assignment type mismatch"
+                    )
+                context.lexical_scope.define(name, value.var)
+                return value
             value = resolved_mesh(value, match, context)
             if context.function.dialect == "tir" and not isinstance(value, runtime.Expr):
-                context.lexical_scope.define(match.captures["name"], value)
+                context.lexical_scope.define(name, value)
                 return None
             if isinstance(annotation, clause.WhereMetadata):
                 if context.function.dialect != "hir" or not isinstance(
@@ -5830,7 +5904,6 @@ class StatementPattern(ElementPattern):
                 raise ParseError.from_node(
                     match.node, context, "annotated assignment type mismatch"
                 )
-            name = match.captures["name"]
             if context.function.dialect == "hir":
                 if (
                     isinstance(value, runtime.Call)
@@ -6280,6 +6353,7 @@ __all__ = [
     "TupleAssignmentPattern",
     "TupleExpressionPattern",
     "TupleTypePattern",
+    "ObjectTypePattern",
     "TypeAnnotationPattern",
     "UnaryExpressionPattern",
     "CallVariadicInputFormRule",

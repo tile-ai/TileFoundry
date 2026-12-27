@@ -100,4 +100,4 @@ class Fp8Gemm:
         32,
         1,
         1,
-    ), dynamic_smem=512)  # noqa: F821
+    ), dynamic_smem=512)

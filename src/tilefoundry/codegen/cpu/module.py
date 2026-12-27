@@ -1,77 +1,69 @@
-"""Assemble CPU host entries through registered statement writers."""
+"""The CPU host entries of a program and the one source file that holds them."""
 
 from __future__ import annotations
 
-from tilefoundry import target
-from tilefoundry.codegen import linkable_function, linkable_module, signature
-from tilefoundry.ir import core
+from dataclasses import dataclass
+from pathlib import Path
+
+from tilefoundry import target as tilefoundry_target
+from tilefoundry.codegen import linkable_function, linkable_module, signature, template
 from tilefoundry.target import cpu
 
-from .context import Context
-from .templates import render
+from .emitter import HostEmitter
+
+TEMPLATES = Path(__file__).parent / "templates"
 
 
-def host_entry(
-    entry: core.PrimFunction,
-    sig: signature.CallableSignature,
-    body_lines: list[str],
-    ctx: Context,
-) -> linkable_function.LinkableFunction:
-    """*entry* in both of its positions, written from the one signature it is called by."""
-    return linkable_function.LinkableFunction(
-        name=entry.name,
-        declaration=f"void {sig.name}({ctx.parameters(sig)});",
-        definition=render(
-            "cpu_entry.cpp.j2",
-            host_symbol=sig.name,
-            params=ctx.parameters(sig),
-            body_lines=body_lines,
-            entry_name=ctx.codegen_context.symbols.by_function[id(entry)].export_name,
-        ),
-    )
+@tilefoundry_target.bind(cpu.Target, linkable_function.LinkableFunction)
+@dataclass(frozen=True, kw_only=True)
+class HostLinkableFunction(linkable_function.LinkableFunction):
+    """A host entry, and the declarations of the launchers it calls."""
 
-
-@target.bind(cpu.Target, linkable_module.LinkableModule)
-class HostLinkableModule(linkable_module.LinkableModule):
-    """The single translation unit containing the selected CPU host entries."""
-
-    emits = frozenset({"full", "skeleton"})
+    launchers: tuple[str, ...]
+    includes: tuple[str, ...] = ()
 
     @classmethod
-    def create(cls, tgt: target.Target, module: core.Module, functions: tuple[core.PrimFunction, ...], ctx):
-        """Assemble the selected entries through registered statement writers."""
-        if ctx.codegen_context is None:
-            raise ValueError("host emission requires a codegen.Context")
-        emit = ctx.codegen_context.options.emit
-        if emit not in cls.emits:
-            raise target.UnsupportedCapabilityError(
-                f"{target.summary(tgt)}: code generator does not support emit={emit!r}"
-            )
-        if not functions:
-            raise ValueError("emit_host_module: expected at least one CPU host entry")
-        declarations: dict[str, str] = {}
-        emitted = []
-        for entry in functions:
-            body_lines: list[str] = []
-            if not isinstance(entry.body, core.Sequential) or not entry.body.body:
-                raise ValueError(f"emit_host_module: entry {entry.name!r} body must contain statements")
-            for stmt in entry.body.body:
-                if not isinstance(stmt, core.Evaluate):
-                    raise ValueError(f"emit_host_module: expected Evaluate, got {type(stmt).__name__}")
-                declaration, lines = ctx.handler_for(type(stmt.callable))(entry, stmt, ctx)
-                declarations[declaration] = declaration
-                body_lines += lines
-            emitted.append(host_entry(entry, ctx.signature_of(entry), body_lines, ctx))
+    def create(cls, target, ctx, name, symbol, written) -> HostLinkableFunction:
+        fn = ctx.function
+        emitted = HostEmitter(target).write(fn, symbol=symbol, module=ctx.module, written=written)
+        params = ", ".join((
+            *(f"long long {unit_id.name}" for unit_id in emitted.unit_ids),
+            *(f"tvm::ffi::Tensor {param.name}" for param in fn.params),
+        ))
+        definition = template.render(
+            TEMPLATES,
+            "cpu_entry.cpp.j2",
+            host_symbol=symbol,
+            params=params,
+            body_lines=emitted.source().splitlines(),
+            entry_name=name,
+        )
         return cls(
-            target="cpu",
-            language="cpp",
-            preamble=render("cpu_preamble.cpp.j2", launcher_decls=list(declarations.values())),
-            functions=tuple(emitted),
+            name=name,
+            declaration=f"void {symbol}({params});",
+            definition=definition,
+            function=fn,
+            signature=signature.callable_signature(symbol, fn, emitted.unit_ids),
+            exported=True,
+            includes=tuple(sorted(emitted.includes)),
+            launchers=tuple(launcher.declaration.rstrip("\n") for launcher in emitted.launchers),
         )
 
-    def link(self, project: "CMakeProject") -> None:
-        """Keep all selected CPU host entries in the scaffold's host.cpp."""
+
+@tilefoundry_target.bind(cpu.Target, linkable_module.LinkableModule)
+class HostLinkableModule(linkable_module.LinkableModule):
+    """The host source uses the scaffold's fixed filename."""
+
+    @classmethod
+    def create(cls, target, root, functions) -> HostLinkableModule:
+        launchers = dict.fromkeys(launcher for function in functions for launcher in function.launchers)
+        includes = sorted({header for function in functions for header in function.includes})
+        preamble = "".join(f"#include <{header}>\n" for header in includes)
+        preamble += template.render(TEMPLATES, "cpu_preamble.cpp.j2", launcher_decls=launchers)
+        return cls("cpu", "cpp", preamble, functions)
+
+    def link(self, project) -> None:
         project.add_source("host.cpp", self.source)
 
 
-__all__ = ["HostLinkableModule"]
+__all__ = ["HostLinkableFunction", "HostLinkableModule"]

@@ -1,12 +1,9 @@
-"""A distinct authored schedule: 2-stage TMA + one 64x32 WGMMA group.
+"""Read two K slices of a wider, nonzero swizzled TMA window.
 
-A is read K-major in the 64-byte mode, which is wider than one atom's K: a
-staged tile's K is 32 elements, one swizzled run of them per row, and each
-64x16 atom reads its slice of that run -- ``[0, 16)`` and then ``[16, 32)``,
-the descriptor starting that many elements further in.  So the two atoms
-of one stage are two statements, one per slice, and the view the second
-reads starts 16 elements into the run.  The atom is the same one both times:
-where a slice starts is the view's, and the descriptor reads it there.
+TMA writes the trailing 64 rows of a 128x32 shared buffer. Each 64x16
+K-major atom then reads half of its 64-byte row: K starts at 0 and 16.
+Both the load and descriptors retain the 2048-element window offset;
+the second atom adds another 16 elements within that swizzle period.
 """
 
 from tilefoundry.dsl import *
@@ -45,14 +42,14 @@ class WGMMA_K_SLICES_OF_WIDE_RUN:
                     with threads[0, :32] as _loader:
                         lhs_ring = tf.empty(
                             Tensor[
-                                (64, 32), "bf16",
-                                Layout(((8, 8), (2, 16)), ((256, 32), (16, 1))) | Swizzle(2, 4, 3),
+                                (128, 32), "bf16",
+                                Layout(((16, 8), (2, 16)), ((256, 32), (16, 1))) | Swizzle(2, 3, 3),
                                 "smem",
                             ],
                             buffers=STAGES,
                         )
                         lhs = tf.schedule(
-                            (a[:, k], lhs_ring),
+                            (a[:, k], lhs_ring[64:128, :]),
                             op=T.copy_async_tensor(),
                         )
                         rhs_ring = tf.empty(

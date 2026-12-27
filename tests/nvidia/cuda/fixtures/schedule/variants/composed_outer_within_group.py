@@ -9,7 +9,7 @@ class ComposedReshape:
     def gemm(x: Tensor[(128,256), "bf16"]):
         with Mesh(("cta",), layout=(1,), names=("b",)) as cta:
             with Mesh(("thread",), layout=(1,), names=("t",)) as thread:
-                layout = ComposedLayout(Swizzle(3,4,3), 0, Layout((128,(4,64)), (64,(8192,1))))
+                layout = ComposedLayout(Swizzle(3, 3, 3), 0, Layout((128,(4,64)), (64,(8192,1))))
                 shared = tf.schedule((x, tf.empty(Tensor[(128,256), "bf16", layout, "smem"])), op=T.copy())
                 reshaped = tf.reshape(shared[:,0:0+32], (16, 8, 2, 16))
                 return tf.schedule((reshaped, tf.empty(Tensor[(16, 8, 2, 16), "bf16", "rmem"])), op=T.copy())

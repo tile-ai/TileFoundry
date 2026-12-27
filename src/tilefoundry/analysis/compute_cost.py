@@ -42,7 +42,7 @@ def is_structural_occurrence(
         and not any(
             traffic.total_bytes
             for traffic in (
-                shares(moved.traffic.storage, moved.topologies, topology).values()
+                shares(moved.traffic, moved.topologies, topology).values()
                 if moved is not None
                 else ()
             )
@@ -103,7 +103,7 @@ def local_duration_ns(
 
     memory_ns = 0
     storage_traffic = (
-        shares(moved.traffic.storage, moved.topologies, topology) if moved is not None else {}
+        shares(moved.traffic, moved.topologies, topology) if moved is not None else {}
     )
     unique = None if moved is None or moved.footprint is None else moved.footprint.bytes_at(facts.bandwidth_level)
     for memory_level, traffic in storage_traffic.items():
@@ -123,7 +123,7 @@ def local_duration_ns(
 
     sent = (
         traffic_bytes(
-            moved.traffic.communication,
+            moved.communication,
             moved.topologies,
             topology,
             topology,
@@ -155,7 +155,7 @@ def inflight_bytes(call: expr.Call, scope, tgt, level: str) -> int | None:
     op = getattr(call.target, "op", call.target)
     if getattr(expr.schema_of(type(op)), "category", None) == "async":
         moved = expr.get_metadata(call, MemoryMetadata)
-        stage = None if moved is None else shares(moved.traffic.storage, moved.topologies, parallel_topology.name).get(level)
+        stage = None if moved is None else shares(moved.traffic, moved.topologies, parallel_topology.name).get(level)
         slots = max((result_copies(scope.capture_root(arg)) for arg in call.args), default=1)
         return None if stage is None else stage.total_bytes * slots
     finest = facts.topologies[-1]

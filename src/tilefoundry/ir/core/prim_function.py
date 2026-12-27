@@ -16,8 +16,8 @@ from .stmt import Stmt
 class PrimFunction(Stmt, expr.Annotated):
     """Contain an effect-only TIR function as a statement.
 
-    The body is ``Sequential``. ``output_count`` records trailing output
-    parameters for callable type construction.
+    The body is ``Sequential``. ``output_count`` records trailing output tensor
+    parameters (opaque objects are omitted) for callable type construction.
 
     See [tir §2](docs/spec/tir.md#2-tir-expr-and-callable-constructs).
     """

@@ -14,12 +14,12 @@ class WindowedMnMajorB:
         with Mesh(("cta",), layout=(1,), names=("block",)) as _cta:
             with Mesh(("thread",), layout=(2, 4, 8, 4), names=("group", "warp", "lane8", "lane4")) as threads:
                 with threads[0, 0, 0, 0] as _writer:
-                    lhs = tf.schedule((a, tf.empty(Tensor[(64, 16), "bf16", Layout(((8, 8), 16), ((512, 64), 1)) | Swizzle(3, 4, 3), "smem"])), op=T.copy())
-                    whole = tf.schedule((b, tf.empty(Tensor[(16, 256), "bf16", Layout(((2, 8), (2, 1, 2, 64)), ((512, 64), (8192, 1024, 4096, 1))) | Swizzle(3, 4, 3), "smem"])), op=T.copy())
+                    lhs = tf.schedule((a, tf.empty(Tensor[(64, 16), "bf16", Layout(((8, 8), 16), ((512, 64), 1)) | Swizzle(3, 3, 3), "smem"])), op=T.copy())
+                    whole = tf.schedule((b, tf.empty(Tensor[(16, 256), "bf16", Layout(((2, 8), (2, 1, 2, 64)), ((512, 64), (8192, 1024, 4096, 1))) | Swizzle(3, 3, 3), "smem"])), op=T.copy())
                 rhs = tf.reshard(
                     whole,
                     ShardLayout(
-                        ComposedLayout(Swizzle(3, 4, 3), 0, Layout(((2, 8), (2, 1, 2, 64)), ((512, 64), (8192, 1024, 4096, 1)))),
+                        ComposedLayout(Swizzle(3, 3, 3), 0, Layout(((2, 8), (2, 1, 2, 64)), ((512, 64), (8192, 1024, 4096, 1)))),
                         (Split(4), Broadcast(), Broadcast(), Broadcast()),
                         threads,
                     ),

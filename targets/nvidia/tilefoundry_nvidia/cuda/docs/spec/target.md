@@ -68,6 +68,20 @@ class Target(target.Target):
   - CUDA MUST select its standard Analyzer and Facts through the corresponding
     getters. These selections MUST NOT use `Target.name`, an exact-concrete-type
     table, or a second extension registration.
+  - `get_facts(AddressAlignmentFacts, AlignmentQuery(...))` MUST select the
+    following starting-address requirement for the instruction and memory level.
+    A nonzero swizzle's period is
+    `element_bytes << swizzle.swizzle_code.bit_length()`; a zero-bit swizzle
+    uses the plain requirement. Shared-memory windows retain their root pointer,
+    so TMA and WGMMA require that root to preserve the absolute-address phase.
+
+    | Instruction | Operand | Storage | Alignment in bytes |
+    |---|---|---|---|
+    | `CopyAsyncTensor`, `CopyAsyncTensorTx`, `CopyReduceAsyncTensor` | Shared end | SMEM | Swizzle period, otherwise 128 |
+    | `TiledMma(atom=Wgmma)` | `lhs`, `rhs` | SMEM | Swizzle period, otherwise 16 |
+    | `CopyAsyncBulk` | Shared end | SMEM | 16 |
+    | Other instruction, operand, or memory level | Any | Any | 1 |
+
   - `device_count`, when given, MUST be a positive `int`. `None` admits any
     extent at the `gpu` topology. `topology_limit("gpu")` is `device_count`, or 1
     when it is `None`.

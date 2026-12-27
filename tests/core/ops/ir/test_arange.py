@@ -13,8 +13,8 @@ from tilefoundry.ir import dim, expr, types, utils
 from tilefoundry.ir.hir import tensor
 
 _COORD_MESH = types.Mesh((Topology("thread", 4),), types.Layout((4,), (1,)), ("t",))
-_COORD_INDEX = TensorType.from_scalar(DType.i64, storage=StorageKind.RMEM)
-_COORD = TensorType((), DType.i64, types.ShardLayout(types.Layout(()), (types.Varying(),), _COORD_MESH), StorageKind.RMEM)
+_COORD_INDEX = TensorType.from_umat_scalar()
+_COORD = TensorType((), DType.i64, types.ShardLayout(types.Layout(()), (types.Varying(),), _COORD_MESH), StorageKind.UMAT)
 
 
 def _coord(mesh: types.Mesh = _COORD_MESH) -> expr.Call:
@@ -66,6 +66,16 @@ def test_arange_rejects_unsupported_attributes(op, message):
 
 def test_bound_mesh_coord_is_varying_scalar() -> None:
     assert typeinfer.TypeInferVisitor().visit(_coord(), typeinfer.TypeInferContext(mesh_scope=_COORD_MESH)) == _COORD
+
+
+def test_one_axis_vector_returns_a_varying_vector() -> None:
+    axis = expr.Constant((0,), type=TensorType.from_umat_tensor((1,)))
+    coord = expr.Call(dim.MeshCoord(mesh=_COORD_MESH), (axis,), type=axis.type)
+    inferred = typeinfer.TypeInferVisitor().visit(
+        coord, typeinfer.TypeInferContext(mesh_scope=_COORD_MESH)
+    )
+    layout = types.ShardLayout(types.Layout((1,)), (types.Varying(),), _COORD_MESH)
+    assert inferred == TensorType((1,), DType.i64, layout, StorageKind.UMAT)
 
 
 def test_unbound_mesh_coord_rejected() -> None:

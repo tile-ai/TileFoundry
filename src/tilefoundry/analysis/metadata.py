@@ -39,22 +39,6 @@ class ComputeCostMetadata(expr.IRMetadata):
 
 
 @dataclass(frozen=True)
-class Traffic:
-    """Movement by storage level and crossed communication boundary.
-
-    One movement is counted in both coordinates because it spends both.
-    A Call's ``logical`` is authored movement, ``per_unit`` is each unit's share,
-    and ``total`` multiplies the counted share by executing mesh units.
-    Storage counts the selected unit; communication counts the boundary's unit.
-    Function accumulation multiplies logical movement by varying-loop trips
-    and the other domains by all enclosing trips.
-    """
-
-    storage: Breakdown[cost.TrafficBytes] = Breakdown()
-    communication: Breakdown[cost.TrafficBytes] = Breakdown()
-
-
-@dataclass(frozen=True)
 class MemoryMetadata(expr.IRMetadata):
     """One Call's memory behavior for one occurrence.
 
@@ -67,7 +51,8 @@ class MemoryMetadata(expr.IRMetadata):
     family: ClassVar[str] = "memory"
 
     topologies: tuple[str, ...] = ()
-    traffic: Traffic = Traffic()
+    traffic: Breakdown[cost.TrafficBytes] = Breakdown()
+    communication: Breakdown[cost.TrafficBytes] = Breakdown()
     operands: tuple[cost.TrafficBytes, ...] = ()
     footprint: Footprint | None = None
     buffer_bytes: int | None = None
@@ -148,7 +133,8 @@ class RegionMemoryMetadata(expr.IRMetadata):
 
     solver_status: str
     topologies: tuple[str, ...] = ()
-    traffic: Traffic = Traffic()
+    traffic: Breakdown[cost.TrafficBytes] = Breakdown()
+    communication: Breakdown[cost.TrafficBytes] = Breakdown()
     footprint: Footprint | None = None
     reuse_windows: tuple[ReuseWindow, ...] = ()
     lifetimes: tuple[ValueLifetime, ...] = ()
@@ -243,7 +229,6 @@ __all__ = [
     "ReuseWindow",
     "RooflineMetadata",
     "TimelineMetadata",
-    "Traffic",
     "ValueLifetime",
     "shifted",
 ]

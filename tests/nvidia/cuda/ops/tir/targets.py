@@ -1,7 +1,7 @@
 """The CUDA targets a GPU test runs its kernel on.
 
-The sm_89 case carries the ``sm89`` marker, so it runs only on a local compute
-capability 8.9 device.
+The sm_89 case carries the ``sm89`` marker and can run on local CUDA devices
+with compute capability 8.9 or newer through the target's ``compute_89`` PTX.
 """
 
 from __future__ import annotations

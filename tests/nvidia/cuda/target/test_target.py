@@ -16,15 +16,47 @@ from pathlib import Path
 import pytest
 
 from tests.core.target.test_target import _provider_target
-from tilefoundry import CompilerOptions, analysis, build, cli, codegen, jit, target
+from tilefoundry import CompilerOptions, analysis, build, cli, codegen, jit, target, verifier
 from tilefoundry.dsl import *
-from tilefoundry.ir import core
+from tilefoundry.ir import core, expr, tir, types
 from tilefoundry.target import cpu
 from tilefoundry_nvidia import cuda
 from tilefoundry_nvidia.cuda import target as cuda_target
-from tilefoundry_nvidia.cuda.codegen.tir import stmts
+from tilefoundry_nvidia.cuda.ir.tir import memory, nn
 
 PLACED = Path(__file__).parents[1] / "fixtures" / "placed"
+_WGMMA = nn.TiledMma(atom=nn.Wgmma(
+    n=64, dtype=expr.DType.bf16, form=nn.Form.SS,
+    a_major=nn.wgmma.Major.K, b_major=nn.wgmma.Major.K,
+))
+
+
+@pytest.mark.parametrize(
+    "op,operand,alignments",
+    (
+        (memory.CopyAsyncTensor(), "dst", (128, 128, 1024)),
+        (memory.CopyAsyncTensorTx(), "dst", (128, 128, 1024)),
+        (memory.CopyAsyncTensorTx(), "barrier", (1, 1, 1)),
+        (memory.CopyReduceAsyncTensor(), "src", (128, 128, 1024)),
+        (_WGMMA, "lhs", (16, 16, 1024)),
+        (_WGMMA, "rhs", (16, 16, 1024)),
+        (_WGMMA, "acc", (1, 1, 1)),
+        (memory.CopyAsyncBulk(), "dst", (16, 16, 16)),
+        (memory.CopyAsyncBulk(), "barrier", (1, 1, 1)),
+        (tir.memory.Copy(), "dst", (1, 1, 1)),
+    ),
+)
+@pytest.mark.parametrize("swizzle_index", range(3))
+def test_instruction_alignment_depends_on_operand_memory(op, operand, alignments, swizzle_index):
+    layout = types.Layout((64, 64))
+    swizzle = (None, types.Swizzle(0, 3, 3), types.Swizzle(3, 3, 3))[swizzle_index]
+    if swizzle is not None:
+        layout = types.ComposedLayout(swizzle, 0, layout)
+    for storage in (expr.StorageKind.SMEM, expr.StorageKind.GMEM, expr.StorageKind.RMEM):
+        held = types.TensorType((64, 64), expr.DType.bf16, layout, storage)
+        query = target.AlignmentQuery(op, operand, held)
+        actual = cuda.Target("nvidia.h200_sxm").get_facts(target.AddressAlignmentFacts, query)
+        assert actual.bytes == (alignments[swizzle_index] if storage is expr.StorageKind.SMEM else 1)
 
 
 class ExternalCudaTarget(cuda.Target):
@@ -101,12 +133,19 @@ def test_performance_refuses_missing_compute_rate() -> None:
         analysis.analyze(*analysis.check_program(subject, function), analysis="performance")
 
 
-def test_topology_validation_uses_emission_target() -> None:
+def test_topology_verifier_uses_function_target() -> None:
     custom = ExtraTopologyCudaTarget("nvidia.h200_sxm")
 
-    stmts.validate_cuda_topology_levels(custom, ("custom",))
-    with pytest.raises(ValueError, match=r"supports \{gpu, cta, thread, custom, unknown\}"):
-        stmts.validate_cuda_topology_levels(custom, ("warp",))
+    def verify_scope(level) -> None:
+        mesh = types.Mesh((level,), types.Layout((1,)))
+        binding = expr.Var("scope", type=types.TupleType.Void)
+        scope = core.MeshScope(mesh, binding, core.Sequential(()))
+        function = core.PrimFunction("scoped", (), core.Sequential((scope,)), target=custom, output_count=0)
+        verifier.verify_prim_function(function)
+
+    verify_scope("custom")
+    with pytest.raises(expr.VerifyError, match=r"MeshScope in 'scoped': topology 'warp'.*supports \{gpu, cta, thread, custom, unknown\}"):
+        verify_scope(types.Topology("warp", 1))
 
 
 def test_registration_rejects_invalid_providers() -> None:
@@ -184,9 +223,9 @@ def test_build_rejects_mixed_device_targets() -> None:
     class SecondDeviceTarget(cuda.Target):
         name = "tests.core.target.second_device"
 
-    @target.bind(FirstDeviceTarget, codegen.LinkableModule)
-    @target.bind(SecondDeviceTarget, codegen.LinkableModule)
-    class UnexpectedModule(codegen.LinkableModule):
+    @target.bind(FirstDeviceTarget, codegen.CppEmitter)
+    @target.bind(SecondDeviceTarget, codegen.CppEmitter)
+    class UnexpectedEmitter(codegen.CppEmitter):
         @classmethod
         def create(cls, *args):
             return unexpected_emit(*args)

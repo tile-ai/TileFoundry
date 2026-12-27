@@ -280,14 +280,11 @@ def sent_traffic(
     whole=False,
     owners: "StorageOwners",
 ) -> tuple[tuple[str, cost.TrafficBytes], ...]:
-    """Count boundary movement for split changes and completed partial reductions.
+    """Bytes one unit exchanges with its peers, by the topology the peers belong to.
 
-    Whole logical layouts select communicating mesh axes; projected types
-    supply each unit's source bytes. At each boundary, retain one uniform
-    share across the selected mesh axes and charge the remaining bytes. A
-    destination holding units the source does not instead charges one added
-    unit's received bytes at the coarsest topology whose units differ; the
-    *whole* view counts every added unit's copy.
+    Scatter moves the source bytes that peers keep, gather moves the result bytes
+    that peers hold, and an all-reduce does both. Units that share an end's storage
+    exchange nothing. Each added unit is charged once, at the coarsest topology.
     """
     logical_source = source if logical_source is None else logical_source
     logical_destination = destination if logical_destination is None else logical_destination
@@ -316,17 +313,21 @@ def sent_traffic(
     mesh = types.shard_layout_of(source.layout).mesh
     extents = mesh.shape
     axis_topologies = tuple(topology for topology, _ in utils.axis_keys(mesh))
-    held = utils.tensor_bytes(source)
+    read, written = utils.tensor_bytes(source), utils.tensor_bytes(destination)
     moved: dict[str, int] = {}
     for topology in mesh.topologies:
-        units = 1
-        for mesh_axis, axis_topology in enumerate(axis_topologies):
-            if axis_topology != topology.name:
+        if not all(owners.private(end.storage, topology.name) for end in (source, destination)):
+            continue
+        scatter = gather = 1
+        for axis, name in enumerate(axis_topologies):
+            if name != topology.name or (axis not in completed and before.get(axis) == after.get(axis)):
                 continue
-            if before.get(mesh_axis) != after.get(mesh_axis) or mesh_axis in completed:
-                units *= extents[mesh_axis]
-        if units > 1:
-            moved[topology.name] = held - held // units
+            if axis in completed or (axis in before and axis in after):
+                scatter *= extents[axis]
+            if axis not in after:
+                gather *= extents[axis]
+        if scatter > 1 or gather > 1:
+            moved[topology.name] = (read - read // scatter) + (written - written // gather)
     return tuple(
         (name, cost.TrafficBytes(read=value, write=value)) for name, value in sorted(moved.items())
     )
@@ -339,7 +340,7 @@ def reshard_cost(call: expr.Call, ctx: cost.Context) -> cost.Cost:
         return cost.Cost({}, cost.idle(call))
     source = cost.input_types(call, ctx)[0]
     destination = cost.output_type(call, ctx)
-    sent = sent_traffic(
+    communication = sent_traffic(
         source, destination,
         logical_source=ctx.type_of(call.args[0]), logical_destination=ctx.type_of(call),
         whole=ctx.topology is None,
@@ -348,7 +349,7 @@ def reshard_cost(call: expr.Call, ctx: cost.Context) -> cost.Cost:
     return cost.Cost({}, (
         cost.TrafficBytes(read=utils.tensor_bytes(source)),
         cost.TrafficBytes(write=utils.tensor_bytes(destination)),
-    ), sent=sent)
+    ), communication=communication)
 
 
 @autodiff.register(Reshard)

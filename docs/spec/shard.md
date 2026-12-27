@@ -245,6 +245,9 @@ the ones they are XORed onto
     the Y and Z ranges from overlapping.
   - `swizzle(offset) == offset ^ shiftr(offset & yyy_msk, shift)`, the CuTe
     formula unchanged.
+    Tensor layouts apply it to element indices. A hardware byte swizzle
+    `Swizzle(b, 4, 3)` is `Swizzle(b, 4 - log2(element_bytes), 3)` in an
+    element layout: base 3 for bf16/f16 and base 4 for fp8.
   - A `Swizzle` is an involution (`swizzle(swizzle(offset)) == offset`), so it
     is its own left and right inverse. `bits == 0` is the identity.
   - Swizzle-specialized `composition` and `left_inverse`
@@ -264,7 +267,7 @@ the ones they are XORed onto
     references, and the access relation of an op. These MUST
     equal those of the unswizzled layout. Hence `Transpose`, `Reshape` and `Slice`,
     which only relabel the domain, carry the same `Swizzle` through (a window's
-    start is a constant shift stated by `offset`).
+    start, static or runtime, is the complete shift stated by `offset`).
   - A swizzled `ComposedLayout` MUST NOT serve as a `Mesh` execution scope:
     [§9](#9-layout-construction-and-algebra) admits an identity
     `inner` only.
@@ -414,8 +417,10 @@ compact local numbering. The two differ on a slice or a gapped mode: thread
 `flatten(mesh.layout)` is every topology's mesh axes end to end.
 `int_tuple.repeat_like` against `mesh.layout.shape` states per mesh axis whatever is
 stated per topology. `utils.flat_layout(mesh)` is those mesh axes as one layout,
-offset included. It is the form a mesh is written and printed in. A sliced mesh
-keeps its `ComposedLayout`, its inner transform and a zero offset included. A
+offset included. A slice of a mesh naming several topologies MUST print one
+mode per topology. The selected extents need not multiply to the topology
+sizes, so the parser cannot always recover these groups from a flat layout.
+A sliced mesh keeps its `ComposedLayout`, its inner transform and a zero offset included. A
 slice's `ComposedLayout.offset` is where the whole mesh starts in that index.
 For a slice with no inner transform, the unit's index is
 `mesh.layout.offset + mesh.layout.outer(coord)`. `mesh.layout(coord)` already
@@ -748,6 +753,7 @@ for the whole Reshard.
 | `(8 @ t.w, 16) @ {t.l @ P("sum")}` | Split shard attr with Partial values on `t.l` |
 | `(4, 8) @ m[0]` | All-Broadcast `ShardLayout` on the slice `m[0]` |
 | `(4, 8) @ s` | All-Broadcast `ShardLayout` on the mesh bound to `s`; plain when `s` covers every unit |
+| `((4, 8), (1, 4)) @ s` | All-Broadcast `ShardLayout` on `s` with the stated strides, kept also when `s` covers every unit, as a `Layout` or composed operand is |
 | `(4, 8) @ {m[0].pp @ V()}` | Varying on mesh axis `pp` of the slice `m[0]` |
 | `(8 @ m[1].cp, 16)` | Split over mesh axis `cp` of the slice `m[1]` |
 | `((8 @ t.w, 16), (16, 1)) @ {t.l @ P("sum")}` | Shard layout with explicit strides and Partial values |
@@ -835,7 +841,9 @@ Let `sl: ShardLayout`, `T: TensorType`, and `G = sl.layout.shape`.
   on every `Split`-bound layout dim. The parser canonicalizes surface sugar `N @ m.a` with
   `N > mesh_extent(a)` at parse time into a
   factorised form, `(mesh_extent(a) @ m.a, N // mesh_extent(a))`. The
-  factorised residual axis enters the IR as a non-`Split` layout dim. See
+  factorised residual axis enters the IR as a non-`Split` layout dim. A stated stride `s` of
+  the axis spreads row-major over the factors, `(N // mesh_extent(a) * s, s)` here, which keeps
+  the address of every coordinate. See
   [parser §2.1](./parser.md#21-syntax). A symbolic logical axis split across
   multiple mesh axes MUST be factored in mesh-axis order by exact successive
   quotients. Equal extents yield one. A `DimMul` containing the mesh extent

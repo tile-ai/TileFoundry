@@ -715,8 +715,9 @@ second presentation of the result.
   without introducing a `ComposedLayout` offset. Analysis and lowering derive
   the address from the start operands, including through nested slices. If the
   source already has a `ComposedLayout`, the result preserves it and updates its
-  offset; a swizzle acts on the address including that offset. The window retains
-  the source strides, multiplied by any slice step.
+  offset with the full displacement, including runtime starts. A swizzle acts
+  on the element index including that offset; slicing leaves its base pointer
+  unchanged. The window retains the source strides, multiplied by any slice step.
 - A whole logical axis MUST keep its authored mode tree. A cut axis MUST use
   `composition` with a tiler built from that axis's own modes, retaining authored
   unit modes. Inner modes MUST divide; the outermost mode takes the remaining
@@ -1600,8 +1601,11 @@ class MeshCoord(Op):
 
 - constraints:
   - `axes` is an `i64` scalar, an `i64` vector, or a tuple of `i64` scalars.
-    The result is one `i64` coordinate per mesh axis, with no shard layout. The result
-    is a scalar for a scalar `axes` and a vector of the same length otherwise.
+    The result is one unmaterialized `i64` coordinate per requested mesh axis.
+    Its storage is `UMAT`. A scalar `axes` yields a scalar. A vector or tuple
+    yields a vector of the same length. The result's `ShardLayout` is
+    `Varying` on the axes it reads and `Broadcast` on the others
+    ([shard §6.1](./shard.md#61-shard-attr-semantics)).
   - Type inference MUST reject a mesh that the current `MeshRegion` does not
     bind. Type inference MUST reject a literal mesh axis outside the mesh's rank.
   - Evaluation holds one value per unit of `mesh`

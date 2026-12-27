@@ -83,7 +83,7 @@ def test_roofline_of_scheduled_ffn_tile():
     checked = analysis.check_program(module, module.entry_function())
     result = analysis.analyze(*checked, analysis=("roofline",))
     moved = expr.get_metadata(result.function, analysis.RegionMemoryMetadata)
-    gmem = moved.traffic.storage.of("gmem").total
+    gmem = moved.traffic.of("gmem").total
     assert (gmem.read, gmem.write) == (2 * (128 * 1280 + 2 * 5120 * 1280 + 5120 + 1280), 2 * 128 * 1280)
     flops = 2 * 128 * 2 * 5120 * 1280
     bound = expr.get_metadata(result.function, analysis.RooflineMetadata)

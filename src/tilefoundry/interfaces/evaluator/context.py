@@ -6,6 +6,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
 
+from .scope import Options
+
 
 @dataclass(frozen=True)
 class EvaluateContext:
@@ -22,6 +24,7 @@ class EvaluateContext:
     loaded_module: Any | None = None
     device: str | None = None
     dim_bindings: Mapping[str, int] = field(default_factory=dict)
+    options: Options = Options()
 
     def for_op(self, op: Any, args: tuple[Any, ...], result_type: Any) -> EvaluateContext:
         """Add one Call's evaluated operands while preserving runtime state."""

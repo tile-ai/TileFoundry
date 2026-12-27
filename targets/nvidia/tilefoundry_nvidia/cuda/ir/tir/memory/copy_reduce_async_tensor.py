@@ -3,10 +3,16 @@
 from __future__ import annotations
 
 from tilefoundry import core
-from tilefoundry.interfaces import access, cost, evaluator, typeinfer
+from tilefoundry.interfaces import access, cost, evaluator, typeinfer, verify
 from tilefoundry.ir import expr, pattern, types, utils
 
-from .copy_async_tensor import tma_box_pattern, tma_global_pattern, warp_scope
+from .copy_async_tensor import (
+    admit_tensor_map_transfer,
+    tensor_tx_access,
+    tma_box_pattern,
+    tma_global_pattern,
+    warp_scope,
+)
 
 
 @expr.register_op(dialect="T", category="async", name="copy_reduce_async_tensor")
@@ -57,4 +63,24 @@ def _(call, ctx):
     return cost.Cost({}, (cost.TrafficBytes(read=src), cost.TrafficBytes(write=dst), cost.TrafficBytes()))
 
 
-__all__ = ["CopyReduceAsyncTensor"]
+@expr.register_op(dialect="T", category="async", namespace="cuda", name="copy_reduce_async_tensor_store")
+class CopyReduceAsyncTensorStore(expr.Op):
+    """Reduce-add a shared box through an explicit tensor map, completing before return."""
+
+    execution_mesh = expr.ParamDef(kind="attribute", annotation=types.Mesh, pattern=warp_scope(), optional=True, default=None)
+    map = expr.ParamDef(kind="input", effect=expr.MemoryEffect.READ)
+    start = expr.ParamDef(kind="input", effect=expr.MemoryEffect.READ)
+    src = expr.ParamDef(kind="input", effect=expr.MemoryEffect.READ)
+    kind = expr.ParamDef(kind="attribute", default="add")
+
+
+access.register_relation(CopyReduceAsyncTensorStore)(tensor_tx_access)
+verify.register(CopyReduceAsyncTensorStore)(admit_tensor_map_transfer)
+
+
+@typeinfer.register(CopyReduceAsyncTensorStore)
+def _(call, ctx):
+    return types.TupleType.Void
+
+
+__all__ = ["CopyReduceAsyncTensor", "CopyReduceAsyncTensorStore"]

@@ -5,6 +5,7 @@ See [tir §2.3](docs/spec/tir.md#23-tir-ops).
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -13,12 +14,44 @@ import torch
 import tilefoundry
 from tilefoundry import cli, verifier
 from tilefoundry.dsl import *
-from tilefoundry.ir import core, expr
+from tilefoundry.interfaces import schedule, verify
+from tilefoundry.ir import core, expr, types
 from tilefoundry_nvidia import cuda
 from tilefoundry_nvidia.cuda.ir.tir import memory
+from tilefoundry_nvidia.cuda.ir.tir.memory import copy_async_tensor
 
 OPS = Path(__file__).parents[2] / "fixtures" / "ops"
 _BAR = TensorType.from_shape((1,), DType.from_name("i64"), storage="smem")
+
+
+@pytest.mark.parametrize("dtype", (DType.bf16, DType.f16, DType.f32, DType.fp8e4m3))
+@pytest.mark.parametrize("mode", tuple(mode for mode in copy_async_tensor.TmaSwizzle if mode.value))
+def test_tensor_map_box_swizzle_uses_element_indices(dtype, mode):
+    width = mode.value * 8 // dtype.bit_width
+    element_bytes = dtype.bit_width // 8
+    swizzle = types.Swizzle(mode.value.bit_length() - 5, 4 - (element_bytes.bit_length() - 1), 3)
+    layout = ComposedLayout(swizzle, 0, Layout((8, width), (width, 1)))
+    declared = copy_async_tensor.tma_box_pattern("dtype")
+    captures = {"dtype": dtype}
+    assert declared.match(layout, captures) is not None
+    wrong_units = replace(layout, inner=replace(layout.inner, base=layout.inner.base + 1))
+    assert declared.match(wrong_units, captures) is None
+
+
+@pytest.mark.parametrize("offset", (0, 32, 64, 256))
+def test_tensor_map_window_requires_128_byte_alignment(offset):
+    """A SW64 window may start inside its period, at a 128-byte boundary."""
+    src = TensorType.from_shape((8, 32), DType.bf16, storage="gmem")
+    dst = replace(src, storage=expr.StorageKind.SMEM,
+                  layout=ComposedLayout(Swizzle(2, 3, 3), offset, Layout((8, 32), (32, 1))))
+    operands = tuple(expr.Var(name=name, type=type_) for name, type_ in (("src", src), ("dst", dst)))
+    mesh = Mesh((Topology("thread", 32),), Layout((32,), (1,)))
+    if offset == 32:
+        with pytest.raises(schedule.RefusalError, match=r"offset.*128") as refusal:
+            schedule.check_call(memory.CopyAsyncTensor(), operands, mesh, ctx=verify.Context())
+        assert dict(refusal.value.path)["offset"] == offset
+    else:
+        schedule.check_call(memory.CopyAsyncTensor(), operands, mesh, ctx=verify.Context())
 
 
 def _pf(src, dst, bar=_BAR) -> core.PrimFunction:
@@ -96,9 +129,8 @@ def test_tma_admits_off_grain_transfer(n, dtype) -> None:
 def test_parameter_bulk_stages_by_coordinate() -> None:
     """A (3, 2) parameter staged through the strided tier keeps its rows.
 
-    24 bytes is not a whole number of grains, so the tier pairs the two sides
-    element by element. CUDA holds the parameter as one flat mode in memory
-    order while CuTe numbers the (3, 2) tile first mode fastest.
+    A 24-byte tile takes the strided tier, which pairs the parameter and
+    the shared tile by coordinate through their typed layouts.
     """
     module = cli.load_authored_ir(f"{OPS / 'parameter_bulk_stage.py'}:ParameterBulkStage")
     rm = tilefoundry.compile(module, target=cuda.Target("nvidia.h200_sxm"))
@@ -126,9 +158,8 @@ def test_barrier_broadcast_over_a_slice_stages_the_tile() -> None:
 
 def test_split_barrier_is_refused() -> None:
     """The copy arrives once per CTA, so a barrier split over the warps is refused."""
-    module = cli.load_authored_ir(f"{OPS / 'barrier_layouts.py'}:SplitBarrierStage")
-    with pytest.raises(NotImplementedError, match="one word every unit of the mesh shares"):
-        tilefoundry.compile(module, target=cuda.Target("nvidia.h200_sxm"))
+    with pytest.raises(expr.VerifyError, match="one word every unit of the mesh shares"):
+        cli.load_authored_ir(f"{OPS / 'barrier_layouts.py'}:SplitBarrierStage")
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
@@ -148,7 +179,7 @@ def test_tma_tiers_stage_input_unchanged() -> None:
         "cosize == size on the projected view, and a broadcast operand's "
         "projection is the allocation's own layout, so bulk_eligible_v is true "
         "at compile time. 256 floats is 1024 bytes, a whole number of grains, so "
-        "the elected lane issues the instruction and the block waits on the phase"
+        "the first thread of the mesh issues the instruction and the block waits on the phase"
     )
     assert torch.equal(odd_b, odd_a), (
         "strided tier (a byte count the bulk instruction refuses): five floats "
@@ -158,3 +189,21 @@ def test_tma_tiers_stage_input_unchanged() -> None:
         "destination mesh strides the run, then one arrival says the tile is "
         "readable. Same entry, same barrier, same answer"
     )
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
+def test_tiers_stage_from_a_warp_after_the_first() -> None:
+    """Both tiers complete their barrier when the first warp of the block does not run the copy.
+
+    The thread that issues the copy and arrives is the first thread of the executing mesh.
+    """
+    module = cli.load_authored_ir(f"{OPS / 'tma_tiers.py'}:SecondWarpTiers")
+    rm = tilefoundry.compile(module, target=cuda.Target("nvidia.h200_sxm"))
+    bulk_a = torch.arange(8, dtype=torch.float32, device="cuda")
+    bulk_b = torch.zeros_like(bulk_a)
+    odd_a = torch.arange(5, dtype=torch.float32, device="cuda")
+    odd_b = torch.zeros_like(odd_a)
+    rm(bulk_a, bulk_b, odd_a, odd_b)
+    torch.cuda.synchronize()
+    assert torch.equal(bulk_b, bulk_a), "bulk tier: 32 bytes, one cp.async.bulk"
+    assert torch.equal(odd_b, odd_a), "strided tier: 20 bytes, element by element"

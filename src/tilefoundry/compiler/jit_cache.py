@@ -12,20 +12,8 @@ from .options import Options
 
 
 def canonical_module_text(mod: core.Module) -> str:
-    """Produce canonical text for cache-key: entry-function source + topologies.
-
-    Entry source and declared topologies distinguish independently compiled
-    execution domains without attaching parent context to shared definitions.
-    """
-    fn_text = inspection.as_script(mod.entry_function())
-
-    topologies = mod.effective_topologies()
-    if topologies:
-        topo_lines = []
-        for t in sorted(topologies, key=lambda t: t.name):
-            topo_lines.append(f"Topology({t.name!r}, {t.size})")
-        fn_text += "\n" + "\n".join(topo_lines)
-    return fn_text
+    """Print the whole compilation unit, including sibling and child definitions."""
+    return inspection.as_script(mod)
 
 
 def cache_key(mod: core.Module, options: Options) -> str:

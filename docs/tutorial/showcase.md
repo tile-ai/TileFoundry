@@ -225,11 +225,10 @@ CLI calls; the following Python cell loads each fresh report and prints the sele
 ```bash
 set -euo pipefail
 mkdir -p tutorial-reports
-for ctx in 128 512 1024 2048 4096 8192; do
-  tilefoundry analyze attn_layer.py:Stage0_Naive \
-    tutorial-reports/stage0-$ctx.txt \
-    --compute-cost --memory --roofline --operands --dim ctx_len=$ctx
-done
+printf '%s\n' 128 512 1024 2048 4096 8192 |
+  xargs -P 6 -I{} tilefoundry analyze attn_layer.py:Stage0_Naive \
+    tutorial-reports/stage0-{}.txt \
+    --compute-cost --memory --roofline --operands --dim ctx_len={}
 ```
 
 ```python
@@ -759,7 +758,7 @@ print(next(line.rstrip() for line in annotated.splitlines() if "cache_update(k_c
 # analysis target=nvidia.h200_sxm module=Stage3_Fused function=gqa_decode topology=cta
 # selection requested=compute-cost,memory,roofline executed=compute-cost,memory,roofline
 # compute-cost flops=bf16:2983360@logical,8628160@total,461024@cta;f32:94080@logical,127488@total,3984@cta other-ops=integer:9@logical,512@total,16@cta;special:33056@logical,33152@total,1036@cta precision=exact
-# memory traffic=gmem:r2.32MiB/w4.00MiB@logical,r9.21MiB/w4.02MiB@total,r1.44MiB/w4.00MiB@cta;rmem:r64.64KiB/w64.07KiB@logical,r184.00KiB/w164.00KiB@total,r5.75KiB/w5.12KiB@cta;smem:r2.63MiB/w2.47MiB@logical,r8.90MiB/w8.61MiB@total,r284.84KiB/w275.54KiB@cta footprint=hidden:512B;w_q:128.00KiB;v0:1.00KiB;w_k:32.00KiB;v2:256B;cos_cache:1.00KiB;sin_cache:1.00KiB;pos_ids:4B;rope[0]:1.00KiB;rope[1]:256B;cur_pos:4B;write_len:4B;k_all:512.12KiB;k_heads:2.25MiB;w_v:32.00KiB;v11:256B;v_all:512.12KiB;v_heads:2.25MiB;attended_3:1.00KiB;w_o:128.00KiB;v91:512B footprint-precision=upper_bound peak=gmem:6.81MiB;rmem:520B;smem:16.91KiB persistent=gmem:2.31MiB
+# memory traffic=gmem:r2.32MiB/w4.00MiB@logical,r9.21MiB/w4.02MiB@total,r1.44MiB/w4.00MiB@cta;rmem:r64.64KiB/w64.00KiB@logical,r184.00KiB/w160.00KiB@total,r5.75KiB/w5.00KiB@cta;smem:r2.63MiB/w2.47MiB@logical,r8.90MiB/w8.62MiB@total,r284.84KiB/w275.94KiB@cta communication=cta:r3.19KiB/w3.19KiB@logical,r12.75KiB/w12.75KiB@total,r408B/w408B@cta footprint=hidden:512B;w_q:128.00KiB;v0:1.00KiB;w_k:32.00KiB;v2:256B;cos_cache:1.00KiB;sin_cache:1.00KiB;pos_ids:4B;rope[0]:1.00KiB;rope[1]:256B;cur_pos:4B;write_len:4B;k_all:512.12KiB;k_heads:2.25MiB;w_v:32.00KiB;v11:256B;v_all:512.12KiB;v_heads:2.25MiB;attended_3:1.00KiB;w_o:128.00KiB;v91:512B footprint-precision=upper_bound peak=gmem:6.81MiB;rmem:512B;smem:16.91KiB persistent=gmem:2.31MiB
 #   buffer=w_o holds=5.82MiB time=none space=cta.head,cta.worker reuse=3.88MiB fits=yes precision=upper_bound
 # roofline ideal-ns=6580 bound-by=memory
 

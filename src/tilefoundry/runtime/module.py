@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import pickle
 import shutil
+from dataclasses import replace
 from pathlib import Path
 from typing import Callable
 
@@ -91,9 +92,10 @@ class CompiledModule(Module):
         self.placement: "types.Placement | None" = None
 
     @classmethod
-    def create(cls, target, mod: core.Module, options) -> CompiledModule:
-        """Refuse an entry that no class bound to *target* builds."""
-        raise ValueError(f"tilefoundry.build: Module.entry {mod.entry!r} is not a CPU host entry")
+    def create(cls, target, linked: codegen.LinkedModule) -> CompiledModule:
+        """Load a linked library and bind its first export, the entry of the Module."""
+        entry = linked.functions[0]
+        return cls.from_library(linked.library_path, replace(entry.signature, name=entry.name))
 
     @classmethod
     def from_library(

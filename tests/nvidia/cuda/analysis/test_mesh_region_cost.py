@@ -29,7 +29,7 @@ def _cost(owner) -> tuple[int, int, int, int]:
     return (
         analysis.shares(record.flops, record.topologies)["f32"],
         analysis.shares(record.flops, record.topologies, "thread")["f32"],
-        memory.traffic.storage.of("gmem").total.total_bytes,
+        memory.traffic.of("gmem").total.total_bytes,
         footprint_total,
     )
 
@@ -70,7 +70,7 @@ def test_region_calls_priced_per_position() -> None:
     assert analysis.shares(record.flops, record.topologies, "thread")["f32"] == 6
     moved = expr.get_metadata(result.function, analysis.RegionMemoryMetadata)
     assert {
-        level: spread.total.total_bytes for level, spread in moved.traffic.storage.kinds
+        level: spread.total.total_bytes for level, spread in moved.traffic.kinds
     } == {"gmem": 384, "smem": 64, "rmem": 720}
     binaries = [
         expr.get_metadata(node, analysis.ComputeCostMetadata)

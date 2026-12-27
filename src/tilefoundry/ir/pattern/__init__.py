@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from . import predicates
 from .constraint import (
     Constraint,
     DistinctConstraint,
@@ -69,6 +70,7 @@ from .utils import (
     fixed_value,
     locate_dim_var,
     mangle_variant_name,
+    matching_execution_mesh,
     memory_execution_mesh,
     operand_tile,
     selected,

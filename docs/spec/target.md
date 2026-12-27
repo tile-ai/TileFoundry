@@ -73,7 +73,8 @@ def bind(target: type[Target], base: type) -> Callable[[type[T]], type[T]]: ...
     projection MUST fail when the selected analyzer requests it.
   - `facts_result`, `FactsError`, `TopologyFacts`, `TopologyLimits`,
     `MemoryExecutionFacts`, `MemoryHierarchyFacts`, `ThroughputFacts`, and
-    `PerformanceServiceFacts` MUST be importable from `tilefoundry.target`.
+    `PerformanceServiceFacts`, `AlignmentQuery`, and `AddressAlignmentFacts`
+    MUST be importable from `tilefoundry.target`.
   - `name` MUST be a non-empty class variable declared directly by every
     concrete registered Target class. It is the stable class registration
     identity, not a backend-family selector and not an instance value field.
@@ -211,7 +212,7 @@ def load() -> Mapping[str, type[Target]]: ...
     After loading targets, `tilefoundry spec` MUST discover those files through
     `importlib.resources.files(entry_point.value)` in source and installed modes,
     naming each topic `<entry_point.name>/<filename stem>`.
-  - `EmitContext`, `LinkableModule`, `LinkedFunction` and `LinkedModule` MAY be
+  - `LinkableFunction`, `LinkableModule`, `LinkedFunction` and `LinkedModule` MAY be
     subclassed and bound with `@bind(TargetClass, BaseClass)`. The implementation's
     `create(target, *args)` MUST provide the instance selected by `resolve`.
     `InsertHostEntryPass` and `ConvertHIRToTIR` MAY be bound the same way; their
@@ -219,8 +220,9 @@ def load() -> Mapping[str, type[Target]]: ...
     ([passes §7](./passes.md#7-implemented-passes)).
     `LinkableModule.link(project)` MUST contribute source and build settings to
     the shared `CMakeProject`; core MUST build the combined project once.
-    `LinkableFunction` and whole-program `codegen.Context` MAY be subclassed, but
-    MUST NOT be constructed through `Target.resolve` by core orchestration.
+    A target receives each function and the functions built so far from the
+    shared flow ([codegen §1.1](./codegen.md#11-execution-flow)).
+    A Target that generates code binds `LinkableFunction` and `LinkableModule`.
 
 ## 5. `cpu.Target`
 
@@ -434,9 +436,25 @@ class TopologyFacts:
 
 class MemoryExecutionFacts:
     topologies: tuple[str, ...]
+
+
+class AlignmentQuery:
+    op: expr.Op
+    operand: str
+    type: types.TensorType
+
+
+class AddressAlignmentFacts:
+    bytes: int
 ```
 
 - constraints:
+  - `AlignmentQuery` is a frozen dataclass naming the selected instruction,
+    its `ParamDef` operand name, and the operand type. The type's storage names
+    the memory level; its layout retains the swizzle.
+    `get_facts(AddressAlignmentFacts, query).bytes` MUST give the operand's
+    required starting-address alignment in bytes. The base Target MUST return
+    `AddressAlignmentFacts(1)`, imposing no additional requirement.
   - `MemoryExecutionFacts.topologies` MUST list the Target's execution topologies
     admitted for synchronous Copy and Fill. Each name MUST occur in
     `TopologyFacts.topologies`. An empty list admits no memory execution scope.

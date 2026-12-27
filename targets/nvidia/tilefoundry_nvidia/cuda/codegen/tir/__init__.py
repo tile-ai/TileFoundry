@@ -9,13 +9,12 @@ from . import (
     mbarrier,
     memory,
     nn,
-    prim_function,
     reduce,
     slice,
     stmts,
     sync,
     tuple_get_item,
     wgmma,
+    where,
 )
-from .prim_function import emit_range_dispatch, wrap_buffer
 from .reduce import REDUCE_TAG

@@ -30,30 +30,6 @@ template <class T> struct ShuffleXor {
     }
 };
 
-/// Elect exactly one thread of the CTA.
-struct Elect {
-    __device__ bool operator()() const {
-        const size_t tid = unit_id<TopologyLevel::thread>();
-        if (tid >= size_t(kWarpSize))
-            return false;
-#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 900
-        constexpr unsigned kWholeWarp = 0xFFFFFFFFu;
-        unsigned pred = 0u;
-        asm volatile("{\n"
-                     "  .reg .b32 elected_lane;\n"
-                     "  .reg .pred is_elected;\n"
-                     "  elect.sync elected_lane|is_elected, %1;\n"
-                     "  selp.b32 %0, 1, 0, is_elected;\n"
-                     "}\n"
-                     : "=r"(pred)
-                     : "n"(kWholeWarp));
-        return pred != 0u;
-#else
-        return tid == 0;
-#endif
-    }
-};
-
 }
 
 /// Exchange ``value`` with the lane whose id differs in ``lane_mask``.
@@ -62,9 +38,6 @@ __device__ inline T shuffle_xor(T value, int lane_mask,
                                 unsigned member_mask = 0xFFFFFFFFu) {
     return warp_util::ShuffleXor<T>{}(value, lane_mask, member_mask);
 }
-
-/// One thread of the CTA answers true; every other answers false.
-__device__ inline bool shuffle_elect() { return warp_util::Elect{}(); }
 
 /// Fold ``value`` across ``Width`` lanes, every lane left holding the total.
 template <class Combine, int Width = 32, class T>

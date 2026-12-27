@@ -12,7 +12,13 @@ from tilefoundry_nvidia.cuda import analysis
 
 from .architecture import Architecture
 from .device import Device
-from .facts import memory_hierarchy, parallel_units, performance_service, throughput
+from .facts import (
+    address_alignment,
+    memory_hierarchy,
+    parallel_units,
+    performance_service,
+    throughput,
+)
 from .spec import ARCHITECTURE_SCHEMA, DEVICE_SCHEMA, build_cuda_architecture, build_cuda_device
 
 
@@ -151,6 +157,8 @@ class Target(target.Target):
 
     def get_facts(self, facts_type: type, query: object | None = None):
         """Project CUDA hardware through the facts this Target owns."""
+        if facts_type is target.AddressAlignmentFacts and isinstance(query, target.AlignmentQuery):
+            return target.facts_result(self, facts_type, address_alignment(query))
         if facts_type is target.TopologyFacts and query is None:
             return target.facts_result(self, facts_type, self.topology_facts())
         if facts_type is target.MemoryExecutionFacts and query is None:

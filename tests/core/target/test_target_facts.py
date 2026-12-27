@@ -8,7 +8,13 @@ from typing import ClassVar
 import pytest
 
 from tilefoundry import target
-from tilefoundry.ir import types
+from tilefoundry.ir import expr, tir, types
+
+
+def test_address_alignment_defaults_to_no_instruction_requirement():
+    held = types.TensorType.from_shape((8,), expr.DType.f32, storage="smem")
+    query = target.AlignmentQuery(tir.memory.Copy(), "dst", held)
+    assert target.cpu.Target().get_facts(target.AddressAlignmentFacts, query) == target.AddressAlignmentFacts(1)
 
 
 def test_projection_results_are_still_immutable_aggregates_of_the_requested_type() -> None:

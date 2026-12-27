@@ -65,7 +65,7 @@ Statement visitors keep a context-free `visit(stmt)` entry.
   ([visitor-registry](./visitor-registry.md)).
 - **Types.** `types.TypeFunctor[T]` is the same `visit_<ClassName>` dispatch over
   type and layout values (no memo; `default_visit` raises `NotImplementedError`).
-  `types.TypeVisitor[T]` walks the eight type classes (`TensorType`, `TupleType`,
+  `types.TypeVisitor[T]` walks the nine type classes (`ObjectType`, `TensorType`, `TupleType`,
   `PointerType`, `Layout`, `ComposedLayout`, `ShardLayout`, `Mesh`, `Topology`)
   by their stated fields only. Each shape, stride, offset and size entry goes to
   `visit_dim`. A dtype, a storage, a shard attr, a name, a `Swizzle`, a string

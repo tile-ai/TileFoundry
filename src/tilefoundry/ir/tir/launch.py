@@ -146,8 +146,19 @@ def launch_call(
     return core.Evaluate(callable=op, args=(ref, *grid_e, *block_e, *forwarded_args))
 
 
+def launches(function) -> tuple[core.Evaluate, ...]:
+    """The Launch statements a host entry issues, in order; empty for any other function."""
+    if not isinstance(function, core.PrimFunction):
+        return ()
+    return tuple(
+        stmt for stmt in function.body.body
+        if isinstance(stmt, core.Evaluate) and isinstance(stmt.callable, Launch)
+    )
+
+
 __all__ = [
     "Launch",
+    "launches",
     "launch_call",
     "LaunchAttrs",
 ]

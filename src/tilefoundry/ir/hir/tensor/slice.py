@@ -208,8 +208,8 @@ def slice_size(begin: expr.Expr, end: expr.Expr, stride: expr.Expr) -> expr.Expr
 def _(call: "expr.Call", ctx: "TypeInferContext") -> types.TensorType:
     """Carry the source mapping onto the window, with no new plain-view offset.
 
-    A composed swizzle retains its inner mapping and accumulates static origins;
-    runtime origins remain in the access relation and view pointer. Any other
+    A composed swizzle retains its inner mapping and accumulates every origin
+    in its layout offset, including runtime origins. Any other
     composed inner is refused rather than treating its outer strides as the
     complete address mapping.
     """
@@ -246,10 +246,7 @@ def _(call: "expr.Call", ctx: "TypeInferContext") -> types.TensorType:
         if composed is not None:
             outer = composed.outer.layout if isinstance(composed.outer, types.ShardLayout) else composed.outer
             grouped = types.unflatten(types.flatten(outer), int_tuple.compatible_profile(outer.shape, x_ty.shape))
-            _, moved = types.domain_offset(tuple(starts.elements), grouped)
-            shifted = composed
-            if expr.static_dim_value(moved) is not None:
-                shifted, _ = types.domain_offset(tuple(starts.elements), replace(composed, outer=grouped))
+            shifted, _ = types.domain_offset(tuple(starts.elements), replace(composed, outer=grouped))
             new_layout = replace(new_layout, layout=replace(shifted, outer=new_layout.layout)) if shard is not None else replace(shifted, outer=new_layout)
     except ValueError as error:
         ctx.error(call, str(error))

@@ -5,19 +5,14 @@ from __future__ import annotations
 from tilefoundry import codegen
 from tilefoundry.ir import tir
 from tilefoundry_nvidia.cuda import target
-from tilefoundry_nvidia.cuda.codegen import context
+from tilefoundry_nvidia.cuda.codegen import abi, context
 
 
-@codegen.register(target.Target, codegen.Role.EMIT, tir.clamp.Clamp)
-def emit(call, ctx: context.Context) -> None:
-    src, dst = call.args
-    op = call.target
-    src_n = ctx.name_for(src)
-    dst_n = ctx.name_for(dst)
-    ctx.emit(
-        f"tilefoundry::ops::elementwise({dst_n}, tilefoundry::primitive::clamp_op{{"
-        f"{float(op.min_val)}f, {float(op.max_val)}f}}, {src_n});"
-    )
+@codegen.register(target.Target, tir.clamp.Clamp)
+def emit(stmt, ctx: context.Context) -> None:
+    src, dst = stmt.args
+    bounds = f"{abi.float_literal(stmt.callable.min_val)}, {abi.float_literal(stmt.callable.max_val)}"
+    ctx.emit_call("tilefoundry::ops::elementwise", dst, f"tilefoundry::primitive::clamp_op{{{bounds}}}", src)
 
 
 __all__: list[str] = []

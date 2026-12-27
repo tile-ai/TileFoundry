@@ -275,3 +275,13 @@ def test_unsplit_layout_forms_preserve_written_constraints(
     declared = types.TensorType((8, 16), expr.DType.f32, declared_layout, "rmem")
     actual = types.TensorType((8, 16), expr.DType.f32, actual_layout, "rmem")
     assert utils.types_compatible(declared, actual) is expected
+
+
+@pytest.mark.parametrize("kind", ("cuda.tensor_map", "other.object"))
+def test_opaque_objects_compare_by_kind_and_are_type_leaves(kind):
+    type_ = types.ObjectType(kind)
+    assert type_ == types.ObjectType(kind)
+    assert hash(type_) == hash(types.ObjectType(kind))
+    assert type_ != types.ObjectType(kind + ".other")
+    assert types.TypeMutator().visit(type_) is type_
+    assert types.TypeVisitor().visit(type_) is None

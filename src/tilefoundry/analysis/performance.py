@@ -8,7 +8,6 @@ from dataclasses import dataclass, field
 from tilefoundry import target
 from tilefoundry.interfaces import valuation
 from tilefoundry.ir import core, expr
-from tilefoundry.ir.hir import math
 
 from .compute_cost import inflight_bytes, local_duration_ns
 from .errors import Error
@@ -80,59 +79,47 @@ def wave_count(scope, topology) -> int:
     return -(-scope.active_units(topology.name) // topology.max_physical_units)
 
 
-def schedule(occurrences, context, *, origin):
-    """Schedule one definition relative to its function or call scope."""
-    scope_periods: dict[object, int] = defaultdict(int)
-    for scope, call, duration in occurrences:
-        if not (
-            (len(scope.loop_scopes) - len(origin.loop_scopes)) == 2
-            and isinstance(call.target, math.Binary)
-            and getattr(call.type, "shape", ()) == ()
-        ):
-            scope_periods[scope] += duration
+def schedule(occurrences: list[tuple[IterationScope, expr.Call, int]]) -> int:
+    """Charge each complete loop to its parent while timing its first iteration.
 
-    cursor = 0
-    total_cursor = 0
+    A single stride can cover outer iterations only when their bodies contain
+    no other work between successive runs of the inner loop.
+    """
+    starts = {}
+    periods: dict[IterationScope, int] = defaultdict(int)
     records = []
+    elapsed = 0
     for scope, call, duration in occurrences:
         if not duration:
             continue
-        trips = scope.repeats_of(call, context.topology, stop=origin).loop_trips
-        scheduled = duration * trips
-        serialize_boundary = (
-            (len(scope.loop_scopes) - len(origin.loop_scopes)) >= 4
-            and getattr(call.type, "shape", ()) != ()
-        ) or (
-            (len(scope.loop_scopes) - len(origin.loop_scopes)) == 2
-            and isinstance(call.target, math.Binary)
-            and getattr(call.type, "shape", ()) == ()
+        loops = scope.loop_scopes
+        start = elapsed
+        for loop in loops:
+            start = starts.setdefault(loop, start) + periods[loop]
+        records.append((call, start, duration, loops))
+
+        span = duration
+        for loop in reversed(loops):
+            periods[loop] += span
+            span *= loop.trips()
+        elapsed += span
+
+    for call, start, duration, loops in records:
+        trips, stride = 1, 0
+        for loop in reversed(loops):
+            count = loop.trips()
+            if count == 1:
+                continue
+            if trips == 1:
+                stride = periods[loop]
+            elif periods[loop] != trips * stride:
+                break
+            trips *= count
+        timeline = TimelineMetadata(
+            start_ns=start, end_ns=start + duration, trips=trips, stride_ns=stride
         )
-        start = cursor
-        if serialize_boundary:
-            trips = 1
-            stride = 0
-            end = start + scheduled
-            cursor += scheduled
-        else:
-            stride = scope_periods[scope] if trips > 1 else 0
-            end = start + duration
-            cursor += (
-                duration if (len(scope.loop_scopes) - len(origin.loop_scopes)) < 4 else scheduled
-            )
-        records.append((call, start, end, trips, stride, scheduled))
-        total_cursor += scheduled
-    for call, start, end, trips, stride, scheduled in records:
-        if end + (trips - 1) * stride > total_cursor:
-            end, trips, stride = start + scheduled, 1, 0
-        call.attach_metadata(PerformanceMetadata(
-                TimelineMetadata(
-                    start_ns=start,
-                    end_ns=end,
-                    trips=trips,
-                    stride_ns=stride,
-                )
-            ))
-    return total_cursor
+        call.attach_metadata(PerformanceMetadata(timeline))
+    return elapsed
 
 
 def analyze_performance(function: core.Function, context: AnalyzeContext) -> None:
@@ -159,8 +146,7 @@ def analyze_performance(function: core.Function, context: AnalyzeContext) -> Non
         parallel=topology,
     )
     PerformanceVisitor().visit(function.body, performance_context)
-    total_cursor = schedule(performance_context.occurrences, context, origin=context.scope.root)
-    summary_end = total_cursor
+    summary_end = schedule(performance_context.occurrences)
     roofline = expr.get_metadata(function, RooflineMetadata)
     if function is context.entry and roofline is not None:
         summary_end = max(summary_end, roofline.ideal_ns)

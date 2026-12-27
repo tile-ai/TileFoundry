@@ -1,10 +1,4 @@
-"""Verify hard constraints on LetStmt.
-
-All three are conditions a lowering pass can produce while emitting perfectly
-plausible TIR: a rebound Var makes two distinct buffers one name, a declared type
-that disagrees with its value places a tensor in the wrong memory, and an
-allocation nested inside another expression has no defined lifetime.
-"""
+"""Verify TIR bindings and allocation placement."""
 
 from __future__ import annotations
 
@@ -12,72 +6,90 @@ from pathlib import Path
 
 import pytest
 
-from tilefoundry import cli, verifier
+from tilefoundry import cli, parser, verifier
 from tilefoundry.ir import core, expr, types
-from tilefoundry.ir.tir import memory
 from tilefoundry.passes import transforms
-
-
-def _alloc_call(t: types.TensorType) -> expr.Call:
-    return expr.Call(type=t, target=memory.AllocTensor(tensor_type=t), args=())
-
-
-def _let(var: expr.Var, value: expr.Call) -> core.LetStmt:
-    return core.LetStmt(var=var, value=value)
 
 
 def _pf(*stmts) -> core.PrimFunction:
     return core.PrimFunction(name="fn", params=(), body=core.Sequential(body=stmts))
 
 
-def test_letstmt_requires_fresh_var():
-    """A LetStmt binds a fresh Var anywhere in the function.
+@pytest.mark.parametrize("allocate", (False, True), ids=("let", "allocate"))
+def test_binding_requires_fresh_var(allocate):
+    """A binding requires a fresh Var anywhere in the function.
 
     Binding the same Var object twice must raise whether the second binding is
     nested inside the first or a sibling of it — fresh-Var applies across the whole
     function, not merely within the current lexical scope.
     """
-    rmem = types.TensorType.from_shape((4,), storage="rmem")
+    rmem = types.TensorType.from_shape((), storage="rmem")
     v = expr.Var(type=rmem, name="v")
 
-    nested = core.Sequential(body=(
-        _let(v, _alloc_call(rmem)),
-        core.Sequential(body=(_let(v, _alloc_call(rmem)),)),
-    ))
+    def binding():
+        return core.Allocate(v) if allocate else core.LetStmt(v, expr.Constant(0, type=rmem))
+
+    nested = core.Sequential(body=(binding(), core.Sequential(body=(binding(),))))
     with pytest.raises(expr.VerifyError, match="fresh Var"):
         verifier.verify_prim_function(_pf(nested))
 
     with pytest.raises(expr.VerifyError, match="fresh Var"):
-        verifier.verify_prim_function(_pf(_let(v, _alloc_call(rmem)), _let(v, _alloc_call(rmem))))
+        verifier.verify_prim_function(_pf(binding(), binding()))
 
 
 def test_letstmt_rejects_type_mismatch():
     """var.type must equal type_of(value)."""
-    t_reg = types.TensorType.from_shape((4,), storage="rmem")
-    t_shared = types.TensorType.from_shape((4,), expr.DType.f32, storage="smem")
+    t_reg = types.TensorType.from_scalar(expr.DType.f32, storage="rmem")
+    t_shared = types.TensorType.from_scalar(expr.DType.f32, storage="smem")
     v = expr.Var(type=t_shared, name="v")
     with pytest.raises(expr.VerifyError, match="!= value.type"):
-        verifier.verify_prim_function(_pf(_let(v, _alloc_call(t_reg))))
+        verifier.verify_prim_function(_pf(core.LetStmt(v, expr.Constant(0.0, type=t_reg))))
 
 
-def test_letstmt_rejects_nested_alloc():
-    """Call may only appear directly as LetStmt.value, never nested inside another Expr operand.
-
-    Call(AllocTensor, ...) may only appear directly as
-    LetStmt.value, never nested inside another Expr operand.
-    """
-    t_scalar = types.TensorType.from_scalar(expr.DType.f32, storage=expr.StorageKind.RMEM)
-
-    nested = expr.Call(
-        type=t_scalar,
-        target=memory.PtrOf(),
-        args=(_alloc_call(t_scalar),),
+@pytest.mark.parametrize(
+    ("statement", "error"),
+    (
+        ("ptr = T.ptr_of(T.alloc_tensor({tensor}))", "entire right-hand side of an assignment"),
+        ("T.fill(T.alloc_tensor({tensor}), 0.0)", "entire right-hand side of an assignment"),
+        ("T.alloc_tensor({tensor})", "entire right-hand side of an assignment"),
+        ("x = T.alloc_tensor({tensor}, 1)", "one tensor type argument, positional or tensor_type="),
+        ("x = T.alloc_tensor(shape={tensor})", "one tensor type argument, positional or tensor_type="),
+        ("x = T.alloc_tensor()", "one tensor type argument, positional or tensor_type="),
+    ),
+    ids=("nested", "argument", "bare", "extra-positional", "wrong-keyword", "missing-argument"),
+)
+def test_parser_rejects_invalid_allocation(tmp_path, statement, error):
+    source = tmp_path / "allocation.py"
+    body = statement.format(tensor='Tensor[(), "f32", "rmem"]')
+    source.write_text(
+        "from tilefoundry.dsl import *\n\n"
+        f"@prim_func(output_count=0)\ndef fn():\n    {body}\n"
     )
-    with pytest.raises(expr.VerifyError, match="AllocTensor"):
-        verifier.verify_prim_function(_pf(_let(expr.Var(type=t_scalar, name="v"), nested)))
+    with pytest.raises(parser.ParseError, match=error):
+        cli.load_authored_ir(f"{source}:fn")
 
 
-@pytest.mark.parametrize("scope", ("let", "if", "for", "mesh"))
+@pytest.mark.parametrize(
+    ("type_", "error"),
+    (
+        (types.TensorType.from_umat_scalar(expr.DType.f32), "storage=umat"),
+        (types.TupleType.Void, "must have a TensorType"),
+    ),
+)
+def test_allocate_requires_materialized_tensor(type_, error):
+    with pytest.raises(expr.VerifyError, match=error):
+        verifier.verify_prim_function(_pf(core.Allocate(expr.Var("buffer", type=type_))))
+
+
+@pytest.mark.parametrize("shape, storage", [((4,), "gmem"), ((), "rmem")])
+def test_a_second_name_for_a_tensor_is_refused(shape, storage):
+    tile = types.TensorType.from_shape(shape, expr.DType.f32, storage=storage)
+    held, alias = expr.Var("held", type=tile), expr.Var("alias", type=tile)
+    with pytest.raises(expr.VerifyError, match="cannot alias a stored tensor Var"):
+        verifier.verify_prim_function(_pf(core.Allocate(held), core.LetStmt(alias, held)))
+
+
+@pytest.mark.parametrize("scope", ("let", "allocate", "if", "for", "mesh"))
 def test_var_escape_from_scope_refused(scope):
     """A sibling statement cannot consume a variable held only inside a scope."""
     scalar = types.TensorType.from_shape((), expr.DType.i32, storage="rmem")
@@ -87,6 +99,8 @@ def test_var_escape_from_scope_refused(scope):
     empty = core.Sequential(body=())
     if scope == "let":
         binding = core.Sequential(body=(core.LetStmt(var=local, value=zero),))
+    elif scope == "allocate":
+        binding = core.Sequential(body=(core.Allocate(local),))
     elif scope == "if":
         condition = expr.Constant(
             type=types.TensorType.from_shape((), expr.DType.bool, storage="rmem"), value=True

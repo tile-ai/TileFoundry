@@ -48,8 +48,11 @@ def operand_relations(op: expr.Op, operand_types: tuple[types.TensorType, ...]) 
     return access.relations_of(call, RelationContext(dict(zip(map(id, args), operand_types))))
 
 
-def operand_pattern(param: expr.ParamDef, op: expr.Op, bindings: dict) -> pattern.Tensor | None:
+def operand_pattern(param: expr.ParamDef, op: expr.Op, bindings: dict, mesh) -> pattern.Tensor | None:
+    """Read the declared tile, or a whole tensor for an admitted unscoped form."""
     declared = param.pattern.read_on(op) if hasattr(param.pattern, "read_on") else param.pattern
+    if mesh is None and pattern.matching_execution_mesh(op, mesh) is None:
+        return pattern.Tensor() if isinstance(declared, pattern.Tensor) else None
     selected = pattern.selected(declared, bindings)
     return selected if isinstance(selected, pattern.Tensor) else None
 
@@ -104,7 +107,7 @@ def project(op, operand_types, mesh, *, bindings=None, repeat=None, order=None, 
         if bindings is None
         else dict(bindings)
     )
-    patterns = tuple(operand_pattern(param, op, bindings) for param in params)
+    patterns = tuple(operand_pattern(param, op, bindings, mesh) for param in params)
     whole = {param.name: type_ for param, type_ in zip(params, operand_types, strict=True)}
     if (
         getattr(op, "atom", None) is None
@@ -461,10 +464,11 @@ def admit_fields(op, operands, mesh, matcher, *, target=None):
             raise RefusalError(f"{param.name} must be int, got {type(value).__name__}", op=op)
         if param.pattern is not None and not matcher.match(param.pattern, value):
             raise pattern_refusal(matcher, op, param.name)
-    if not matcher.match(pattern.declared_execution_mesh(op, target), mesh):
+    declared_mesh = pattern.matching_execution_mesh(op, mesh, target)
+    if not matcher.match(declared_mesh, mesh):
         raise pattern_refusal(matcher, op, "mesh")
     for param, type_ in zip(call_params(op, len(operands)), operands, strict=True):
-        declared = operand_pattern(param, op, matcher.bindings)
+        declared = operand_pattern(param, op, matcher.bindings, mesh)
         if isinstance(declared, pattern.Tensor):
             declared = replace(declared, shape=None, layout=None)
         if declared is not None and not matcher.match(declared, type_):
@@ -499,7 +503,7 @@ def check_call(op, operands, mesh, *, ctx, repeat=None, order=None, projection=N
         dict(getattr(atom, "bindings", {})),
         mesh=mesh,
         owners=ctx.target.storage_owners
-        if ctx is not None and ctx.target is not None
+        if mesh is not None and ctx is not None and ctx.target is not None
         else tilefoundry_target.StorageOwners(),
     )
     admit_fields(op, whole, mesh, matcher, target=None if ctx is None else ctx.target)

@@ -16,6 +16,7 @@ from tilefoundry.ir import utils as ir_utils
 from .context import EvaluateContext
 from .dim import resolve_dim
 from .registry import registry
+from .scope import Options, current_options
 from .value import EvalError, TensorValue, TupleValue, Value, tensor_type_of, to_torch_dtype
 
 MISSING_PREPARED_WEIGHT = "[runtime §1.3](docs/spec/runtime.md#13-runtimedecoratorpy)"
@@ -216,7 +217,7 @@ def call_function(
         TensorValue(
             core.ShardTensor(
                 param.type,
-                read_weight(ctx.loaded_module, param, ctx.device, callee=callee),
+                read_weight(ctx, param, callee=callee),
             )
         )
         if omit_weights and param.is_const
@@ -246,6 +247,7 @@ def call_function(
         loaded_module=ctx.loaded_module,
         device=ctx.device,
         dim_bindings=bind_dim_vars(target.params, args),
+        options=ctx.options,
     )
     memo = {id(param): (param, arg) for param, arg in zip(target.params, args)}
     return Visitor(memo=memo).visit(target.body, function_context)
@@ -267,8 +269,9 @@ def resolve_loop_field(dim, what: str, ctx: EvaluateContext) -> int:
         raise EvalError(f"evaluator: LoopRegion {what}: {exc}") from None
 
 
-def read_weight(loaded_module, param, device: str, *, callee: ir_core.Function | None = None):
+def read_weight(context: EvaluateContext, param, *, callee: ir_core.Function | None = None):
     """Read, validate, and place-check one declared weight at first use."""
+    loaded_module = context.loaded_module
     try:
         value = loaded_module.resource.load(param.name)
     except KeyError as error:
@@ -283,6 +286,8 @@ def read_weight(loaded_module, param, device: str, *, callee: ir_core.Function |
             f"full key {f'{loaded_module.path}.{param.name}' if loaded_module.path else param.name!r}; "
             f"prepare produces it ({utils.spec_ref_render(MISSING_PREPARED_WEIGHT)}){detail}"
         ) from error
+    if context.options.resource == "stream":
+        loaded_module.resource.release(param.name)
     actual = tensor_type_of(value, like=param.type)
     if not ir_utils.types_compatible(param.type, actual):
         if actual.shape == param.type.shape and actual.dtype != param.type.dtype:
@@ -296,9 +301,9 @@ def read_weight(loaded_module, param, device: str, *, callee: ir_core.Function |
             f"Module {loaded_module.name!r}: weight {param.name!r} has shape "
             f"{actual.shape}, declared {param.type.shape}"
         )
-    if device is None:
+    if context.device is None:
         return value
-    expected = utils.torch.device(device)
+    expected = utils.torch.device(context.device)
     if not devices_match(value.device, expected):
         raise ValueError(
             f"Module {loaded_module.name!r}: weight {param.name!r} is on {value.device}, "
@@ -322,7 +327,7 @@ def run_selected(fn: ir_core.Function, *activations, context: EvaluateContext):
         )
     supplied = iter(activations)
     args = [
-        read_weight(context.loaded_module, param, context.device) if param.is_const else next(supplied)
+        read_weight(context, param) if param.is_const else next(supplied)
         for param in fn.params
     ]
     return run_bound(fn, args, context=context)
@@ -406,7 +411,7 @@ def run_bound(fn: ir_core.Function, args, *, context: EvaluateContext):
     return unwrap(Visitor(memo=memo).visit(target.body, replace(context, dim_bindings=dim_env)))
 
 
-def evaluate(target, *inputs, context: EvaluateContext | None = None):
+def evaluate(target, *inputs, context: EvaluateContext | None = None, options: Options | None = None):
     """Evaluate a HIR ``Function``, a Module or a loaded module and return torch value(s).
 
     *target* answers which function to run and which reading, if any, supplies
@@ -421,7 +426,9 @@ def evaluate(target, *inputs, context: EvaluateContext | None = None):
         context = replace(context, module=reading.module, loaded_module=reading)
     elif isinstance(target, ir_core.Module):
         context = replace(context, module=target)
-    context = replace(context, device=device_of(inputs))
+    context = replace(
+        context, device=device_of(inputs), options=current_options() if options is None else options,
+    )
     if reading is not None:
         return run_selected(fn, *inputs, context=context)
 

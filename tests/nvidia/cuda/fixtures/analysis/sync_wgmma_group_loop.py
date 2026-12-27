@@ -8,9 +8,9 @@ times, each of them as a whole, so each warpgroup issues its WGMMAs together.
 from tilefoundry.dsl import *
 from tilefoundry_nvidia import cuda
 
-A = ComposedLayout(Swizzle(3, 4, 3), 0, Layout(((8, 8), 16), ((512, 64), 1)))
+A = ComposedLayout(Swizzle(3, 3, 3), 0, Layout(((8, 8), 16), ((512, 64), 1)))
 B = ComposedLayout(
-    Swizzle(3, 4, 3), 0, Layout(((2, 8), (2, 1, 64)), ((512, 64), (4096, 1024, 1)))
+    Swizzle(3, 3, 3), 0, Layout(((2, 8), (2, 1, 64)), ((512, 64), (4096, 1024, 1)))
 )
 
 

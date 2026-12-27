@@ -11,7 +11,9 @@ the work, structural Stmts carry control flow.
 - **Effect Ops** (`Copy`, `Fill`, `Cast`, `ReLU`, `Reduce`, ...)
   are Ops registered with `@register_op`; in Stmt position they are invoked as
   `Evaluate(op, args)` ([§1.4](#14-evaluate)).
-- **Value Ops** (`AllocTensor`, `Span`, `PtrOf`, `TensorView`)
+- **Allocation** is a structural `Allocate(var)` statement that declares
+  tensor storage ([§1.2](#12-structural-stmts-ircore)).
+- **Value Ops** (`Span`, `PtrOf`, `TensorView`)
   are anchored by `LetStmt` so their result `Var` has stable
   identity. `PtrOf` and `TensorView` may also nest in the pointer of a
   `TensorView` ([§1.3](#13-primfunction)).
@@ -40,11 +42,13 @@ class Stmt:
 flowchart TB
     Stmt["<b>Stmt</b>"]
     Sequential["<b>Sequential</b> (Stmt)"]
+    Allocate["<b>Allocate</b> (Stmt)"]
     CtrlStmts["<b>control-flow stmts</b><br/>For / While / If / MeshScope / LetStmt / Return"]
     PrimFunction["<b>PrimFunction</b> (Stmt)"]
     EvaluateStmt["<b>Evaluate</b> (Stmt)<br/>invokes an Op or function symbol"]
 
     Stmt --> Sequential
+    Stmt --> Allocate
     Stmt --> CtrlStmts
     Stmt --> PrimFunction
     Stmt --> EvaluateStmt
@@ -61,6 +65,11 @@ class Sequential(Stmt):
     """
 
     body: tuple[Stmt, ...]
+
+class Allocate(Stmt):
+    """Declare storage for a tensor variable."""
+
+    var: Var
 
 class LetStmt(Stmt):
     """Bind a variable for the following statements of its enclosing Sequential.
@@ -134,12 +143,20 @@ class Return(Stmt):
 - constraints:
   - the structural (control-flow / binding) Stmt family; bodies are `Sequential`.
   - `MeshScope.mesh` carries the `Mesh` object; the `binding` `Var` scopes it
-    inside `body`.
+    inside `body`. When the function's target supplies topology facts, every
+    topology in the mesh MUST be named in those facts.
   - `For` runs its body for each index from `start` by `step` while the index is
     below `stop`. `step` MUST be at least 1. The verifier refuses a step that is an
     integer literal below 1, also in a loop that runs no round. Any other step
     below 1 in a loop that is reached is an error that generated code does not
     check.
+
+`Allocate.var.type` gives the shape, element type, layout, and storage.
+The authored form is `x = T.alloc_tensor(tensor_type=Tensor[...])` and the
+tensor type may also be positional. The call spelling is valid only as the
+whole right-hand side of an assignment to one name. Canonical printing uses
+`tensor_type=`. The variable is a binding site and traversal has no children
+or expression fields for the statement.
 
 ### 1.3 `PrimFunction`
 
@@ -172,8 +189,8 @@ class PrimFunction(Stmt):
     display_name: str | None = None
 ```
 
-The DSL spelling `prim_func(output_count=N)` records the trailing output
-parameters; omitting it means one output.
+The DSL spelling `prim_func(output_count=N)` records the trailing output tensor
+parameters, omitting opaque object parameters; omitting it means one output.
 
 - constraints:
   - itself a `Stmt`, not a separate top-level node; returns no value.
@@ -187,21 +204,25 @@ parameters; omitting it means one output.
 resolved and an `Evaluate(FunctionRef)` is rejected):
 
 - **Fresh `Var` identity**. The same `Var` object MUST NOT be bound
-  by more than one `LetStmt` / `For` / `MeshScope` across the
+  by more than one `Allocate` / `LetStmt` / `For` / `MeshScope` across the
   function. Parameters seed the bound set.
 - **Lexical uses**. A `Var` MUST be visible in the scope that binds it. Let
   values and loop bounds are checked before their binders enter scope. A
-  `LetStmt` variable is visible from the next statement to the end of its
-  enclosing `Sequential`; branch, loop, and mesh bindings do not escape.
+  variable declared by `Allocate` or `LetStmt` is visible from the next statement
+  to the end of its enclosing `Sequential`; branch, loop, and mesh bindings do
+  not escape.
   Every variant uses its own parameters.
   Expression fields, including intrinsic statements and Return, MUST contain
   IR nodes; lowering recipes are rejected. Op and FunctionRef callables are
   permitted.
 - **`LetStmt` typing**. `LetStmt.var.type` MUST equal the typeinfer
-  of `LetStmt.value`.
+  of `LetStmt.value`. The value MUST NOT be a `Var` with `TensorType`
+  whose storage is other than `umat`.
+- **`Allocate` typing**. `Allocate.var.type` MUST be a `TensorType` with
+  concrete storage other than `umat`.
 - **Bound values**. A tensor, a tuple and a tuple element reach codegen
   through the `Var` that binds them ([§2.3](#23-tir-ops)).
-  `Call(AllocTensor, ...)` and `Call(TupleGetItem, ...)` MAY only appear
+  `Call(TupleGetItem, ...)` MAY only appear
   directly as `LetStmt.value`, and a `TupleGetItem` selects from a `Var`. An
   `Evaluate` argument MUST NOT be a `PtrOf`, `TensorView` or `Slice` Call. A
   `Tuple` bound by a `LetStmt` holds only `Var`s and `Constant`s. `PtrOf`,
@@ -252,8 +273,8 @@ The `callable` is one of:
   [§1.3](#13-primfunction).
 - a `FunctionRef` ([§2.1](#21-functionref)) naming a callee `PrimFunction`
   in the caller's `Module` tree ([§1.3](#13-primfunction)). `args` follow
-  [core-ir §2.1](./core-ir.md#21-call), the final `output_count` positions
-  binding output buffers. These device calls remain in one Module tree; they
+  [core-ir §2.1](./core-ir.md#21-call), the final `output_count` tensor positions
+  binding output buffers (opaque object parameters are omitted). These device calls remain in one Module tree; they
   MUST NOT become launches. Printing follows
   [inspection §2.5](./inspection.md#25-mesh-bindings-and-file-header).
 
@@ -420,24 +441,10 @@ named enum members. The printed program imports the owning enum.
   `umat` ([types §2](./types.md#2-tensortype)) is an HIR-only value. It MUST
   already be materialized to a concrete level in TIR and never appears there.
 - `Reshard` ([hir §1.3](./hir.md#13-op)) does not appear in TIR. A layout change
-  is a `TensorView` here and allocates and copies nothing; a storage change is a
-  `LetStmt(AllocTensor)` plus `Evaluate(Copy, ...)`.
+  is a `TensorView` here and allocates and copies nothing; a storage change is
+  an `Allocate` plus `Evaluate(Copy, ...)`.
 
 #### Memory Ops (`tir.memory.*`)
-
-##### AllocTensor
-```python
-class AllocTensor(Op):
-    """Value form; allocate a tensor, anchored by ``LetStmt.value``.
-
-    Attributes:
-        tensor_type: attribute; the allocated tensor's result type.
-    """
-
-    tensor_type: TensorType
-```
-- constraints:
-  - allocate a tensor; a value Op anchored by `LetStmt.value`.
 
 ##### Span
 ```python
@@ -500,7 +507,7 @@ class TensorView(Op):
   - `T.ptr_of` MAY point at an allocated `ShardTensor`. The view rebuilds over
     the engine pointer. It does not reuse the existing shard layout.
 
-Copy and Fill use a shared mesh wildcard, specialized from the Target's
+Mesh-scoped Copy and Fill use a shared mesh wildcard, specialized from the Target's
 `MemoryExecutionFacts`. They require a contiguous run and sharded register
 operands on that same topology. The module's Target Facts validate topology names
 and extents; memory declarations do not enumerate backend topology names.
@@ -517,11 +524,16 @@ class Copy(Op):
 
     src: Tensor
     dst: Tensor
-    execution_mesh: pattern.Mesh
+    execution_mesh: pattern.Mesh | None
 ```
 - constraints:
   - `src` declares `READ`; `dst` declares `WRITE`.
-  - both operands are whole-byte tensors in gmem, smem, or rmem, with equal
+  - Without an execution mesh, Copy executes once for the entire function on
+    whole tensors; only equal shape and dtype are required, without Target Facts.
+    Each Target's codegen decides which forms it can emit and MUST refuse
+    unsupported forms clearly.
+  - With an execution mesh, the copy is split among its executing threads.
+  - With a mesh, both operands are whole-byte tensors in gmem, smem, or rmem, with equal
     dtype. Their storages MAY be equal; same-storage copy is still a byte move.
   - `src` and `dst` MUST have equal logical shapes for every storage direction.
     Copy's access relation pairs the same logical coordinate on both ends.
@@ -791,9 +803,9 @@ class LaunchAttrs:
 ```
 
 The target interprets each selector and rejects unsupported values. These
-are authored-IR selectors, not a target registration API. Launch geometry is
-derived in codegen and emitted into the host entry, rather than carried as
-runtime metadata.
+are authored-IR selectors, not a target registration API. Codegen reads the
+launch geometry from the `Launch` and emits it into the host entry and the preamble
+of the device source, rather than carrying it as runtime metadata.
 
 ```python
 class Launch(Op):
@@ -830,7 +842,7 @@ block_y, block_z, *forwarded_args)`:
   segment, even without a Module context.
   The host-entry pass writes and checks a HIR callee's forwarded args
   ([passes §7.3](./passes.md#73-inserthostentrypass)). Verification
-  resolves the selector and checks only that each forwarded arg is a tensor.
+  resolves the selector and checks each forwarded argument's form and storage.
 - **grid / block**: `args[1:7]` are the grid then block extents in the fixed
   order `grid_x, grid_y, grid_z, block_x, block_y, block_z`. Each is an `Expr`
   — a `Constant` for a static extent, a `ShapeOf` ([§2.2](#22-shapeof)) for a
@@ -839,7 +851,8 @@ block_y, block_z, *forwarded_args)`:
   through the codegen `topology_size` / `topology_shape` accessors, never as
   arguments.
 - **forwarded args**: the remaining `args` bind the callee's parameters, one
-  each, in declaration order. Each MUST be a tensor. For a `PrimFunction`
+  each, in declaration order. Each MUST be a tensor `Var` in global or host
+  memory. For a `PrimFunction`
   callee, the count MUST equal the parameter count. For that callee, each type
   MUST equal its parameter's type. An extent that the callee's types leave open is not
   among them. It travels with the pointer that the convention expands that

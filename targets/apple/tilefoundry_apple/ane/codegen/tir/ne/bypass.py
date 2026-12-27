@@ -25,7 +25,7 @@ HEIGHT_OUTER = (1, 2, 0)
 IDENTITY_CHANNELS = 32
 
 
-@codegen.register(target.Target, codegen.Role.EMIT, tir.Bypass)
+@codegen.register(target.Target, tir.Bypass)
 def emit(call: expr.Call, ctx: context.Context) -> None:
     op = call.target
     if op.patch is not None:

@@ -124,6 +124,7 @@ def host_entry_for(ctx, ref: core.FunctionRef, fn: core.Function, taken: set[str
         body=core.Sequential(body=(launch,)),
         output_count=output_count,
         target=cpu.Target(),
+        display_name=ref.qualified_name,
     )
 
 

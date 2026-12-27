@@ -2,10 +2,11 @@
 
     <venv>/bin/python tests/nvidia/cuda/installed/qwen3_1_7b_l3.py --venv <venv> --work <dir>
 
-Sixteen greedy continuation steps compare token IDs with Hugging Face. IR comes
-from the installed ``models --source`` directory and runs under that installation's
-interpreter, never this checkout. Hugging Face performs prefill because these
-kernels express one decode step; the comparison therefore covers continuation.
+Sixteen greedy continuation steps compare token IDs with a fixed Hugging Face
+reference. IR comes from the installed ``models --source`` directory and runs
+under that installation's interpreter.
+To regenerate the reference, prefill all but the final token of ``PROMPT`` in
+Hugging Face, then feed it the last prompt token and take 16 successive argmaxes.
 """
 
 from __future__ import annotations
@@ -21,20 +22,26 @@ import tempfile
 from pathlib import Path
 
 import torch
-from transformers import AutoModelForCausalLM, AutoTokenizer
+from transformers import AutoTokenizer
 
 import tilefoundry
 from tilefoundry import runtime
+from tilefoundry.interfaces import evaluator
 
 CKPT_ENV = "TILEFOUNDRY_QWEN3_1_7B_CKPT"
 MODEL = "qwen3_1_7b"
 
 PROMPT = "Explain why the sky appears blue in one sentence."
-STEPS = 16
 DEV = "cuda"
 
-
-DTYPE = torch.bfloat16
+EXPECTED_SOURCE = (
+    "Qwen/Qwen3-1.7B CI checkpoint (shard SHA-256 prefixes 169ad53ec313 and 912becff8d60), "
+    "bfloat16, transformers 5.14.1"
+)
+EXPECTED = (
+    576, 12884, 7952, 6303, 1576, 315, 279, 71816,
+    315, 39020, 553, 279, 16566, 11, 892, 11137,
+)
 
 
 _PUBLISHED = (
@@ -121,37 +128,12 @@ def _emitted(venv: Path, work: Path, outside: Path) -> tuple[Path, Path]:
     return model_source, generation_source
 
 
-def _oracle(mount: Path):
-    """The published model and tokenizer, at the dtype the checkpoint publishes."""
-    tokenizer = AutoTokenizer.from_pretrained(str(mount))
-    model = AutoModelForCausalLM.from_pretrained(str(mount), dtype=DTYPE)
-    return tokenizer, model.to(DEV).eval()
-
-
 def _loaded(source: Path, mount: Path):
     """The emitted decoder with its published weights bound directly."""
     namespace = runpy.run_path(str(source))
     root = namespace["Qwen3_1_7B"]
     alias = runpy.run_path(str(source.with_name("hf_alias.py")))["hf_alias"](namespace["config"])
     return root.load(runtime.SafetensorsResource(str(mount), device=DEV, alias=alias))
-
-
-def _hf_greedy(model, prompt_ids):
-    """Hugging Face's own 16 greedy continuations.
-
-    Stepped by hand rather than through `generate`, so both sides run 16 steps
-    whatever the tokens are and no `generation_config` field decides what greedy
-    means here.
-    """
-    with torch.no_grad():
-        prefill = model(prompt_ids[:, :-1], use_cache=True)
-        cache, token, tokens = prefill.past_key_values, prompt_ids[:, -1:], []
-        for _ in range(STEPS):
-            step = model(token, past_key_values=cache, use_cache=True)
-            cache = step.past_key_values
-            token = torch.argmax(step.logits[:, -1], dim=-1, keepdim=True)
-            tokens.append(int(token))
-    return tokens
 
 
 def _recorded_greedy(generation: dict[str, object], tokens: list[int]):
@@ -195,7 +177,7 @@ def main(argv: list[str] | None = None) -> int:
     if not args.checkpoint.is_dir():
         raise SystemExit(f"--checkpoint {args.checkpoint} is not a directory")
     if not torch.cuda.is_available():
-        raise SystemExit("no CUDA device: this decodes two copies of a 1.7B model")
+        raise SystemExit("no CUDA device: checkpoint decoding requires CUDA")
 
     _installed(args.venv)
     _published(args.checkpoint)
@@ -204,29 +186,30 @@ def main(argv: list[str] | None = None) -> int:
 
     source, generation_source = _emitted(args.venv, args.work, args.outside)
 
-    tokenizer, model = _oracle(args.checkpoint)
+    tokenizer = AutoTokenizer.from_pretrained(str(args.checkpoint))
     loaded = _loaded(source, args.checkpoint)
     generation = runpy.run_path(str(generation_source))
 
-    prompt_ids = tokenizer(PROMPT, return_tensors="pt").input_ids.to(DEV)
-    if prompt_ids.shape[1] < 2:
-        raise SystemExit("a continuation needs a token of context")
-
-    want = _hf_greedy(model, prompt_ids)
     got: list[int] = []
-    done = generation["decode"](
-        loaded,
-        tokenizer,
-        PROMPT,
-        max_new=STEPS,
-        sampler=_recorded_greedy(generation, got),
-        device=DEV,
-    )
+    with evaluator.Scope(resource="resident"):
+        done = generation["decode"](
+            loaded,
+            tokenizer,
+            PROMPT,
+            max_new=len(EXPECTED),
+            sampler=_recorded_greedy(generation, got),
+            device=DEV,
+        )
 
-    if got != want:
-        step = next(i for i, (a, b) in enumerate(zip(got, want)) if a != b)
+    if tuple(got) != EXPECTED:
+        step = next(
+            (i for i, (a, b) in enumerate(zip(got, EXPECTED)) if a != b),
+            min(len(got), len(EXPECTED)),
+        )
         raise SystemExit(
-            f"diverged at step {step}: {tokenizer.decode(got)!r} against {tokenizer.decode(want)!r}"
+            f"diverged at step {step}: {tokenizer.decode(got)!r} against {tokenizer.decode(EXPECTED)!r}\n"
+            f"Expected tokens came from {EXPECTED_SOURCE}. "
+            "Regenerate the reference when the checkpoint or dtype changes."
         )
     print(
         f"{done.tokens} greedy steps agree at "

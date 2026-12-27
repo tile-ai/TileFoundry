@@ -157,7 +157,7 @@ class Reaches:
         """The sliced meshes of the topology's regions around *node*; only these guard who runs it.
 
         Lowering guards a region by its mesh only when that mesh is a slice
-        (``mesh_scope.emit_mesh_scope``); any other mesh repeats over the topology.
+        (``CudaEmitter.visit_MeshScope``); any other mesh repeats over the topology.
         """
         return tuple(
             scope.owner.mesh

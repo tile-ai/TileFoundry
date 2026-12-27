@@ -3,8 +3,7 @@ name: ci
 on:
   pull_request:
     branches: [main]
-  push:
-    branches: [main]
+  merge_group:
   workflow_dispatch:
 
 concurrency:
@@ -20,13 +19,43 @@ defaults:
     shell: bash
 
 jobs:
+  # A queue commit whose tree equals the pull request head was already tested.
+  tested:
+    if: github.event_name == 'merge_group'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      same_tree: ${{ steps.compare.outputs.same_tree }}
+    steps:
+      - id: compare
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_REF: ${{ github.event.merge_group.head_ref }}
+          QUEUE_TREE: ${{ github.event.merge_group.head_commit.tree_id }}
+        run: |
+          [[ "$HEAD_REF" =~ /pr-([0-9]+)-[0-9a-f]+$ ]]
+          pr_tree=$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/pull/${BASH_REMATCH[1]}/head" \
+            --jq .commit.tree.sha)
+          echo "queue tree $QUEUE_TREE, pull request tree $pr_tree"
+          if [[ "$pr_tree" == "$QUEUE_TREE" ]]; then
+            echo "same_tree=true" >> "$GITHUB_OUTPUT"
+          fi
+
   ci:
+    needs: tested
+    # Without !cancelled(), a failed or skipped `tested` skips this required
+    # check, and GitHub counts a skipped check as passed.
+    if: ${{ !cancelled() && needs.tested.outputs.same_tree != 'true' }}
     runs-on: [self-hosted, tilefoundry]
     container: tilefoundry-ci-runner:local
     env:
       UV_CACHE_DIR: /__w/uv-cache
       UV_NO_PROGRESS: "1"
       TILEFOUNDRY_CACHE_DIR: /__w/tf-cache
+      OMP_NUM_THREADS: "4"
+      MKL_NUM_THREADS: "4"
+      OPENBLAS_NUM_THREADS: "4"
     steps:
       - uses: actions/checkout@v4
       - name: Keep pull requests from writing the shared caches
@@ -67,7 +96,7 @@ jobs:
           COVERAGE_FILE: test_results/.coverage
           CCACHE_STATSLOG: ${{ runner.temp }}/ccache-stats.log
         run: |
-          pytest tests/ -n 8 \
+          pytest tests/ -n 48 --dist worksteal \
             --cov \
             --cov-report=xml:test_results/coverage-source.xml --cov-report=
       - name: Report compile cache use
@@ -120,7 +149,8 @@ jobs:
           } > test_results/coveragerc-installed
           COVERAGE_PROCESS_START="$PWD/test_results/coveragerc-installed" \
             TF_SMOKE_VENV="$PWD/.wheel-venv" \
-            pytest tests/core/installed tests/*/*/installed -o python_files='smoke_*.py' -q -n 8
+            pytest tests/core/installed tests/*/*/installed \
+              -o python_files='smoke_*.py' -q -n 48 --dist worksteal
           coverage combine --rcfile=test_results/coveragerc-installed
           coverage xml --rcfile=test_results/coveragerc-installed \
             -o test_results/coverage-installed.xml
@@ -131,16 +161,24 @@ jobs:
             --venv "$PWD/.wheel-venv" \
             --work "$RUNNER_TEMP/l3"
       - name: Publish the coverage report
-        if: always()
+        if: failure()
         run: |
           if [ -f test_results/.coverage ]; then
             coverage html -d test_results/htmlcov \
               --data-file=test_results/.coverage
           fi
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: success()
         with:
           name: coverage-report
+          path: |
+            test_results/coverage-source.xml
+            test_results/coverage-installed.xml
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: test-results
           path: test_results/
           if-no-files-found: ignore
       - uses: codecov/codecov-action@v5
@@ -150,6 +188,7 @@ jobs:
           files: test_results/coverage-source.xml
           flags: source
           disable_search: true
+          override_branch: ${{ github.event_name == 'merge_group' && 'main' || '' }}
       - uses: codecov/codecov-action@v5
         if: always() && !github.event.pull_request.head.repo.fork && hashFiles('test_results/coverage-installed.xml') != ''
         with:
@@ -157,3 +196,4 @@ jobs:
           files: test_results/coverage-installed.xml
           flags: installed
           disable_search: true
+          override_branch: ${{ github.event_name == 'merge_group' && 'main' || '' }}

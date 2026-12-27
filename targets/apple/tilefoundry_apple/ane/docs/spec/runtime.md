@@ -7,8 +7,6 @@ Scope: a linked ANE entry, instance-owned weight images and persistent model exe
 ```python
 class AneCompiledModule(runtime.CompiledModule):
     def __init__(self, type: codegen.CallableSignature, fn: Callable, library_path: Path) -> None: ...
-    @classmethod
-    def create(cls, tgt, mod: core.Module, options) -> AneCompiledModule: ...
     def load(self, resource: runtime.Resource, *, placement: types.Placement | None = None) -> None: ...
     def packed_image(self, resource: runtime.Resource) -> bytes: ...
     def load_image(self, image: bytes, *, provision: Callable[[bytes, Path], None] | None = None) -> None: ...
@@ -19,8 +17,9 @@ class AneCompiledModule(runtime.CompiledModule):
 
 - constraints:
   - `AneCompiledModule` is bound to `ane.Target` as its `runtime.CompiledModule`.
-    `tf.build` and `tf.compile` of a lowered ANE entry MUST return it through `create`.
-    `create` MUST emit the entry with the launcher, link it with clang++ and bind it.
+    `tf.build` and `tf.compile` of a lowered ANE entry MUST return it. The
+    build is the shared one ([codegen §1.1](../../../../../../docs/spec/codegen.md#11-execution-flow)),
+    linked with clang++.
   - Export and reload MUST use the core library pair
     ([runtime §1.1](../../../../../../docs/spec/runtime.md#11-runtimemodulepy)).
     `AneCompiledModule.from_library(path)` MUST read the ordered weight names from the library.

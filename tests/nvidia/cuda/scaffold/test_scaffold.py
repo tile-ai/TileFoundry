@@ -53,21 +53,12 @@ def test_nonempty_output_is_preserved(tmp_path, capsys):
     assert tuple(tmp_path.iterdir()) == (sentinel,)
 
 
-@pytest.mark.parametrize("target", ("cpu.Target()", 'cuda.Target("nvidia.h200_sxm", device_count=2)'))
-def test_codegen_reports_unsupported_scaffold_targets(target, tmp_path, capsys):
-    variant = "scaffold_cpu.py" if target == "cpu.Target()" else "scaffold_multi_cuda.py"
-    source = FIXTURES.parent / "diagnostics" / variant
+def test_scaffold_needs_a_device_target(tmp_path, capsys):
+    source = FIXTURES.parent / "diagnostics" / "scaffold_cpu.py"
     project = tmp_path / "project"
     assert cli.main(["scaffold", f"{source}:Root", str(project)]) == 1
-    message = "expected one device Target, found 0" if target == "cpu.Target()" else "only single-device CUDA"
-    assert message in capsys.readouterr().err
+    assert "expected one device Target, found 0" in capsys.readouterr().err
     assert not project.exists()
-
-
-def test_scaffold_rejects_omitted_child_weights(tmp_path, capsys):
-    source = FIXTURES.parent / "schedule" / "hir" / "module_instances.py"
-    assert cli.main(["scaffold", str(source), str(tmp_path / "project")]) == 1
-    assert "omitted weights" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("fixture", ("hir_moe", "hir_layers"))

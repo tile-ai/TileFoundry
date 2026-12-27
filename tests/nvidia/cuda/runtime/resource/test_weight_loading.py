@@ -34,6 +34,9 @@ class _Counted:
         self.counts[key] = self.counts.get(key, 0) + 1
         return self.inner.load(name)
 
+    def release(self, name: str) -> None:
+        self.inner.release(name)
+
     def load_group(self, name: str):
         return self.inner.load_group(name)
 
@@ -97,6 +100,7 @@ def test_weight_shard_per_card(tmp_path) -> None:
     assert reads.counts == {"layer.project_weight": 2, "layer.decode_weight": 2}, (
         "each card reads the checkpoint once; neither read it twice"
     )
+    assert not reads.inner.read_tensors
 
 
 @pytest.mark.parametrize("case", ("cyclic", "mesh_order"))

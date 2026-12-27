@@ -43,6 +43,7 @@ from .layout_algebra import (
     make_ordered_layout,
 )
 from .mesh import Mesh, check_topology, topology_sizes
+from .object_type import ObjectType
 from .placement import Placement
 from .pointer import PointerType
 from .shard_layout import (
