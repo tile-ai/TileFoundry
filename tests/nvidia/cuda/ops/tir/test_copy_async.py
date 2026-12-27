@@ -22,7 +22,7 @@ from tilefoundry import cli, verifier
 from tilefoundry.ir import core, expr, tir, types
 from tilefoundry_nvidia import cuda
 
-TIR = Path(__file__).parents[2] / "fixtures" / "tir"
+TIR = Path(__file__).parents[2] / "inspection"
 OPS = Path(__file__).parents[2] / "fixtures" / "ops"
 
 

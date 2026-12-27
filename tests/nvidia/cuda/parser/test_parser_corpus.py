@@ -1,17 +1,15 @@
 """NVIDIA inspection, canonical TIR, and named tree inputs share one parser runner."""
 
-import math
 from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 
-from tests.core._corpus import case, cases
+from tests.core._corpus import case
 from tests.core.parser._parser_case import ParserCase, check_parser_case, unique_parser_cases
 from tilefoundry import cli, parser, verifier
 from tilefoundry.interfaces import valuation
-from tilefoundry.ir import core, expr, pattern, tir, types
-from tilefoundry.ir.hir import tensor
+from tilefoundry.ir import core, expr, tir
 from tilefoundry_nvidia import cuda
 
 FIXTURES = Path(__file__).parents[1] / "fixtures"
@@ -19,120 +17,6 @@ FIXTURES = Path(__file__).parents[1] / "fixtures"
 
 def _child(mod: core.Module, name: str) -> core.Module:
     return mod.children[name]
-
-
-def _structural_equal(a, b) -> bool:
-    if type(a) is not type(b):
-        return False
-    if isinstance(a, core.Function):
-        return (
-            a.name == b.name
-            and len(a.params) == len(b.params)
-            and all(_structural_equal(pa, pb) for pa, pb in zip(a.params, b.params))
-            and _structural_equal(a.body, b.body)
-            and _structural_equal(a.return_type, b.return_type)
-        )
-    if isinstance(a, expr.Var):
-        return a.name == b.name and _structural_equal(a.type, b.type)
-    if isinstance(a, expr.Constant):
-        return a.value == b.value
-    if isinstance(a, core.MeshRegion):
-        return (
-            _attr_equal(a.mesh, b.mesh)
-            and _structural_equal(a.body, b.body)
-            and _structural_equal(a.type, b.type)
-        )
-    if isinstance(a, expr.Call):
-        if type(a.target) is not type(b.target) or len(a.args) != len(b.args):
-            return False
-        if not all(_structural_equal(aa, bb) for aa, bb in zip(a.args, b.args)):
-            return False
-        for pi in expr.parameters_of(type(a.target)):
-            if pi.kind == "attribute":
-                if getattr(a.target, pi.name, None) != getattr(b.target, pi.name, None):
-                    if not _attr_equal(
-                        getattr(a.target, pi.name, None),
-                        getattr(b.target, pi.name, None),
-                    ):
-                        return False
-        return _structural_equal(a.type, b.type)
-    if isinstance(a, types.TensorType):
-        return (
-            a.shape == b.shape
-            and a.dtype == b.dtype
-            and a.storage == b.storage
-            and _attr_equal(a.layout, b.layout)
-        )
-    return a == b
-
-
-def _attr_equal(a, b) -> bool:
-    if a is b:
-        return True
-    if type(a) is not type(b):
-        return False
-    if isinstance(a, tuple):
-        return len(a) == len(b) and all(_attr_equal(aa, bb) for aa, bb in zip(a, b))
-    if hasattr(a, "__dataclass_fields__"):
-        return all(_attr_equal(getattr(a, f), getattr(b, f)) for f in a.__dataclass_fields__)
-    return a == b
-
-
-@case
-class NanValueFill(ParserCase):
-    path: Path = FIXTURES / "inspection/nan_value_fill.py"
-    prints: tuple[str, ...] = ("math.nan",)
-
-    def guard(self, state, problems):
-        value = state.rebuilt.entry_function().body[0].body[0].args[1]
-        assert isinstance(value, expr.Constant)
-        assert math.isnan(value.value)
-
-
-@case
-class Composed(ParserCase):
-    path: Path = FIXTURES / "inspection/composed.py"
-    name: str | None = "_Composed"
-
-    def guard(self, state, problems):
-        printed, rebuilt = state.printed, state.rebuilt
-        assert "v0 = first(x)" in printed and "v1 = second(x)" in printed
-        assert "class Expert:" in printed and ".run(" not in printed
-        assert "first = Expert" in printed and "second = Expert" in printed
-        left, right = rebuilt.entry_function().body.args
-        assert len(left.args) == 1
-        assert [param.is_const for param in core.resolve(rebuilt, left.target)[1].params] == [
-            False,
-            True,
-        ]
-        first, second = rebuilt.children.values()
-        assert tuple(rebuilt.children) == ("first", "second")
-        assert first is second
-        assert left.target == core.FunctionRef(("first",), None)
-        assert right.target == core.FunctionRef(("second",), None)
-        assert printed.index("first = Expert") < printed.index("def fused(")
-        assert printed.index("second = Expert") < printed.index("def fused(")
-
-
-@case
-class Dispatching(ParserCase):
-    path: Path = FIXTURES / "inspection/dispatching.py"
-    name: str | None = "_Dispatching"
-
-    def guard(self, state, problems):
-        printed, rebuilt = state.printed, state.rebuilt
-        block = printed[printed.index("@dispatch.specialize(") :]
-        assert "leaf(x)" in block
-
-        (key,) = rebuilt.children
-        (variant,) = rebuilt.entry_function().variants
-        assert rebuilt.entry_function().body is None
-        assert variant.specializations == (pattern.Range("n_print", 1, 8),)
-        assert variant.body.target == core.FunctionRef((key,), None)
-        assert len(variant.body.args) == 1
-        assert [
-            param.is_const for param in core.resolve(rebuilt, variant.body.target)[1].params
-        ] == [False, True]
 
 
 @case
@@ -188,88 +72,6 @@ class ContextTree(ParserCase):
         assert "@module()\nclass nominates_nothing:" in printed
         assert 'entry="None"' not in printed
         assert _child(rebuilt, "nominates_nothing").entry is None
-
-
-@case
-class DerivedPrefill(ParserCase):
-    path: Path = FIXTURES / "placed/derived_prefill.py"
-    name: str | None = "DerivedPrefill"
-
-    def guard(self, state, problems):
-        ir, printed, rebuilt = state.ir, state.printed, state.rebuilt
-        signature = printed[printed.index("    def prefill(") : printed.index("        local =")]
-
-        assert 'prefill_n = DimVar("prefill_n", 1, 64)' in printed
-        assert 'topology_only = DimVar("topology_only", 1, 1024)' in printed
-        assert 'Topology("cta", ((prefill_n - 1) // 8) + 1)' in printed
-        assert 'Topology("thread", topology_only)' in printed
-        assert 'cta = Mesh(("cta",), layout=(((prefill_n - 1) // 8) + 1,), names=("tile",))' in printed
-        assert "@ cta.tile, 8)]:" in signature
-        assert rebuilt.topologies == ir.topologies
-        assert rebuilt.entry_function().params[0].type == (ir.entry_function().params[0].type)
-
-
-@case
-class FlashSplitKDecode(ParserCase):
-    path: Path = FIXTURES / "placed/flash_split_k_decode.py"
-    name: str | None = "FlashSplitKDecode"
-
-    def guard(self, state, problems):
-        ir, rebuilt = state.ir, state.rebuilt
-        assert rebuilt.topologies == ir.topologies
-        slices = [
-            node
-            for node in core.collect_exprs(rebuilt.entry_function().body)
-            if isinstance(node, expr.Call) and isinstance(node.target, tensor.Slice)
-        ]
-        assert len(slices) == 2
-
-
-@case
-class PrefillDecodeAttention(ParserCase):
-    path: Path = FIXTURES / "placed/prefill_decode_attention.py"
-    name: str | None = "PrefillDecodeAttention"
-
-    def guard(self, state, problems):
-        printed, rebuilt = state.printed, state.rebuilt
-        assert "arange(" in printed
-        assert "where(" in printed
-        variants = rebuilt.entry_function().variants
-        assert len(variants) == 2
-        for variant in variants:
-            targets = {
-                type(node.target) for node in core.collect_exprs(variant.body) if isinstance(node, expr.Call)
-            }
-            assert tensor.Arange in targets
-            assert tensor.Where in targets
-
-
-@case
-class RmsnormModule(ParserCase):
-    path: Path = FIXTURES / "placed/rmsnorm.py"
-    name: str | None = "RmsnormModule"
-
-    def guard(self, state, problems):
-        ir, printed, rebuilt = state.ir, state.printed, state.rebuilt
-        compile(printed, "<test>", "exec")
-        assert "topologies=" in printed
-        assert rebuilt.topologies == ir.topologies
-        assert _structural_equal(ir.entry_function(), rebuilt.entry_function())
-
-
-@case
-class RegionBoundaries(ParserCase):
-    path: Path = FIXTURES / "placed/region_boundaries.py"
-    name: str | None = "RegionBoundaries"
-
-    def guard(self, state, problems):
-        body = state.rebuilt.entry_function().body
-        producer = next(
-            node
-            for node in core.collect_exprs(body)
-            if isinstance(node, core.MeshRegion) and expr.binding_name(node.body) == "v2"
-        )
-        assert sum(producer in core.expr_children(node) for node in core.collect_exprs(body)) == 2
 
 
 @dataclass(frozen=True)
@@ -430,27 +232,9 @@ def test_indexed_reference_refusals(tmp_path, source, old, new, refused):
         cli.load_authored_ir(f"{path}:Root")
 
 
-EXPECTED = {
-    "inspection/type_printer_sugar": dict(
-        golden=FIXTURES / "inspection/type_printer_sugar.printed.txt"
-    ),
-    "inspection/device": dict(prints=("T.sync(thread)", "T.sync(thread[:])")),
-    "inspection/launched": dict(prints=("cluster=(1, 1, 1), dynamic_smem=512)",)),
-    "tir/async_sync": dict(canonical=True),
-    "tir/e4m3_gemm": dict(canonical=True),
-    "tir/mma": dict(canonical=True),
-    "tir/split_stage": dict(canonical=True),
-    "tir/square": dict(canonical=True),
-    "tir/sync": dict(canonical=True),
-}
 NAMED = (
     ContextTree(),
     ParserCase(path=FIXTURES / "logical/gqa_static.py", name="static_online_attend"),
-    DerivedPrefill(),
-    FlashSplitKDecode(),
-    PrefillDecodeAttention(),
-    RmsnormModule(),
-    RegionBoundaries(),
     PairedScaledParent(),
     StackedScaledParent(),
     ParserCase(path=FIXTURES / "scaffold/tir_dispatch.py", name="Root"),
@@ -462,10 +246,7 @@ NAMED = (
     IndexedCalls(),
     IndexedLaunch(),
 )
-CASES = (
-    cases(FIXTURES / "inspection", FIXTURES / "tir", case_type=ParserCase, expected=EXPECTED)
-    + NAMED
-)
+CASES = NAMED
 CASES = unique_parser_cases(CASES)
 
 

@@ -13,7 +13,7 @@ CODEGEN = Path(__file__).parents[1] / "fixtures" / "codegen"
 
 
 def test_a_relabelled_head_is_guarded() -> None:
-    module = cli.load_authored_ir(str(CODEGEN / "relabelled_head.py"))
+    module = cli.load_authored_ir(str(CODEGEN.parent.parent / "codegen/relabelled_head.py"))
     lowered = lower(module)
     (kernel,) = [function for function in lowered.functions if isinstance(function.target, cuda.Target)]
     emitter = codegen.CudaEmitter(target=kernel.target)

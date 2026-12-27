@@ -28,7 +28,7 @@ def test_analyze_logical_root(tf, cmine, tmp_path) -> None:
 
 
 def test_mega_kernel_reports_four_families(tf, tmp_path) -> None:
-    source = Path(__file__).resolve().parents[1] / "fixtures" / "placed" / "moe_mega_kernel.py"
+    source = Path(__file__).resolve().parents[1] / "analysis" / "moe_mega_kernel.py"
     done = tf(
         "analyze",
         f"{source}:MoEMegaKernel",

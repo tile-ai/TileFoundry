@@ -23,7 +23,7 @@ def test_sync_kernel_runs_and_squares() -> None:
     torch.manual_seed(4)
     x = torch.randn(4, 32, dtype=torch.float32, device="cuda")
     expected = x.square()
-    SyncSquare = cli.load_authored_ir(str(Path(__file__).parents[2] / "fixtures/tir/sync.py"))
+    SyncSquare = cli.load_authored_ir(str(Path(__file__).parents[2] / "inspection/sync.py"))
     runtime = tilefoundry.compile(SyncSquare, target=cuda.Target("nvidia.h200_sxm"))
     runtime(x)
     torch.cuda.synchronize()

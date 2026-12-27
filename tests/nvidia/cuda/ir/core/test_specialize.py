@@ -46,7 +46,7 @@ class SpecializeCase(Case):
 class CallThroughPrototype(SpecializeCase):
     """The rebuilt call records which variant it chose, not the prototype."""
 
-    path: Path = Path(__file__).parents[2] / "fixtures/placed/specialize_through_call.py"
+    path: Path = Path(__file__).parents[2] / "analysis/specialize_through_call.py"
     name: str | None = "ToCallee"
 
     def guard(self, state, problems):

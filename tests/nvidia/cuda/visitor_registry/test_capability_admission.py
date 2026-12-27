@@ -18,7 +18,7 @@ from tilefoundry_nvidia.cuda.ir.tir import memory, nn, sync
 
 SM89 = cuda.Target("nvidia.rtx_6000_ada")
 FIXTURES = Path(__file__).parents[1] / "fixtures"
-MM_HANDWRITTEN = f"{FIXTURES / 'tir' / 'mma.py'}:MmHandwritten"
+MM_HANDWRITTEN = f"{FIXTURES.parent / 'inspection' / 'mma.py'}:MmHandwritten"
 
 _SMEM_BAR = types.TensorType.from_shape((1,), expr.DType.from_name("i64"), storage="smem")
 _PHASE = types.TensorType.from_shape((), expr.DType.from_name("bool"), storage="rmem")

@@ -87,7 +87,7 @@ def test_launches_keep_order_and_blocks() -> None:
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
 def test_two_launches_write_outputs() -> None:
     """Both compiled objects retain their callable and library after registration override."""
-    _TwoCopyLaunches = cli.load_authored_ir(f"{CODEGEN / 'two_copy_launches.py'}:_TwoCopyLaunches")
+    _TwoCopyLaunches = cli.load_authored_ir(f"{CODEGEN.parent.parent / 'codegen/two_copy_launches.py'}:_TwoCopyLaunches")
     torch.manual_seed(0)
     x0 = torch.randn(1, 128, device="cuda")
     x1 = torch.randn(1, 128, device="cuda")

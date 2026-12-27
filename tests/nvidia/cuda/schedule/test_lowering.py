@@ -34,7 +34,7 @@ VARIANTS = FIXTURES / "schedule" / "variants"
 INPLACE = FIXTURES / "schedule" / "hir" / "inplace_output_update.py"
 
 def _m1_analysis():
-    source = Path(__file__).parents[1] / "fixtures" / "schedule" / "hir" / "wgmma_a_k_major.py"
+    source = Path(__file__).parents[1] / "schedule/wgmma_a_k_major.py"
     module = cli.load_authored_ir(str(source))
     return (
         source,
@@ -84,7 +84,7 @@ def _returned_view(storage, chain=False):
 def test_finalize_json_carries_source(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    source = Path(__file__).parents[1] / "fixtures" / "schedule" / "hir" / "wgmma_a_k_major.py"
+    source = Path(__file__).parents[1] / "schedule/wgmma_a_k_major.py"
     out = tmp_path / "finalized.json"
 
     assert cli.main(["schedule", "finalize", str(source), str(out), "--json"]) == 0
@@ -398,7 +398,7 @@ def test_lowered_storage_holds_its_layout_as_the_parser_does(fixture):
     (
         "integration/tuple_selections.py:ScalarRuntimePick",
         "passes/loop_scalars.py:CountDown",
-        "passes/sync_staged_ahead.py:FourSlices",
+        "../analysis/sync_staged_ahead.py:FourSlices",
     ),
     ids=("bound", "argument", "condition"),
 )

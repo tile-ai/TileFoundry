@@ -14,6 +14,8 @@ from tilefoundry_nvidia import cuda
 
 def storage_plan(name):
     source = Path(__file__).parents[1] / "fixtures/schedule/hir" / f"{name}.py"
+    if name == "captured_insert_update":
+        source = Path(__file__).with_name("captured_insert_update.py")
     module = cli.load_authored_ir(str(source))
     result = analysis.analyze(*analysis.check_program(module, module.entry_function()), analysis="memory")
     return transforms.StoragePlan(result.function, valuation.Context(result.module, result.function))

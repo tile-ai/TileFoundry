@@ -12,7 +12,7 @@ from tilefoundry import inspection
 from tilefoundry.inspection import viewer
 from tilefoundry.ir import core, expr, types
 
-PLACED = Path(__file__).parents[1] / "fixtures" / "placed"
+PLACED = Path(__file__).parents[1] / "analysis"
 
 
 class ViewerCase(Case):

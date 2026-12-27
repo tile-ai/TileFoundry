@@ -18,7 +18,7 @@ from tilefoundry.analysis import allocation, reach
 from tilefoundry.interfaces import valuation
 from tilefoundry_nvidia import cuda
 
-PLACED = Path(__file__).parents[1] / "fixtures" / "placed"
+PLACED = Path(__file__).parents[1] / "analysis"
 
 
 def _report(module, *, analysis=("memory",)) -> dict:

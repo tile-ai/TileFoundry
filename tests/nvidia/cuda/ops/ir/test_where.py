@@ -10,7 +10,7 @@ import torch
 from tilefoundry import cli
 from tilefoundry.interfaces import evaluator
 
-PREFILL_DECODE = Path(__file__).parents[2] / "fixtures" / "placed" / "prefill_decode_attention.py"
+PREFILL_DECODE = Path(__file__).parents[2] / "analysis" / "prefill_decode_attention.py"
 
 
 def _attention():

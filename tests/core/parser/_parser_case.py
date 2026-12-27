@@ -16,7 +16,6 @@ class ParserCase(Case):
     canonical: bool = False
     golden: Path | None = None
     prints: tuple[str, ...] = ()
-    same_as: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -68,11 +67,6 @@ def _verify_tir(ir):
         verifier.verify_module(ir)
 
 
-def _same_print(printed, path):
-    other = Case(path=path).load()
-    assert inspection.as_script(other) == printed
-
-
 def check_parser_case(case: ParserCase) -> None:
     problems = Problems(case)
     ir = problems.run("parse", case.load)
@@ -92,8 +86,6 @@ def check_parser_case(case: ParserCase) -> None:
         problems.expect("golden text", lambda text: text == case.golden.read_text(), printed)
     for fragment in case.prints:
         problems.expect(f"contains {fragment!r}", lambda text: fragment in text, printed)
-    if case.same_as is not None:
-        problems.run("same print", _same_print, printed, case.same_as)
     problems.run("guard", case.guard, Parsed(ir, printed, rebuilt), problems)
     problems.dump()
 

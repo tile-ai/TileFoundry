@@ -16,7 +16,7 @@ from tilefoundry import cli, verifier
 from tilefoundry_nvidia import cuda
 
 OPS = Path(__file__).parents[2] / "fixtures" / "ops"
-TIR = Path(__file__).parents[2] / "fixtures" / "tir"
+TIR = Path(__file__).parents[2] / "inspection"
 
 
 @pytest.mark.parametrize("target", CUDA_TARGETS)

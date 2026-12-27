@@ -47,7 +47,7 @@ def test_mesh_scope_multiplies_unit_cost() -> None:
 
 def test_region_calls_priced_per_position() -> None:
     """Stepping into occurrences preserves repetition and counts the escaped value once."""
-    region_boundaries = Path(__file__).parents[1] / "fixtures/placed/region_boundaries.py"
+    region_boundaries = Path(__file__).parents[1] / "analysis/region_boundaries.py"
     RegionBoundaries = cli.load_authored_ir(f"{region_boundaries}:RegionBoundaries")
     helper = analysis.analyze(
         *analysis.check_program(RegionBoundaries, RegionBoundaries.lookup("helper"), topology="thread"),
@@ -84,7 +84,7 @@ def test_region_calls_priced_per_position() -> None:
 
 def test_index_add_into_a_split_table_charges_each_gpu_its_columns() -> None:
     """A table split off the indexed axis: each of two GPUs adds the rows into half the columns."""
-    path = Path(__file__).parents[1] / "fixtures/placed/index_write_split.py"
+    path = Path(__file__).parents[1] / "analysis/index_write_split.py"
     module = cli.load_authored_ir(f"{path}:IndexAddColumns")
     result = analysis.analyze(*analysis.check_program(module, module.entry_function()), analysis="compute-cost")
     record = expr.get_metadata(result.function, analysis.ComputeCostMetadata)

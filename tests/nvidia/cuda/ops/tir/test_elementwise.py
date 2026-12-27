@@ -63,7 +63,7 @@ def test_elementwise_mesh_cuts_match_torch() -> None:
     block of rows while a thread takes one of them is the grid one level writes
     as two axes.
     """
-    Elementwise = cli.load_authored_ir(f"{OPS / 'elementwise_mesh_cuts.py'}:Elementwise")
+    Elementwise = cli.load_authored_ir(f"{OPS.parent.parent / 'ops/ir/elementwise_mesh_cuts.py'}:Elementwise")
     rm = tilefoundry.compile(Elementwise, target=_CUDA)
     torch.manual_seed(0)
     a = torch.randn(32, dtype=torch.float32, device="cuda")

@@ -1,0 +1,4 @@
+# RUN: as_script %s | filecheck %s --check-prefixes=ALPHA,BETA
+# ALPHA: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+# BETA-NEXT: value
+value = 1
