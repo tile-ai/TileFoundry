@@ -477,7 +477,7 @@ def test_analyze_reports_retained_occurrences(tmp_path) -> None:
         name: spread["total"] for name, spread in cost["flops"].items()
     }
     assert payload["functions"][0]["totals"]["traffic"] == {
-        name: value["total"] for name, value in moved["traffic"]["storage"].items()
+        name: value["total"] for name, value in moved["traffic"].items()
     }
 
     hoisted = {line.split(" = ", 1)[0] for line in lines if " = Mesh((Topology(" in line}

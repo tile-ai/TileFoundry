@@ -222,13 +222,13 @@ class ReshardLocations(ScheduleCliCase):
             assert memory["operands"][1]["write"] == byte_count
         assert rows["shifted"]["buffer_bytes"] == 112
         assert rows["shifted"]["offsets"]
-        moved = rows["exchanged"]["traffic"]["storage"]["rmem"]["logical"]
+        moved = rows["exchanged"]["traffic"]["rmem"]["logical"]
         assert moved == {"read": 32, "write": 32}, "the registers change threads"
         for name in ("repartitioned", "same", "agreed", "shared_view", "placed"):
             memory = rows[name]
             assert memory["buffer_bytes"] is None
             assert memory["offsets"] == []
-            assert memory["traffic"] == {"communication": {}, "storage": {}}
+            assert (memory["traffic"], memory["communication"]) == ({}, {})
 
 
 @case

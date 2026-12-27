@@ -380,7 +380,7 @@ explicit analysis; there is no ordinary `--target` option.
     with the topology and when to pass it. Its help MUST also state the logical/total
     traffic distinction and the observed-peak assumption. Compute cost MUST
     distinguish `logical`, `total`, and each topology level's per-unit share.
-    Movement MUST name the `MemoryMetadata.traffic.storage` per-unit account against
+    Movement MUST name the `MemoryMetadata.traffic` per-unit account against
     `total`. With no analysis flag it MUST be accepted and inert.
   - `--dim NAME=EXTENT` MUST bind one dimension the selection leaves open, and MUST
     be repeatable to bind several. One dimension MUST receive one extent. A

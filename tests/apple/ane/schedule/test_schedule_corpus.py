@@ -1205,7 +1205,7 @@ class PaletteCost(AneCase):
                 assert timeline.end_ns - timeline.start_ns == (3301 if isinstance(op, tir.Load) else 3302)
             if isinstance(op, tir.Store):
                 assert work.other_ops.of("ane_td") is None
-                assert moved.traffic.storage.of("gmem").total.write == 512
+                assert moved.traffic.of("gmem").total.write == 512
         assert seen == {4: 128, 6: 192, 8: 256}
 
 
