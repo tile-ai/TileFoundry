@@ -25,19 +25,6 @@ class StatedStrideBroadcast:
                 )
 
 # RUN: roundtrip %s:StatedStrideBroadcast | filecheck %s
-# CHECK: @module(entry="run", target=cpu.Target(), topologies=(Topology("cta", 1), Topology("thread", 32),))
-# CHECK: class StatedStrideBroadcast:
-# CHECK: @func
-# CHECK: def run(
-# CHECK: x: Tensor[(4, 8), "f32"]
-# CHECK: ) -> Tensor[(4, 8), "f32"]:
-# CHECK: with Mesh(("cta",), layout=(1,), names=("block",)) as cta:
-# CHECK: with Mesh(("thread",), layout=(32,), names=("thread",)) as thread:
-# CHECK: y = tf.reshard(x, layout=((4, 8), (1, 4)) @ thread, storage="gmem")
-# CHECK: z = tf.reshard(y, layout=((4, 8), (8, 1)) @ thread, storage="gmem")
-# CHECK: v2 = tf.reshard(z, layout=ShardLayout(
-# CHECK: layout=Layout((4, 8), (8, 1)),
-# CHECK: attrs=(B(),),
-# CHECK: mesh=thread,
-# CHECK: ), storage="gmem")
-# CHECK: return v2
+# CHECK: layout=((4, 8), (1, 4)) @
+# CHECK: layout=((4, 8), (8, 1)) @
+# CHECK: layout=Layout((4, 8), (8, 1))

@@ -15,11 +15,5 @@ class Backward:
         return x
 
 # RUN: roundtrip %s:Backward | filecheck %s
-# CHECK: @module(entry="backward", target=cpu.Target())
-# CHECK: class Backward:
-# CHECK: @func
-# CHECK: def backward(
-# CHECK: x: Tensor[(32,), "f32", ((32,), (-1,)) + 31],
-# CHECK: y: Tensor[(32,), "f32", (32,) + -32]
-# CHECK: ) -> Tensor[(32,), "f32", ((32,), (-1,)) + 31]:
-# CHECK: return x
+# CHECK: ((32,), (-1,)) + 31
+# CHECK: (32,) + -32

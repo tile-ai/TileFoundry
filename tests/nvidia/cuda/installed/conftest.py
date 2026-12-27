@@ -40,9 +40,6 @@ def mesh_slice_start() -> Path:
     return _fixture_path("placed", "mesh_slice_start.py")
 
 
-@pytest.fixture(scope="module")
-def tuple_projection_diagnostic() -> Path:
-    return Path(__file__).parents[1] / "analysis/tuple_projection_diagnostic.py"
 
 
 @pytest.fixture(scope="module")

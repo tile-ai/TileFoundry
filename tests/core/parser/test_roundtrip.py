@@ -4,9 +4,10 @@ from pathlib import Path
 
 import pytest
 
-from tests.core._corpus import Case, case, check_case, special
-from tilefoundry import inspection
+from tests.core._corpus import Case, case, check_case, reload, special
+from tilefoundry import cli, inspection
 from tilefoundry.interfaces import valuation
+from tilefoundry.ir import expr
 
 FIXTURES = Path(__file__).parents[1] / "fixtures"
 GQA_DECODE = FIXTURES / "placed" / "gqa_decode.py"
@@ -79,3 +80,15 @@ CASES = special(RoundtripCase)
 @pytest.mark.parametrize("case", CASES, ids=lambda case: case.id)
 def test_roundtrip_case(case: RoundtripCase) -> None:
     check_case(case)
+
+
+def test_palette_dtype_contract():
+    """Palette descriptors preserve their canonical singleton and value precision after reparse."""
+    authored = cli.load_authored_ir(str(Path(__file__).with_name("palette_dtypes.py")))
+    rebuilt = reload(inspection.as_script(authored), authored.name)
+    for param, width in zip(rebuilt.entry_function().params, (4, 6, 8), strict=True):
+        dtype = param.type.dtype
+        assert dtype is expr.DType.from_name(f"f16p{width}")
+        assert isinstance(dtype, expr.PaletteDType)
+        assert (dtype.bit_width, dtype.exponent_bits, dtype.mantissa_bits) == (width, 5, 10)
+        assert dtype.value_dtype is expr.DType.f16

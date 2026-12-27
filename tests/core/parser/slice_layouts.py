@@ -32,23 +32,11 @@ class SliceLayouts:
             with mesh[1]:
                 return moved * 2.0
 
-# RUN: roundtrip %s:SliceLayouts | filecheck %s
-# CHECK: @module(entry="run", target=cpu.Target(), topologies=(Topology("gpu", 4),))
-# CHECK: class SliceLayouts:
-# CHECK: gpu = Mesh(("gpu",), layout=(2, 2), names=("pp", "cp"))
-# CHECK: @func
-# CHECK: def run(
-# CHECK: a: Tensor[(4, 8), "f32", (4, 8) @ gpu[:1]],
-# CHECK: b: Tensor[(4, 8), "f32", (4, 8) @ {gpu[:1].pp @ V()}],
-# CHECK: c: Tensor[(8, 16), "f32", (2 @ gpu[1:].cp, 4, 16)],
-# CHECK: d: Tensor[(8, 8), "f32", ((8, 8) | Swizzle(1, 2, 3)) @ gpu[1:]]
-# CHECK: ) -> Tensor[(4, 8), "f32", (4, 8) @ gpu[1:]]:
-# CHECK: with gpu:
-# CHECK: with Mesh(gpu[:1], layout=(2,), names=("s",)) as gpu_2:
-# CHECK: v0 = tf.add(a, b)
-# CHECK: h = tf.reshard(v0, layout=(4, 8) @ gpu_2, storage="gmem")
-# CHECK: moved = tf.reshard(h, layout=(4, 8) @ gpu[1:], storage="gmem")
-# CHECK: with gpu[1:] as gpu_3:
-# CHECK: v4 = 2.0
-# CHECK: v5 = tf.mul(moved, v4)
-# CHECK: return v5
+# RUN: roundtrip %s:SliceLayouts | filecheck %s --check-prefix=CHECK-TEXT
+# CHECK-TEXT-DAG: (4, 8) @ gpu[:1]]
+# CHECK-TEXT-DAG: (4, 8) @ {gpu[:1].pp @ V()}]
+# CHECK-TEXT-DAG: @ gpu[1:].cp
+# CHECK-TEXT-DAG: layout=(4, 8) @ gpu[1:]
+# CHECK-TEXT-DAG: ((8, 8) | Swizzle(1, 2, 3)) @ gpu[1:]]
+# RUN: as_script %s:SliceLayouts | filecheck %s --check-prefix=CHECK-ABSENT
+# CHECK-ABSENT-NOT: ShardLayout(

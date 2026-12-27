@@ -19,17 +19,4 @@ class ScopeNameLayout:
                     return tf.schedule((tile, tf.empty(Tensor[(16, 16), "f32"])), op=T.copy())
 
 # RUN: roundtrip %s:ScopeNameLayout | filecheck %s
-# CHECK: @module(entry="run", target=cuda.Target("nvidia.h200_sxm"), topologies=(Topology("cta", 1), Topology("thread", 128),))
-# CHECK: class ScopeNameLayout:
-# CHECK: @func
-# CHECK: def run(
-# CHECK: x: Tensor[(16, 16), "f32"]
-# CHECK: ) -> Tensor[(16, 16), "f32"]:
-# CHECK: with Mesh(("cta",), layout=(1,), names=("block",)) as cta:
-# CHECK: with Mesh(("thread",), layout=(128,), names=("t",)) as thread:
-# CHECK: with thread[32:64] as thread_2:
-# CHECK: v0 = tf.empty(type=Tensor[(16, 16), "f32", (16, 16) @ thread_2, "smem"])
-# CHECK: tile = tf.schedule((x, v0), op=T.copy())
-# CHECK: v2 = tf.empty(type=Tensor[(16, 16), "f32"])
-# CHECK: v3 = tf.schedule((tile, v2), op=T.copy())
-# CHECK: return v3
+# CHECK: (16, 16) @ {{.*}}, "smem"

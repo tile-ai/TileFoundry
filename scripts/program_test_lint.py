@@ -8,6 +8,7 @@ import re
 import sys
 import tokenize
 import tomllib
+from functools import cache
 from io import StringIO
 from pathlib import Path
 
@@ -36,6 +37,15 @@ def is_program(path: Path) -> bool:
     )
 
 
+@cache
+def program_names() -> frozenset[str]:
+    """Names of programs already migrated or still living in fixture directories."""
+    return frozenset(
+        path.name for path in (ROOT / "tests").rglob("*.py")
+        if is_program(path) or ("fixtures" in path.parts and path.name != "__init__.py")
+    )
+
+
 def ir_lines(text: str) -> list[int]:
     """Find authored programs, program loads, or manually constructed IR in a unit test."""
     try:
@@ -47,15 +57,18 @@ def ir_lines(text: str) -> list[int]:
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
             if re.search(r"(?m)^\s*@(?:module|func|prim_func)\b", node.value):
                 found.add(node.lineno)
+            source = re.search(r"([\w.-]+\.py)(?::[\w.]*)?$", node.value)
+            if source is not None and source[1] in program_names():
+                found.add(node.lineno)
         if isinstance(node, ast.Call):
             name = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
-            if name in {"load_authored_ir", "load_namespace", "check_case", "check_parser_case", "reload", "Module", "Function", "PrimFunction", "Call"}:
+            if name in {"load_authored_ir", "load_namespace", "check_case", "check_parser_case", "cases", "reload", "Module", "Function", "PrimFunction", "Call"}:
                 found.add(node.lineno)
         if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
             for decorator in node.decorator_list:
                 held = decorator.func if isinstance(decorator, ast.Call) else decorator
                 name = held.attr if isinstance(held, ast.Attribute) else getattr(held, "id", "")
-                if name in {"module", "func", "prim_func"}:
+                if name in {"module", "func", "prim_func", "case"}:
                     found.add(decorator.lineno)
     return sorted(found)
 

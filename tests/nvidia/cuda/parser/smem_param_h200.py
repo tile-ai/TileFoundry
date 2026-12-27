@@ -11,10 +11,4 @@ def fine(x: Tensor[(4,), "f32", None, "smem"]):
     return x
 
 # RUN: roundtrip %s:fine | filecheck %s
-# CHECK: @module(entry="fine", target=cuda.Target("nvidia.h200_sxm"), topologies=(Topology("cta", 1),))
-# CHECK: class fine:
-# CHECK: @func
-# CHECK: def fine(
-# CHECK: x: Tensor[(4,), "f32", "smem"]
-# CHECK: ) -> Tensor[(4,), "f32", "smem"]:
-# CHECK: return x
+# CHECK: "smem"

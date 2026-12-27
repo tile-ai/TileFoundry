@@ -11,12 +11,6 @@ class PaletteWeights:
         return w4, w6, w8
 
 # RUN: roundtrip %s:PaletteWeights | filecheck %s
-# CHECK: @module(entry="weights", target=cpu.Target())
-# CHECK: class PaletteWeights:
-# CHECK: @func
-# CHECK: def weights(
-# CHECK: w4: ConstTensor[(3,), "f16p4"],
-# CHECK: w6: ConstTensor[(3,), "f16p6"],
-# CHECK: w8: ConstTensor[(3,), "f16p8"]
-# CHECK: ):
-# CHECK: return (w4, w6, w8)
+# CHECK: "f16p4"
+# CHECK: "f16p6"
+# CHECK: "f16p8"

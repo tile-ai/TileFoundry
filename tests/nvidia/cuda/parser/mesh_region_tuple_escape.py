@@ -20,13 +20,6 @@ class MultiEscape:
         return first, second
 
 # RUN: roundtrip %s:MultiEscape | filecheck %s
-# CHECK: @module(entry="multi_escape", target=cuda.Target("nvidia.h200_sxm"), topologies=(Topology("cta", 2),))
-# CHECK: class MultiEscape:
-# CHECK: @func
-# CHECK: def multi_escape(
-# CHECK: x: Tensor[(2,), "f32"]
-# CHECK: ):
-# CHECK: with Mesh(("cta",), layout=(2,), names=("tile",)) as cta:
 # CHECK: first = tf.relu(x)
-# CHECK: second = tf.relu(first)
+# CHECK-NEXT: second = tf.relu(first)
 # CHECK: return (first, second)

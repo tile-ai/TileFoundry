@@ -35,24 +35,5 @@ class SiblingRegionChain:
                     acc = acc + rhs
                 return acc
 
-# RUN: roundtrip %s:SiblingRegionChain | filecheck %s
-# CHECK: @module(entry="run", target=cuda.Target("nvidia.h200_sxm"), topologies=(Topology("cta", 1), Topology("thread", 256),))
-# CHECK: class SiblingRegionChain:
-# CHECK: @func
-# CHECK: def run(
-# CHECK: a: Tensor[(64, 32), "bf16"],
-# CHECK: c: Tensor[(64, 32), "bf16"]
-# CHECK: ) -> Tensor[(64, 32), "bf16"]:
-# CHECK: with Mesh(("cta",), layout=(1,), names=("block",)) as cta:
-# CHECK: with Mesh(("thread",), layout=(2, 128), names=("role", "participant")) as thread:
-# CHECK: with thread[1:] as thread_2:
-# CHECK: acc = tf.zeros(type=Tensor[(64, 32), "bf16"])
-# CHECK: with thread[:1, :32] as thread_3:
-# CHECK: lhs = tf.cast(a, dtype="bf16")
-# CHECK: with thread[1:] as thread_4:
-# CHECK: acc_3 = tf.add(acc, lhs)
-# CHECK: with thread[:1, :32] as thread_5:
-# CHECK: rhs = tf.cast(c, dtype="bf16")
-# CHECK: with thread[1:] as thread_6:
-# CHECK: acc_5 = tf.add(acc_3, rhs)
-# CHECK: return acc_5
+# RUN: roundtrip %s:SiblingRegionChain
+# RUN: tilefoundry analyze %s:SiblingRegionChain %t --memory

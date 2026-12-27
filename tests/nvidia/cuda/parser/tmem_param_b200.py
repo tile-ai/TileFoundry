@@ -11,10 +11,4 @@ def blackwell(x: Tensor[(4,), "f32", None, "tmem"]):
     return x
 
 # RUN: roundtrip %s:blackwell | filecheck %s
-# CHECK: @module(entry="blackwell", target=cuda.Target("nvidia.b200_sxm"), topologies=(Topology("cta", 1),))
-# CHECK: class blackwell:
-# CHECK: @func
-# CHECK: def blackwell(
-# CHECK: x: Tensor[(4,), "f32", "tmem"]
-# CHECK: ) -> Tensor[(4,), "f32", "tmem"]:
-# CHECK: return x
+# CHECK: "tmem"

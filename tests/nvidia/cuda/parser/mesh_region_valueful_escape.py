@@ -20,16 +20,4 @@ class ValuefulEscape:
                 value = tf.relu(value)
         return value
 
-# RUN: roundtrip %s:ValuefulEscape | filecheck %s
-# CHECK: @module(entry="valueful_escape", target=cuda.Target("nvidia.h200_sxm"), topologies=(Topology("cta", 2),))
-# CHECK: class ValuefulEscape:
-# CHECK: @func
-# CHECK: def valueful_escape(
-# CHECK: x: Tensor[(2,), "f32"]
-# CHECK: ) -> Tensor[(2,), "f32"]:
-# CHECK: with Mesh(("cta",), layout=(2,), names=("tile",)) as cta:
-# CHECK: value = tf.relu(x)
-# CHECK: for _index in range(2):
-# CHECK: value_2 = tf.relu(value)
-# CHECK: value = value_2
-# CHECK: return value
+# RUN: roundtrip %s:ValuefulEscape

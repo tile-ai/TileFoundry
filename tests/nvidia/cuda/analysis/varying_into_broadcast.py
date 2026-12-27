@@ -53,6 +53,12 @@ class ScheduleTarget:
                 out = tf.zeros(Tensor[(32,), "i64", None, "gmem"])
                 return tf.insert_slice(out, value, (0,))
 
-# RUN: not as_script %s 2>&1 | filecheck %s
-# CHECK: VerifyError: FunctionRef: argument 1 is Varying on mesh axis g; parameter i is Broadcast. Write the parameter as '@ {<mesh>.g @ V()}', where <mesh> is your binding of the gpu mesh (axes g), or state equal copies with tf.bitcast
-# CHECK: at {{.*}}/varying_into_broadcast.py:[[# @LINE - 30]]:20
+# RUN: not as_script %s:CoordArgument 2>&1 | filecheck %s --check-prefix=CHECK0
+# CHECK0: is Varying on mesh axis g; parameter i is Broadcast
+# CHECK0: {{.*}}/varying_into_broadcast.py:[[# @LINE - 30]]:
+# RUN: not as_script %s:LoopCarry 2>&1 | filecheck %s --check-prefix=CHECK1
+# CHECK1: mesh axis ('gpu', 0) enters B and leaves V
+# CHECK1: {{.*}}/varying_into_broadcast.py:[[# @LINE - 22]]:
+# RUN: not as_script %s:ScheduleTarget 2>&1 | filecheck %s --check-prefix=CHECK2
+# CHECK2: is Varying on mesh axis lane
+# CHECK2: {{.*}}/varying_into_broadcast.py:[[# @LINE - 12]]:

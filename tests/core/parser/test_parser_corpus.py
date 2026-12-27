@@ -9,6 +9,7 @@ import torch
 
 from tests.core._corpus import case, cases
 from tests.core.parser._parser_case import ParserCase, check_parser_case, unique_parser_cases
+from tilefoundry import cli, services
 from tilefoundry.interfaces import evaluator
 from tilefoundry.ir import expr
 
@@ -139,3 +140,10 @@ CASES = unique_parser_cases(CASES)
 @pytest.mark.parametrize("case", CASES, ids=lambda case: case.id)
 def test_parser_case(case: ParserCase) -> None:
     check_parser_case(case)
+
+
+def test_a_shape_isl_folds_past_i64_keeps_its_value():
+    """An affine shape keeps its interval when constant folding passes i64."""
+    module = cli.load_authored_ir(str(Path(__file__).with_name("constant_past_i64_shape.py")))
+    (dimension,) = module.entry_function().params[0].type.shape
+    assert services.dim_range(dimension) == (4 - 2**63, 11 - 2**63)

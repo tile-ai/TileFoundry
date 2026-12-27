@@ -68,7 +68,11 @@
       "guidance": [
         "Can a DSL program show the behavior through output, an error or execution? Write a program with RUN and CHECK.",
         "Otherwise, does the function have an independent definition: a mathematical rule, external specification or file format? Write a unit test against that definition.",
-        "If neither applies, do not write a test."
+        "If neither applies, do not write a test.",
+        "",
+        "`#### Accepted by` states which of the two answers this milestone takes:",
+        "  - nothing new; name the existing suites that must still pass unchanged",
+        "  - the tests it adds; say which of the two questions each answers"
       ]
     },
     {

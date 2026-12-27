@@ -16,6 +16,11 @@ INPUTS = Path(__file__).parent / "Inputs"
         ("check_next_misspelled.txt", False, 2, "unrecognized FileCheck directive"),
         ("check_missing.txt", False, 1, "RUN must check output"),
         ("unit_ir.txt", True, 2, "Can a DSL program show this behavior?"),
+        ("unit_tf.txt", True, 2, "Can a DSL program show this behavior?"),
+        ("unit_cli.txt", True, 2, "Can a DSL program show this behavior?"),
+        ("unit_fstring.txt", True, 2, "Can a DSL program show this behavior?"),
+        ("unit_case.txt", True, 1, "Can a DSL program show this behavior?"),
+        ("unit_cases.txt", True, 1, "Can a DSL program show this behavior?"),
     ],
 )
 def test_invalid_test_reports_its_line(fixture, unit, line, message):

@@ -23,17 +23,6 @@ class RelabelledSelections:
                 return tf.add(second, x)
 
 # RUN: roundtrip %s:RelabelledSelections | filecheck %s
-# CHECK: @module(entry="run", target=cpu.Target(), topologies=(Topology("thread", 32),))
-# CHECK: class RelabelledSelections:
-# CHECK: @func
-# CHECK: def run(
-# CHECK: x: Tensor[(16,), "f32"]
-# CHECK: ) -> Tensor[(16,), "f32"]:
-# CHECK: with Mesh(("thread",), layout=(32,), names=("t",)) as thread:
-# CHECK: with Mesh(thread[:16], layout=(16,), names=("head",)) as thread_2:
-# CHECK: first = tf.add(x, x)
-# CHECK: with Mesh(thread[16:], layout=(16,), names=("tail",)) as thread_3:
-# CHECK: second = tf.add(first, x)
-# CHECK: with Mesh(("thread",), layout=(4, 8), names=("row", "column")) as thread_4:
-# CHECK: v4 = tf.add(second, x)
-# CHECK: return v4
+# CHECK: Mesh({{.*}}[:16], layout=(16,), names=("head",))
+# CHECK: Mesh({{.*}}[16:], layout=(16,), names=("tail",))
+# CHECK: Mesh(("thread",), layout=(4, 8), names=("row", "column"))

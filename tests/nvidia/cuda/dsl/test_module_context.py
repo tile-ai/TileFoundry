@@ -83,8 +83,8 @@ def test_topology_tuple_inherits_or_replaces() -> None:
 @pytest.mark.parametrize(
     "invalid",
     [
-        pytest.param("dsl_module_topologies_list.py", id="invalid0"),
-        pytest.param("dsl_module_topologies_non_topology.py", id="invalid1"),
+        pytest.param("module_topologies_list.py", id="invalid0"),
+        pytest.param("module_topologies_non_topology.py", id="invalid1"),
     ],
 )
 def test_module_rejects_non_topology_tuple(invalid) -> None:
