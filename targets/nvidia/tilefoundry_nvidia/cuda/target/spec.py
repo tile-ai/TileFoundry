@@ -131,6 +131,11 @@ def build_cuda_device(document: hardware.Document) -> Device:
         hbm_capacity_bytes=reader.integer("memory.hbm.capacity", unit="byte"),
         gmem_owner=memory_owner(reader, "memory.hbm.owner"),
         hbm_bandwidth_bytes_per_second=reader.integer("memory.hbm.bandwidth", unit="byte/s"),
+        communication_bandwidth_bytes_per_second=(
+            reader.optional_integer("communication.gpu.bandwidth", unit="byte/s")
+            if "communication.gpu.bandwidth" in document.facts
+            else None
+        ),
         l2_capacity_bytes=reader.optional_integer("memory.l2.capacity", unit="byte"),
         gmem_latency_ns=(
             reader.optional_integer("memory.gmem.latency", unit="ns")

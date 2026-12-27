@@ -1431,6 +1431,27 @@ class ReshardUnitSets(AnalysisCase):
             assert _moved(report, value, "traffic") == storage, module
 
 
+@case
+class ReduceScatterTime(AnalysisCase):
+    """Each GPU sends and receives 229_376 bytes at 900 GB/s: 510 ns in both time families."""
+
+    path: Path = PLACED / "reduce_scatter.py"
+    name: str | None = "ReduceScatter"
+    memory_peaks: Mapping[str, int] = MappingProxyType({"gmem": 294_912})
+
+    def guard(self, state, problems):
+        result = analysis.analyze(
+            *analysis.check_program(*self.program(), topology="gpu"),
+            analysis=("roofline", "performance"),
+            topology="gpu",
+        )
+        (call,) = (node for node in core.collect_exprs(result.function.body) if isinstance(node, expr.Call))
+        bound = expr.get_metadata(call, analysis.RooflineMetadata)
+        assert (bound.communication_ns, bound.bound_by) == (510, "communication")
+        timeline = expr.get_metadata(call, analysis.PerformanceMetadata).timeline
+        assert timeline.end_ns - timeline.start_ns >= 510
+
+
 EXPECTED = {
     "cyclic_split_weight.CyclicSplitWeight.read[static]": dict(memory_peaks={"gmem": 8 * 4 // 4}),
     "cyclic_split_weight.MeshOrderWeight.read[static]": dict(memory_peaks={"gmem": 32 * 4 // 32}),
