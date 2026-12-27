@@ -13,23 +13,19 @@ from tilefoundry.schedule import finalize
 
 
 def lower(module: core.Module, dims: Mapping[str, int] | None = None) -> core.Module:
-    """Check, analyze and finalize using the target's declared analyses."""
+    """Lower HIR using target analyses, or prepare authored TIR with the default pipeline."""
+    if isinstance(module.entry_function(), core.PrimFunction):
+        if dims is not None:
+            module, _ = valuation.instantiate(module, module.entry_function(), dims)
+        return passes.default_pipeline(module).run(module)
     checked = analysis.check_program(module, module.entry_function(), dims=dims)
     lowering = module.resolve_target().resolve(transforms.ConvertHIRToTIR, passes.Options())
     return finalize(analysis.analyze(*checked, analysis=lowering.analyses))
 
 
-def _prepared(module: core.Module, dims: Mapping[str, int] | None = None) -> core.Module:
-    if isinstance(module.entry_function(), core.PrimFunction):
-        if dims is not None:
-            module, _ = valuation.instantiate(module, module.entry_function(), dims)
-        return passes.default_pipeline(module).run(module)
-    return lower(module, dims)
-
-
 def emit(module: core.Module, dims: Mapping[str, int] | None = None) -> str:
     """Join generated device and host sources in build order."""
-    return "\n".join(part.source for part in codegen.build_module(_prepared(module, dims)))
+    return "\n".join(part.source for part in codegen.build_module(lower(module, dims)))
 
 
 def _poisoned(shape, dtype, device):
@@ -81,7 +77,7 @@ def execute(
         module, _ = valuation.instantiate(module, module.entry_function(), dims)
         if reference is not None:
             reference, _ = valuation.instantiate(reference, reference.entry_function(), dims)
-    compiled = tilefoundry.build(_prepared(module))
+    compiled = tilefoundry.build(lower(module))
     inputs = draw_inputs(module)
     originals = tuple(value.clone() for value in inputs)
     scratch = tuple(

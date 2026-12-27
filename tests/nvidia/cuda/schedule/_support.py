@@ -9,7 +9,6 @@ from pathlib import Path
 
 import torch
 
-from tests.common import lower
 from tilefoundry.interfaces import evaluator, schedule, verify
 from tilefoundry.ir import core, expr, hir, pattern, tir, types
 from tilefoundry.ir.hir import tensor
@@ -175,10 +174,6 @@ class _RetainedStatements(core.StmtVisitor[None]):
         self.statements.append(stmt)
         if isinstance(stmt.callable, core.FunctionRef):
             self.calls.append(stmt)
-
-
-def _finalized(module):
-    return lower(module)
 
 
 def _copy_schedule_call(
