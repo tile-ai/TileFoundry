@@ -8,19 +8,12 @@
 # RUN: roundtrip %t.py:FsdpModelBackward
 # RUN: analyze %t.py:FsdpModelBackward | filecheck %s --check-prefix=CASE0BACKWARD --match-full-lines
 
-# CASE0-NOT: allocation_over_bound{{.*}}
 # CASE0: allocation_over_bound = []
-# CASE0-NOT: allocation_over_bound{{.*}}
-# CASE0-NOT: functions[0].function_records.memory.peaks{{.*}}
-# CASE0: functions[0].function_records.memory.peaks[0].capacity_bytes = {{.*}}
-# CASE0-NEXT: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE0-NEXT: functions[0].function_records.memory.peaks[0].peak_bytes = 40704
-# CASE0-NEXT: functions[0].function_records.memory.peaks[0].persistent_bytes = {{.*}}
-# CASE0-NEXT: functions[0].function_records.memory.peaks[1].capacity_bytes = {{.*}}
-# CASE0-NEXT: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
-# CASE0-NEXT: functions[0].function_records.memory.peaks[1].peak_bytes = 0
-# CASE0-NEXT: functions[0].function_records.memory.peaks[1].persistent_bytes = {{.*}}
-# CASE0-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE0: functions[0].function_records.memory.peaks length = 2
+# CASE0: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE0: functions[0].function_records.memory.peaks[0].peak_bytes = 40704
+# CASE0: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE0: functions[0].function_records.memory.peaks[1].peak_bytes = 0
 
 # CASE0FORWARD: functions[0].calls[2].callee = "FsdpModelForward.block"
 # CASE0FORWARD: functions[0].function_records.memory.peaks[0].memory_level = "gmem"

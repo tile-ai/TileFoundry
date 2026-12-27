@@ -314,8 +314,6 @@ class Program(pytest.Item):
                             index += 1
                     if dims:
                         keywords["dims"] = source.bind_dims(dims)
-                    if name == "as_script" and len(positional) > 1:
-                        positional = [tuple(positional)]
                     result = functions[name](*positional, **keywords)
                     if isinstance(result, core.Module):
                         print(inspection.as_script(result), end="")

@@ -9,45 +9,40 @@
 # RUN: analyze %s:NestedDeep | filecheck %s --check-prefix=TUPLE2 --match-full-lines
 # RUN: analyze %s:FlatDeep | filecheck %s --check-prefix=TUPLE2 --match-full-lines
 
-# TUPLE2-NOT: functions[0].function_records.memory.peaks{{.*}}
+# TUPLE2: functions[0].function_records.memory.peaks length = 1
+# TUPLE2: functions[0].function_records.memory.peaks[0] keys = ["capacity_bytes", "memory_level", "peak_bytes", "persistent_bytes"]
 # TUPLE2: functions[0].function_records.memory.peaks[0].capacity_bytes = 141000000000
-# TUPLE2-NEXT: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# TUPLE2-NEXT: functions[0].function_records.memory.peaks[0].peak_bytes = 768
-# TUPLE2-NEXT: functions[0].function_records.memory.peaks[0].persistent_bytes = 512
-# TUPLE2-NOT: functions[0].function_records.memory.peaks{{.*}}
+# TUPLE2: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# TUPLE2: functions[0].function_records.memory.peaks[0].peak_bytes = 768
+# TUPLE2: functions[0].function_records.memory.peaks[0].persistent_bytes = 512
 # TUPLE2: functions[0].totals.flops.f32 = 96
 # TUPLE2: functions[0].totals.traffic.gmem.read = 768
 # TUPLE2: functions[0].totals.traffic.gmem.write = 384
 
-# TUPLE1-NOT: functions[0].function_records.memory.peaks{{.*}}
+# TUPLE1: functions[0].function_records.memory.peaks length = 1
+# TUPLE1: functions[0].function_records.memory.peaks[0] keys = ["capacity_bytes", "memory_level", "peak_bytes", "persistent_bytes"]
 # TUPLE1: functions[0].function_records.memory.peaks[0].capacity_bytes = 141000000000
-# TUPLE1-NEXT: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# TUPLE1-NEXT: functions[0].function_records.memory.peaks[0].peak_bytes = 256
-# TUPLE1-NEXT: functions[0].function_records.memory.peaks[0].persistent_bytes = 128
-# TUPLE1-NOT: functions[0].function_records.memory.peaks{{.*}}
+# TUPLE1: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# TUPLE1: functions[0].function_records.memory.peaks[0].peak_bytes = 256
+# TUPLE1: functions[0].function_records.memory.peaks[0].persistent_bytes = 128
 # TUPLE1: functions[0].totals.flops.f32 = 64
 # TUPLE1: functions[0].totals.traffic.gmem.read = 512
 # TUPLE1: functions[0].totals.traffic.gmem.write = 256
 
-# TUPLE0-NOT: functions[0].function_records.memory.peaks{{.*}}
+# TUPLE0: functions[0].function_records.memory.peaks length = 1
+# TUPLE0: functions[0].function_records.memory.peaks[0] keys = ["capacity_bytes", "memory_level", "peak_bytes", "persistent_bytes"]
 # TUPLE0: functions[0].function_records.memory.peaks[0].capacity_bytes = 141000000000
-# TUPLE0-NEXT: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# TUPLE0-NEXT: functions[0].function_records.memory.peaks[0].peak_bytes = 384
-# TUPLE0-NEXT: functions[0].function_records.memory.peaks[0].persistent_bytes = 256
-# TUPLE0-NOT: functions[0].function_records.memory.peaks{{.*}}
+# TUPLE0: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# TUPLE0: functions[0].function_records.memory.peaks[0].peak_bytes = 384
+# TUPLE0: functions[0].function_records.memory.peaks[0].persistent_bytes = 256
 # TUPLE0: functions[0].totals.flops.f32 = 32
 # TUPLE0: functions[0].totals.traffic.gmem.read = 256
 # TUPLE0: functions[0].totals.traffic.gmem.write = 128
 
-# CASE0-NOT: allocation_over_bound{{.*}}
 # CASE0: allocation_over_bound = []
-# CASE0-NOT: allocation_over_bound{{.*}}
-# CASE0-NOT: functions[0].function_records.memory.peaks{{.*}}
-# CASE0: functions[0].function_records.memory.peaks[0].capacity_bytes = {{.*}}
-# CASE0-NEXT: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE0-NEXT: functions[0].function_records.memory.peaks[0].peak_bytes = 384
-# CASE0-NEXT: functions[0].function_records.memory.peaks[0].persistent_bytes = {{.*}}
-# CASE0-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE0: functions[0].function_records.memory.peaks length = 1
+# CASE0: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE0: functions[0].function_records.memory.peaks[0].peak_bytes = 384
 
 """Tuples inside tuples, read one level at a time, beside the same programs with flat tuples.
 

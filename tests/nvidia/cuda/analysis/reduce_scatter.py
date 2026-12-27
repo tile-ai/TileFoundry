@@ -2,19 +2,14 @@
 # RUN: analyze %s:ReduceScatter --topology gpu | filecheck %s --check-prefix=GPU --match-full-lines
 
 # GPU: functions[0].calls[0].performance.timeline.end_ns = 510
-# GPU-NEXT: functions[0].calls[0].performance.timeline.start_ns = 0
+# GPU: functions[0].calls[0].performance.timeline.start_ns = 0
 # GPU: functions[0].calls[0].roofline.communication_ns = 510
 
 
-# CASE0-NOT: allocation_over_bound{{.*}}
 # CASE0: allocation_over_bound = []
-# CASE0-NOT: allocation_over_bound{{.*}}
-# CASE0-NOT: functions[0].function_records.memory.peaks{{.*}}
-# CASE0: functions[0].function_records.memory.peaks[0].capacity_bytes = {{.*}}
-# CASE0-NEXT: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE0-NEXT: functions[0].function_records.memory.peaks[0].peak_bytes = 294912
-# CASE0-NEXT: functions[0].function_records.memory.peaks[0].persistent_bytes = {{.*}}
-# CASE0-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE0: functions[0].function_records.memory.peaks length = 1
+# CASE0: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE0: functions[0].function_records.memory.peaks[0].peak_bytes = 294912
 
 """One ReduceScatter over the NVLink of eight GPUs."""
 

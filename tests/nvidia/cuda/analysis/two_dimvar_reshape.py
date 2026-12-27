@@ -1,14 +1,9 @@
 # RUN: analyze %s:TwoDimVarReshape.squeeze --dim C=128 --dim T=128 --cli-source %s:TwoDimVarReshape.squeeze | filecheck %s --check-prefix=CASE0 --match-full-lines
 
-# CASE0-NOT: allocation_over_bound{{.*}}
 # CASE0: allocation_over_bound = []
-# CASE0-NOT: allocation_over_bound{{.*}}
-# CASE0-NOT: functions[0].function_records.memory.peaks{{.*}}
-# CASE0: functions[0].function_records.memory.peaks[0].capacity_bytes = {{.*}}
-# CASE0-NEXT: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE0-NEXT: functions[0].function_records.memory.peaks[0].peak_bytes = 65536
-# CASE0-NEXT: functions[0].function_records.memory.peaks[0].persistent_bytes = {{.*}}
-# CASE0-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE0: functions[0].function_records.memory.peaks length = 1
+# CASE0: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE0: functions[0].function_records.memory.peaks[0].peak_bytes = 65536
 
 from tilefoundry import func, module
 from tilefoundry.dsl import DimVar, Tensor, Topology, tf

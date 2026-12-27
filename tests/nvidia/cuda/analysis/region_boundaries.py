@@ -4,37 +4,21 @@
 # RUN: analyze %s:RegionBoundaries.helper --cli-source %s:RegionBoundaries.helper | filecheck %s --check-prefix=CASE0 --match-full-lines
 # RUN: analyze %s:RegionBoundaries.run --cli-source %s:RegionBoundaries.run | filecheck %s --check-prefix=CASE1 --match-full-lines
 
-# CASE0-NOT: allocation_over_bound{{.*}}
 # CASE0: allocation_over_bound = []
-# CASE0-NOT: allocation_over_bound{{.*}}
-# CASE0-NOT: functions[0].function_records.memory.peaks{{.*}}
-# CASE0: functions[0].function_records.memory.peaks[0].capacity_bytes = {{.*}}
-# CASE0-NEXT: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE0-NEXT: functions[0].function_records.memory.peaks[0].peak_bytes = 64
-# CASE0-NEXT: functions[0].function_records.memory.peaks[0].persistent_bytes = {{.*}}
-# CASE0-NEXT: functions[0].function_records.memory.peaks[1].capacity_bytes = {{.*}}
-# CASE0-NEXT: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
-# CASE0-NEXT: functions[0].function_records.memory.peaks[1].peak_bytes = 32
-# CASE0-NEXT: functions[0].function_records.memory.peaks[1].persistent_bytes = {{.*}}
-# CASE0-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE0: functions[0].function_records.memory.peaks length = 2
+# CASE0: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE0: functions[0].function_records.memory.peaks[0].peak_bytes = 64
+# CASE0: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE0: functions[0].function_records.memory.peaks[1].peak_bytes = 32
 
-# CASE1-NOT: allocation_over_bound{{.*}}
 # CASE1: allocation_over_bound = []
-# CASE1-NOT: allocation_over_bound{{.*}}
-# CASE1-NOT: functions[0].function_records.memory.peaks{{.*}}
-# CASE1: functions[0].function_records.memory.peaks[0].capacity_bytes = {{.*}}
-# CASE1-NEXT: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE1-NEXT: functions[0].function_records.memory.peaks[0].peak_bytes = 96
-# CASE1-NEXT: functions[0].function_records.memory.peaks[0].persistent_bytes = {{.*}}
-# CASE1-NEXT: functions[0].function_records.memory.peaks[1].capacity_bytes = {{.*}}
-# CASE1-NEXT: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
-# CASE1-NEXT: functions[0].function_records.memory.peaks[1].peak_bytes = 32
-# CASE1-NEXT: functions[0].function_records.memory.peaks[1].persistent_bytes = {{.*}}
-# CASE1-NEXT: functions[0].function_records.memory.peaks[2].capacity_bytes = {{.*}}
-# CASE1-NEXT: functions[0].function_records.memory.peaks[2].memory_level = "smem"
-# CASE1-NEXT: functions[0].function_records.memory.peaks[2].peak_bytes = 32
-# CASE1-NEXT: functions[0].function_records.memory.peaks[2].persistent_bytes = {{.*}}
-# CASE1-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE1: functions[0].function_records.memory.peaks length = 3
+# CASE1: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE1: functions[0].function_records.memory.peaks[0].peak_bytes = 96
+# CASE1: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE1: functions[0].function_records.memory.peaks[1].peak_bytes = 32
+# CASE1: functions[0].function_records.memory.peaks[2].memory_level = "smem"
+# CASE1: functions[0].function_records.memory.peaks[2].peak_bytes = 32
 
 """Every legal region-boundary shape in one program, priced and round-tripped."""
 

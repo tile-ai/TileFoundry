@@ -3,53 +3,29 @@
 # RUN: analyze %s:Inner.run --cli-source %s:Inner.run | filecheck %s --check-prefix=CASE2 --match-full-lines
 # RUN: analyze %s:Inner.scale --cli-source %s:Inner.scale | filecheck %s --check-prefix=CASE3 --match-full-lines
 
-# CASE0-NOT: allocation_over_bound{{.*}}
 # CASE0: allocation_over_bound = []
-# CASE0-NOT: allocation_over_bound{{.*}}
-# CASE0-NOT: functions[0].function_records.memory.peaks{{.*}}
-# CASE0: functions[0].function_records.memory.peaks[0].capacity_bytes = {{.*}}
-# CASE0-NEXT: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE0-NEXT: functions[0].function_records.memory.peaks[0].peak_bytes = 512
-# CASE0-NEXT: functions[0].function_records.memory.peaks[0].persistent_bytes = {{.*}}
-# CASE0-NEXT: functions[0].function_records.memory.peaks[1].capacity_bytes = {{.*}}
-# CASE0-NEXT: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
-# CASE0-NEXT: functions[0].function_records.memory.peaks[1].peak_bytes = 48
-# CASE0-NEXT: functions[0].function_records.memory.peaks[1].persistent_bytes = {{.*}}
-# CASE0-NEXT: functions[0].function_records.memory.peaks[2].capacity_bytes = {{.*}}
-# CASE0-NEXT: functions[0].function_records.memory.peaks[2].memory_level = "smem"
-# CASE0-NEXT: functions[0].function_records.memory.peaks[2].peak_bytes = 32
-# CASE0-NEXT: functions[0].function_records.memory.peaks[2].persistent_bytes = {{.*}}
-# CASE0-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE0: functions[0].function_records.memory.peaks length = 3
+# CASE0: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE0: functions[0].function_records.memory.peaks[0].peak_bytes = 512
+# CASE0: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE0: functions[0].function_records.memory.peaks[1].peak_bytes = 48
+# CASE0: functions[0].function_records.memory.peaks[2].memory_level = "smem"
+# CASE0: functions[0].function_records.memory.peaks[2].peak_bytes = 32
 
-# CASE1-NOT: allocation_over_bound{{.*}}
 # CASE1: allocation_over_bound = []
-# CASE1-NOT: allocation_over_bound{{.*}}
-# CASE1-NOT: functions[0].function_records.memory.peaks{{.*}}
-# CASE1: functions[0].function_records.memory.peaks[0].capacity_bytes = {{.*}}
-# CASE1-NEXT: functions[0].function_records.memory.peaks[0].memory_level = "smem"
-# CASE1-NEXT: functions[0].function_records.memory.peaks[0].peak_bytes = 64
-# CASE1-NEXT: functions[0].function_records.memory.peaks[0].persistent_bytes = {{.*}}
-# CASE1-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE1: functions[0].function_records.memory.peaks length = 1
+# CASE1: functions[0].function_records.memory.peaks[0].memory_level = "smem"
+# CASE1: functions[0].function_records.memory.peaks[0].peak_bytes = 64
 
-# CASE2-NOT: allocation_over_bound{{.*}}
 # CASE2: allocation_over_bound = []
-# CASE2-NOT: allocation_over_bound{{.*}}
-# CASE2-NOT: functions[0].function_records.memory.peaks{{.*}}
-# CASE2: functions[0].function_records.memory.peaks[0].capacity_bytes = {{.*}}
-# CASE2-NEXT: functions[0].function_records.memory.peaks[0].memory_level = "rmem"
-# CASE2-NEXT: functions[0].function_records.memory.peaks[0].peak_bytes = 32
-# CASE2-NEXT: functions[0].function_records.memory.peaks[0].persistent_bytes = {{.*}}
-# CASE2-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE2: functions[0].function_records.memory.peaks length = 1
+# CASE2: functions[0].function_records.memory.peaks[0].memory_level = "rmem"
+# CASE2: functions[0].function_records.memory.peaks[0].peak_bytes = 32
 
-# CASE3-NOT: allocation_over_bound{{.*}}
 # CASE3: allocation_over_bound = []
-# CASE3-NOT: allocation_over_bound{{.*}}
-# CASE3-NOT: functions[0].function_records.memory.peaks{{.*}}
-# CASE3: functions[0].function_records.memory.peaks[0].capacity_bytes = {{.*}}
-# CASE3-NEXT: functions[0].function_records.memory.peaks[0].memory_level = "rmem"
-# CASE3-NEXT: functions[0].function_records.memory.peaks[0].peak_bytes = 256
-# CASE3-NEXT: functions[0].function_records.memory.peaks[0].persistent_bytes = {{.*}}
-# CASE3-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE3: functions[0].function_records.memory.peaks length = 1
+# CASE3: functions[0].function_records.memory.peaks[0].memory_level = "rmem"
+# CASE3: functions[0].function_records.memory.peaks[0].peak_bytes = 256
 
 """Three call edges share one recursively matched boundary contract."""
 

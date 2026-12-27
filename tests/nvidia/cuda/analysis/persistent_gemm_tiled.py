@@ -1,8 +1,6 @@
 # RUN: analyze %s:PersistentGemmTiled.gemm --units 0,0:1,0 | filecheck %s --check-prefix=CASE0 --match-full-lines
 
-# CASE0-NOT: allocation_over_bound{{.*}}
 # CASE0: allocation_over_bound = []
-# CASE0-NOT: allocation_over_bound{{.*}}
 # CASE0: details["PersistentGemmTiled.gemm"].loops.ki.trips = 128
 # CASE0: details["PersistentGemmTiled.gemm"].loops.mi.trips = 5
 # CASE0: details["PersistentGemmTiled.gemm"].loops.ni.trips = 6
@@ -28,20 +26,13 @@
 # CASE0: functions[0].function_records.memory.footprint.buffers.a.gmem.logical = 49152
 # CASE0: functions[0].function_records.memory.footprint.buffers.b.gmem.logical = 45056
 # CASE0: functions[0].function_records.memory.footprint.precision = "exact"
-# CASE0-NOT: functions[0].function_records.memory.peaks{{.*}}
-# CASE0: functions[0].function_records.memory.peaks[0].capacity_bytes = {{.*}}
-# CASE0-NEXT: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE0-NEXT: functions[0].function_records.memory.peaks[0].peak_bytes = 130940928
-# CASE0-NEXT: functions[0].function_records.memory.peaks[0].persistent_bytes = {{.*}}
-# CASE0-NEXT: functions[0].function_records.memory.peaks[1].capacity_bytes = {{.*}}
-# CASE0-NEXT: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
-# CASE0-NEXT: functions[0].function_records.memory.peaks[1].peak_bytes = 32768
-# CASE0-NEXT: functions[0].function_records.memory.peaks[1].persistent_bytes = {{.*}}
-# CASE0-NEXT: functions[0].function_records.memory.peaks[2].capacity_bytes = {{.*}}
-# CASE0-NEXT: functions[0].function_records.memory.peaks[2].memory_level = "smem"
-# CASE0-NEXT: functions[0].function_records.memory.peaks[2].peak_bytes = 8192
-# CASE0-NEXT: functions[0].function_records.memory.peaks[2].persistent_bytes = {{.*}}
-# CASE0-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE0: functions[0].function_records.memory.peaks length = 3
+# CASE0: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE0: functions[0].function_records.memory.peaks[0].peak_bytes = 130940928
+# CASE0: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE0: functions[0].function_records.memory.peaks[1].peak_bytes = 32768
+# CASE0: functions[0].function_records.memory.peaks[2].memory_level = "smem"
+# CASE0: functions[0].function_records.memory.peaks[2].peak_bytes = 8192
 
 """Persistent GEMM with a two-dimensional rectangular CTA schedule."""
 

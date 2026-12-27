@@ -1,22 +1,13 @@
 # RUN: analyze %s:VaryingRingBitcast.gemm --cli-source %s:VaryingRingBitcast.gemm | filecheck %s --check-prefix=CASE0 --match-full-lines
 
-# CASE0-NOT: allocation_over_bound{{.*}}
 # CASE0: allocation_over_bound = []
-# CASE0-NOT: allocation_over_bound{{.*}}
-# CASE0-NOT: functions[0].function_records.memory.peaks{{.*}}
-# CASE0: functions[0].function_records.memory.peaks[0].capacity_bytes = {{.*}}
-# CASE0-NEXT: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE0-NEXT: functions[0].function_records.memory.peaks[0].peak_bytes = 90112
-# CASE0-NEXT: functions[0].function_records.memory.peaks[0].persistent_bytes = {{.*}}
-# CASE0-NEXT: functions[0].function_records.memory.peaks[1].capacity_bytes = {{.*}}
-# CASE0-NEXT: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
-# CASE0-NEXT: functions[0].function_records.memory.peaks[1].peak_bytes = 8192
-# CASE0-NEXT: functions[0].function_records.memory.peaks[1].persistent_bytes = {{.*}}
-# CASE0-NEXT: functions[0].function_records.memory.peaks[2].capacity_bytes = {{.*}}
-# CASE0-NEXT: functions[0].function_records.memory.peaks[2].memory_level = "smem"
-# CASE0-NEXT: functions[0].function_records.memory.peaks[2].peak_bytes = 36864
-# CASE0-NEXT: functions[0].function_records.memory.peaks[2].persistent_bytes = {{.*}}
-# CASE0-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE0: functions[0].function_records.memory.peaks length = 3
+# CASE0: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE0: functions[0].function_records.memory.peaks[0].peak_bytes = 90112
+# CASE0: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE0: functions[0].function_records.memory.peaks[1].peak_bytes = 8192
+# CASE0: functions[0].function_records.memory.peaks[2].memory_level = "smem"
+# CASE0: functions[0].function_records.memory.peaks[2].peak_bytes = 36864
 
 """Each CTA holds its own swizzled K ring in shared memory; the WGMMA reads it through a bitcast.
 

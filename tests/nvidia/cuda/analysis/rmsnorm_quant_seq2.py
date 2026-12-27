@@ -1,24 +1,17 @@
 # RUN: analyze %s:RmsnormQuantSeq2Module.rmsnorm_quant_seq_2 --details scopes | filecheck %s --check-prefix=CASE0 --match-full-lines
 
-# CASE0-NOT: allocation_over_bound{{.*}}
 # CASE0: allocation_over_bound = []
-# CASE0-NOT: allocation_over_bound{{.*}}
 # CASE0: details["RmsnormQuantSeq2Module.rmsnorm_quant_seq_2"].last_used_at.a_reshaped = 21
 # CASE0: functions[0].calls[0].memory.buffer_bytes = null
 # CASE0: functions[0].calls[0].memory.offsets = []
 # CASE0: functions[0].calls[10].memory.buffer_bytes = null
 # CASE0: functions[0].calls[10].memory.offsets = []
 # CASE0: functions[0].calls[10].value = "a_reshaped:{{[0-9]+}}"
-# CASE0-NOT: functions[0].function_records.memory.peaks{{.*}}
-# CASE0: functions[0].function_records.memory.peaks[0].capacity_bytes = {{.*}}
-# CASE0-NEXT: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE0-NEXT: functions[0].function_records.memory.peaks[0].peak_bytes = 9312
-# CASE0-NEXT: functions[0].function_records.memory.peaks[0].persistent_bytes = {{.*}}
-# CASE0-NEXT: functions[0].function_records.memory.peaks[1].capacity_bytes = {{.*}}
-# CASE0-NEXT: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
-# CASE0-NEXT: functions[0].function_records.memory.peaks[1].peak_bytes = 24584
-# CASE0-NEXT: functions[0].function_records.memory.peaks[1].persistent_bytes = {{.*}}
-# CASE0-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE0: functions[0].function_records.memory.peaks length = 2
+# CASE0: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE0: functions[0].function_records.memory.peaks[0].peak_bytes = 9312
+# CASE0: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE0: functions[0].function_records.memory.peaks[1].peak_bytes = 24584
 
 """A CTA-scoped two-row RMS norm followed by blockwise FP8 quantization."""
 

@@ -8,15 +8,10 @@
 # RUN: roundtrip %t.py:CallChainBackward
 # RUN: analyze %t.py:CallChainBackward | filecheck %s --check-prefix=CASE0BACKWARD --match-full-lines
 
-# CASE0-NOT: allocation_over_bound{{.*}}
 # CASE0: allocation_over_bound = []
-# CASE0-NOT: allocation_over_bound{{.*}}
-# CASE0-NOT: functions[0].function_records.memory.peaks{{.*}}
-# CASE0: functions[0].function_records.memory.peaks[0].capacity_bytes = {{.*}}
-# CASE0-NEXT: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE0-NEXT: functions[0].function_records.memory.peaks[0].peak_bytes = 2048
-# CASE0-NEXT: functions[0].function_records.memory.peaks[0].persistent_bytes = {{.*}}
-# CASE0-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE0: functions[0].function_records.memory.peaks length = 1
+# CASE0: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE0: functions[0].function_records.memory.peaks[0].peak_bytes = 2048
 
 # CASE0FORWARD: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
 # CASE0FORWARD: functions[0].function_records.memory.peaks[0].peak_bytes = 2820

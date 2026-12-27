@@ -21,8 +21,12 @@ from tilefoundry.passes import transforms
 from tilefoundry.passes.transforms import differentiate
 from tilefoundry.schedule import finalize
 
-as_script = inspection.as_script
 verify = verifier.verify_module
+
+
+def as_script(module: core.Module, *others: core.Module, **options) -> str:
+    """Print one module or a tuple of modules through the inspection API."""
+    return inspection.as_script((module, *others) if others else module, **options)
 
 
 def lower(module: core.Module, dims: Mapping[str, int] | None = None) -> core.Module:
@@ -526,9 +530,9 @@ def annotated(module: core.Module) -> str:
 
 
 def _analysis_lines(value, path=""):
-    """Render sorted leaf paths, retaining empty containers as JSON values."""
+    """Render preorder container keys/lengths and leaf values at their full paths."""
     if isinstance(value, dict) and value:
-        return "".join(
+        return f"{path or '$'} keys = {json.dumps(sorted(value))}\n" + "".join(
             _analysis_lines(
                 value[key],
                 (f"{path}." if path else "") + key
@@ -538,7 +542,9 @@ def _analysis_lines(value, path=""):
             for key in sorted(value)
         )
     if isinstance(value, list) and value:
-        return "".join(_analysis_lines(item, f"{path}[{index}]") for index, item in enumerate(value))
+        return f"{path or '$'} length = {len(value)}\n" + "".join(
+            _analysis_lines(item, f"{path}[{index}]") for index, item in enumerate(value)
+        )
     return f"{path} = {json.dumps(value)}\n"
 
 

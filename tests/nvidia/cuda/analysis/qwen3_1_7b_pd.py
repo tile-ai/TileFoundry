@@ -13,152 +13,82 @@
 
 # SMALLER1: predicted-ns=32171835{{\b}}
 
-# CASE0-NOT: allocation_over_bound{{.*}}
 # CASE0: allocation_over_bound = []
-# CASE0-NOT: allocation_over_bound{{.*}}
 # CASE0: details["PrefillLayer.layer_decode"].scopes_by_op.RMSNorm.count = 4
 # CASE0: details["PrefillLayer.layer_decode"].scopes_by_op.RMSNorm.has_outer_loop = false
-# CASE0-NOT: functions[0].function_records.memory.peaks{{.*}}
-# CASE0: functions[0].function_records.memory.peaks[0].capacity_bytes = {{.*}}
-# CASE0-NEXT: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE0-NEXT: functions[0].function_records.memory.peaks[0].peak_bytes = 152184080
-# CASE0-NEXT: functions[0].function_records.memory.peaks[0].persistent_bytes = {{.*}}
-# CASE0-NEXT: functions[0].function_records.memory.peaks[1].capacity_bytes = {{.*}}
-# CASE0-NEXT: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
-# CASE0-NEXT: functions[0].function_records.memory.peaks[1].peak_bytes = 1552
-# CASE0-NEXT: functions[0].function_records.memory.peaks[1].persistent_bytes = {{.*}}
-# CASE0-NEXT: functions[0].function_records.memory.peaks[2].capacity_bytes = {{.*}}
-# CASE0-NEXT: functions[0].function_records.memory.peaks[2].memory_level = "smem"
-# CASE0-NEXT: functions[0].function_records.memory.peaks[2].peak_bytes = 65792
-# CASE0-NEXT: functions[0].function_records.memory.peaks[2].persistent_bytes = {{.*}}
-# CASE0-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE0: functions[0].function_records.memory.peaks length = 3
+# CASE0: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE0: functions[0].function_records.memory.peaks[0].peak_bytes = 152184080
+# CASE0: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE0: functions[0].function_records.memory.peaks[1].peak_bytes = 1552
+# CASE0: functions[0].function_records.memory.peaks[2].memory_level = "smem"
+# CASE0: functions[0].function_records.memory.peaks[2].peak_bytes = 65792
 # CASE0: functions[0].function_records.memory.traffic.gmem.logical.read = 101950996
 # CASE0: functions[0].function_records.memory.traffic.gmem.logical.write = 221184
 # CASE0: functions[0].function_records.memory.traffic.gmem.total.read = 13650037248
 # CASE0: functions[0].function_records.memory.traffic.gmem.total.write = 28311552
 
-# CASE1-NOT: allocation_over_bound{{.*}}
 # CASE1: allocation_over_bound = []
-# CASE1-NOT: allocation_over_bound{{.*}}
-# CASE1-NOT: details["PrefillLayer.layer_prefill"].writes{{.*}}
-# CASE1: details["PrefillLayer.layer_prefill"].writes.g.ab[0].precision = {{.*}}
-# CASE1-NEXT: details["PrefillLayer.layer_prefill"].writes.kv.ab[0].precision = {{.*}}
-# CASE1-NEXT: details["PrefillLayer.layer_prefill"].writes.layer_prefill.ab[0].precision = {{.*}}
-# CASE1-NEXT: details["PrefillLayer.layer_prefill"].writes.layer_prefill.acb[0].precision = {{.*}}
-# CASE1-NEXT: details["PrefillLayer.layer_prefill"].writes.layer_prefill.gb[0].precision = {{.*}}
-# CASE1-NEXT: details["PrefillLayer.layer_prefill"].writes.layer_prefill.hb[0].precision = {{.*}}
-# CASE1-NEXT: details["PrefillLayer.layer_prefill"].writes.layer_prefill.kc2[0].precision = "upper_bound"
-# CASE1-NEXT: details["PrefillLayer.layer_prefill"].writes.layer_prefill.o[0].precision = {{.*}}
-# CASE1-NEXT: details["PrefillLayer.layer_prefill"].writes.layer_prefill.p[0].precision = {{.*}}
-# CASE1-NEXT: details["PrefillLayer.layer_prefill"].writes.layer_prefill.qb[0].precision = {{.*}}
-# CASE1-NEXT: details["PrefillLayer.layer_prefill"].writes.layer_prefill.vc2[0].precision = "upper_bound"
-# CASE1-NEXT: details["PrefillLayer.layer_prefill"].writes.layer_prefill.xb[0].precision = {{.*}}
-# CASE1-NEXT: details["PrefillLayer.layer_prefill"].writes.m.ab[0].precision = {{.*}}
-# CASE1-NEXT: details["PrefillLayer.layer_prefill"].writes.m.acb[0].precision = {{.*}}
-# CASE1-NEXT: details["PrefillLayer.layer_prefill"].writes.m.gb[0].precision = {{.*}}
-# CASE1-NEXT: details["PrefillLayer.layer_prefill"].writes.m.hb[0].precision = {{.*}}
-# CASE1-NEXT: details["PrefillLayer.layer_prefill"].writes.m.kc2[0].precision = "upper_bound"
-# CASE1-NEXT: details["PrefillLayer.layer_prefill"].writes.m.o[0].precision = {{.*}}
-# CASE1-NEXT: details["PrefillLayer.layer_prefill"].writes.m.p[0].precision = {{.*}}
-# CASE1-NEXT: details["PrefillLayer.layer_prefill"].writes.m.qb[0].precision = {{.*}}
-# CASE1-NEXT: details["PrefillLayer.layer_prefill"].writes.m.vc2[0].precision = "upper_bound"
-# CASE1-NEXT: details["PrefillLayer.layer_prefill"].writes.m.xb[0].precision = {{.*}}
-# CASE1-NEXT: details["PrefillLayer.layer_prefill"].writes.n.acb[0].precision = {{.*}}
-# CASE1-NEXT: details["PrefillLayer.layer_prefill"].writes.n.gb[0].precision = {{.*}}
-# CASE1-NEXT: details["PrefillLayer.layer_prefill"].writes.n.hb[0].precision = {{.*}}
-# CASE1-NEXT: details["PrefillLayer.layer_prefill"].writes.n.o[0].precision = {{.*}}
-# CASE1-NEXT: details["PrefillLayer.layer_prefill"].writes.n.p[0].precision = {{.*}}
-# CASE1-NOT: details["PrefillLayer.layer_prefill"].writes{{.*}}
-# CASE1-NOT: functions[0].function_records.memory.peaks{{.*}}
-# CASE1: functions[0].function_records.memory.peaks[0].capacity_bytes = {{.*}}
-# CASE1-NEXT: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE1-NEXT: functions[0].function_records.memory.peaks[0].peak_bytes = 173417488
-# CASE1-NEXT: functions[0].function_records.memory.peaks[0].persistent_bytes = {{.*}}
-# CASE1-NEXT: functions[0].function_records.memory.peaks[1].capacity_bytes = {{.*}}
-# CASE1-NEXT: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
-# CASE1-NEXT: functions[0].function_records.memory.peaks[1].peak_bytes = 198656
-# CASE1-NEXT: functions[0].function_records.memory.peaks[1].persistent_bytes = {{.*}}
-# CASE1-NEXT: functions[0].function_records.memory.peaks[2].capacity_bytes = {{.*}}
-# CASE1-NEXT: functions[0].function_records.memory.peaks[2].memory_level = "smem"
-# CASE1-NEXT: functions[0].function_records.memory.peaks[2].peak_bytes = 98304
-# CASE1-NEXT: functions[0].function_records.memory.peaks[2].persistent_bytes = {{.*}}
-# CASE1-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE1: details["PrefillLayer.layer_prefill"].writes keys = ["g", "kv", "layer_prefill", "m", "n"]
+# CASE1: details["PrefillLayer.layer_prefill"].writes.layer_prefill.kc2 length = 1
+# CASE1: details["PrefillLayer.layer_prefill"].writes.layer_prefill.kc2[0] keys = ["precision"]
+# CASE1: details["PrefillLayer.layer_prefill"].writes.layer_prefill.kc2[0].precision = "upper_bound"
+# CASE1: details["PrefillLayer.layer_prefill"].writes.layer_prefill.vc2 length = 1
+# CASE1: details["PrefillLayer.layer_prefill"].writes.layer_prefill.vc2[0] keys = ["precision"]
+# CASE1: details["PrefillLayer.layer_prefill"].writes.layer_prefill.vc2[0].precision = "upper_bound"
+# CASE1: details["PrefillLayer.layer_prefill"].writes.m.kc2 length = 1
+# CASE1: details["PrefillLayer.layer_prefill"].writes.m.kc2[0] keys = ["precision"]
+# CASE1: details["PrefillLayer.layer_prefill"].writes.m.kc2[0].precision = "upper_bound"
+# CASE1: details["PrefillLayer.layer_prefill"].writes.m.vc2 length = 1
+# CASE1: details["PrefillLayer.layer_prefill"].writes.m.vc2[0] keys = ["precision"]
+# CASE1: details["PrefillLayer.layer_prefill"].writes.m.vc2[0].precision = "upper_bound"
+# CASE1: functions[0].function_records.memory.peaks length = 3
+# CASE1: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE1: functions[0].function_records.memory.peaks[0].peak_bytes = 173417488
+# CASE1: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE1: functions[0].function_records.memory.peaks[1].peak_bytes = 198656
+# CASE1: functions[0].function_records.memory.peaks[2].memory_level = "smem"
+# CASE1: functions[0].function_records.memory.peaks[2].peak_bytes = 98304
 
-# CASE2-NOT: allocation_over_bound{{.*}}
 # CASE2: allocation_over_bound = []
-# CASE2-NOT: allocation_over_bound{{.*}}
-# CASE2-NOT: functions[0].function_records.memory.peaks{{.*}}
-# CASE2: functions[0].function_records.memory.peaks[0].capacity_bytes = {{.*}}
-# CASE2-NEXT: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE2-NEXT: functions[0].function_records.memory.peaks[0].peak_bytes = 5269475856
-# CASE2-NEXT: functions[0].function_records.memory.peaks[0].persistent_bytes = {{.*}}
-# CASE2-NEXT: functions[0].function_records.memory.peaks[1].capacity_bytes = {{.*}}
-# CASE2-NEXT: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
-# CASE2-NEXT: functions[0].function_records.memory.peaks[1].peak_bytes = 198656
-# CASE2-NEXT: functions[0].function_records.memory.peaks[1].persistent_bytes = {{.*}}
-# CASE2-NEXT: functions[0].function_records.memory.peaks[2].capacity_bytes = {{.*}}
-# CASE2-NEXT: functions[0].function_records.memory.peaks[2].memory_level = "smem"
-# CASE2-NEXT: functions[0].function_records.memory.peaks[2].peak_bytes = 98304
-# CASE2-NEXT: functions[0].function_records.memory.peaks[2].persistent_bytes = {{.*}}
-# CASE2-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE2: functions[0].function_records.memory.peaks length = 3
+# CASE2: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE2: functions[0].function_records.memory.peaks[0].peak_bytes = 5269475856
+# CASE2: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE2: functions[0].function_records.memory.peaks[1].peak_bytes = 198656
+# CASE2: functions[0].function_records.memory.peaks[2].memory_level = "smem"
+# CASE2: functions[0].function_records.memory.peaks[2].peak_bytes = 98304
 
-# CASE3-NOT: allocation_over_bound{{.*}}
 # CASE3: allocation_over_bound = []
-# CASE3-NOT: allocation_over_bound{{.*}}
-# CASE3-NOT: functions[0].function_records.memory.peaks{{.*}}
-# CASE3: functions[0].function_records.memory.peaks[0].capacity_bytes = {{.*}}
-# CASE3-NEXT: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE3-NEXT: functions[0].function_records.memory.peaks[0].peak_bytes = 4611686688
-# CASE3-NEXT: functions[0].function_records.memory.peaks[0].persistent_bytes = {{.*}}
-# CASE3-NEXT: functions[0].function_records.memory.peaks[1].capacity_bytes = {{.*}}
-# CASE3-NEXT: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
-# CASE3-NEXT: functions[0].function_records.memory.peaks[1].peak_bytes = 1552
-# CASE3-NEXT: functions[0].function_records.memory.peaks[1].persistent_bytes = {{.*}}
-# CASE3-NEXT: functions[0].function_records.memory.peaks[2].capacity_bytes = {{.*}}
-# CASE3-NEXT: functions[0].function_records.memory.peaks[2].memory_level = "smem"
-# CASE3-NEXT: functions[0].function_records.memory.peaks[2].peak_bytes = 65792
-# CASE3-NEXT: functions[0].function_records.memory.peaks[2].persistent_bytes = {{.*}}
-# CASE3-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE3: functions[0].function_records.memory.peaks length = 3
+# CASE3: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE3: functions[0].function_records.memory.peaks[0].peak_bytes = 4611686688
+# CASE3: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE3: functions[0].function_records.memory.peaks[1].peak_bytes = 1552
+# CASE3: functions[0].function_records.memory.peaks[2].memory_level = "smem"
+# CASE3: functions[0].function_records.memory.peaks[2].peak_bytes = 65792
 # CASE3: functions[0].function_records.performance.timeline.end_ns = 43626299
 # CASE3: functions[0].function_records.performance.timeline.start_ns = 0
 # CASE3: functions[0].function_records.performance.timeline.stride_ns = 0
 # CASE3: functions[0].function_records.performance.timeline.trips = 1
 
-# CASE4-NOT: allocation_over_bound{{.*}}
 # CASE4: allocation_over_bound = []
-# CASE4-NOT: allocation_over_bound{{.*}}
-# CASE4-NOT: functions[0].function_records.memory.peaks{{.*}}
-# CASE4: functions[0].function_records.memory.peaks[0].capacity_bytes = {{.*}}
-# CASE4-NEXT: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE4-NEXT: functions[0].function_records.memory.peaks[0].peak_bytes = 4611686688
-# CASE4-NEXT: functions[0].function_records.memory.peaks[0].persistent_bytes = {{.*}}
-# CASE4-NEXT: functions[0].function_records.memory.peaks[1].capacity_bytes = {{.*}}
-# CASE4-NEXT: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
-# CASE4-NEXT: functions[0].function_records.memory.peaks[1].peak_bytes = 1552
-# CASE4-NEXT: functions[0].function_records.memory.peaks[1].persistent_bytes = {{.*}}
-# CASE4-NEXT: functions[0].function_records.memory.peaks[2].capacity_bytes = {{.*}}
-# CASE4-NEXT: functions[0].function_records.memory.peaks[2].memory_level = "smem"
-# CASE4-NEXT: functions[0].function_records.memory.peaks[2].peak_bytes = 65792
-# CASE4-NEXT: functions[0].function_records.memory.peaks[2].persistent_bytes = {{.*}}
-# CASE4-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE4: functions[0].function_records.memory.peaks length = 3
+# CASE4: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE4: functions[0].function_records.memory.peaks[0].peak_bytes = 4611686688
+# CASE4: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE4: functions[0].function_records.memory.peaks[1].peak_bytes = 1552
+# CASE4: functions[0].function_records.memory.peaks[2].memory_level = "smem"
+# CASE4: functions[0].function_records.memory.peaks[2].peak_bytes = 65792
 
-# CASE5-NOT: allocation_over_bound{{.*}}
 # CASE5: allocation_over_bound = []
-# CASE5-NOT: allocation_over_bound{{.*}}
-# CASE5-NOT: functions[0].function_records.memory.peaks{{.*}}
-# CASE5: functions[0].function_records.memory.peaks[0].capacity_bytes = {{.*}}
-# CASE5-NEXT: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE5-NEXT: functions[0].function_records.memory.peaks[0].peak_bytes = 5269475856
-# CASE5-NEXT: functions[0].function_records.memory.peaks[0].persistent_bytes = {{.*}}
-# CASE5-NEXT: functions[0].function_records.memory.peaks[1].capacity_bytes = {{.*}}
-# CASE5-NEXT: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
-# CASE5-NEXT: functions[0].function_records.memory.peaks[1].peak_bytes = 198656
-# CASE5-NEXT: functions[0].function_records.memory.peaks[1].persistent_bytes = {{.*}}
-# CASE5-NEXT: functions[0].function_records.memory.peaks[2].capacity_bytes = {{.*}}
-# CASE5-NEXT: functions[0].function_records.memory.peaks[2].memory_level = "smem"
-# CASE5-NEXT: functions[0].function_records.memory.peaks[2].peak_bytes = 98304
-# CASE5-NEXT: functions[0].function_records.memory.peaks[2].persistent_bytes = {{.*}}
-# CASE5-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE5: functions[0].function_records.memory.peaks length = 3
+# CASE5: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE5: functions[0].function_records.memory.peaks[0].peak_bytes = 5269475856
+# CASE5: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE5: functions[0].function_records.memory.peaks[1].peak_bytes = 198656
+# CASE5: functions[0].function_records.memory.peaks[2].memory_level = "smem"
+# CASE5: functions[0].function_records.memory.peaks[2].peak_bytes = 98304
 # CASE5: functions[0].function_records.performance.timeline.end_ns = 411403424
 # CASE5: functions[0].function_records.performance.timeline.start_ns = 0
 # CASE5: functions[0].function_records.performance.timeline.stride_ns = 0

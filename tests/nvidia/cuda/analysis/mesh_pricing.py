@@ -2,9 +2,7 @@
 # RUN: analyze %s:SharedWindow.f --cli-source %s:SharedWindow.f | filecheck %s --check-prefix=CASE1 --match-full-lines
 # RUN: analyze %s:UnderFilled.f --cli-source %s:UnderFilled.f | filecheck %s --check-prefix=CASE2 --match-full-lines
 
-# CASE0-NOT: allocation_over_bound{{.*}}
 # CASE0: allocation_over_bound = []
-# CASE0-NOT: allocation_over_bound{{.*}}
 # CASE0: functions[0].calls[0].memory.traffic.gmem.logical.read = 0
 # CASE0: functions[0].calls[0].memory.traffic.gmem.logical.write = 1024
 # CASE0: functions[0].calls[0].memory.traffic.gmem.per_unit[0].read = 0
@@ -23,20 +21,13 @@
 # CASE0: functions[0].calls[2].performance.timeline.stride_ns = 0
 # CASE0: functions[0].calls[2].performance.timeline.trips = 1
 # CASE0: functions[0].calls[2].value = "{{v[0-9]+}}:{{[0-9]+}}"
-# CASE0-NOT: functions[0].function_records.memory.peaks{{.*}}
-# CASE0: functions[0].function_records.memory.peaks[0].capacity_bytes = {{.*}}
-# CASE0-NEXT: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE0-NEXT: functions[0].function_records.memory.peaks[0].peak_bytes = 1280
-# CASE0-NEXT: functions[0].function_records.memory.peaks[0].persistent_bytes = {{.*}}
-# CASE0-NEXT: functions[0].function_records.memory.peaks[1].capacity_bytes = {{.*}}
-# CASE0-NEXT: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
-# CASE0-NEXT: functions[0].function_records.memory.peaks[1].peak_bytes = 0
-# CASE0-NEXT: functions[0].function_records.memory.peaks[1].persistent_bytes = {{.*}}
-# CASE0-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE0: functions[0].function_records.memory.peaks length = 2
+# CASE0: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE0: functions[0].function_records.memory.peaks[0].peak_bytes = 1280
+# CASE0: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE0: functions[0].function_records.memory.peaks[1].peak_bytes = 0
 
-# CASE1-NOT: allocation_over_bound{{.*}}
 # CASE1: allocation_over_bound = []
-# CASE1-NOT: allocation_over_bound{{.*}}
 # CASE1: functions[0].calls[0].memory.traffic.gmem.logical.read = 0
 # CASE1: functions[0].calls[0].memory.traffic.gmem.logical.write = 1024
 # CASE1: functions[0].calls[0].memory.traffic.gmem.per_unit[0].read = 0
@@ -55,20 +46,13 @@
 # CASE1: functions[0].calls[1].performance.timeline.stride_ns = 3
 # CASE1: functions[0].calls[1].performance.timeline.trips = 4
 # CASE1: functions[0].calls[1].value = "out_2:{{[0-9]+}}"
-# CASE1-NOT: functions[0].function_records.memory.peaks{{.*}}
-# CASE1: functions[0].function_records.memory.peaks[0].capacity_bytes = {{.*}}
-# CASE1-NEXT: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE1-NEXT: functions[0].function_records.memory.peaks[0].peak_bytes = 1280
-# CASE1-NEXT: functions[0].function_records.memory.peaks[0].persistent_bytes = {{.*}}
-# CASE1-NEXT: functions[0].function_records.memory.peaks[1].capacity_bytes = {{.*}}
-# CASE1-NEXT: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
-# CASE1-NEXT: functions[0].function_records.memory.peaks[1].peak_bytes = 0
-# CASE1-NEXT: functions[0].function_records.memory.peaks[1].persistent_bytes = {{.*}}
-# CASE1-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE1: functions[0].function_records.memory.peaks length = 2
+# CASE1: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE1: functions[0].function_records.memory.peaks[0].peak_bytes = 1280
+# CASE1: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE1: functions[0].function_records.memory.peaks[1].peak_bytes = 0
 
-# CASE2-NOT: allocation_over_bound{{.*}}
 # CASE2: allocation_over_bound = []
-# CASE2-NOT: allocation_over_bound{{.*}}
 # CASE2: functions[0].calls[0].performance.timeline.end_ns = 354
 # CASE2: functions[0].calls[0].performance.timeline.start_ns = 0
 # CASE2: functions[0].calls[0].performance.timeline.stride_ns = 0
@@ -79,16 +63,11 @@
 # CASE2: functions[0].calls[1].performance.timeline.stride_ns = 0
 # CASE2: functions[0].calls[1].performance.timeline.trips = 1
 # CASE2: functions[0].calls[1].value = "{{v[0-9]+}}:{{[0-9]+}}"
-# CASE2-NOT: functions[0].function_records.memory.peaks{{.*}}
-# CASE2: functions[0].function_records.memory.peaks[0].capacity_bytes = {{.*}}
-# CASE2-NEXT: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE2-NEXT: functions[0].function_records.memory.peaks[0].peak_bytes = 1310720
-# CASE2-NEXT: functions[0].function_records.memory.peaks[0].persistent_bytes = {{.*}}
-# CASE2-NEXT: functions[0].function_records.memory.peaks[1].capacity_bytes = {{.*}}
-# CASE2-NEXT: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
-# CASE2-NEXT: functions[0].function_records.memory.peaks[1].peak_bytes = 16384
-# CASE2-NEXT: functions[0].function_records.memory.peaks[1].persistent_bytes = {{.*}}
-# CASE2-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE2: functions[0].function_records.memory.peaks length = 2
+# CASE2: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE2: functions[0].function_records.memory.peaks[0].peak_bytes = 1310720
+# CASE2: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE2: functions[0].function_records.memory.peaks[1].peak_bytes = 16384
 # CASE2: functions[0].function_records.performance.wave[0] = 40
 # CASE2: functions[0].function_records.performance.wave[1] = 132
 
