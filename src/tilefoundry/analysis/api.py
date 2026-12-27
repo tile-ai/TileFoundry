@@ -112,11 +112,8 @@ def default_topology(module: core.Module) -> str | None:
     if not topologies:
         return None
     facts = module.resolve_target().get_facts(target.TopologyFacts)
-    for topology in topologies:
-        limits = facts.topology(topology.name)
-        if limits is not None and limits.max_physical_units is not None:
-            return topology.name
-    return topologies[0].name
+    counted = {limits.name for limits in facts.topologies if limits.max_physical_units is not None}
+    return next((level.name for level in topologies if level.name in counted), topologies[0].name)
 
 
 def build_context(

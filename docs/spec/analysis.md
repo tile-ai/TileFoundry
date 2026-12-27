@@ -135,9 +135,9 @@ name:
     metadata-free traversal of the derived program answers all of them.
     Performance readiness requires a selected topology whose
     `TopologyLimits.max_physical_units` is a positive integer and one-unit
-    `PerformanceServiceFacts` stated for that same topology. Every nonzero
-    compute dtype and service in the program MUST have a positive one-unit
-    rate before any analysis writes Metadata. Failing performance readiness
+    `PerformanceServiceFacts` stated for that same topology. The program
+    states where an occurrence runs, so that checker visits no occurrence. Where
+    the buffers go is not a readiness question. Failing performance readiness
     MUST NOT make the program invalid for `compute-cost`, `memory`, or `roofline`.
   - Global logical work, per-unit work, and lifetime order MUST remain
     target-independent. Physical capacity, hierarchy relationships, and
