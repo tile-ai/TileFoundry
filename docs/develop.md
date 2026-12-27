@@ -162,7 +162,6 @@ short bullet list — keep it that way.
   private calls, object identity, counts, or names merely to prevent a future
   refactor.
 
-
 Write a test as a program. Follow LLVM's lit and FileCheck conventions: one file
 per test, `# RUN:` and `# CHECK:` in the file, helper files in `Inputs/`.
 

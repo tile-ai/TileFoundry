@@ -40,8 +40,6 @@ def mesh_slice_start() -> Path:
     return _fixture_path("placed", "mesh_slice_start.py")
 
 
-
-
 @pytest.fixture(scope="module")
 def dynamic_trip_count() -> Path:
     return Path(__file__).parents[1] / "analysis/dynamic_trip_count.py"
