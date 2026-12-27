@@ -305,11 +305,12 @@ def test_stmt_walk_stays_in_the_stmt_tree_and_shares_unchanged_siblings() -> Non
 
 
 def test_stmt_expr_visitor_reads_control_fields_before_bodies_and_keeps_each_use() -> None:
-    """Read control fields before bodies, once per use.
+    """Read statement expressions in field order, excluding binding-site Vars.
 
     [visitor-mutator §5](docs/spec/visitor-mutator.md#5-stmtvisitort--stmtexprvisitort--stmtmutator)
     """
     start, stop, step = (_const(value, _i32()) for value in (0, 8, 2))
+    value, binder = _const(7, _i32()), _var("bound", _i32())
     condition = _var("condition", types.TensorType.from_scalar(expr.DType.from_name("bool")))
     statement = core.For(
         induction_var=_var("i", _i32()),
@@ -317,6 +318,7 @@ def test_stmt_expr_visitor_reads_control_fields_before_bodies_and_keeps_each_use
         stop=stop,
         step=step,
         body=core.Sequential((
+            core.LetStmt(var=binder, value=value),
             core.If(
                 cond=condition,
                 then_body=core.Sequential((
@@ -334,7 +336,8 @@ def test_stmt_expr_visitor_reads_control_fields_before_bodies_and_keeps_each_use
 
     seen = []
     ReadExpressions().visit(statement, seen)
-    expected = [start, stop, step, condition, condition]
+    expected = [start, stop, step, value, condition, condition]
+    assert all(node is not binder for node in seen)
     assert len(seen) == len(expected)
     assert all(actual is wanted for actual, wanted in zip(seen, expected, strict=True))
 
