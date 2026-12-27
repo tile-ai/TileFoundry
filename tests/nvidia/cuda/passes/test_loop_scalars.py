@@ -11,18 +11,16 @@ import pytest
 import torch
 
 import tilefoundry
-from tilefoundry import analysis, cli
+from tests.common import lower
+from tilefoundry import cli
 from tilefoundry.passes import transforms
-from tilefoundry.schedule import finalize
 
 FIXTURE = Path(__file__).parents[1] / "fixtures/passes/loop_scalars.py"
 
 
 def _finalized(name: str):
     module = cli.load_authored_ir(f"{FIXTURE}:{name}")
-    return finalize(
-        analysis.analyze(*analysis.check_program(module, module.entry_function()), analysis=("memory", "sync"))
-    )
+    return lower(module)
 
 
 @pytest.mark.sm89

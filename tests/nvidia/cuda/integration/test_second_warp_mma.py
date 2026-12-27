@@ -12,8 +12,8 @@ import pytest
 import torch
 
 import tilefoundry
-from tilefoundry import analysis, cli
-from tilefoundry.schedule import finalize
+from tests.common import lower
+from tilefoundry import cli
 
 FIXTURE = Path(__file__).parents[1] / "fixtures" / "integration" / "second_warp_mma.py"
 
@@ -22,8 +22,7 @@ FIXTURE = Path(__file__).parents[1] / "fixtures" / "integration" / "second_warp_
 def test_the_second_warp_of_two_matches_on_the_card():
     """Integer-valued bf16 operands keep every partial sum exact."""
     module = cli.load_authored_ir(f"{FIXTURE}:SecondWarpMma")
-    checked = analysis.check_program(module, module.entry_function())
-    compiled = tilefoundry.build(finalize(analysis.analyze(*checked, analysis=("memory", "sync"))))
+    compiled = tilefoundry.build(lower(module))
     lhs, rhs = module.entry_function().params
     (m, k), (_, n) = lhs.type.shape, rhs.type.shape
     generator = torch.Generator().manual_seed(0)

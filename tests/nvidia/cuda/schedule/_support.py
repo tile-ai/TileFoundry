@@ -9,12 +9,11 @@ from pathlib import Path
 
 import torch
 
-from tilefoundry import analysis
+from tests.common import lower
 from tilefoundry.interfaces import evaluator, schedule, verify
 from tilefoundry.ir import core, expr, hir, pattern, tir, types
 from tilefoundry.ir.hir import tensor
 from tilefoundry.ir.tir import memory
-from tilefoundry.schedule import finalize
 
 
 def _region_key(region: core.MeshRegion, occurrences: dict[str, int]) -> str:
@@ -179,9 +178,7 @@ class _RetainedStatements(core.StmtVisitor[None]):
 
 
 def _finalized(module):
-    authored = module.entry_function()
-    result = analysis.analyze(*analysis.check_program(module, authored), analysis=("memory", "sync"))
-    return finalize(result)
+    return lower(module)
 
 
 def _copy_schedule_call(

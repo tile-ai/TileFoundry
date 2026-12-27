@@ -8,8 +8,8 @@ import pytest
 import torch
 
 import tilefoundry
-from tilefoundry import analysis, cli
-from tilefoundry.schedule import finalize
+from tests.common import lower
+from tilefoundry import cli
 
 FIXTURE = Path(__file__).parents[1] / "fixtures" / "integration" / "sm89_atom_windows.py"
 ROWS = FIXTURE.with_name("register_rows.py")
@@ -18,8 +18,7 @@ NESTED = FIXTURE.with_name("nested_windows.py")
 
 def _lowered(name, fixture=FIXTURE):
     module = cli.load_authored_ir(f"{fixture}:{name}")
-    checked = analysis.check_program(module, module.entry_function())
-    return module, finalize(analysis.analyze(*checked, analysis=("memory", "sync")))
+    return module, lower(module)
 
 
 @pytest.mark.sm89

@@ -9,6 +9,7 @@ from textwrap import dedent
 
 import pytest
 
+from tests.common import lower
 from tilefoundry import analysis, cli, inspection, verifier
 from tilefoundry import codegen as core_codegen
 from tilefoundry.ir import core, expr, types
@@ -146,9 +147,7 @@ def kernel_source(module) -> str:
 def test_a_lowered_loop_index_keeps_the_range_of_its_hir_index() -> None:
     """The ring slot of row ``i`` of ``range(4)`` is ``i % 3``, which truncates as it floors."""
     module = cli.load_authored_ir(f"{FIXTURES / 'passes/sync_staged_kept.py'}:CopyInInnerLoop")
-    lowered = finalize(
-        analysis.analyze(*analysis.check_program(module, module.entry_function()), analysis=("memory", "sync"))
-    )
+    lowered = lower(module)
     assert re.search(r"ring_stages_\d+\[\(i_\d+ % 3\)\]", kernel_source(lowered))
 
 

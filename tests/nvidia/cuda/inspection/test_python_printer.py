@@ -12,12 +12,12 @@ from pathlib import Path
 
 import pytest
 
+from tests.common import lower
 from tests.core._corpus import Case, case, check_case, reload, special
-from tilefoundry import analysis, cli, inspection, passes, target, utils
+from tilefoundry import cli, inspection, passes, target, utils
 from tilefoundry.dsl import *
 from tilefoundry.interfaces import valuation
 from tilefoundry.ir import core, expr
-from tilefoundry.schedule import finalize
 from tilefoundry_nvidia.cuda import target as cuda_target
 
 FIXTURES = Path(__file__).parents[1] / "fixtures"
@@ -161,8 +161,7 @@ def _lowered(source: str) -> core.Module:
     entry = module.entry_function()
     if isinstance(entry, core.PrimFunction):
         return passes.default_pipeline(module).run(module)
-    checked = analysis.check_program(module, entry)
-    return finalize(analysis.analyze(*checked, analysis=("memory", "sync")))
+    return lower(module)
 
 
 def _difference(a, b, path: str) -> str | None:

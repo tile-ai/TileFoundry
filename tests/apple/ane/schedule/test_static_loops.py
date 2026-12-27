@@ -2,11 +2,11 @@
 
 import pytest
 
+from tests.common import lower
 from tests.core._corpus import reload
-from tilefoundry import analysis, inspection
+from tilefoundry import inspection
 from tilefoundry.dsl import Layout, Mesh, ModuleList, T, Tensor, Topology, func, module, tf
 from tilefoundry.ir import core
-from tilefoundry.schedule import finalize
 from tilefoundry_apple import ane
 from tilefoundry_apple.ane.codegen import module as ane_codegen
 
@@ -47,11 +47,6 @@ class Nested:
                     tile = tf.schedule((ys, tf.empty(Stored)), op=T.ane.store())
                     out = tf.insert_slice(out, tile, (0, 0, start, 0))
             return out
-
-
-def lower(program):
-    checked = analysis.check_program(program, program.entry_function())
-    return finalize(analysis.analyze(*checked, analysis="memory"))
 
 
 @pytest.mark.parametrize("program", (Looped, Nested), ids=("strided", "nested"))

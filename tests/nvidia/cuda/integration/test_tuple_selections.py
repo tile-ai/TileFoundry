@@ -13,8 +13,8 @@ import pytest
 import torch
 
 import tilefoundry
-from tilefoundry import analysis, cli, verifier
-from tilefoundry.schedule import finalize
+from tests.common import lower
+from tilefoundry import cli, verifier
 
 FIXTURE = Path(__file__).parents[1] / "fixtures" / "integration" / "tuple_selections.py"
 KERNELS = {
@@ -28,8 +28,7 @@ KERNELS = {
 
 def _lowered(name):
     module = cli.load_authored_ir(f"{FIXTURE}:{name}")
-    checked = analysis.check_program(module, module.entry_function())
-    return finalize(analysis.analyze(*checked, analysis=("memory", "sync")))
+    return lower(module)
 
 
 @pytest.mark.parametrize("name", [*KERNELS, "ParameterPicks"])
