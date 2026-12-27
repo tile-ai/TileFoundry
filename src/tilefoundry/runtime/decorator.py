@@ -183,9 +183,8 @@ class Twin(Module):
     def weight_of(self, name: str):
         """Read one declared weight, narrow it to this unit, and memoize it.
 
-        A narrowed weight is copied out of the read it came from, so the whole
-        canonical tensor is released once the shard it contributed is held;
-        only a weight the mesh does not divide is kept as the read itself.
+        Release the resource's reference as soon as the read succeeds. A shard
+        is copied out of the canonical tensor before the local weight is held.
         """
         key = name
         try:
@@ -203,6 +202,7 @@ class Twin(Module):
             raise KeyError(
                 f"runtime.Module {self.name!r}: missing weight {name!r}"
             ) from error
+        self.resource.release(name)
         declared = self.module.weights[name]
         actual = evaluator.tensor_type_of(value, like=declared)
         if actual.shape != declared.shape:

@@ -29,10 +29,7 @@ def available() -> bool:
 
 def emit(lowered: core.Module) -> str:
     """Generate the entry's translation unit, which produces and validates its image."""
-    fn = lowered.entry_function()
-    signature = codegen.signature.called_as(fn, codegen.mangle(lowered, fn), target=fn.target)
-    ctx = codegen.EmitContext(codegen.registry, symbols={id(fn): signature}, target=fn.target)
-    return fn.target.resolve(codegen.LinkableModule, lowered, (fn,), ctx).source
+    return codegen.build_module(lowered)[0].source
 
 
 def strided(tensor):

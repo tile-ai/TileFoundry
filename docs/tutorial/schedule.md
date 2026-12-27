@@ -181,10 +181,6 @@ sed -n '/tf.matmul/,+4p; /refused.*T.binary/,+1p; /refused.*T.cast/,+1p' candida
 ```
 
 ```text
-    refused     T.binary
-                  mesh: Mesh((Topology("cta", 4352),), layout=(64, 68), names=("bm", "bn")) does not match Mesh(('thread',), ComposedLayout(None, p0, Layout((*execution_shape,), (*execution_strides,))))
-    refused     T.binary
-                  mesh: Mesh((Topology("cta", 4352),), layout=(64, 68), names=("bm", "bn")) does not match Mesh(('thread',), ComposedLayout(None, p0, Layout((*execution_shape,), (*execution_strides,))))
   part:31  tf.matmul  per cta  lhs=Tensor[(128, 64), "bf16", "smem"]  rhs=Tensor[(64, 256), "bf16", "smem"]  result=Tensor[(128, 256), "f32", "rmem"]
     refused     T.cuda.sm90.Wgmma  dtype=f16, form=SS, a_major=MN, b_major=MN
                   mesh: Mesh((Topology("cta", 4352),), layout=(64, 68), names=("bm", "bn")) does not match Mesh(('thread',), ComposedLayout(None, p0, Layout(((*g, 4, 8, 4),), ((*gs, 32, 4, 1),))))
@@ -320,7 +316,7 @@ class GEMM_8192X17408X5120_OPTIMAL:
                             lhs_ring = tf.empty(
                                 Tensor[
                                     (128, 64), "bf16",
-                                    (Layout(((2, 8, 8), (4, 16)), ((4096, 512, 64), (16, 1))) | Swizzle(3, 4, 3)) @ {cta.persistent @ V()},
+                                    (Layout(((2, 8, 8), (4, 16)), ((4096, 512, 64), (16, 1))) | Swizzle(3, 3, 3)) @ {cta.persistent @ V()},
                                     "smem",
                                 ],
                                 buffers=STAGES,
@@ -332,7 +328,7 @@ class GEMM_8192X17408X5120_OPTIMAL:
                             rhs_ring = tf.empty(
                                 Tensor[
                                     (64, 256), "bf16",
-                                    (Layout(((4, 2, 8), (4, 64)), ((4096, 512, 64), (1024, 1))) | Swizzle(3, 4, 3)) @ {cta.persistent @ V()},
+                                    (Layout(((4, 2, 8), (4, 64)), ((4096, 512, 64), (1024, 1))) | Swizzle(3, 3, 3)) @ {cta.persistent @ V()},
                                     "smem",
                                 ],
                                 buffers=STAGES,
@@ -354,7 +350,7 @@ class GEMM_8192X17408X5120_OPTIMAL:
                         staged_dst = tf.empty(
                             Tensor[
                                 (128, 256), "bf16",
-                                (Layout((128, (4, 64)), (64, (8192, 1))) | Swizzle(3, 4, 3)) @ {cta.persistent @ V()},
+                                (Layout((128, (4, 64)), (64, (8192, 1))) | Swizzle(3, 3, 3)) @ {cta.persistent @ V()},
                                 "smem",
                             ],
                         )
@@ -372,8 +368,8 @@ class GEMM_8192X17408X5120_OPTIMAL:
 
 ## 6. Finalize HIR into TIR
 
-Finalize the extracted program and inspect the beginning of its TIR, including
-persistent loops and buffer placements:
+Finalize the extracted program and inspect the beginning of its TIR, including the
+analysis report, persistent loops, and buffer placements:
 
 ```bash
 set -euo pipefail
@@ -397,7 +393,7 @@ from tilefoundry_nvidia import cuda
 class GEMM_8192X17408X5120_OPTIMAL:
     @prim_func(target=cuda.Target("nvidia.h200_sxm"))
     def gemm(
-        a: Tensor[(8192, 5120), "bf16"], b: Tensor[(5120, 17408), "bf16"], out: Tensor[(8192, 17408), "bf16"]
+        a: Tensor[(8192, 5120), "bf16"], b: Tensor[(5120, 17408), "bf16"], out: Tensor[(8192, 17408), "bf16"], a_map: Object["cuda.tensor_map"], b_map: Object["cuda.tensor_map"], out_map: Object["cuda.tensor_map"]
     ):
         with Mesh((Topology("cta", 132),), layout=(132,), names=("persistent",)) as cta:
             with Mesh(
@@ -407,21 +403,21 @@ class GEMM_8192X17408X5120_OPTIMAL:
                     98304,
                     dtype="bf16",
                     storage="smem",
-                    layout=Layout(((2, 8, 8), (4, 16)), ((4096, 512, 64), (16, 1))) | Swizzle(3, 4, 3),
+                    layout=Layout(((2, 8, 8), (4, 16)), ((4096, 512, 64), (16, 1))) | Swizzle(3, 3, 3),
                     shape=(128, 64),
                 )
                 lhs_ring_2 = T.tensor_view(
                     114688,
                     dtype="bf16",
                     storage="smem",
-                    layout=Layout(((2, 8, 8), (4, 16)), ((4096, 512, 64), (16, 1))) | Swizzle(3, 4, 3),
+                    layout=Layout(((2, 8, 8), (4, 16)), ((4096, 512, 64), (16, 1))) | Swizzle(3, 3, 3),
                     shape=(128, 64),
                 )
                 lhs_ring_3 = T.tensor_view(
                     131072,
                     dtype="bf16",
                     storage="smem",
-                    layout=Layout(((2, 8, 8), (4, 16)), ((4096, 512, 64), (16, 1))) | Swizzle(3, 4, 3),
+                    layout=Layout(((2, 8, 8), (4, 16)), ((4096, 512, 64), (16, 1))) | Swizzle(3, 3, 3),
                     shape=(128, 64),
                 )
                 lhs_ring_stages = (
@@ -433,21 +429,21 @@ class GEMM_8192X17408X5120_OPTIMAL:
                     0,
                     dtype="bf16",
                     storage="smem",
-                    layout=Layout(((4, 2, 8), (4, 64)), ((4096, 512, 64), (1024, 1))) | Swizzle(3, 4, 3),
+                    layout=Layout(((4, 2, 8), (4, 64)), ((4096, 512, 64), (1024, 1))) | Swizzle(3, 3, 3),
                     shape=(64, 256),
                 )
                 rhs_ring_2 = T.tensor_view(
                     32768,
                     dtype="bf16",
                     storage="smem",
-                    layout=Layout(((4, 2, 8), (4, 64)), ((4096, 512, 64), (1024, 1))) | Swizzle(3, 4, 3),
+                    layout=Layout(((4, 2, 8), (4, 64)), ((4096, 512, 64), (1024, 1))) | Swizzle(3, 3, 3),
                     shape=(64, 256),
                 )
                 rhs_ring_3 = T.tensor_view(
                     65536,
                     dtype="bf16",
                     storage="smem",
-                    layout=Layout(((4, 2, 8), (4, 64)), ((4096, 512, 64), (1024, 1))) | Swizzle(3, 4, 3),
+                    layout=Layout(((4, 2, 8), (4, 64)), ((4096, 512, 64), (1024, 1))) | Swizzle(3, 3, 3),
                     shape=(64, 256),
                 )
                 rhs_ring_stages = (
@@ -466,7 +462,7 @@ class GEMM_8192X17408X5120_OPTIMAL:
                             mesh=Mesh((Topology("cta", 132), Topology("thread", 384)), layout=ComposedLayout(
                                 inner=None,
                                 offset=128,
-                                outer=Layout((132, 2, 4, 8, 4), (384, 128, 32, 4, 1)),
+                                outer=Layout(((132,), (2, 4, 8, 4)), ((384,), (128, 32, 4, 1))),
                             ), names=("persistent", "group", "warp", "lane8", "lane4")),
                         ),
                             "rmem",
@@ -481,16 +477,16 @@ class GEMM_8192X17408X5120_OPTIMAL:
                         T.wgmma_wait_group(n=0)
                         T.sync(scope)
                         with scope[:1, :32] as scope_2:
+                            lhs_ring_4 = lhs_ring_stages[((((task - cta.persistent) // 132) * 80) + (k // 64)) % 3]
                             mbarriers = T.tensor_view(
                                 212992, dtype="i64", storage="smem", layout=(12,), shape=(12,)
                             )
-                            value = T.tensor_view(
-                                T.ptr_of(a[(((task // (68 * 16)) * 16) + (task % 16)) * 128:(((task // (68 * 16)) * 16) + (task % 16)) * 128 + 1, k:k + 1]),
-                                layout=((128, 64), (5120, 1)) @ {cta.persistent @ V()},
-                                shape=(128, 64),
+                            T.cuda.copy_async_tensor_tx(
+                                a_map,
+                                ((k + (655360 * task)) - (10485760 * (task // 16))) + (10485760 * (task // 1088)),
+                                lhs_ring_4,
+                                mbarriers,
                             )
-                            lhs_ring_4 = lhs_ring_stages[((((task - cta.persistent) // 132) * 80) + (k // 64)) % 3]
-                            T.copy_async_tensor_tx(value, lhs_ring_4, mbarriers)
 ```
 
 The three `g / bn / mi` loops and `cta.d0` survive lowering. The three RHS slots

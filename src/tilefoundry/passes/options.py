@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class Options:
-    """Whether the pipeline lowers HIR to TIR or leaves the program as authored."""
+    """Whether lowering writes function bodies, or leaves each launched one empty."""
 
     lower: bool = True
 

@@ -8,6 +8,7 @@ from typing import Union
 from tilefoundry.ir import expr
 
 from .layout import Layout
+from .object_type import ObjectType
 
 __all__ = ["ShapeDim", "TensorType", "TupleType", "Type"]
 
@@ -128,8 +129,8 @@ class TupleType:
     ``Evaluate(op, args)``.
     """
 
-    fields: tuple[Union["TensorType", "TupleType", "CallableType"], ...] = ()
+    fields: tuple[Union["TensorType", "TupleType", "CallableType", ObjectType], ...] = ()
     Void = VoidMember()
 
 
-Type = Union[TensorType, TupleType, "CallableType", "PointerType"]
+Type = Union[TensorType, TupleType, "CallableType", "PointerType", ObjectType]

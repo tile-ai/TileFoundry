@@ -198,10 +198,8 @@ def test_plain_window_enters_row_major() -> None:
 def test_parameter_copies_by_coordinate(name: str, by_columns: bool, target: cuda.Target) -> None:
     """A copy into a parameter lands every element at its own coordinate.
 
-    CUDA holds a parameter as one flat mode in memory order, while CuTe numbers
-    a (2, 4) view first mode fastest. Pairing the two by CuTe's number put
-    ``a[1, 0]`` where ``a[0, 1]`` belongs, and two parameters stored in
-    different orders were copied as raw memory.
+    The view and each parameter retain their typed layouts. A column-major
+    input and row-major output hold the same values at each coordinate.
     """
     module = cli.load_authored_ir(f"{OPS / 'parameter_copies.py'}:{name}")
     rm = tilefoundry.compile(retarget(module, target), target=target)

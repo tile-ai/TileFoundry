@@ -11,7 +11,7 @@ from typing import Sequence
 from tilefoundry import analysis
 from tilefoundry.ir import expr
 
-from .analyze import ANALYSES, EVIDENCE, guidance, run_authored_analysis
+from .analyze import ANALYSES, EVIDENCE, AnalysisTimeout, guidance, run_authored_analysis
 from .autodiff import run_autodiff
 from .check import add_arguments, run_check
 from .check import guidance as check_guidance
@@ -417,7 +417,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             operands=args.operands,
             dims=args.dim,
         )
-    except (analysis.Error, expr.VerifyError, OSError, TypeError, ValueError) as error:
+    except (AnalysisTimeout, analysis.Error, expr.VerifyError, OSError, TypeError, ValueError) as error:
         print(f"tilefoundry: error: {error}", file=sys.stderr)
         return 1
 

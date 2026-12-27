@@ -116,16 +116,14 @@ MOE = "moe"
 MOE_CASE = next(case for case in CASES if case.id.endswith("_moe"))
 
 
-def _moe(tf, work, source, step, want, *, args=None, refuse=False):
+def _moe(tf, work, source, args, want, *, refuse=False):
     """One `check` of the MoE block against the oracle for the token it was drawn for.
 
     A perturbed run is held to breaking *this* comparison, for the reason `_mla` gives:
     this block's parity bound is `3 * one_ulp_at(want)` = 0.0234 at an oracle whose
     largest entry is 1.70, so a tighter fixed bound would refuse an unperturbed run too.
     """
-    activations, weights = contract.split_by_declaration(
-        MOE_CASE, MOE, args if args is not None else step.args
-    )
+    activations, weights = contract.split_by_declaration(MOE_CASE, MOE, args)
     ask = contract.disagreed if refuse else contract.compared
     return ask(
         tf,
@@ -146,28 +144,34 @@ def test_moe_matches_hugging_face(tf, shipped_source, comparison_cache) -> None:
     The decode contract fixes one token, so four draws broaden expert selection.
     Three input perturbations must disagree at the published expert count. One test
     shares the expensive 256-expert block while retaining per-question failure lines.
+    Only the hidden token changes between draws, so all draws share the other files.
     """
     hf_moe = reference.build_hf_moe()
     source = shipped_source(MODEL)
     drawn = {}
+    shared = ()
     for act_seed in reference.MOE_DRAWS:
         step = reference.moe_inputs(act_seed=act_seed, hf_moe=hf_moe)
-        drawn[act_seed] = (step, reference.moe_oracle(step))
-        _moe(tf, comparison_cache, source, step, drawn[act_seed][1])
+        if not shared:
+            shared = tuple(contract.materialize_tensor(value, comparison_cache) for value in step.args[1:])
+        args = (step.args[0], *shared)
+        want = reference.moe_oracle(step)
+        drawn[act_seed] = (step, args, want)
+        _moe(tf, comparison_cache, source, args, want)
 
-    step, want = drawn[reference.ACTIVATION_SEED]
+    step, args, want = drawn[reference.ACTIVATION_SEED]
 
-    biasless = list(step.args)
+    biasless = list(args)
     biasless[3] = torch.zeros_like(step.args[3])
-    _moe(tf, comparison_cache, source, step, want, args=biasless, refuse=True)
+    _moe(tf, comparison_cache, source, biasless, want, refuse=True)
 
-    unscaled = list(step.args)
+    unscaled = list(args)
     unscaled[4] = torch.full_like(step.args[4], 1.0)
-    _moe(tf, comparison_cache, source, step, want, args=unscaled, refuse=True)
+    _moe(tf, comparison_cache, source, unscaled, want, refuse=True)
 
-    unshared = list(step.args)
+    unshared = list(args)
     unshared[8] = torch.zeros_like(step.args[8])
-    _moe(tf, comparison_cache, source, step, want, args=unshared, refuse=True)
+    _moe(tf, comparison_cache, source, unshared, want, refuse=True)
 
 
 test_model_analysis, test_model_ceiling = contract.analysis_tests(MODEL)

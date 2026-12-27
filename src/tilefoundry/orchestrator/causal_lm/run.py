@@ -8,6 +8,7 @@ from pathlib import Path
 import torch
 from transformers import AutoTokenizer
 
+from tilefoundry.interfaces import evaluator
 from tilefoundry.ir.core import Module, instances
 from tilefoundry.runtime import SafetensorsResource
 
@@ -56,13 +57,14 @@ def main(argv: list[str] | None = None) -> int:
         SafetensorsResource(str(args.ckpt), device=device, alias=hf_alias(model.config))
     )
     tokenizer = AutoTokenizer.from_pretrained(args.ckpt)
-    decoded = decode(
-        loaded,
-        tokenizer,
-        args.prompt,
-        max_new=args.max_new_tokens,
-        device=device,
-    )
+    with evaluator.Scope(resource="resident"):
+        decoded = decode(
+            loaded,
+            tokenizer,
+            args.prompt,
+            max_new=args.max_new_tokens,
+            device=device,
+        )
     print(decoded.text)
     print(f"{decoded.tokens / decoded.seconds:.1f} tok/s")
     return 0

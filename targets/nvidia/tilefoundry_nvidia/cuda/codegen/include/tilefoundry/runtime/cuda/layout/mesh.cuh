@@ -56,6 +56,12 @@ template <class TLayout, TopologyLevel... Topos> struct Mesh {
     }
 };
 
+/// Construct a mesh with the supplied layout and topology order.
+template <TopologyLevel... Topos, class Layout>
+CUTE_HOST_DEVICE constexpr auto make_mesh_from_layout(Layout const &layout) {
+    return Mesh<Layout, Topos...>{layout};
+}
+
 namespace detail {
 
 /// Where ``S`` sits in the pack, and ``sizeof...`` when it names no topology.

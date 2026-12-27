@@ -12,16 +12,47 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import subprocess
+import sys
 import tempfile
 import time
+from contextlib import chdir, contextmanager, redirect_stderr, redirect_stdout
+from io import StringIO
 from pathlib import Path
 
 import pytest
 
-from tilefoundry import dump, target
+
+def _prefer_wheel_packages() -> None:
+    if venv := os.environ.get("TF_SMOKE_VENV"):
+        sys.path[:0] = [str(path) for path in Path(venv).resolve().glob("lib/python*/site-packages")]
+
+
+def _spread_workers_across_devices() -> None:
+    """Rotate the visible cards so each worker gets its default without initializing CUDA."""
+    worker = os.environ.get("PYTEST_XDIST_WORKER")
+    if worker is None or not worker.startswith("gw"):
+        return
+    visible = os.environ.get("CUDA_VISIBLE_DEVICES")
+    if visible is None:
+        try:
+            import torch
+        except ImportError:
+            return
+        cards = [str(index) for index in range(torch.cuda.device_count())]
+    else:
+        cards = visible.split(",")
+    if len(cards) > 1:
+        first = int(worker[2:]) % len(cards)
+        os.environ["CUDA_VISIBLE_DEVICES"] = ",".join(cards[first:] + cards[:first])
+
+
+_prefer_wheel_packages()
+_spread_workers_across_devices()
 
 _RESULTS_ROOT = Path(__file__).resolve().parents[1] / "test_results"
 _SANITIZE = re.compile(r"[^A-Za-z0-9._-]+")
+_BUILTIN_TARGETS = pytest.StashKey()
 
 
 def pytest_configure(config) -> None:
@@ -35,6 +66,14 @@ def pytest_configure(config) -> None:
         return
     for lock in extensions.glob("*/lock"):
         lock.unlink(missing_ok=True)
+
+
+def pytest_sessionstart(session: pytest.Session) -> None:
+    """Capture the CLI's initial targets before collection imports test providers."""
+    from tilefoundry import target
+
+    target.load()
+    session.config.stash[_BUILTIN_TARGETS] = target.catalog.snapshot()
 
 
 def _use_shared_caches(root: Path, *, main: bool) -> None:
@@ -94,32 +133,10 @@ def _dump_relpath(nodeid: str, worker_id: str) -> Path:
     return Path(file_stem) / leaf
 
 
-def _spread_workers_across_devices() -> None:
-    """Give each xdist worker one CUDA device, round-robin.
-
-    Defaulting every worker to device 0 exhausts that card while others idle.
-    Called at import before tests touch CUDA. ``set_device`` is required because
-    workers have already imported torch, too late for ``CUDA_VISIBLE_DEVICES``.
-    """
-    worker = os.environ.get("PYTEST_XDIST_WORKER")
-    if worker is None or not worker.startswith("gw"):
-        return
-    try:
-        import torch
-    except ImportError:
-        return
-    if not torch.cuda.is_available():
-        return
-    count = torch.cuda.device_count()
-    if count > 1:
-        torch.cuda.set_device(int(worker[2:]) % count)
-
-
-_spread_workers_across_devices()
-
-
 @pytest.fixture(autouse=True)
 def _tilefoundry_dump_scope(request: pytest.FixtureRequest):
+    from tilefoundry import dump
+
     if request.node.get_closest_marker("no_dump") is not None:
         with dump.Scope(dumper=dump.NullDumper, flags=dump.Flags.NONE) as scope:
             yield scope
@@ -132,10 +149,88 @@ def _tilefoundry_dump_scope(request: pytest.FixtureRequest):
         yield scope
 
 
-@pytest.fixture(autouse=True)
-def _restore_target_registry():
+def _hardware_specs(kinds):
+    return {kind.hardware for kind in kinds if kind.hardware is not None}
+
+
+@contextmanager
+def _preserve_targets():
+    from tilefoundry import target
+
     saved = target.catalog.snapshot()
+    adopted = {spec: spec.adopted.copy() for spec in _hardware_specs(saved[0].values())}
     try:
         yield
     finally:
+        for spec in _hardware_specs(target.registered().values()) | adopted.keys():
+            for document in spec.adopted.difference(adopted.get(spec, ())):
+                spec.discard(document)
         target.catalog.restore(saved)
+
+
+@pytest.fixture(autouse=True)
+def _restore_target_registry():
+    with _preserve_targets():
+        yield
+
+
+@pytest.fixture(scope="session")
+def outside(tmp_path_factory) -> Path:
+    """A directory outside the checkout for command execution."""
+    return tmp_path_factory.mktemp("outside")
+
+
+@pytest.fixture
+def tf(outside: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest):
+    """Run one CLI command in this worker with isolated registration and output."""
+    import tilefoundry
+    from tilefoundry import cli, dump, target
+
+    builtin_targets = request.config.stash[_BUILTIN_TARGETS]
+    supplied = os.environ.get("TF_SMOKE_VENV")
+    venv = Path(supplied).resolve() if supplied else None
+    if venv is not None:
+        origin = Path(tilefoundry.__file__).resolve()
+        if not origin.is_relative_to(venv):
+            pytest.fail(f"TF_SMOKE_VENV={venv}: tilefoundry resolved outside the wheel environment: {origin}")
+
+    def run(*arguments: object) -> subprocess.CompletedProcess[str]:
+        argv = [str(argument) for argument in arguments]
+        stdout, stderr = StringIO(), StringIO()
+        modules = sys.modules.copy()
+        providers: set[str] = set()
+        load = cli.target.load_module
+
+        def load_provider(entry):
+            providers.add(entry.key)
+            return load(entry)
+
+        with monkeypatch.context() as patch, _preserve_targets(), chdir(outside):
+            target.catalog.restore(builtin_targets)
+            patch.setattr(cli.target, "load_module", load_provider)
+            patch.setattr(cli.target.known_module_targets, "by_module", {})
+            if venv is not None:
+                patch.setattr(sys, "prefix", str(venv))
+            try:
+                with redirect_stdout(stdout), redirect_stderr(stderr), dump.Scope(
+                    dumper=dump.NullDumper, flags=dump.Flags.NONE
+                ):
+                    try:
+                        returncode = cli.main(argv)
+                    except SystemExit as error:
+                        if error.code is None or isinstance(error.code, int):
+                            returncode = error.code or 0
+                        else:
+                            print(error.code, file=stderr)
+                            returncode = 1
+            finally:
+                if providers:
+                    for name in tuple(sys.modules):
+                        if any(name == provider or name.startswith(f"{provider}.") for provider in providers):
+                            if name in modules:
+                                sys.modules[name] = modules[name]
+                            else:
+                                sys.modules.pop(name, None)
+        return subprocess.CompletedProcess(argv, returncode, stdout.getvalue(), stderr.getvalue())
+
+    return run

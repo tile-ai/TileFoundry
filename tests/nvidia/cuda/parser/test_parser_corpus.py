@@ -8,7 +8,7 @@ import pytest
 
 from tests.core._corpus import case, cases
 from tests.core.parser._parser_case import ParserCase, check_parser_case, unique_parser_cases
-from tilefoundry import cli, codegen, parser, verifier
+from tilefoundry import cli, parser, verifier
 from tilefoundry.interfaces import valuation
 from tilefoundry.ir import core, expr, pattern, tir, types
 from tilefoundry.ir.hir import tensor
@@ -373,8 +373,6 @@ class IndexedLaunch(ParserCase):
             chosen = [core.resolve(module, ref)[1] for ref in refs]
             assert chosen == [scale.lookup("run"), shift.lookup("run")]
             assert chosen[0] is not chosen[1]
-        edges = codegen.build_context(module).launch_edges
-        assert [edge.callee for edge in edges] == chosen
         host = module.entry_function()
         dynamic = core.Evaluate(
             tir.launch.Launch(), (core.FunctionRef(("layers", None), "run"), *_evaluates(host)[0].args[1:])

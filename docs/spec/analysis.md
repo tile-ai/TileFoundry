@@ -828,8 +828,12 @@ class MemoryLevelPeak:
     live values in overlapping address intervals MUST belong to the same root.
     Otherwise analysis MUST raise `analysis.Error`. The error MUST identify both
     bindings, intervals, offsets, and level.
-  - Every placed offset MUST be aligned to the greater of 16 bytes and the
-    result element width. The copies of a staged result MUST be contiguous. Copy
+  - Every root's placed offset MUST be aligned to the maximum of 16 bytes,
+    its element width, and the `AddressAlignmentFacts` requirements of all
+    scheduled instruction operands backed by that root. The planner queries
+    the target with `AlignmentQuery(op, operand_name, operand_type)` before
+    allocation and preserves the maximum requirement across accepted aliases.
+    The copies of a staged result MUST be contiguous at that alignment. Copy
     `k` starts at the solved block offset plus `k * buffer_bytes`.
   - If mandatory aliases, alignment, and lifetime interference have no feasible
     joint address assignment, analysis MUST raise `analysis.Error`. Analysis MUST
@@ -1432,6 +1436,11 @@ does not model.
     `[start_ns + t*stride_ns, end_ns + t*stride_ns)`, for `0 <= t < trips`.
     The loop spans `trips * stride_ns`. A consumer of its yield MUST wait for
     that full span. Loop-invariant values remain single occurrences outside the loop.
+    In a loop nest the interval describes the first run of equally spaced
+    repetitions. If the outer body consists entirely of that run, its trip
+    count multiplies the run length. If other work separates runs, the inner
+    interval describes only the first run. The outer body and the Function
+    summary still include every run.
   - An ordering MUST NOT be inferred from an allocation. Which values share
     bytes is a plan's decision. No plan has been made.
   - Occurrences MUST be laid out in definition-relative order. Reordering

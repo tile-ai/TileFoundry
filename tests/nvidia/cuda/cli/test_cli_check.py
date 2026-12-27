@@ -35,6 +35,9 @@ class RecordingResource:
         self.asked.append(name)
         return self.inner.load(name)
 
+    def release(self, name):
+        self.inner.release(name)
+
     def load_group(self, name):
         return self.inner.load_group(name)
 

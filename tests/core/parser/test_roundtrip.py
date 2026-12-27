@@ -8,8 +8,9 @@ import pytest
 from tests.core._corpus import Case, case, check_case, reload, special
 from tilefoundry import inspection
 from tilefoundry.interfaces import valuation
-from tilefoundry.ir import expr
-from tilefoundry.ir.hir import math
+from tilefoundry.ir import core, expr, types
+from tilefoundry.ir import utils as ir_utils
+from tilefoundry.ir.hir import math, sharding
 
 FIXTURES = Path(__file__).parents[1] / "fixtures"
 GQA_DECODE = FIXTURES / "placed" / "gqa_decode.py"
@@ -126,6 +127,98 @@ class SliceLayouts(RoundtripCase):
         assert [param.type for param in again.entry_function().params] == [
             param.type for param in state.entry_function().params
         ]
+
+
+@case
+class StatedStrideSplit(RoundtripCase):
+    """A stated stride on a split axis spreads over the axis's factors.
+
+    See [shard §7.1.1](docs/spec/shard.md#711-layoutshape).
+    """
+
+    path: Path = FIXTURES / "parser" / "stated_stride_split.py"
+
+    def guard(self, state, problems):
+        layout = state.entry_function().params[0].type.layout
+        assert (layout.layout, layout.attrs) == (
+            types.Layout((4, 8, 2), (16, 2, 1)),
+            (types.Split(0), types.Split(1)),
+        )
+
+
+def _reshard_layouts(module) -> list:
+    return [
+        value.target.layout
+        for value in core.collect_exprs(module.entry_function().body)
+        if isinstance(value, expr.Call) and isinstance(value.target, sharding.Reshard)
+    ]
+
+
+@case
+class SliceBroadcast(RoundtripCase):
+    """A layout on a slice binding's own mesh prints in a form that reads back unchanged.
+
+    See [inspection §2.3](docs/spec/inspection.md#23-dsl-text-forms).
+    """
+
+    path: Path = FIXTURES / "parser" / "slice_broadcast.py"
+
+    def guard(self, state, problems):
+        printed = inspection.as_script(state)
+        again = reload(printed, state.name)
+        assert inspection.as_script(again) == printed
+        layouts = _reshard_layouts(state)
+        assert len(layouts) == 1 and _reshard_layouts(again) == layouts
+
+
+@case
+class StatedStrideBroadcast(RoundtripCase):
+    """Sugar with stated strides keeps the ``ShardLayout`` it writes, and prints as it loads.
+
+    Default strides print too, as the bare shape would read as the plain layout, and a layout
+    on the inner mesh alone prints in full.
+    See [shard surface syntax sugar](docs/spec/shard.md#surface-syntax-sugar).
+    """
+
+    path: Path = FIXTURES / "parser" / "stated_stride_broadcast.py"
+
+    def guard(self, state, problems):
+        layouts = _reshard_layouts(state)
+        assert all(isinstance(layout, types.ShardLayout) for layout in layouts)
+        assert sorted((layout.layout.strides, len(layout.attrs)) for layout in layouts) == [
+            ((1, 4), 2),
+            ((8, 1), 1),
+            ((8, 1), 2),
+        ]
+        assert _reshard_layouts(reload(inspection.as_script(state), state.name)) == layouts
+
+
+@case
+class BroadcastSubScope(RoundtripCase):
+    """All-Broadcast layouts on part of the scope print in full, and one on all of it as sugar.
+
+    The layout on every mesh loads back as itself. The other two are checked against the long
+    form as it is: here it drops the ``cta`` topology, which they do not take part on, so they
+    load back as what ``filter_topologies`` gives rather than on their own mesh.
+    """
+
+    path: Path = FIXTURES / "parser" / "broadcast_sub_scope.py"
+
+    def guard(self, state, problems):
+        layouts = _reshard_layouts(state)
+        meshes = [[topology.name for topology in layout.mesh.topologies] for layout in layouts]
+        assert sorted(zip((layout.layout.strides for layout in layouts), meshes)) == [
+            ((1, 4), ["cta", "thread"]),
+            ((1, 4), ["warp", "cta", "thread"]),
+            ((8, 1), ["cta", "thread"]),
+        ]
+        printed = inspection.as_script(state)
+        again = reload(printed, state.name)
+        assert _reshard_layouts(again) == [
+            layout if len(mesh) == 3 else ir_utils.filter_topologies(layout)
+            for layout, mesh in zip(layouts, meshes)
+        ]
+        assert inspection.as_script(again) == printed
 
 
 @case

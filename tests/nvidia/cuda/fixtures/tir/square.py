@@ -55,4 +55,4 @@ class TirSquare:
         128,
         1,
         1,
-    ))  # noqa: F821
+    ))

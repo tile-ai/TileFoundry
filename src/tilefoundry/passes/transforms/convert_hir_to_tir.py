@@ -104,12 +104,17 @@ def addresses(shape, layout):
 
 
 def lowers_to_dim(call: expr.Call) -> bool:
-    """Whether *call* computes a dimension: a dim op, a mesh coordinate or scalar arithmetic."""
+    """Whether *call* lowers as a scalar expression."""
     target = call.target
     return (
         expr.is_dim_op_call(call)
         or isinstance(target, ir_dim.MeshCoord)
         or (isinstance(target, math.Binary) and call.type.shape == ())
+        or (
+            isinstance(target, tensor.Cast)
+            and call.type.shape == ()
+            and call.type.storage is expr.StorageKind.UMAT
+        )
     )
 
 
@@ -260,6 +265,11 @@ class TirBuilder:
         self.blocks[-1].bind_var(var)
         return var
 
+    def allocate(self, var: expr.Var) -> expr.Var:
+        self.add(core.Allocate(var))
+        self.blocks[-1].bind_var(var)
+        return var
+
     def build(self, region=None):
         return core.Sequential(tuple(
             core.LetStmt(*entry) if isinstance(entry, tuple) else entry
@@ -346,12 +356,7 @@ class TirBuilder:
                 node,
             )
             if type_.storage is expr.StorageKind.RMEM:
-                storage_type = type_
-                var = expr.Var(stem, type=storage_type)
-                ctx.builder.bind(
-                    var, expr.Call(memory.AllocTensor(tensor_type=storage_type), (), type=storage_type)
-                )
-                return var
+                return ctx.builder.allocate(expr.Var(stem, type=type_))
             if storage_type.storage not in (expr.StorageKind.SMEM, expr.StorageKind.GMEM):
                 raise LoweringError(
                     f"{label(node)} has addressable result in unsupported storage {storage_type.storage}"
@@ -397,10 +402,7 @@ class TirBuilder:
                     one = expr.Var(ctx.names.fresh("stage_one"), type=BINDING)
                     with ctx.builder.region(owner=ctx.storage.declaration_sites[id(node)][0]):
                         for value, number in ((counter, 0), (one, 1)):
-                            ctx.builder.bind(
-                                value,
-                                expr.Call(memory.AllocTensor(tensor_type=BINDING), (), type=BINDING),
-                            )
+                            ctx.builder.allocate(value)
                             ctx.builder.add(
                                 core.Evaluate(memory.Fill(), (value, expr.Constant(number, type=BINDING)))
                             )
@@ -548,6 +550,28 @@ class StoragePlan:
     mesh: types.Mesh | None = None
 
     @cached_property
+    def copies(self):
+        """Seed independent scheduled results whose tied input is caller-owned."""
+        copies = []
+        for result, answer in self.answers.items():
+            call = result.expr
+            if not isinstance(call, expr.Call) or not isinstance(call.target, hir.schedule.ScheduleOp):
+                continue
+            if answer.kind is analysis.AliasKind.VIEW:
+                continue
+            position = access.aliased_operand(call, self.context.target.storage_owners)
+            params, _ = hir.schedule.instruction_schema(call.target.op, len(call.args))
+            if not params[position].effect & expr.MemoryEffect.READ:
+                continue
+            operand = call.args[position]
+            source = self.answers[core.SSAValue(operand)].chain[-1].expr
+            if any(source is parameter for parameter in self.function.params):
+                if source.type != operand.type or operand.type != call.type or operand.type.storage is not expr.StorageKind.GMEM or operand.type.layout != types.Layout(operand.type.shape):
+                    raise LoweringError("caller-owned read/write operand requires a whole compact global tensor copy before launch")
+                copies.append((source, result))
+        return tuple(copies)
+
+    @cached_property
     def regions(self):
         values = (*self.function.params, *core.collect_exprs(self.function.body))
         memo = {id(node): (node, node.type) for node in values}
@@ -574,7 +598,10 @@ class StoragePlan:
             if forwarded is not None:
                 partner = forwarded[leaf.index]
                 kind = analysis.AliasKind.FORWARD
-            elif position is not None:
+            elif position is not None and (
+                not isinstance(leaf.expr.target, hir.schedule.ScheduleOp)
+                or any(alias.kind is analysis.AliasKind.VIEW for alias in value.aliases)
+            ):
                 partner = core.SSAValue(leaf.expr.args[position])
                 kind = analysis.AliasKind.VIEW
             else:
@@ -930,7 +957,12 @@ class StoragePlan:
         while True:
             if current != leaf and id(current.expr) in memo:
                 return current, tuple(reversed(windows))
-            answer = self.answers[current]
+            answer = self.answers.get(current)
+            if answer is None:
+                raise LoweringError(
+                    f"cannot place {label(current.expr)} in storage"
+                    f"{expr.diagnostic_suffix(current.expr)}"
+                )
             if answer.refusal is not None:
                 raise LoweringError(answer.refusal)
             if isinstance(answer.partner, int):
@@ -997,21 +1029,9 @@ class StoragePlan:
         return tensor_view(pointer, desired)
 
     def window(self, target, desired, starts):
-        """Derive a window at already lowered coordinates.
-
-        The layout offset is relative to the sliced pointer: reduce the
-        displacement modulo the swizzle period; the pointer holds its full offset.
-        A reduced offset over a runtime value is put back in normal form.
-        """
+        """Derive a window whose layout retains the complete composed offset."""
         type_ = cut(target, starts, desired.shape).type
-        layout = type_.layout.layout if isinstance(type_.layout, types.ShardLayout) else type_.layout
-        if isinstance(layout, types.ComposedLayout) and isinstance(layout.inner, types.Swizzle):
-            swizzle = layout.inner
-            period = 1 << (swizzle.bits + swizzle.base + swizzle.shift)
-            layout = replace(layout, offset=layout.offset % period)
-        if isinstance(type_.layout, types.ShardLayout):
-            layout = replace(type_.layout, layout=layout)
-        return starts, ir_dim.canonicalize_dims(replace(desired, layout=layout, storage=target.type.storage))
+        return starts, replace(desired, layout=type_.layout, storage=target.type.storage)
 
     def issue_window(self, base, desired, starts, loops):
         """The operand one issue point takes: *base* cut at *starts*, placed as *desired*."""
@@ -1329,11 +1349,11 @@ class LoweringContext(typeinfer.TypeInferContext):
                     f"dimension uses unsupported binary operation {value.target.kind}"
                 )
             return services.simplify_dim(dim_kind, tuple(self.dim(arg, values) for arg in value.args))
-        if isinstance(value, expr.Call) and expr.is_dim_op_call(value):
-            return expr.Call(
-                value.target, tuple(self.dim(arg, values) for arg in value.args), type=value.type
-            )
         if isinstance(value, expr.Call):
+            if lowers_to_dim(value):
+                return expr.Call(
+                    value.target, tuple(self.dim(arg, values) for arg in value.args), type=value.type
+                )
             return self.builder.value(values[id(value)][1], ctx=self)
         if isinstance(value, expr.Expr):
             return values.get(id(value), (value, value))[1]
@@ -1620,11 +1640,7 @@ def scratch_buffers(ctx) -> tuple[expr.Var, ...]:
 def device_root(module):
     function = module.entry_function()
     if isinstance(function, core.PrimFunction) and isinstance(function.target, cpu.Target):
-        callees = (
-            core.resolve(module, stmt.args[0])[1]
-            for stmt in function.body
-            if isinstance(stmt, core.Evaluate) and isinstance(stmt.callable, tir.launch.Launch)
-        )
+        callees = (core.resolve(module, stmt.args[0])[1] for stmt in tir.launch.launches(function))
         roots = tuple(callee for callee in callees if isinstance(callee, core.Function))
         if len(roots) != 1:
             raise LoweringError(
@@ -1651,10 +1667,10 @@ class ConvertHIRToTIR(pass_base.ModulePass):
         return cls(options)
 
     def run(self, module: core.Module) -> core.Module:
-        if not self.options.lower or not any(
-            isinstance(ctx.function, core.Function) for ctx in valuation.collect_functions(module).values()
-        ):
+        if not any(isinstance(ctx.function, core.Function) for ctx in valuation.collect_functions(module).values()):
             return module
+        if not self.options.lower:
+            return self.without_bodies(module)
         function = device_root(module)
         if expr.get_metadata(function, analysis.AllocationSummaryMetadata) is None:
             raise LoweringError(
@@ -1673,10 +1689,72 @@ class ConvertHIRToTIR(pass_base.ModulePass):
             node.replace_functions(
                 lowered[id(fn)].lowered if id(fn) in lowered else fn for fn in node.functions
             )
+        copies = {}
+        for visitor in lowered.values():
+            ctx = visitor.context
+            indices = {id(param): index for index, param in enumerate(visitor.lowered.params)}
+            copies[id(visitor.lowered)] = []
+            for source, result in ctx.storage.copies:
+                destination = ctx.value(result)
+                if id(destination) not in indices:
+                    raise LoweringError("caller-owned read/write result requires launch-visible storage for its seed copy")
+                copies[id(visitor.lowered)].append((indices[id(ctx.parameters[id(source)])], indices[id(destination)]))
+        launched = set()
+        for context in valuation.collect_functions(module).values():
+            function = context.function
+            if not isinstance(function, core.PrimFunction) or not isinstance(function.target, cpu.Target):
+                continue
+            statements = []
+            for stmt in function.body.body:
+                if isinstance(stmt, core.Evaluate) and isinstance(stmt.callable, tir.launch.Launch):
+                    kernel = core.resolve(context.module, stmt.args[0])[1]
+                    arguments = stmt.args[7:]
+                    launched.add(id(kernel))
+                    statements.extend(
+                        core.Evaluate(memory.Copy(), (arguments[source], arguments[destination]))
+                        for source, destination in copies.get(id(kernel), ())
+                    )
+                statements.append(stmt)
+            replacement = replace(function, body=core.Sequential(tuple(statements)))
+            context.module.replace_functions(replacement if fn is function else fn for fn in context.module.functions)
+        if any(pairs and kernel not in launched for kernel, pairs in copies.items()):
+            raise LoweringError("caller-owned read/write result requires a host launch for its seed copy")
+        return module
+
+    def without_bodies(self, module: core.Module) -> core.Module:
+        """Give each launched HIR function its signature and no statements; drop the others."""
+        kernels = {}
+
+        def kernel(fn, launch, output_count, target):
+            return core.PrimFunction(
+                fn.name,
+                tuple(expr.Var(arg.name, type=arg.type, is_const=arg.is_const) for arg in launch.args[7:]),
+                core.Sequential(()),
+                output_count=output_count,
+                target=target,
+                specializations=tuple(fn.specializations),
+                variants=tuple(kernel(variant, launch, output_count, target) for variant in fn.variants),
+            )
+
+        contexts = tuple(valuation.collect_functions(module).values())
+        targets = {id(ctx.function): ctx.target for ctx in contexts}
+        for ctx in contexts:
+            for launch in tir.launch.launches(ctx.function):
+                fn = core.resolve(ctx.module, launch.args[0])[1]
+                if isinstance(fn, core.Function):
+                    kernels[id(fn)] = kernel(fn, launch, ctx.function.output_count, targets[id(fn)])
+        for node in core.module_definition_order(module):
+            node.replace_functions(
+                kernels.get(id(fn), fn)
+                for fn in node.functions
+                if id(fn) in kernels or not isinstance(fn, core.Function)
+            )
         return module
 
 
 __all__ = [
+    "Names",
+    "device_root",
     "BINDING",
     "ConvertHIRToTIR",
     "INDEX",

@@ -31,7 +31,7 @@
     {
       "id": "spec_impact",
       "name": "Spec impact",
-      "description": "Every source milestone names the specifications it changes among the paths of its Delivered blocks, so the public-contract surface is declared once.",
+      "description": "Every source milestone names the specifications it changes among the paths of its Target State Design, so the public-contract surface is declared once.",
       "when": {
         "path_glob": [
           "src/**",
@@ -39,7 +39,7 @@
         ]
       },
       "ac": [
-        "A milestone that changes a public contract MUST name the owning `docs/spec/*.md` path as a `# <path>` header in its `##### Delivered`; one that changes none names no spec path."
+        "A milestone that changes a public contract MUST name the owning `docs/spec/*.md` path as a `# <path>` header in its `#### Target State Design`; one that changes none names no spec path."
       ],
       "rules": {
         "implementer": [
@@ -75,7 +75,7 @@
         "a hypothetical rewrite is not a plausible future change.",
         "Anything else is run once and not committed.",
         "",
-        "`##### Accepted by` states which of the two answers this milestone takes:",
+        "`#### Accepted by` states which of the two answers this milestone takes:",
         "  - nothing new; name the existing suites that must still pass unchanged",
         "  - the test that earns its place; say which bar it clears and what breaks it"
       ]

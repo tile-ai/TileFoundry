@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from contextlib import ExitStack, contextmanager
 
-from tilefoundry import services, utils
+from tilefoundry import services, target, utils
 from tilefoundry.interfaces import valuation, verify
 from tilefoundry.ir import core, dim, expr, pattern, tir, types
 from tilefoundry.ir import utils as ir_utils
@@ -18,7 +18,7 @@ from tilefoundry.target import cpu
 
 PRIM_FUNCTION = "[tir §1.3](docs/spec/tir.md#13-primfunction)"
 
-BOUND_ONLY = (memory.AllocTensor, tensor.TupleGetItem)
+BOUND_ONLY = (tensor.TupleGetItem,)
 """Ops whose Call MAY only be a whole ``LetStmt.value``."""
 
 VIEWS = (memory.PtrOf, memory.TensorView, tensor.Slice)
@@ -284,7 +284,7 @@ def verify_prim_function(fn: core.PrimFunction, *, ctx: valuation.Context | None
             )
         verify_prim_function(variant, ctx=ctx)
 
-    verify_ctx = verify.Context()
+    verify_ctx = verify.Context(function=fn)
     if ctx is not None:
         verify_ctx = verify.Context(
             module=ctx.module, function=fn, target=ctx.target, topologies=ctx.topologies
@@ -296,7 +296,7 @@ class Visitor(core.StmtExprVisitor[None]):
     """The rules of one PrimFunction body ([tir §1.3](docs/spec/tir.md#13-primfunction)).
 
     The ctx carries where a statement stands; this visitor carries which Vars
-    are visible, which were ever bound, and which value may be an AllocTensor.
+    are visible, which were ever bound, and which value is a whole LetStmt RHS.
     """
 
     def __init__(self, function: core.PrimFunction) -> None:
@@ -355,15 +355,34 @@ class Visitor(core.StmtExprVisitor[None]):
         with ExitStack() as bound:
             for child in stmt.body:
                 self.visit(child, ctx)
-                if isinstance(child, core.LetStmt):
+                if isinstance(child, (core.Allocate, core.LetStmt)):
                     bound.enter_context(self.bind(child.var, child))
 
+    def visit_Allocate(self, stmt, ctx):
+        var = stmt.var
+        if not isinstance(var.type, types.TensorType):
+            raise expr.VerifyError(f"Allocate binding {var.name!r} must have a TensorType")
+        if var.type.storage is expr.StorageKind.UMAT:
+            raise expr.VerifyError(
+                f"Allocate binding {var.name!r} has unmaterialized storage (storage=umat)"
+            )
+        verify_value_layouts(var)
+
     def visit_LetStmt(self, stmt, ctx):
-        outer, self.let_value = self.let_value, stmt.value
+        value = stmt.value
+        outer, self.let_value = self.let_value, value
         try:
-            self.visit_expr(stmt.value, ctx)
+            self.visit_expr(value, ctx)
         finally:
             self.let_value = outer
+        if (
+            isinstance(value, expr.Var)
+            and isinstance(value.type, types.TensorType)
+            and value.type.storage is not expr.StorageKind.UMAT
+        ):
+            raise expr.VerifyError(
+                f"LetStmt {stmt.var.name!r} cannot alias a stored tensor Var {value.name!r}"
+            )
         held = stmt.value.elements if isinstance(stmt.value, expr.Tuple) else ()
         for index, element in enumerate(held):
             if not isinstance(element, (expr.Var, expr.Constant)):
@@ -417,6 +436,17 @@ class Visitor(core.StmtExprVisitor[None]):
 
     def visit_MeshScope(self, stmt, ctx):
         verify_value_layouts(stmt.binding)
+        if self.function.target is not None:
+            facts = self.function.target.get_facts(target.TopologyFacts)
+            supported = tuple(topology.name for topology in facts.topologies)
+            if supported:
+                for topology in stmt.mesh.topologies:
+                    name = types.topology_name(topology)
+                    if name not in supported:
+                        raise expr.VerifyError(
+                            f"MeshScope in {self.function.name!r}: topology {name!r} is unsupported; "
+                            f"target supports {{{', '.join(supported)}}}"
+                        )
         with self.bind(stmt.binding, stmt):
             self.visit(stmt.body, ctx.enter_region(stmt))
 
@@ -645,8 +675,9 @@ def verify_launch(stmt: core.Evaluate, fn, ctx):
     The launch is ``Evaluate(Launch(...), (FunctionRef(callee), grid_x, grid_y,
     grid_z, block_x, block_y, block_z, *forwarded))``. An HIR callee's arguments
     were written and checked by the host-entry pass that built the Launch
-    ([passes §7.3](docs/spec/passes.md#73-inserthostentrypass)), so only
-    its selector is resolved here.
+    ([passes §7.3](docs/spec/passes.md#73-inserthostentrypass)). Here
+    forwarded arguments must be global or host tensor variables before
+    resolving the callee.
     """
     if not isinstance(fn.target, cpu.Target):
         raise expr.VerifyError(f"Launch in {fn.name!r}: a launch must be in a CPU function")
@@ -663,14 +694,23 @@ def verify_launch(stmt: core.Evaluate, fn, ctx):
     forwarded = stmt.args[7:]
 
     extent_params = {id(p): p for p in fn.params}
-    for a in forwarded:
-        if isinstance(a, expr.Var):
-            extent_params.setdefault(id(a), a)
+    for i, arg in enumerate(forwarded):
+        if not isinstance(arg, expr.Var):
+            raise expr.VerifyError(f"Launch of {ref.name!r}: forwarded arg[{i}] must be a Var")
+        extent_params.setdefault(id(arg), arg)
     for extent in stmt.args[1:7]:
         verify_launch_extent(extent, extent_params, ref.name)
     for i, arg in enumerate(forwarded):
-        if not isinstance(ctx.type_of(arg), types.TensorType):
-            raise expr.VerifyError(f"Launch of {ref.name!r}: forwarded arg[{i}] must be a tensor")
+        arg_type = ctx.type_of(arg)
+        if isinstance(arg_type, types.ObjectType):
+            continue
+        if not isinstance(arg_type, types.TensorType):
+            raise expr.VerifyError(f"Launch of {ref.name!r}: forwarded arg[{i}] must be a tensor or object")
+        if arg_type.storage not in (expr.StorageKind.GMEM, expr.StorageKind.HOST):
+            raise expr.VerifyError(
+                f"Launch of {ref.name!r} in {fn.name!r}: forwarded arg[{i}] {arg.name!r} "
+                f"must be in global or host memory, got {arg_type.storage!r}"
+            )
     if ctx.module is None:
         return
     callee, _ = resolve_callee(ref, ctx)

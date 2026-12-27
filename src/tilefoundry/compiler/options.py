@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from tilefoundry import codegen, dump, passes
+from tilefoundry import dump, passes
 from tilefoundry import target as tilefoundry_target
 
 
@@ -18,7 +18,6 @@ class Options:
 
     target: tilefoundry_target.Target
     passes: passes.Options = passes.Options()
-    codegen: codegen.Options = codegen.Options()
     dump: dump.Flags = dump.Flags.ALL
 
     def __post_init__(self) -> None:

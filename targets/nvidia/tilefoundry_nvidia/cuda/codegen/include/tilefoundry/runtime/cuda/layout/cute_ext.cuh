@@ -30,7 +30,9 @@ reverse(cute::ComposedLayout<A, O, B> const &l) {
 /// so the pointer is asked.
 template <int V, class View> __device__ bool starts_aligned(View const &t) {
     using value = typename cute::remove_cvref_t<View>::value_type;
-    return reinterpret_cast<uintptr_t>(cute::raw_pointer_cast(t.data())) %
-               (V * sizeof(value)) ==
-           0;
+    auto const *at = cute::raw_pointer_cast(t.data());
+    if constexpr (cute::is_smem<cute::remove_cvref_t<View>>::value)
+        return size_t(__cvta_generic_to_shared(at)) % (V * sizeof(value)) == 0;
+    else
+        return reinterpret_cast<uintptr_t>(at) % (V * sizeof(value)) == 0;
 }

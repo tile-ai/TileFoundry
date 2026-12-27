@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from .allocate import Allocate
 from .evaluate import Evaluate
 from .for_stmt import For
 from .function import Function

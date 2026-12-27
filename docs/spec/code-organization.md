@@ -140,9 +140,9 @@ registers as dialect `tf`, category `schedule`.
 **Rule 2 — one (node, target) codegen = one file.** Each handler
 lives at `<target package>/codegen/tir/<category>/<name>.py`. Stmt emitters,
 Expr-Op emitters, and tag-dispatched (`arith`, `reduce`) emitters
-each get their own file. HIR skeleton emission is the sole exception to the
-TIR input rule. Its handler lives at `<target package>/codegen/hir/function.py`.
-Its handler MUST NOT emit HIR operation bodies.
+each get their own file. A language structure (`PrimFunction`, `MeshScope`,
+`Allocate`) is a method of the target's emitter instead
+([codegen §1.2](./codegen.md#12-design-rules)).
 
 **Rule 3 — what an IR-class file contains:**
 
@@ -162,7 +162,7 @@ Its handler MUST NOT emit HIR operation bodies.
   select the Op. The verify rule keys on the Op class
   even though the invocation is an `Evaluate(op, args)` Stmt — see
   [visitor-registry §5](./visitor-registry.md#5-instance-2--verify).
-- **TIR-owned Expr Op file** (`ir/tir/memory/{alloc_tensor,ptr_of,memory_span,tensor_view}.py`,
+- **TIR-owned Expr Op file** (`ir/tir/memory/{ptr_of,memory_span,tensor_view}.py`,
   …): Op class + `@typeinfer.register(Op)` + `@cost.register(Op)`
   (if any). Call-position constraints are checked by the enclosing Stmt's
   `@verify.register`.
@@ -171,12 +171,13 @@ The file of an Op registers its per-instance flops and bytes. No target package
 registers them. The work an operation asks for follows from its own semantics
 and operand types on every backend.
 
-**Rule 4 — what a target codegen file contains:** the `codegen.register`
-declaration naming that target, `Role.EMIT`, and that op / stmt class
-([visitor-registry §6](./visitor-registry.md#6-instance-3--codegen)), and
-nothing else. A target's calling convention lives in that target's `abi.py`, not in a
-per-node file. The convention states how the target declares a parameter and
-how a caller passes one.
+**Rule 4 — target codegen files.** An Op emitter registers with
+`codegen.register(Target, Op)`
+([visitor-registry §6](./visitor-registry.md#6-instance-3--codegen)).
+Emitter classes own traversal, function headers, and argument passing.
+`codegen/context.py` owns `EmitContext` for writing source text. A target's
+`codegen/context.py` holds any additional emission state. Each completed
+function is represented by a `LinkableFunction` in its `LinkableModule`.
 
 **Rule 5 — `<category>/__init__.py` re-export rules:** real Op submodules are
 re-exported; user imports go through [parser §2](./parser.md#2-syntax-and-rules).
@@ -189,7 +190,7 @@ carry boilerplate assembly only; emitters live in Python walkers.
 
 Shared launch descriptors belong to `ir/tir/launch.py`; target-specific launch
 attributes live in their target package. A target package's `codegen/` consumes
-TIR; its `hir/` holds only the skeleton emission of an HIR `Function`.
+TIR only.
 
 The internal file layout of the cross-cutting packages (`ir/pattern/`,
 `ir/clause/`, `dispatch/`, `services/`, `interfaces/`, `dump/`) is not a per-Op

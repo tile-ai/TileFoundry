@@ -17,19 +17,19 @@ from tilefoundry.ir import tir
 from tilefoundry_nvidia.cuda import target
 from tilefoundry_nvidia.cuda.codegen import context
 
-from .memory import tensor_view
+from . import stmts
 
 SYNC = "tilefoundry::ops::sync"
 
 
-@codegen.register(target.Target, codegen.Role.EMIT, tir.sync.Sync)
-def emit(call, ctx: context.Context) -> None:
+@codegen.register(target.Target, tir.sync.Sync)
+def emit(stmt, ctx: context.Context) -> None:
     """Emit the barrier as the mesh it covers, plus whatever that tier needs."""
-    mesh = call.target.mesh
+    mesh = stmt.callable.mesh
     barrier = tir.sync.classify(mesh)
-    value = f"{tensor_view.render_mesh_type(mesh, ctx)}{{}}"
+    value = f"{stmts.render_mesh_type(mesh, ctx)}{{}}"
     if barrier is tir.sync.SyncBarrier.GRID:
-        ctx.require_grid_barrier_state()
+        ctx.require_grid_barrier()
         ctx.emit(f"{SYNC}({value}, tilefoundry_grid_bar_state);")
         return
     if barrier is tir.sync.SyncBarrier.BAR_SYNC:

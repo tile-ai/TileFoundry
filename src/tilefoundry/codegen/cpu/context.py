@@ -1,59 +1,38 @@
-"""What the shared codegen context does not know: how a host entry holds a tensor.
+"""Function-local state for writing a CPU entry."""
 
-A host entry is handed runtime tensors, not pointers, so what it passes on for
-a parameter and where it reads an extent are both reached through the tensor
-object. Everything a compile carries regardless of target lives in
-:class:`tilefoundry.codegen.Context`.
-"""
+from dataclasses import dataclass, field
 
-from __future__ import annotations
-
-from collections.abc import Mapping
-
-from tilefoundry import target as tilefoundry_target
-from tilefoundry.codegen import context, registry, signature
-from tilefoundry.target import cpu
+from tilefoundry.codegen import context, linkable_function
+from tilefoundry.ir import core, types
 
 
-@tilefoundry_target.bind(cpu.Target, context.EmitContext)
+@dataclass
 class Context(context.EmitContext):
-    """A compile writing the host unit: the shared context plus what a tensor is here."""
+    """Write a host entry and collect the launchers it calls."""
 
-    target_kind = cpu.Target
+    includes: set[str] = field(default_factory=set)
+    object_types: dict[str, str] = field(default_factory=dict)
 
-    @classmethod
-    def create(cls, target, view):
-        """Create target-owned emission state from a group view."""
-        return cls(
-            symbols=view.symbols, target=target, resolved_launches=view.resolved_launches,
-            codegen_context=view.codegen,
-        )
+    written: dict[int, linkable_function.LinkableFunction] = field(default_factory=dict)
+    launchers: list[linkable_function.LinkableFunction] = field(default_factory=list)
 
-    def __init__(
-        self,
-        *,
-        symbols: Mapping[int, signature.CallableSignature] | None = None,
-        target: tilefoundry_target.Target | None = None,
-        resolved_launches: Mapping[int, object] | None = None,
-        codegen_context: object | None = None,
-    ) -> None:
-        super().__init__(
-            registry.registry,
-            symbols=symbols,
-            target=target,
-            resolved_launches=resolved_launches,
-            codegen_context=codegen_context,
-        )
+    def declare_object_type(self, kind: str, declaration: str, header: str) -> None:
+        """Record the representation and header supplied by a target's host emitter."""
+        self.object_types[kind] = declaration
+        self.includes.add(header)
 
-    def local_value(self, sig: signature.Signature) -> str:
-        """The buffer behind a runtime tensor, which is what a device call takes."""
-        if isinstance(sig, signature.TensorSignature):
-            return f"{sig.name}.data_ptr()"
-        return sig.name
+    def emit_declaration(self, var, text: str) -> None:
+        if isinstance(var.type, types.ObjectType):
+            self.emit(f"{self.object_types[var.type.kind]} {self.name_for(var)} = {text};")
+        else:
+            super().emit_declaration(var, text)
 
-    def local_extent(self, sig: signature.TensorSignature, axis: int) -> str:
-        """An extent read off the tensor that carries it, rather than off a parameter."""
-        return f"static_cast<long long>({sig.name}.shape()[{axis}])"
+    def launcher(self, callee: core.PrimFunction) -> linkable_function.LinkableFunction:
+        """The launcher written for *callee*, whose leading unit ids this entry then takes too."""
+        launcher = self.written[id(callee)]
+        self.launchers.append(launcher)
+        self.unit_ids = tuple(dict.fromkeys((*self.unit_ids, *launcher.signature.leading)))
+        return launcher
 
 
 __all__ = ["Context"]

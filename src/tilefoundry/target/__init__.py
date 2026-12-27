@@ -5,6 +5,8 @@ from __future__ import annotations
 from . import cpu, hardware
 from .analyzer import AnalysisCallable, AnalysisChecker, Analyzer
 from .facts import (
+    AddressAlignmentFacts,
+    AlignmentQuery,
     ExplicitMemoryLevelFacts,
     FactsError,
     ImplicitMemoryLevelFacts,

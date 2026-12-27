@@ -1,7 +1,7 @@
 """Dispatch, read-only walks and rebuilding walks over type values.
 
 Types are immutable value objects rather than expressions. ``TypeVisitor`` and
-``TypeMutator`` walk the eight type classes by their stated fields only; every
+``TypeMutator`` walk the nine type classes by their stated fields only; every
 shape, stride, offset and size entry goes to ``visit_dim``. A dtype, a storage,
 a shard attr, a name, a ``Swizzle``, a topology written as a string and ``None``
 are leaves. See [visitor-mutator](docs/spec/visitor-mutator.md).
@@ -13,6 +13,7 @@ from typing import Any
 
 from .layout import ComposedLayout, Layout
 from .mesh import Mesh
+from .object_type import ObjectType
 from .pointer import PointerType
 from .shard_layout import ShardLayout
 from .tensor_type import TensorType, TupleType
@@ -21,6 +22,7 @@ from .topology import Topology
 __all__ = ["TypeFunctor", "TypeMutator", "TypeVisitor"]
 
 TYPE_VALUES = (
+    ObjectType,
     TensorType,
     TupleType,
     PointerType,
@@ -88,6 +90,9 @@ class TypeVisitor[T](TypeFunctor[T]):
         for field in value.fields:
             self.visit_part(field, ctx)
 
+    def visit_ObjectType(self, value: ObjectType, ctx: Any) -> None:
+        return None
+
     def visit_PointerType(self, value: PointerType, ctx: Any) -> None:
         return None
 
@@ -137,6 +142,9 @@ class TypeMutator(TypeFunctor[Any]):
     def visit_TupleType(self, value: TupleType, ctx: Any) -> TupleType:
         fields = tuple(self.visit_part(field, ctx) for field in value.fields)
         return value if fields == value.fields else TupleType(fields=fields)
+
+    def visit_ObjectType(self, value: ObjectType, ctx: Any) -> ObjectType:
+        return value
 
     def visit_PointerType(self, value: PointerType, ctx: Any) -> PointerType:
         return value

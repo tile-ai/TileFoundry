@@ -7,7 +7,6 @@ from tilefoundry.interfaces import valuation
 from tilefoundry.ir import core, expr, tir, types
 from tilefoundry.ir.expr import op_registry
 from tilefoundry.ir.hir import tensor
-from tilefoundry.ir.tir import memory
 
 from .module_names import definition_names, slot_binding
 from .print_context import DimNames, TirPrintContext, identifier, with_dim_names
@@ -113,7 +112,21 @@ class TirPrinter(PythonPrinter, core.StmtVisitor[list[str]], core.ExprVisitor[st
         }
         kind = getattr(target, "kind", None)
         if kind in scalar_binary and len(node.args) == 2 and node.type.dtype is expr.DType.bool:
-            return f"{self.visit(node.args[0])} {scalar_binary[kind]} {self.visit(node.args[1])}"
+            args = []
+            for arg in node.args:
+                text = self.visit(arg)
+                if (
+                    isinstance(arg, expr.Call)
+                    and len(arg.args) == 2
+                    and getattr(arg.type, "dtype", None) is expr.DType.bool
+                ):
+                    arg_kind = getattr(arg.target, "kind", None)
+                    if arg_kind in scalar_binary and (
+                        kind is not expr.BinaryKind.AND or arg_kind is expr.BinaryKind.AND
+                    ):
+                        text = f"({text})"
+                args.append(text)
+            return f" {scalar_binary[kind]} ".join(args)
         name = expr.get_registered_name(target)
         dialect, *path, leaf = name.split(".")
         selected = op_registry.lookup(dialect, tuple(path), leaf)
@@ -153,14 +166,11 @@ class TirPrinter(PythonPrinter, core.StmtVisitor[list[str]], core.ExprVisitor[st
 
     def visit_LetStmt(self, stmt, ctx=None):
         rendered = self.visit(stmt.value)
-        line = f"{self.indent}{self.visit(stmt.var)} = {rendered}"
+        prefix = f"{self.visit(stmt.var)} = "
+        line = f"{self.indent}{prefix}{rendered}"
         if len(line) + 4 <= LINE_LENGTH or not isinstance(stmt.value, expr.Call):
             return [line]
-        if isinstance(stmt.value.target, memory.AllocTensor):
-            lines = self.wrapped_alloc(stmt)
-        else:
-            lines = self.wrapped_call(f"{self.visit(stmt.var)} = ", rendered)
-        return lines
+        return self.wrapped_call(prefix, rendered)
 
     def wrapped_call(self, prefix: str, rendered: str) -> list[str]:
         head, separator, arguments = rendered.partition("(")
@@ -174,10 +184,13 @@ class TirPrinter(PythonPrinter, core.StmtVisitor[list[str]], core.ExprVisitor[st
             middle = [f"{self.indent}    {part}," for part in split_top_level(content)]
         return [f"{self.indent}{prefix}{head}(", *middle, f"{self.indent})"]
 
-    def wrapped_alloc(self, stmt) -> list[str]:
-        target = stmt.value.target
-        tensor_value = self.print(target.tensor_type, self.context, self.indent + "    ")
+    def visit_Allocate(self, stmt, ctx=None) -> list[str]:
+        head = f"{self.indent}{self.visit(stmt.var)} = T.alloc_tensor("
+        tensor_value = self.print(stmt.var.type, self.context, self.indent + "    ")
         argument = f"tensor_type={tensor_value}"
+        line = f"{head}{argument})"
+        if len(line) + 4 <= LINE_LENGTH:
+            return [line]
         continuation = f"{self.indent}    {argument}"
         if len(continuation) + 4 <= LINE_LENGTH:
             middle = [continuation]
@@ -195,11 +208,7 @@ class TirPrinter(PythonPrinter, core.StmtVisitor[list[str]], core.ExprVisitor[st
                 *field_lines,
                 f"{self.indent}    ]",
             ]
-        return [
-            f"{self.indent}{self.visit(stmt.var)} = T.alloc_tensor(",
-            *middle,
-            f"{self.indent})",
-        ]
+        return [head, *middle, f"{self.indent})"]
 
     def visit_Evaluate(self, stmt, ctx=None):
         return self.emit_evaluate(stmt)
@@ -210,6 +219,7 @@ class TirPrinter(PythonPrinter, core.StmtVisitor[list[str]], core.ExprVisitor[st
         return lines or [f"{indent}pass"]
 
     def visit_MeshScope(self, stmt, ctx=None):
+        sliced = self.context.reads_as_slice(stmt.mesh)
         rendered = self.mesh_context(stmt.mesh, self.context)
         line = f"{self.indent}with {rendered} as {self.visit(stmt.binding)}:"
         if len(line) + 4 <= LINE_LENGTH:
@@ -221,7 +231,7 @@ class TirPrinter(PythonPrinter, core.StmtVisitor[list[str]], core.ExprVisitor[st
                 f"{self.indent}    {content}",
                 f"{self.indent}) as {self.visit(stmt.binding)}:",
             ]
-        self.context.push_mesh(stmt.mesh, self.visit(stmt.binding))
+        self.context.push_mesh(stmt.mesh, self.visit(stmt.binding), sliced=sliced)
         lines.extend(self.block_body(stmt.body))
         self.context.pop_mesh()
         return lines
@@ -284,7 +294,7 @@ def print_launch(stmt: core.Evaluate, printer: TirPrinter) -> list[str]:
         if getattr(stmt.callable, param.name) != param.default
     )
     return [
-        f"{indent}launch({printer.visit(callee)}, {printer.join_args(forwarded)}, grid={printer.visit(expr.Tuple(type=grid[0].type, elements=tuple(grid)))}, block={printer.visit(expr.Tuple(type=block[0].type, elements=tuple(block)))}{options})  # noqa: F821"
+        f"{indent}launch({printer.visit(callee)}, {printer.join_args(forwarded)}, grid={printer.visit(expr.Tuple(type=grid[0].type, elements=tuple(grid)))}, block={printer.visit(expr.Tuple(type=block[0].type, elements=tuple(block)))}{options})"
     ]
 
 
@@ -335,7 +345,7 @@ class BindingCollector(core.StmtVisitor):
     def generic_visit(self, stmt, ctx=None):
         binding = (
             stmt.var
-            if isinstance(stmt, core.LetStmt)
+            if isinstance(stmt, (core.Allocate, core.LetStmt))
             else stmt.binding
             if isinstance(stmt, core.MeshScope)
             else stmt.induction_var
@@ -357,7 +367,7 @@ def definition_lines(fn: core.PrimFunction, name: str, ctx: TirPrintContext) -> 
             type_ = (
                 printer.visit(param.annotation, ctx)
                 if isinstance(
-                    param.annotation, (types.TensorType, types.TupleType, types.PointerType)
+                    param.annotation, (types.TensorType, types.TupleType, types.PointerType, types.ObjectType)
                 )
                 else repr(param.annotation)
             )

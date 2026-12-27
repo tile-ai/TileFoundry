@@ -36,4 +36,4 @@ class SyncSquare:
         128,
         1,
         1,
-    ))  # noqa: F821
+    ))

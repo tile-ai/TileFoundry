@@ -1,34 +1,32 @@
-"""One source translation unit assembled from its linkable functions."""
+"""C++ source ready to add to a link project."""
 
-from dataclasses import dataclass, field
-from typing import ClassVar
+from __future__ import annotations
 
-from tilefoundry import target
+from dataclasses import dataclass
+
+from tilefoundry import target as tilefoundry_target
+from tilefoundry.ir import core
 
 from .linkable_function import LinkableFunction
-from .options import EmitGranularity
 
 
 @dataclass(frozen=True)
 class LinkableModule:
-    """One target's pre-link translation unit, assembled from its functions.
-
-    ``target`` names the backend and ``language`` the source extension.
-    ``preamble`` holds includes, macros, specializations, and unit-level state
-    that settle only after every function has been walked.
-    """
+    """One translation unit's target, source extension, preamble, and functions."""
 
     target: str
     language: str
     preamble: str
-    functions: tuple[LinkableFunction, ...] = field(default_factory=tuple)
-
-    emits: ClassVar[frozenset[EmitGranularity]] = frozenset({"full"})
+    functions: tuple[LinkableFunction, ...] = ()
 
     @classmethod
-    def create(cls, tgt, owner, functions, ctx) -> "LinkableModule":
-        """Refuse emission when the Target has no bound module implementation."""
-        raise target.UnsupportedCapabilityError(f"{target.summary(tgt)}: no code generator")
+    def create(
+        cls, target, root: core.Module, functions: tuple[LinkableFunction, ...]
+    ) -> LinkableModule:
+        """Assemble the source that holds *functions* of the program *root*."""
+        raise tilefoundry_target.UnsupportedCapabilityError(
+            f"{tilefoundry_target.summary(target)}: no code generator"
+        )
 
     @property
     def source(self) -> str:
@@ -38,8 +36,7 @@ class LinkableModule:
             *(fn.declaration for fn in self.functions),
             *(fn.definition for fn in self.functions),
         )
-        written = [part.strip("\n") for part in parts if part.strip()]
-        return "\n\n".join(written) + "\n"
+        return "\n\n".join(part.strip("\n") for part in parts if part.strip()) + "\n"
 
     def link(self, project: "CMakeProject") -> None:
         """Add this translation unit to the shared CMake project."""

@@ -128,6 +128,13 @@ parameters, and new names read by following statements. Bindings produced by
 nested loops or mesh scopes follow the same rule. The parser reads a TIR loop
 bound that is not a literal as the dimension arithmetic that the loop was
 lowered from. A bound that names a mesh coordinate reads back as it was printed.
+In a prim_func, `+`, `-`, `*`, `//` and `%` between two integer scalars build
+the dimension ops through `simplify_dim`, as lowering writes scalar arithmetic.
+The scalars may carry any integer dtype, and the result is an `i64` dimension
+([types §4](./types.md#4-dim--symbolic-shape-dimensions)). The rule that both
+operands of a `Binary` carry one dtype ([hir §1.3](./hir.md#13-op)) does not
+apply to this arithmetic. The parser reads `if` and `while` conditions as
+ordinary expressions in TIR mode, and verification requires a rank-0 `bool`.
 
 ## 2. Syntax and Rules
 
@@ -245,33 +252,18 @@ tensor                ::= tensor-head '[' '(' (tensor-shape-layout ',' dtype | s
                           tensor-optional-slot | tensor-shape-layout ',' dtype ','
                           tensor-optional-slot | shape ',' dtype ',' tensor-optional-slot ','
                           tensor-optional-slot) ')' ']'
+object-type           ::= 'Object' '[' (None | Ellipsis | boolean-literal | integer-literal |
+                          float-literal | complex-literal | string-literal | bytes-literal) ']'
 tuple-type            ::= 'Tuple' '[' '(' (type-annotation (',' type-annotation)*)? ')' ']'
                           | 'Tuple' '[' type-annotation ']'
 scalar-type           ::= primary
                           | call
 type-annotation       ::= tensor
+                          | object-type
                           | tuple-type
                           | scalar-type
 signature             ::= (name ':' type-annotation (',' name ':' type-annotation)*)?
 return-type           ::= type-annotation
-if                    ::= if cond-node block (block)?
-while                 ::= while cond-node block
-loop-iterator         ::= 'tf' '.' 'tile' '(' (expression ',' expression | expression ',' expression
-                            ',' expression) ')'
-                          | 'range' '(' (expression | expression ',' expression | expression ','
-                            expression ',' expression) ')'
-loop-carry-statement  ::= expression '=' expression
-                          | 'for' name 'in' expression ':' loop-carry
-                          | statement
-loop-carry            ::= (loop-carry-statement (newline loop-carry-statement)*)?
-loop-header           ::= 'for' identifier 'in' loop-iterator ':' loop-carry
-loop-body             ::= (statement (newline statement)*)?
-for                   ::= 'for' name 'in' expression ':' (block | loop-body)
-mesh-context          ::= ('Mesh' | primary '.' 'Mesh') '(' (expression | ('layout' | 'names') '='
-                            expression) (',' (expression | ('layout' | 'names') '=' expression))*
-                            ')'
-                          | expression
-with                  ::= 'with' mesh-context ('as' (identifier | None))? ':' block
 slice-endpoint-binary ::= index-endpoint dim-op index-endpoint
 mesh-coordinate       ::= identifier '.' string-literal
 index-endpoint        ::= literal
@@ -322,16 +314,36 @@ runtime-expression    ::= ceildiv-expression
                           | tuple-expression
                           | tensor
                           | primary '.' identifier
+if                    ::= if runtime-expression block (block)?
+while                 ::= while runtime-expression block
+loop-iterator         ::= 'tf' '.' 'tile' '(' (expression ',' expression | expression ',' expression
+                            ',' expression) ')'
+                          | 'range' '(' (expression | expression ',' expression | expression ','
+                            expression ',' expression) ')'
+loop-carry-statement  ::= expression '=' expression
+                          | 'for' name 'in' expression ':' loop-carry
+                          | statement
+loop-carry            ::= (loop-carry-statement (newline loop-carry-statement)*)?
+loop-header           ::= 'for' identifier 'in' loop-iterator ':' loop-carry
+loop-body             ::= (statement (newline statement)*)?
+for                   ::= 'for' name 'in' expression ':' (block | loop-body)
+mesh-context          ::= ('Mesh' | primary '.' 'Mesh') '(' (expression | ('layout' | 'names') '='
+                            expression) (',' (expression | ('layout' | 'names') '=' expression))*
+                            ')'
+                          | expression
+with                  ::= 'with' mesh-context ('as' (identifier | None))? ':' block
 tuple-assignment      ::= '(' identifier (',' identifier)* ')' '=' runtime-expression
+allocate              ::= primary '.' 'alloc_tensor' '(' ((expression | name '=' expression) (','
+                          (expression | name '=' expression))*)? ')'
 where-annotation      ::= 'where' '(' ')'
 statement             ::= if
                           | while
                           | for
                           | with
                           | tuple-assignment
-                          | identifier '=' (runtime-expression | expression)
-                          | identifier ':' (where-annotation | type-annotation) ('='
-                            (runtime-expression | expression))?
+                          | identifier '=' (allocate | runtime-expression | expression)
+                          | identifier ':' (where-annotation | type-annotation) ('=' (allocate |
+                            runtime-expression | expression))?
                           | 'return' (runtime-expression)?
                           | runtime-expression
                           | 'pass'
@@ -387,7 +399,7 @@ function              ::= 'def' name '(' signature ')' ('->' return-type)? ':' b
 | placed_layout, stated_layout | call_attribute, mesh_layout, tensor_optional_slot, tensor_shape | LayoutStrideRankRule | A stated stride tuple must have the rank of the layout it addresses. | src/tilefoundry/parser/pattern_nodes.py |
 | placed_layout, stated_layout | call_attribute, mesh_layout, tensor_optional_slot, tensor_shape | MeshAxisBoundOnceRule | A shard layout binds each mesh axis at most once. | src/tilefoundry/parser/pattern_nodes.py |
 | placed_layout, stated_layout | call_attribute, mesh_layout, tensor_optional_slot, tensor_shape | ShardLayoutAnswerRule | Shard layout sugar states both the shape as written and the layout it implies. | src/tilefoundry/parser/pattern_nodes.py |
-| placed_layout, stated_layout | call_attribute, mesh_layout, tensor_optional_slot, tensor_shape | ShardLayoutConstructionRule | Shard layout sugar must construct a valid shard layout. Without splits, partials or stated strides, it uses row-major strides; Broadcast states do not affect this default. A composed operand is retained directly without canonical split decomposition. | src/tilefoundry/parser/pattern_nodes.py |
+| placed_layout, stated_layout | call_attribute, mesh_layout, tensor_optional_slot, tensor_shape | ShardLayoutConstructionRule | Shard layout sugar must construct a valid shard layout. Without splits, partials or stated strides, it uses row-major strides; Broadcast states do not affect this default. A split axis is factored by its mesh extents, and a stated stride spreads row-major over its factors. A composed operand is retained directly without canonical split decomposition. | src/tilefoundry/parser/pattern_nodes.py |
 | placed_layout, stated_layout | call_attribute, mesh_layout, tensor_optional_slot, tensor_shape | ShardLayoutMeshResolutionRule | A shard layout's mesh must be a lexical mesh binding. | src/tilefoundry/parser/pattern_nodes.py |
 | placed_layout, stated_layout | call_attribute, mesh_layout, tensor_optional_slot, tensor_shape | ShardLayoutScopeRule | A shard layout covers the current mesh scope, or in a signature the meshes it names. A Varying state may name a topology outside the scope, which joins it (an execution mesh may omit outside topologies without Split or Partial). Each other referenced mesh axis must map uniquely to a mesh axis of that scope. A layout naming a unit set (a slice, or the mesh after '@') takes the scope with the topologies that set names replaced by its own; its units lie in the scope. Unstated mesh axes are Broadcast. In a Varying layout without Split or Partial, a topology that holds only Broadcast and does not own the storage is dropped. | src/tilefoundry/parser/pattern_nodes.py |
 | placed_layout, stated_layout | call_attribute, mesh_layout, tensor_optional_slot, tensor_shape | ShardLayoutTopologyRule | A shard layout's meshes cannot name the same topology. | src/tilefoundry/parser/pattern_nodes.py |

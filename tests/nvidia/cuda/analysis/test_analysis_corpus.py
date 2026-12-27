@@ -42,6 +42,7 @@ _MHA_SHORTER_GMEM_WITH_20_BYTES_ALIGNMENT_PADDING = 1_049_612 + 524_288 + 20
 _MHA_SINGLE_GMEM_WITH_12_BYTES_ALIGNMENT_PADDING = 4_198_420 + 2_097_152 + 12
 
 PLACED = Path(__file__).parents[1] / "fixtures" / "placed"
+LOOP_TIMELINE = PLACED.parent / "analysis" / "loop_timeline.py"
 
 
 @dataclass(frozen=True)
@@ -351,7 +352,7 @@ class CausalStartReuse(AnalysisCase):
 class DataStartProbe(AnalysisCase):
     path: Path = PLACED / "data_started_window.py"
     name: str | None = "DataStart.probe"
-    memory_peaks: Mapping[str, int] = MappingProxyType({"gmem": 3_104, "rmem": 16, "smem": 256})
+    memory_peaks: Mapping[str, int] = MappingProxyType({"gmem": 3_104, "rmem": 8, "smem": 256})
 
     def guard(self, state, problems):
         report = state.report
@@ -376,7 +377,7 @@ class DataStartProbe(AnalysisCase):
 class MeshStartProbe(AnalysisCase):
     path: Path = PLACED / "data_started_window.py"
     name: str | None = "MeshStart.probe"
-    memory_peaks: Mapping[str, int] = MappingProxyType({"gmem": 3_104, "rmem": 8, "smem": 256})
+    memory_peaks: Mapping[str, int] = MappingProxyType({"gmem": 3_104, "rmem": 0, "smem": 256})
 
     def guard(self, state, problems):
         report = state.report
@@ -621,7 +622,7 @@ class SharedWindow(AnalysisCase):
 class PlacedWindow(AnalysisCase):
     path: Path = PLACED / "mesh_pricing.py"
     name: str | None = "PlacedWindow.f"
-    memory_peaks: Mapping[str, int] = MappingProxyType({"gmem": 256 + 4 * 256, "rmem": 8})
+    memory_peaks: Mapping[str, int] = MappingProxyType({"gmem": 256 + 4 * 256, "rmem": 0})
     api: bool = True
 
     def guard(self, state, problems):
@@ -1318,6 +1319,69 @@ class PipelineTwoLoops(AnalysisCase):
 
 
 @case
+class SingleLoopTimeline(AnalysisCase):
+    path: Path = LOOP_TIMELINE
+    name: str | None = "LoopTimeline.single"
+    api: bool = True
+    memory_peaks: Mapping[str, int] = MappingProxyType({"gmem": 2 * 8 * 16 * 4})
+
+    def guard(self, state, problems):
+        body, consumer = _loop_timelines(state.result.function)
+        duration = body.end_ns - body.start_ns
+        assert body.start_ns == 0
+        assert body.trips == 3
+        assert body.stride_ns == duration > 0
+        loop_end = 3 * duration
+        consumer_duration = consumer.end_ns - consumer.start_ns
+        summary = expr.get_metadata(state.result.function, analysis.PerformanceSummaryMetadata)
+        assert summary is not None
+        assert summary.timeline.end_ns == loop_end + consumer_duration
+        assert consumer.start_ns == loop_end
+
+
+@case
+class ContiguousLoopTimeline(AnalysisCase):
+    path: Path = LOOP_TIMELINE
+    name: str | None = "LoopTimeline.contiguous"
+    api: bool = True
+    memory_peaks: Mapping[str, int] = MappingProxyType({"gmem": 2 * 8 * 16 * 4})
+
+    def guard(self, state, problems):
+        inner, consumer = _loop_timelines(state.result.function)
+        duration = inner.end_ns - inner.start_ns
+        assert inner.trips == 2 * 3
+        assert inner.stride_ns == duration > 0
+        assert consumer.start_ns == 2 * 3 * duration
+
+
+@case
+class SeparatedLoopTimeline(AnalysisCase):
+    path: Path = LOOP_TIMELINE
+    name: str | None = "LoopTimeline.separated"
+    api: bool = True
+    memory_peaks: Mapping[str, int] = MappingProxyType({"gmem": 3 * 8 * 16 * 4})
+
+    def guard(self, state, problems):
+        inner, extra, consumer = _loop_timelines(state.result.function)
+        duration = inner.end_ns - inner.start_ns
+        extra_duration = extra.end_ns - extra.start_ns
+        inner_span = 3 * duration
+        assert inner.trips == 3
+        assert inner.stride_ns == duration > 0
+        assert extra.start_ns == inner_span
+        assert consumer.start_ns == 2 * (inner_span + extra_duration)
+
+
+def _loop_timelines(function: core.Function) -> tuple[analysis.TimelineMetadata, ...]:
+    return tuple(
+        record.timeline
+        for node in core.collect_exprs(function.body)
+        if isinstance(node, expr.Call)
+        and (record := expr.get_metadata(node, analysis.PerformanceMetadata)) is not None
+    )
+
+
+@case
 class NestedTuple(AnalysisCase):
     """A tuple read one level at a time costs what the same tensors in one flat tuple cost."""
 
@@ -1425,7 +1489,7 @@ EXPECTED = {
     "flash_split_k_decode.FlashSplitKDecode.flash_split_k_decode[ctx=128]": dict(
         memory_peaks={
             "gmem": 526_464,
-            "rmem": 128 * 4 + 8,
+            "rmem": 128 * 4,
             "smem": 34084,
         },
         internal=True,
@@ -1488,7 +1552,7 @@ EXPECTED = {
     "mesh_slice_start.Strided.scan[static]": dict(
         memory_peaks={
             "gmem": 4_352,
-            "rmem": 8,
+            "rmem": 0,
             "smem": 1_408,
         }
     ),
@@ -1592,7 +1656,7 @@ EXPECTED = {
     "varying_ring_bitcast.VaryingRingBitcast.gemm[static]": dict(
         memory_peaks={
             "gmem": 128 * 192 * 2 + 64 * 192 * 2 + 128 * 32 * 4,
-            "rmem": 64 * 32 * 4 + 8,
+            "rmem": 64 * 32 * 4,
             "smem": 64 * 192 * 2 + 32 * 192 * 2,
         }
     ),

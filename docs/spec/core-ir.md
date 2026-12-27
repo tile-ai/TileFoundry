@@ -465,11 +465,8 @@ class Op:
 def parameters_of(cls: type) -> list[ParameterInfo]: ...
 ```
 
-- constraints:
-  - most Ops are pure.
-  - resource-introducing Ops (e.g. `tir.memory.AllocTensor`) with
-    positional-identity requirements MUST be anchored by a `LetStmt`
-    (see [tir §2.3](./tir.md#23-tir-ops)).
+Most Ops are pure. TIR storage declarations use the structural statement
+`Allocate` ([tir §1.2](./tir.md#12-structural-stmts-ircore)).
 
 ```python
 class MemoryEffect(Flag):
@@ -676,6 +673,8 @@ name must match the same value. Named wildcards form integer `Term`
 expressions with `+`, `-`, `*`, `//`, and `%`; comparisons form a `Formula`,
 and `&`, `|`, and `~` combine formulas. `In`, `Table`, `Bits`, `ForAll`,
 `Sum`, and `Count` cover membership, lookup, dtype width, and tuple captures.
+When a `Table` index is bound and outside `[0, len)`, including a negative
+index, the whole formula that reads it MUST be false, including under `~` or `|`.
 Python truth testing and chained comparisons are rejected. Callers must use the formula operators, not `and`, `or`, or Python `in`.
 
 `Predicate.holds(subject, bindings)` returns true, false, or `None` when names

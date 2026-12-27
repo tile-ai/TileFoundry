@@ -83,9 +83,8 @@ def build(
     """Codegen + compile + load *mod* and return a fully-loaded ``runtime.Module``.
 
     *mod* must be a ``Module``. *target* defaults to ``mod.metadata["target"]``.
-    Raises ``ValueError`` if missing or if explicit *target* conflicts. *options*
-    gives the codegen stage its part. An entry that is not a CPU host entry is
-    built by ``CompiledModule.create`` of the class the Target binds.
+    Raises ``ValueError`` if missing or if explicit *target* conflicts. Every
+    Target takes the same path: build the Module, link it, load its entry.
     """
     if not isinstance(mod, core.Module):
         raise TypeError(f"tilefoundry.build: expected Module, got {type(mod).__name__}.")
@@ -103,14 +102,12 @@ def build(
             f"conflicts with the Module Target {tilefoundry_target.summary(module_target)}"
         )
 
+    modules = codegen.build_module(mod)
     entry = mod.entry_function()
-    if not (isinstance(entry, core.PrimFunction) and isinstance(entry.target, cpu.Target)):
-        return module_target.resolve(runtime.CompiledModule, mod, options)
-    workdir = tempfile.mkdtemp(prefix=f"tilefoundry_build_{mod.entry}_split_")
-    codegen_options = codegen.Options() if options is None else options.codegen
-    return runtime.load_linked_module(
-        codegen.link_program(mod, workdir=workdir, options=codegen_options)
-    )
+    if not any(function.exported and function.function is entry for module in modules for function in module.functions):
+        raise ValueError(f"tilefoundry.build: Module.entry {mod.entry!r} is not exported")
+    linked = codegen.link_module(modules, workdir=tempfile.mkdtemp(prefix=f"tilefoundry_build_{mod.entry}_"), name=mod.name)
+    return runtime.load_linked_module(linked, entry.target)
 
 
 def compile(

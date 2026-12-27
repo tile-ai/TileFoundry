@@ -108,6 +108,9 @@ template <class TLayout, TopologyLevel... Topos> struct Mesh {
     CUTE_HOST_DEVICE static constexpr TopologyLevel mesh_axis_topology();
 };
 
+template <TopologyLevel... Topos, class Layout>
+CUTE_HOST_DEVICE constexpr auto make_mesh_from_layout(Layout const &layout);
+
 template <class L, TopologyLevel... Topos, class Coord>
 CUTE_HOST_DEVICE constexpr bool contains(Mesh<L, Topos...> const &mesh,
                                          Coord const &coord);
@@ -327,10 +330,48 @@ struct min_op {
 struct div_op {
     template <class T> __device__ T operator()(T a, T b) const;
 };
+
+struct eq_op {
+    template <class T> __device__ bool operator()(T a, T b) const;
+};
+
+struct ne_op {
+    template <class T> __device__ bool operator()(T a, T b) const;
+};
+
+struct lt_op {
+    template <class T> __device__ bool operator()(T a, T b) const;
+};
+
+struct le_op {
+    template <class T> __device__ bool operator()(T a, T b) const;
+};
+
+struct gt_op {
+    template <class T> __device__ bool operator()(T a, T b) const;
+};
+
+struct ge_op {
+    template <class T> __device__ bool operator()(T a, T b) const;
+};
 ```
 <!-- /generated -->
 
 - constraints: none beyond the signature.
+
+#### 2.5.3 `primitive/ternary.h`
+
+<!-- generated: primitive-ternary -->
+```cpp
+// targets/nvidia/tilefoundry_nvidia/cuda/codegen/include/tilefoundry/runtime/cuda/primitive/ternary.h
+struct select_op {
+    template <class T> __device__ T operator()(bool c, T a, T b) const;
+};
+```
+<!-- /generated -->
+
+- constraints:
+  - `select_op` MUST return `a` when `c` is true and `b` otherwise.
 
 ### 2.6 `cuda/ops/`
 
@@ -344,7 +385,7 @@ An op derives its geometry from `ShardTensor` or `Mesh` operands. An op is one i
 | `dot` | operand meshes' contraction axes |
 | `mma` | one atom's per-lane fragments |
 | `sync` | mesh scope, base and count |
-| `copy_async_bulk` | contiguous whole tiles with matching element types |
+| `copy_async_bulk` | contiguous whole tiles with matching element types and element order |
 | `ldmatrix` | declared shared-memory tile layout and destination fragment |
 
 - constraints:
@@ -381,21 +422,11 @@ An op derives its geometry from `ShardTensor` or `Mesh` operands. An op is one i
 template <class TPointer, class TLayout>
 CUTE_HOST_DEVICE auto tensor_view(TPointer pointer, TLayout layout);
 
-template <int SrcBytes = 0, int DstBytes = 0, class TSrc, class TDst>
+template <class TSrc, class TDst>
 __device__ void copy(TSrc const &src, TDst &dst);
 
 template <class TSrc, class TDst>
 __device__ void copy_async(TSrc const &src, TDst &dst);
-
-template <class TSrc, class TDst>
-CUTE_HOST_DEVICE constexpr int copy_async_start();
-
-inline const char *copy_async_misread(char const *name, void const *pointer,
-                                      int offset, int step, int bytes);
-
-template <class TSrc, class TDst>
-const char *copy_async_misread(char const *name, void const *pointer,
-                               int offset, int step);
 
 template <class ExecutionMesh, int Bytes, class TSrc, class TDst, class TIndex>
 __device__ void copy_async(TSrc const &src, TDst &dst, TIndex const &index);
@@ -407,7 +438,11 @@ __device__ void copy_async(TSrc const &src, TDst &dst, TIndex const &index,
 ```
 <!-- /generated -->
 
-For an RMEM `ShardLayout`, the shared `ir.types.register_strides` reader MUST assign compact register-engine steps to non-Split, non-unit modes. Codegen and Dot access relations use this reader. The steps MUST follow the ascending order of the declared physical strides. Producers supply concrete strides before codegen. Split and unit modes have engine step zero. This numbering is independent of mode order in the logical-domain correspondence.
+For an RMEM `ShardLayout`, `ir.utils.register_strides` gives each Split mode and
+each extent-1 mode a register step of zero. For each other mode, the reader
+divides its stated physical stride by the product of the extents of Split modes
+with a smaller, nonzero stated stride. The division MUST be exact. Producers
+supply concrete strides before codegen.
 
 **`tensor_view`.** Rebuilds the CuTe tensor engine that a TIR `TensorView`
 describes from its typed pointer and emitted layout. Residency stays on the
@@ -419,9 +454,18 @@ layouts without recovering the source tensor.
 The entry takes tensors. It reads the transfer shape, the strides, the element types and the share that this unit owns from the operand `ShardLayout`s. The move width comes from those layouts and from where the two slices start.
 
 - constraints:
-  - **The move width is a property of the operands, not of the call.** The widest candidate is the run over which both *projected* layouts are contiguous, when both hold the same element type, capped by the alignment of both layouts and by 16 bytes. CuTe recasts each mode by the width as the mode stands, so the candidate narrows until every stride of both layouts is a multiple or a divisor of it. [§2.4.1](#241-tensor_viewshard_tensorcuh) derives those layouts statically from the shard layout and the mesh. The starts of the two slices then narrow it, as below.
+  - When both operands are unsharded, pair their row-major logical indices,
+    including when their nested mode profiles differ.
+  - **The move width is a property of the operands, not of the call.** The widest candidate is the run over which both *projected* layouts are contiguous, when both hold the same element type, capped by the alignment of both layouts and by 16 bytes. CuTe recasts each mode by the width as the mode stands, so the candidate narrows until every stride of both layouts is a multiple or a divisor of it. [§2.4.1](#241-tensor_viewshard_tensorcuh) derives those layouts statically from the shard layout and the mesh.
   - Operands of different element types share no run, so a dtype change takes the element path.
-  - A layout cannot state where a slice starts. Codegen passes the bytes it proved each operand's first element sits on. An allocation starts on 16 bytes, and a view keeps what its offset shares with its base. The implementation adds where each unit's slice starts within its tensor: the strides of the shard, or `plain(origin)` over every unit for a plain operand. The width narrows to what both proofs allow, with no test. When a move wider than one element remains, a memory side codegen could not prove, such as a parameter, is tested at run time against the width, and the element path runs when the test fails. An unproved register operand takes the element path untested, since taking its address would spill the fragment to local memory.
+  - The implementation derives each projected slice's offset divisibility from
+    its C++ layout types. It narrows the move width until it divides the known
+    steps of both operands. It then checks the address of the whole tensor,
+    including the engine of a sharded tensor. If the offset divisibility is
+    unknown, it checks the address of the projected slice. It uses a
+    shared-memory address for shared storage and the pointer address for other
+    storage, including registers. If either address fails the alignment check,
+    it moves one element at a time. NVCC can fold checks whose alignment it knows.
   - The call site names no vector width and no thread index. A copy split across the threads of a block is a thread-scoped mesh in the shard layouts of the operands. The entry then copies exactly the slice that `local_tensor` gives each thread.
 
 **`copy_async`.**
@@ -432,7 +476,10 @@ The entry takes tensors. It reads the transfer shape, the strides, the element t
   - The name is the contract. If `cp.async` cannot move a pair of projected views in words of 4 bytes or more, the pair does not compile. Such a pair takes `ops::copy` instead. This entry has no hidden synchronous tier for the caller to wait on.
   - Every word lies inside both slices.
   - The two projected slices hold the same number of elements. When a unit owns part of a wider destination, the shard layout of the destination states that part. The runtime does not borrow the offset of the source for it.
-  - A source read from a kernel parameter MUST start on the boundary of the word `cp.async` reads it in. A PyTorch view at a storage offset need not. `copy_async_start` states that boundary for a pair of operand types: the word this entry takes from the two projected layouts, when the strides of the source's shard put every unit's slice on it. The launcher tests the parameter's address against it before the kernel runs ([codegen](codegen.md)), and `copy_async_misread` writes the error naming the parameter. An indexed copy is tested against the `Bytes` it is handed. No test is made for a copy codegen cannot show runs on every launch, for an indexed copy with a fill, when the slices start apart, when the source is swizzled, or when the device alone knows where the copy starts to within less than the word. Such a copy faults on the address at run time if it reads it.
+  - The caller MUST align each source address to the word width `cp.async`
+    reads, which is `Bytes` for indexed copies. A source address that violates
+    this precondition has undefined behavior. The launcher performs no
+    source alignment check ([codegen](./codegen.md)).
   - Runtime implementation details such as vector width and tail handling live
     in code comments, not this spec entry.
 
@@ -453,7 +500,8 @@ which would cost one register per row element.
 
 - constraints:
   - Without workspace, one warp's butterfly finishes the contraction. With workspace, warps post block-wide partials. Every unit gets the total.
-  - Pair `lhs` and `rhs` by register index, as the `Dot` access relation does: each projected view is read from its smallest stride up, the order `register_strides` numbers it in. A view of several modes MUST have static strides.
+  - Pair `lhs` and `rhs` by position in ascending stride order, as the `Dot`
+    access relation does. A view of several modes MUST have static strides.
   - Derive load width from both projected layouts, capped by alignment and 16 bytes, as for `copy`. Read one element at a time when either base pointer is not aligned to that width. Publish no width or tier query ([§2.6](#26-cudaops)).
   - Use a fixed number of independent partial accumulators and a fixed combining tree. One dependent sum would serialize loads behind arithmetic. Accumulation is f32 regardless of operand type.
 
@@ -476,6 +524,9 @@ domain. A broadcast is a stride-zero mode on the source's own layout.
   - `fn` MAY be any callable, including the primitive values that `reduce` and `dot` also use. There is no separate tag path and lambda path.
   - Derive extent from `size()` of the projected destination. A count parameter
     would duplicate a layout fact and could disagree with it.
+  - With zero sources, traverse a provably contiguous affine destination in
+    ascending address order at its actual extent. Other calls use the
+    iteration order of their CuTe layout.
   - Do not check shape or domain at runtime: mismatches are codegen bugs,
     because the compile side computes shapes.
   - Assignment performs the only implicit conversion. The runtime MUST NOT insert casts or choose compute precision. Callers state casts in `fn`, matching TIR `Cast` semantics.
@@ -583,8 +634,8 @@ __device__ inline void copy_async_bulk(Src const &src, Dst &dst,
 
 - constraints:
   - Take tensors, not addresses or byte counts. Shape, strides and element types come from operand layouts ([§2.6](#26-cudaops)).
-  - One elected thread executes nonblocking `cp.async.bulk`. Off-grain byte counts hand off at runtime to an element path executed by every block thread. Both paths complete the same barrier. Both paths are safe to call from every thread. Consumers only wait on phase.
-  - Both paths MUST enforce these `static_assert`s. Mesh axes MUST leave both tiles whole. The destination MUST be a `ShardTensor`. Projections MUST be contiguous. Element types and slice sizes MUST match. The element path needs destination mesh participation. It cannot correctly address noncontiguous layouts. A layout that fails these checks MUST be refused, not routed to that path.
+  - The thread at the first unit of `ExecutionMesh` issues nonblocking `cp.async.bulk`. Every CTA of the mesh holds one such thread, so a mesh that leaves out the first warp of a CTA still issues the copy. Off-grain byte counts hand off at runtime to an element path executed by every thread of `ExecutionMesh`, after which that same first thread arrives. The element path syncs `ExecutionMesh` with `ops::sync` and passes no resource, so a mesh that sync reaches only with one, such as the middle two of the four warps in a block, is refused at compile time ([§2.6.7](#267-opssynccuh)). A layout that is not static instantiates the element path too. Both paths complete the same barrier. Only the threads of `ExecutionMesh` call the entry. Consumers only wait on phase.
+  - Both paths MUST enforce these `static_assert`s. Mesh axes MUST leave both tiles whole. The destination MUST be a `ShardTensor`. Projections MUST be contiguous. Element types and slice sizes MUST match. Both projections MUST put each coordinate at the same offset: the bulk instruction copies bytes in memory order and the element path pairs coordinates, so only then do the two paths agree. The element path needs destination mesh participation. It cannot correctly address noncontiguous layouts. A layout that fails these checks MUST be refused, not routed to that path.
   - `bar` is a 64-bit shared-memory resource, not a sharded tensor. Individual arming, phase-test and release instructions are not ops. They have no runtime entries. Callers place them where they build the ring. For stage `t` of an `n`-stage ring, wait on phase `(t / n) & 1` so barriers can be reused.
   - Bulk arrival declares bytes on the copy instruction. The caller MUST NOT arrive separately. This keeps declared and delivered counts identical.
   - The instruction requires whole 16-byte grains. Projected extent is a runtime value. Off-grain transfers therefore use the element path behind the same entry, barrier and result. A compile-time tier choice does not select that path.
@@ -611,6 +662,97 @@ fragment consumed by `ops::mma`'s SM80 atom.
   - The TIR declaration fixes the source shape/dtype and destination fragment;
     the runtime entry does not choose an atom or a fragment layout.
 
+#### 2.6.10 `ops/copy_async_tensor.cuh`
+
+<!-- generated: ops-copy-async-tensor -->
+```cpp
+// targets/nvidia/tilefoundry_nvidia/cuda/codegen/include/tilefoundry/runtime/cuda/ops/copy_async_tensor.cuh
+template <class ExecutionMesh, int Rank, class Shared>
+__device__ void copy_async_tensor_tx(CUtensorMap const &map, int start,
+                                     Shared const &shared, uint64_t *words);
+
+template <class ExecutionMesh, int Rank, class Shared>
+__device__ void copy_async_tensor_store(CUtensorMap const &map, int start,
+                                        Shared const &shared);
+
+template <class ExecutionMesh, int Rank, class Shared>
+__device__ void copy_reduce_async_tensor_store(CUtensorMap const &map,
+                                               int start,
+                                               Shared const &shared);
+```
+<!-- /generated -->
+
+- constraints:
+  - The load, store and reduce-add entries take an explicit tensor map and
+    linear element start, plus a shared tensor. `Rank` is the map's box rank.
+    Higher map coordinates are zero. Lowering establishes TMA legality;
+    runtime does not revalidate the map or box.
+  - All participating threads call the entry. The first executing thread
+    initializes its warp's barrier word for a load, issues `SM90_TMA_LOAD`,
+    waits for phase zero and invalidates it. Stores use `SM90_TMA_STORE` or
+    `SM90_TMA_REDUCE_ADD`, commit, and wait with full `wait_group 0`.
+    Every entry then synchronizes its execution mesh.
+  - The shared address is `local_tensor(t).data()` plus its composed layout's
+    offset, if present, before swizzling. The scheduled proxy fences precede
+    the transfer. Map starts must meet the 16-byte column-origin requirement.
+
+#### 2.6.11 `host/tensor_map.h`
+
+<!-- generated: host-tensor-map -->
+```cpp
+// targets/nvidia/tilefoundry_nvidia/cuda/codegen/include/tilefoundry/runtime/cuda/host/tensor_map.h
+enum class DType { bf16, f16, fp8e4m3, f32, i32, i64 };
+
+inline void encode_tensor_map(CUtensorMap *out, DType dtype, void *pointer,
+                              std::initializer_list<uint64_t> dims,
+                              std::initializer_list<uint64_t> strides,
+                              std::initializer_list<uint32_t> box,
+                              int swizzle_bits);
+```
+<!-- /generated -->
+
+- constraints:
+  - `encode_tensor_map(out, dtype, ptr, dims, strides, box, swizzle_bits)` uses
+    element units at its boundary. It converts global strides to bytes,
+    dtype to driver data type, and swizzle bits to driver swizzle enum.
+    Element strides are one, with no interleave, L2 promotion or NaN fill.
+  - `cudaGetDriverEntryPoint` obtains `cuTensorMapEncodeTiled` once and caches
+    the function pointer. This header uses no CuTe and requires no libcuda
+    linkage. Encoding occurs before every launch without a descriptor cache.
+  - Encoding failure raises a host RuntimeError that identifies the map and
+    includes the driver's numeric error code. Entry-point lookup errors also
+    report runtime and query status codes.
+
+#### 2.6.12 `ops/wgmma.cuh`
+
+<!-- generated: ops-wgmma -->
+```cpp
+// targets/nvidia/tilefoundry_nvidia/cuda/codegen/include/tilefoundry/runtime/cuda/ops/wgmma.cuh
+template <class Op, cute::SM90::GMMA::Major AMajor,
+          cute::SM90::GMMA::Major BMajor, class A, class B, class C>
+__device__ __forceinline__ void wgmma(A const &a, B const &b, C &c);
+```
+<!-- /generated -->
+
+- constraints:
+  - `Op` is a CuTe `MMA_64x{n}x{k}` F32-accumulating operation, selected by
+    `n`, dtype, SS/RS form and major modes. Both the main and extended SM90
+    CuTe headers are included, covering every multiple of 8 from 8 to 256.
+    The operation is one asynchronous instruction; surrounding TIR provides
+    fence, commit and wait group steps.
+  - Shared descriptors use `local_tensor` and its full element offset. Each
+    logical axis's nested modes reverse to CuTe's first-mode-fast order;
+    B then swaps its logical axes to `(N,K)`. Swizzle alone converts to bytes
+    with `cute::downcast<sizeof(T)>` on the pointer, while layout strides stay
+    in elements. `make_gmma_desc<Major>` checks the canonical layout.
+    Roots are aligned to the swizzle period; descriptors retain CuTe's zero
+    `base_offset`, so swizzling uses absolute shared addresses even for
+    windows whose offsets are not multiples of that period.
+  - Accumulator registers exchange their stride-8 and stride-64 modes before
+    `Op::fma`. RS A packs each pair of 16-bit or group of four 8-bit K values
+    into a register, retaining the row and high-K modes in CuTe order.
+    FMA arguments refer directly to the accumulator's registers.
+
 ### 2.7 `cuda/utility/`
 
 Warp primitives operate on computed scalar values and lane participation,
@@ -619,7 +761,6 @@ not tensors or meshes, so they have no layout-selected tiers:
 | entry | input |
 | --- | --- |
 | `shuffle_xor` | one lane's value, exchange bits and the lanes that execute |
-| `shuffle_elect` | calling thread's id |
 | `warp_reduce` | one lane's value, combine functor and lanes per fold |
 
 A candidate that takes a tensor or mesh belongs in the closed op list
@@ -640,15 +781,9 @@ template <class T> struct ShuffleXor {
     unsigned member_mask) const;
 };
 
-struct Elect {
-    __device__ bool operator()() const;
-};
-
 template <class T>
 __device__ inline T shuffle_xor(T value, int lane_mask,
                                 unsigned member_mask = 0xFFFFFFFFu);
-
-inline bool shuffle_elect();
 
 template <class Combine, int Width = 32, class T>
 __device__ inline T warp_reduce(T value);
@@ -661,14 +796,6 @@ __device__ inline T warp_reduce(T value);
   - The exchange is warp-scoped: a lane's result is defined only where the lane
     it pairs with is in `member_mask`.
   - A `T` that the shuffle intrinsic does not take directly is exchanged word-wise. Such a type MUST fail to compile when its size is not a whole number of 4-byte words. Which types the intrinsic takes is a code-level fact. It lives in code comments, not this entry.
-
-**`shuffle_elect`.**
-
-- constraints:
-  - It elects one thread of the **CTA**, not one lane of each warp. An mbarrier
-    armed for a single arrival is correct only under that reading.
-  - **It takes no width and no count of the threads that execute.** The elected thread is always in the first warp. A leading run wider than a warp elects what 32 threads would elect. Electing among fewer threads is a different instruction, not a parameter of this one.
-  - The election asks the linearised thread id ([§2.2.1](#221-cudaruntimecuh)), not `threadIdx.x`. Ids `0..31` are therefore the first warp, whatever shape the block has. A thread outside that run answers `false` without reaching the warp-scoped election. That election defines its result only for the lanes in its member mask.
 
 **`warp_reduce`.**
 

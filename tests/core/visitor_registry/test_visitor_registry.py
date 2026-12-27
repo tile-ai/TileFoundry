@@ -95,3 +95,22 @@ def test_verify_copy_evaluate_dispatch_and_structural_statements(src, dst) -> No
     verifier.verify_prim_function(
         core.PrimFunction(name="structural", params=(), body=core.Sequential((let, core.Return())))
     )
+
+
+@pytest.mark.parametrize("wrong", (None, "shape", "dtype"))
+def test_unscoped_copy_checks_whole_tensor_shape_and_dtype(wrong):
+    src = types.TensorType.from_shape((2, 4), expr.DType.bool, storage="host")
+    dst = types.TensorType.from_shape(
+        (8,) if wrong == "shape" else (2, 4),
+        expr.DType.i8 if wrong == "dtype" else expr.DType.bool,
+        storage="host",
+    )
+    params = (expr.Var("src", type=src), expr.Var("dst", type=dst))
+    function = core.PrimFunction(
+        "copy", params, core.Sequential((core.Evaluate(memory.Copy(), params),))
+    )
+    if wrong:
+        with pytest.raises(expr.VerifyError, match=f"reads src.{wrong} = dst.{wrong}"):
+            verifier.verify_prim_function(function)
+    else:
+        verifier.verify_prim_function(function)

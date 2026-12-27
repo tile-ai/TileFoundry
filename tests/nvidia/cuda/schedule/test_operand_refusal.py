@@ -7,10 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.nvidia.cuda.schedule._support import (
-    _OperandMatchVisitor,
-    entry_function,
-)
+from tests.nvidia.cuda.schedule._support import _OperandMatchVisitor
 from tilefoundry import cli, inspection
 from tilefoundry.interfaces import schedule, verify
 from tilefoundry.ir import core, expr, pattern
@@ -18,11 +15,9 @@ from tilefoundry_nvidia.cuda.ir.tir import nn
 
 
 def test_operand_refusal_names_failed_pattern() -> None:
-    function = entry_function(
-        cli.load_authored_ir(
-            str(Path(__file__).parents[1] / "fixtures" / "schedule" / "tir" / "wgmma_a_k_major.py")
-        )
-    )
+    function = cli.load_authored_ir(
+        str(Path(__file__).parents[1] / "fixtures" / "schedule" / "tir" / "wgmma_a_k_major.py")
+    ).lookup("gemm")
     rejected = None
 
     class RejectOne(core.StmtVisitor[None]):
@@ -49,11 +44,9 @@ def test_operand_refusal_names_failed_pattern() -> None:
 def test_wgmma_stride_refusal_names_position(
     row_scale, leading, position
 ) -> None:
-    function = entry_function(
-        cli.load_authored_ir(
-            str(Path(__file__).parents[1] / "fixtures" / "schedule" / "tir" / "wgmma_a_k_major.py")
-        )
-    )
+    function = cli.load_authored_ir(
+        str(Path(__file__).parents[1] / "fixtures" / "schedule" / "tir" / "wgmma_a_k_major.py")
+    ).lookup("gemm")
 
     class RejectOne(_OperandMatchVisitor):
         rejected = False
@@ -62,12 +55,11 @@ def test_wgmma_stride_refusal_names_position(
             if self.rejected or not isinstance(getattr(stmt.callable, "atom", None), nn.Wgmma):
                 return
             lhs = stmt.args[1].type
-            shard = lhs.layout
-            outer = shard.layout
+            outer = lhs.layout
             row, column = outer.strides
             column = (column[0] if leading is None else leading, column[1])
             bad = replace(outer, strides=((row[0], row[1] * row_scale), column))
-            operand = expr.Var("bad_lhs", type=replace(lhs, layout=replace(shard, layout=bad)))
+            operand = expr.Var("bad_lhs", type=replace(lhs, layout=bad))
             with pytest.raises(schedule.RefusalError, match=rf"lhs:.*{position}"):
                 super().visit_Evaluate(replace(stmt, args=(stmt.args[0], operand, stmt.args[2])), ctx)
             self.rejected = True
