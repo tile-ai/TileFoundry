@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from tilefoundry import analysis, cli
-from tilefoundry.schedule import finalize
+from tests.common import lower
+from tilefoundry import cli
 from tilefoundry_nvidia import cuda
 from tilefoundry_nvidia.cuda import codegen
 
@@ -14,9 +14,7 @@ CODEGEN = Path(__file__).parents[1] / "fixtures" / "codegen"
 
 def test_a_relabelled_head_is_guarded() -> None:
     module = cli.load_authored_ir(str(CODEGEN / "relabelled_head.py"))
-    lowered = finalize(
-        analysis.analyze(*analysis.check_program(module, module.entry_function()), analysis=("memory", "sync"))
-    )
+    lowered = lower(module)
     (kernel,) = [function for function in lowered.functions if isinstance(function.target, cuda.Target)]
     emitter = codegen.CudaEmitter(target=kernel.target)
     context = emitter.context()

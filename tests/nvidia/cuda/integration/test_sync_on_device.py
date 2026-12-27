@@ -13,9 +13,9 @@ import pytest
 import torch
 
 import tilefoundry
-from tilefoundry import analysis, cli, runtime
+from tests.common import lower
+from tilefoundry import cli, runtime
 from tilefoundry.interfaces import evaluator
-from tilefoundry.schedule import finalize
 from tilefoundry_nvidia import cuda
 
 FIXTURES = Path(__file__).parents[1] / "fixtures"
@@ -82,9 +82,7 @@ def _poisoned(param):
 def test_synchronised_program_matches_on_the_card(path, reference):
     module = replace(cli.load_authored_ir(str(FIXTURES / path)), target=cuda.Target("nvidia.rtx_6000_ada"))
     inputs, expected = reference(module.entry_function())
-    lowered = finalize(
-        analysis.analyze(*analysis.check_program(module, module.entry_function()), analysis=("memory", "sync"))
-    )
+    lowered = lower(module)
     compiled = tilefoundry.build(lowered)
     scratch = tuple(_poisoned(param) for param in compiled.type.input_params[len(inputs) :])
     outputs = tuple(_poisoned(param) for param in compiled.type.output_params)

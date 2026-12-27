@@ -12,12 +12,12 @@ from pathlib import Path
 
 import pytest
 
+from tests.common import lower
 from tests.core._corpus import Case, case, check_case, reload, special
-from tilefoundry import analysis, cli, inspection, passes, target, utils
+from tilefoundry import cli, inspection, target, utils
 from tilefoundry.dsl import *
 from tilefoundry.interfaces import valuation
 from tilefoundry.ir import core, expr
-from tilefoundry.schedule import finalize
 from tilefoundry_nvidia.cuda import target as cuda_target
 
 FIXTURES = Path(__file__).parents[1] / "fixtures"
@@ -156,15 +156,6 @@ def test_printer_emits_provider_expression():
     assert '@module(entry="rmsnorm", target=unknown !!!)' in canonical
 
 
-def _lowered(source: str) -> core.Module:
-    module = cli.load_authored_ir(source)
-    entry = module.entry_function()
-    if isinstance(entry, core.PrimFunction):
-        return passes.default_pipeline(module).run(module)
-    checked = analysis.check_program(module, entry)
-    return finalize(analysis.analyze(*checked, analysis=("memory", "sync")))
-
-
 def _difference(a, b, path: str) -> str | None:
     """Where *a* and *b* first differ in the fields equality compares, each Var by name and type."""
     if a is b:
@@ -213,7 +204,7 @@ def test_lowered_sugar_loads_back_as_the_same_value(source: str) -> None:
 
     See [inspection §2.3](docs/spec/inspection.md#23-dsl-text-forms).
     """
-    lowered = _lowered(source)
+    lowered = lower(cli.load_authored_ir(source))
     printed = inspection.as_script(lowered)
     loaded = reload(printed, lowered.name)
 

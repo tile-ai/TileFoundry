@@ -11,9 +11,9 @@ import isl
 import pytest
 import torch
 
+from tests.common import lower
 from tests.core._corpus import Case, case, check_case, reload, special
 from tests.nvidia.cuda.schedule._support import (
-    _finalized,
     _RetainedStatements,
     _UnstatedInstruction,
     entry_function,
@@ -140,7 +140,7 @@ def test_lowering_rejects_written_return_window():
     with pytest.raises(
         transforms.LoweringError, match="requires a non-identity inverse relation"
     ):
-        _finalized(module)
+        lower(module)
 
 
 class LoweringCase(Case):
@@ -162,7 +162,7 @@ class ZeroTripCarry(LoweringCase):
         ]
         assert {proof.kind for proof in carry} == {analysis.AliasKind.CARRY_INIT, analysis.AliasKind.CARRY_YIELD}
         assert all(proof.relation.relation.is_identity() for proof in carry)
-        lowered = _finalized(state)
+        lowered = lower(state)
         verifier.verify_module(lowered)
         verifier.verify_module(reload(inspection.as_script(lowered), lowered.name))
         visitor = _RetainedStatements()
@@ -184,7 +184,7 @@ class DynamicWindow(LoweringCase):
     path: Path = VARIANTS / "dynamic_window.py"
 
     def guard(self, state, problems):
-        lowered = _finalized(state)
+        lowered = lower(state)
         verifier.verify_module(lowered)
         printed = inspection.as_script(lowered)
         verifier.verify_module(reload(printed, lowered.name))
@@ -216,7 +216,7 @@ class RegisterRows(LoweringCase):
     path: Path = VARIANTS / "register_rows.py"
 
     def guard(self, state, problems):
-        lowered = _finalized(state)
+        lowered = lower(state)
         verifier.verify_module(lowered)
         verifier.verify_module(reload(inspection.as_script(lowered), lowered.name))
         visitor = _RetainedStatements()
@@ -238,7 +238,7 @@ class ComposedRankView(LoweringCase):
     offset: int = 0
 
     def guard(self, state, problems):
-        lowered = _finalized(state)
+        lowered = lower(state)
         verifier.verify_module(lowered)
         verifier.verify_module(reload(inspection.as_script(lowered), lowered.name))
         visitor = _RetainedStatements()
@@ -275,7 +275,7 @@ class ComposedOuterReshape(LoweringCase):
     offset: int = 0
 
     def guard(self, state, problems):
-        lowered = _finalized(state)
+        lowered = lower(state)
         verifier.verify_module(reload(inspection.as_script(lowered), lowered.name))
         visitor = _RetainedStatements()
         visitor.visit(lowered.lookup("gemm").body)
@@ -315,7 +315,7 @@ class ModularWindow(LoweringCase):
     path: Path = VARIANTS / "modular_window.py"
 
     def guard(self, state, problems):
-        lowered = _finalized(state)
+        lowered = lower(state)
         verifier.verify_module(reload(inspection.as_script(lowered), lowered.name))
 
 
@@ -324,7 +324,7 @@ class WindowOverMeshCoordinate(LoweringCase):
     path: Path = VARIANTS / "four_stage_gemm.py"
 
     def guard(self, state, problems):
-        lowered = _finalized(state)
+        lowered = lower(state)
         printed = inspection.as_script(lowered)
         assert inspection.as_script(reload(printed, lowered.name)) == printed
         visitor = _RetainedStatements()
@@ -386,7 +386,7 @@ class _StorageBindings(core.StmtVisitor[None]):
 )
 def test_lowered_storage_holds_its_layout_as_the_parser_does(fixture):
     """A view or an allocation and its binding hold one layout, unit modes at stride zero."""
-    lowered = _finalized(cli.load_authored_ir(str(FIXTURES / "schedule" / "hir" / f"{fixture}.py")))
+    lowered = lower(cli.load_authored_ir(str(FIXTURES / "schedule" / "hir" / f"{fixture}.py")))
     printed = inspection.as_script(lowered)
     assert inspection.as_script(reload(printed, lowered.name)) == printed
     bindings = _StorageBindings()
@@ -414,7 +414,7 @@ def test_lowered_scalar_arithmetic_loads_back_as_dimension_ops(selection):
     FourSlices folds a constant stage index during the first load, and its condition
     retains the printed integer arithmetic.
     """
-    lowered = _finalized(cli.load_authored_ir(str(FIXTURES / selection)))
+    lowered = lower(cli.load_authored_ir(str(FIXTURES / selection)))
     printed = inspection.as_script(lowered)
     again = inspection.as_script(reload(printed, lowered.name))
     assert inspection.as_script(reload(again, lowered.name)) == again
@@ -428,7 +428,7 @@ def test_lowered_scalar_arithmetic_loads_back_as_dimension_ops(selection):
 @pytest.mark.parametrize("name", ("CastLoopIndex", "CastMeshCoordinate", "ReadMeshCoordinate"))
 def test_scalar_cast_operands_survive_finalize_and_reload(name):
     module = cli.load_authored_ir(f"{FIXTURES / 'passes/scalar_cast.py'}:{name}")
-    lowered = _finalized(module)
+    lowered = lower(module)
     run = build(reload(inspection.as_script(lowered), lowered.name))
     dtype = torch.int64 if name == "ReadMeshCoordinate" else torch.float32
     index = torch.arange(32, device="cuda", dtype=dtype)
@@ -455,7 +455,7 @@ def test_lowering_binds_a_unit_coordinate_as_a_dimension():
     [types §10](docs/spec/types.md#10-unmaterialized-values).
     """
     fixture = FIXTURES / "ops" / "varying_tile_from_fragments.py"
-    lowered = _finalized(cli.load_authored_ir(str(fixture)))
+    lowered = lower(cli.load_authored_ir(str(fixture)))
 
     def coordinate_types(module):
         coordinates = _Coordinates()
@@ -679,7 +679,7 @@ def test_lowering_issues_statically_without_readmission(name, issues, monkeypatc
 @pytest.mark.parametrize("storage", [expr.StorageKind.GMEM, expr.StorageKind.SMEM])
 @pytest.mark.parametrize("chain", [False, True])
 def test_returned_view_passes_storage(storage, chain):
-    lowered = _finalized(_returned_view(storage, chain))
+    lowered = lower(_returned_view(storage, chain))
     verifier.verify_module(lowered)
     function = lowered.lookup("root")
     visitor = _RetainedStatements()
@@ -711,9 +711,9 @@ def test_inplace_output_reuses_or_refuses(read_old, reshape):
         with pytest.raises(
             transforms.LoweringError, match="requires a non-identity inverse relation"
         ):
-            _finalized(cli.load_authored_ir(str(source)))
+            lower(cli.load_authored_ir(str(source)))
         return
-    lowered = _finalized(cli.load_authored_ir(str(source)))
+    lowered = lower(cli.load_authored_ir(str(source)))
     verifier.verify_module(lowered)
     function = lowered.lookup("gemm")
     visitor = _RetainedStatements()
@@ -738,7 +738,7 @@ class ReadBeforeUpdate(LoweringCase):
     path: Path = VARIANTS / "read_before_update.py"
 
     def guard(self, state, problems):
-        lowered = _finalized(state)
+        lowered = lower(state)
         verifier.verify_module(lowered)
         visitor = _RetainedStatements()
         visitor.visit(lowered.lookup("gemm").body)
@@ -926,7 +926,7 @@ def test_tensor_map_lowering_refuses_nonunit_leading_stride(monkeypatch):
     monkeypatch.setattr(passes_transforms.CudaLowering, "tensor_map_operand", strided)
     source = Path(__file__).parents[1] / "fixtures/schedule/hir/grouped_persistent_store.py"
     with pytest.raises(transforms.LoweringError, match="TMA leading global stride must be 1, got 2"):
-        _finalized(cli.load_authored_ir(str(source)))
+        lower(cli.load_authored_ir(str(source)))
 
 
 @pytest.mark.parametrize("start, aligned", (("1", False), ("i", False), ("4 * i", True)))
@@ -951,10 +951,10 @@ class UnalignedTmaWindow:
 '''
     module = reload(source.replace("START", start.replace("i", "base")), "UnalignedTmaWindow")
     if aligned:
-        verifier.verify_module(_finalized(module))
+        verifier.verify_module(lower(module))
     else:
         with pytest.raises(transforms.LoweringError, match="TMA shared window element offset .* requires 128-byte alignment"):
-            _finalized(module)
+            lower(module)
 
 
 @pytest.mark.parametrize("offset", (4, 8))
@@ -972,12 +972,12 @@ def test_wgmma_lowering_checks_full_shared_window_start(offset):
     module = reload(source, "MnMajorB")
     if offset == 4:
         with pytest.raises(transforms.LoweringError, match="WGMMA shared window element offset 4 requires 16-byte alignment"):
-            _finalized(module)
+            lower(module)
     else:
-        verifier.verify_module(_finalized(module))
+        verifier.verify_module(lower(module))
 
 
 def test_lowering_rejects_readwrite_input_window_seed_copy():
     module = cli.load_authored_ir(str(FIXTURES / "diagnostics/lowering_readwrite_input_window.py"))
     with pytest.raises(transforms.LoweringError, match="caller-owned read/write operand requires a whole compact global tensor copy before launch"):
-        _finalized(module)
+        lower(module)
