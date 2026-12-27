@@ -18,7 +18,7 @@ import numpy as np
 import pytest
 
 import tilefoundry
-from tests.apple.ane import device
+from tests.apple.ane import _device
 from tests.core._corpus import Case, Problems, case, cases, reload, special
 from tilefoundry import analysis, inspection, utils
 from tilefoundry.interfaces import evaluator, schedule
@@ -224,7 +224,7 @@ def _finalize(case, checked):
 
 def _unemitted(case, lowered):
     with pytest.raises(ValueError, match=case.emit_refusal):
-        device.emit(lowered)
+        _device.emit(lowered)
 
 
 def _compare_image(case, lowered):
@@ -234,7 +234,7 @@ def _compare_image(case, lowered):
 
 def _capture_device_result(case, lowered, directory):
     """Compare one execution of the exact pinned image and retain both fp16 tensors."""
-    assert device.available(), "SUDO_NOT_PRIMED or device execution is disabled"
+    assert _device.available(), "SUDO_NOT_PRIMED or device execution is disabled"
     fn = lowered.entry_function()
     image = case.image_bytes(fn)
     assert sha256(image).hexdigest() == case.image
@@ -248,7 +248,7 @@ def _capture_device_result(case, lowered, directory):
         inputs.append(value)
     expected = evaluator.evaluate(case.load(), *(value.clone() for value in inputs))
     print(f"D5_DEVICE_BEGIN {case.id} {case.image}", flush=True)
-    (actual,) = device.run(tilefoundry.compile(lowered), lowered, tuple(inputs), image=image)
+    (actual,) = _device.run(tilefoundry.compile(lowered), lowered, tuple(inputs), image=image)
     label = case.id.removeprefix("scheduled/")
     np.savez(directory / f"{label}.npz", actual=actual.numpy(), expected=expected.numpy())
     assert actual.shape == expected.shape and actual.dtype == expected.dtype
@@ -281,10 +281,10 @@ def _scheduled(case, problems):
             pytest.fail(f"{case.id} has no existing evaluator inputs")
         problems.run("D5 device capture", _capture_device_result, case, lowered, Path(capture))
     elif case.runs:
-        problems.run("emit", device.emit, lowered)
-        if device.available():
+        problems.run("emit", _device.emit, lowered)
+        if _device.available():
             compiled = problems.run("compile", tilefoundry.compile, lowered)
-            ran = problems.run("run", device.run, compiled, lowered, case.inputs())
+            ran = problems.run("run", _device.run, compiled, lowered, case.inputs())
             problems.expect(
                 "device results", lambda results: all(
                     utils.torch.equal(r.view(utils.torch.int16), result.view(utils.torch.int16)) for r in results
