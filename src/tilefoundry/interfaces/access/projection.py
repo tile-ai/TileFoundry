@@ -22,7 +22,6 @@ def projected(
     ctx,
     *,
     device: "Mapping[str, int] | None" = None,
-    independent: bool = False,
 ) -> tuple[Relation, ...]:
     """Every boundary in the coordinates the reader asking can address.
 
@@ -30,8 +29,8 @@ def projected(
     and boundaries to shared iterations. Without a topology, coordinates
     stay logical; otherwise *device* supplies each mesh coordinate, keyed by
     axis name (or number when unnamed), defaulting to zero. Inputs come first.
-    With independent boundaries, a unit reads its source coordinates and
-    writes its destination coordinates even when the other end is remote.
+    Unplaced, parameter-free boundaries own every iteration they answer about,
+    so their unchanged logical view needs no cross-boundary restriction.
     """
     ninputs = len(call.args)
     held = ctx.local_type_of(call)
@@ -77,7 +76,7 @@ def projected(
         address(relation, bindings, label, call, may_access=access.may_access)
         for relation, label, access in zip(placed, where, relations, strict=True)
     )
-    if independent or (
+    if (
         topology is None
         and all(local is logical for local, logical in views)
         and all(not access.values for access in relations)

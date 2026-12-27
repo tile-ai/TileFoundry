@@ -280,12 +280,11 @@ def sent_traffic(
     whole=False,
     owners: "StorageOwners",
 ) -> tuple[tuple[str, cost.TrafficBytes], ...]:
-    """Count boundary movement for split changes and completed partial reductions.
+    """Bytes one unit exchanges with its peers, by the topology the peers belong to.
 
-    Projected source bytes pay for redistribution or reduce-scatter.
-    Projected result bytes pay for gathering replicas. An all-reduce
-    performs both phases. A change in participants charges each added
-    unit once at the coarsest boundary where the sets differ.
+    Scatter moves the source bytes that peers keep, gather moves the result bytes
+    that peers hold, and an all-reduce does both. Units that share an end's storage
+    exchange nothing. Each added unit is charged once, at the coarsest topology.
     """
     logical_source = source if logical_source is None else logical_source
     logical_destination = destination if logical_destination is None else logical_destination
@@ -317,11 +316,11 @@ def sent_traffic(
     read, written = utils.tensor_bytes(source), utils.tensor_bytes(destination)
     moved: dict[str, int] = {}
     for topology in mesh.topologies:
+        if not all(owners.private(end.storage, topology.name) for end in (source, destination)):
+            continue
         scatter = gather = 1
         for axis, name in enumerate(axis_topologies):
-            if name != topology.name:
-                continue
-            if axis not in completed and before.get(axis) == after.get(axis):
+            if name != topology.name or (axis not in completed and before.get(axis) == after.get(axis)):
                 continue
             if axis in completed or (axis in before and axis in after):
                 scatter *= extents[axis]
