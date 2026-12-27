@@ -1,4 +1,55 @@
-# RUN: lower %s:SM89_E4M3_GEMM | filecheck %s --check-prefix=SYNC0 --strict-whitespace --match-full-lines
+# REQUIRES: sm89
+# RUN: execute %s:Sm89SM89_E4M3_GEMM %s:ReferenceSM89_E4M3_GEMM
+# RUN: analyze %s:SM89_E4M3_GEMM --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
+# RUN: lower %s:SM89_E4M3_GEMM --contracts > %t.lowered.py
+# RUN: build %s:SM89_E4M3_GEMM
+# RUN: filecheck %s --input-file %t.lowered.py --check-prefix=GUARD --match-full-lines --strict-whitespace
+
+# GUARD:    def gemm(
+# GUARD:            ) as [[SCOPE:[a-zA-Z_0-9]+]]:
+# GUARD-NOT:{{.*}}for {{.*}}
+# GUARD:                for {{.*}} in range({{.*}}):
+# GUARD-NOT:{{.*}}T.{{(sync|copy_async|cp_async_commit|cp_async_wait|copy|tiled_mma)}}({{.*}}
+# GUARD:                    T.sync([[SCOPE]])
+# GUARD-NOT:{{.*}}T.{{(sync|copy_async|cp_async_commit|cp_async_wait|copy|tiled_mma)}}({{.*}}
+# GUARD:                            T.copy_async({{.*}})
+# GUARD-NOT:{{.*}}T.{{(sync|copy_async|cp_async_commit|cp_async_wait|copy|tiled_mma)}}({{.*}}
+# GUARD:                    T.cp_async_commit({{.*}})
+# GUARD-NOT:{{.*}}T.{{(sync|copy_async|cp_async_commit|cp_async_wait|copy|tiled_mma)}}({{.*}}
+# GUARD:                    T.cp_async_wait({{.*}})
+# GUARD-NOT:{{.*}}T.{{(sync|copy_async|cp_async_commit|cp_async_wait|copy|tiled_mma)}}({{.*}}
+# GUARD:                    T.sync([[SCOPE]])
+# GUARD-NOT:{{.*}}T.{{(sync|copy_async|cp_async_commit|cp_async_wait|copy|tiled_mma)}}({{.*}}
+# GUARD:                    T.copy({{.*}})
+# GUARD-NOT:{{.*}}T.{{(sync|copy_async|cp_async_commit|cp_async_wait|copy|tiled_mma)}}({{.*}}
+# GUARD:                    T.sync([[SCOPE]])
+# GUARD-NOT:{{.*}}T.{{(sync|copy_async|cp_async_commit|cp_async_wait|copy|tiled_mma)}}({{.*}}
+# GUARD:                            T.copy_async({{.*}})
+# GUARD-NOT:{{.*}}T.{{(sync|copy_async|cp_async_commit|cp_async_wait|copy|tiled_mma)}}({{.*}}
+# GUARD:                    T.cp_async_commit({{.*}})
+# GUARD-NOT:{{.*}}T.{{(sync|copy_async|cp_async_commit|cp_async_wait|copy|tiled_mma)}}({{.*}}
+# GUARD:                    T.cp_async_wait({{.*}})
+# GUARD-NOT:{{.*}}T.{{(sync|copy_async|cp_async_commit|cp_async_wait|copy|tiled_mma)}}({{.*}}
+# GUARD:                    T.sync([[SCOPE]])
+# GUARD-NOT:{{.*}}T.{{(sync|copy_async|cp_async_commit|cp_async_wait|copy|tiled_mma)}}({{.*}}
+# GUARD:                    T.copy({{.*}})
+# GUARD-NOT:{{.*}}T.{{(sync|copy_async|cp_async_commit|cp_async_wait|copy|tiled_mma)}}({{.*}}
+# GUARD:                    T.tiled_mma({{.*}})
+# GUARD-NOT:{{.*}}T.{{(sync|copy_async|cp_async_commit|cp_async_wait|copy|tiled_mma)}}({{.*}}
+# GUARD:                T.copy({{.*}})
+# GUARD-NOT:{{.*}}for {{.*}}
+# GUARD:    @prim_func(target=cpu.Target())
+
+# SCHEDULE: details.candidates_available = false
+# SCHEDULE: details.candidates_refusal = "source has no unscheduled candidate site"
+# SCHEDULE: details.loop_reads_outside = true
+# SCHEDULE: details.rmem_peaks keys = ["thread@0:32#0", "thread@0:32#1", "thread@0:32#2"]
+# SCHEDULE: details.rmem_peaks["thread@0:32#0"] = 512
+# SCHEDULE: details.rmem_peaks["thread@0:32#1"] = 1024
+# SCHEDULE: details.rmem_peaks["thread@0:32#2"] = 1280
+# SCHEDULE: details.smem_peak = 512
+
+# RUN: filecheck %s --input-file %t.lowered.py --check-prefix=SYNC0 --strict-whitespace --match-full-lines
 
 # SYNC0-NOT:{{.*T\.(sync|cp_async_commit|cp_async_wait|wgmma_fence|wgmma_commit_group|wgmma_wait_group|fence_proxy_async)\(.*}}
 # SYNC0:    def gemm({{.*}}
@@ -61,6 +112,8 @@ memory, ``T.copy`` gathers them into the SM89 atom's fragments, and the MMA
 accumulates. The waits and barriers between the copies and their consumers belong
 to the implementation, as in ``tests/nvidia/cuda/inspection/e4m3_gemm.py``.
 """
+
+from dataclasses import replace as _replace_target
 
 from tilefoundry.dsl import *
 from tilefoundry_nvidia import cuda
@@ -139,3 +192,12 @@ class SM89_E4M3_GEMM:
                     acc = tf.schedule((acc, lhs_frag, rhs_frag), op=T.tiled_mma(atom=atom))
                 output = tf.zeros(Tensor[(M, N), "f32"])
                 return tf.insert_slice(output, acc, (0, 0))
+
+
+Sm89SM89_E4M3_GEMM = _replace_target(SM89_E4M3_GEMM, target=cuda.Target("nvidia.rtx_6000_ada"))
+
+@module(entry="run", target=cuda.Target("nvidia.rtx_6000_ada"))
+class ReferenceSM89_E4M3_GEMM:
+    @func
+    def run(a: Tensor[(16, 128), "fp8e4m3"], b: Tensor[(128, 8), "fp8e4m3"]):
+        return tf.matmul(tf.cast(a, dtype="f32"), tf.cast(b, dtype="f32"))

@@ -82,7 +82,7 @@
 
 from dataclasses import replace
 
-from tests.core.fixtures.autodiff.megatron_block import TensorParallel
+from tests.core.autodiff.megatron_block import TensorParallel
 from tilefoundry.dsl import Topology
 from tilefoundry_nvidia import cuda
 

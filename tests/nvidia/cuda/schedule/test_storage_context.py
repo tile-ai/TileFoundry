@@ -7,15 +7,12 @@ import pytest
 from tilefoundry import analysis, cli, target
 from tilefoundry.interfaces import valuation
 from tilefoundry.ir import core, dim, expr, types
-from tilefoundry.ir.hir import tensor
 from tilefoundry.passes import transforms
 from tilefoundry_nvidia import cuda
 
 
 def storage_plan(name):
-    source = Path(__file__).parents[1] / "fixtures/schedule/hir" / f"{name}.py"
-    if name == "captured_insert_update":
-        source = Path(__file__).with_name("captured_insert_update.py")
+    source = Path(__file__).parents[3] / 'nvidia/cuda/schedule' / f'hir_{name}.py'
     module = cli.load_authored_ir(str(source))
     result = analysis.analyze(*analysis.check_program(module, module.entry_function()), analysis="memory")
     return transforms.StoragePlan(result.function, valuation.Context(result.module, result.function))
@@ -41,33 +38,6 @@ def test_staged_storage_answer_reserves_two_aligned_physical_slots(monkeypatch, 
     assert answer.partner is None
     assert answer.offsets == offsets
     assert answer.refusal is None
-
-
-def test_captured_update_keeps_carry_ties_and_requires_its_window_copy():
-    plan = storage_plan("captured_insert_update")
-    values = core.collect_exprs(plan.function.body)
-    (loop,) = (value for value in values if isinstance(value, core.LoopRegion))
-    (insert,) = (
-        value
-        for value in values
-        if isinstance(value, expr.Call) and isinstance(value.target, tensor.InsertSlice)
-    )
-    for source, kind, destination in (
-        (loop.params[0], analysis.AliasKind.CARRY_INIT, loop.args[0]),
-        (loop.yield_values[0], analysis.AliasKind.CARRY_YIELD, loop.params[0]),
-        (insert, analysis.AliasKind.INSERT_SLICE, insert.args[0]),
-    ):
-        answer = plan.answers[core.SSAValue(source)]
-        assert any(
-            alias.kind is kind and alias.target == core.SSAValue(destination) for alias in answer.aliases
-        )
-        assert answer.refusal is None
-    update = plan.answers[core.SSAValue(insert.args[1])]
-    assert not any(
-        alias.kind is analysis.AliasKind.WINDOW and alias.target == core.SSAValue(insert)
-        for alias in update.aliases
-    )
-    assert plan.answers[core.SSAValue(insert)].partner == core.SSAValue(loop.params[0])
 
 
 @pytest.mark.parametrize(

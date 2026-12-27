@@ -1,4 +1,75 @@
-# RUN: lower %s:GEMM_8192X17408X5120_TMA_STORE | filecheck %s --check-prefix=SYNC0 --strict-whitespace --match-full-lines
+# RUN: tilefoundry analyze %s %t.report --memory 2>&1 | filecheck %s --check-prefix=CLIQUIET --allow-empty
+# RUN: filecheck %s --input-file %t.report --check-prefix=CLIREPORT --match-full-lines --strict-whitespace
+# CLIQUIET-NOT: {{.+}}
+# CLIREPORT-NOT:{{.+}}
+# CLIREPORT:# analysis target=nvidia.h200_sxm module=GEMM_8192X17408X5120_TMA_STORE function=gemm topology=cta
+# CLIREPORT-NEXT:# selection requested=memory executed=memory
+# CLIREPORT-NEXT:# memory traffic=gmem:r522.00MiB/w816.00MiB@logical,r16.20GiB/w816.00MiB@total,r16.20GiB/w816.00MiB@cta,r16.20GiB/w816.00MiB@thread;rmem:r43.30GiB/w42.77GiB@logical,r43.31GiB/w43.30GiB@total,r43.31GiB/w43.30GiB@cta,r183.88MiB/w173.19MiB@thread;smem:r16.20GiB/w522.00MiB@logical,r16.20GiB/w16.20GiB@total,r16.20GiB/w16.20GiB@cta,r3.00GiB/w15.94GiB@thread footprint=a:16.00KiB;b:32.00KiB;tile_dst:64.00KiB;out_3:64.00KiB footprint-precision=exact peak=gmem:522.00MiB;rmem:128.00KiB;smem:208.00KiB persistent=gmem:250.00MiB
+# CLIREPORT-NEXT:#   buffer=b holds=175.56MiB time=m space=none reuse=10.46GiB fits=no precision=exact
+# CLIREPORT-NEXT:#   buffer=a holds=3.88MiB time=n space=none reuse=83.75MiB fits=yes precision=exact
+# CLIREPORT-NEXT:#   error="l2 reuse window m holds 175.56MiB at a 1-unit wave, exceeding capacity 47.68MiB"
+# CLIREPORT-EMPTY:
+# CLIREPORT-NEXT:from __future__ import annotations
+# CLIREPORT-EMPTY:
+# CLIREPORT-NEXT:from tilefoundry.dsl import *
+# CLIREPORT-EMPTY:
+# CLIREPORT-NEXT:@func
+# CLIREPORT-NEXT:def gemm(
+# CLIREPORT-NEXT:    a: Tensor[(8192, 5120), "bf16"],
+# CLIREPORT-NEXT:    b: Tensor[(5120, 17408), "bf16"]
+# CLIREPORT-NEXT:) -> Tensor[(8192, 17408), "bf16"]:
+# CLIREPORT-NEXT:    with Mesh((Topology("cta", 1),), layout=(1,), names=("block",)) as cta:  # memory peak=gmem:522.00MiB;smem:208.00KiB
+# CLIREPORT-NEXT:        with Mesh((Topology("thread", 384),), layout=(3, 128), names=("warpgroup", "participant")) as thread:  # memory peak=gmem:522.00MiB;rmem:128.00KiB;smem:208.00KiB
+# CLIREPORT-NEXT:            out = tf.zeros(type=Tensor[(8192, 17408), "bf16"])  # Tensor[(8192, 17408), "bf16"]; memory traffic=gmem:r0/w272.00MiB@logical,r0/w272.00MiB@total,r0/w272.00MiB@cta,r0/w272.00MiB@thread footprint-precision=exact
+# CLIREPORT-NEXT:            for m in tf.tile(8192, 128):
+# CLIREPORT-NEXT:                for n in tf.tile(17408, 256):
+# CLIREPORT-NEXT:                    with Mesh(thread[1:], layout=(2, 4, 8, 4), names=("group", "warp", "lane8", "lane4")) as thread_2:  # memory peak=rmem:128.00KiB
+# CLIREPORT-NEXT:                        acc = tf.zeros(type=Tensor[(128, 256), "f32", ((2 @ thread_2.group, 4 @ thread_2.warp, 2, 8 @ thread_2.lane8, 32, 4 @ thread_2.lane4, 2), (16384, 16, 8, 1, 512, 128, 64)), "rmem"])  # Tensor[(128, 256), "f32", ((2 @ thread_2.group, 4 @ thread_2.warp, 2, 8 @ thread_2.lane8, 32, 4 @ thread_2.lane4, 2), (16384, 16, 8, 1, 512, 128, 64)), "rmem"]; memory traffic=rmem:r0/w128.00KiB@logical,r0/w128.00KiB@total,r0/w128.00KiB@cta,r0/w512B@thread footprint-precision=exact
+# CLIREPORT-NEXT:                    for k in tf.tile(5120, 64):
+# CLIREPORT-NEXT:                        with thread[:1, :32] as thread_3:  # memory peak=gmem:250.00MiB;smem:144.00KiB
+# CLIREPORT-NEXT:                            v4 = a[m, k]  # Tensor[(128, 64), "bf16", ((128, 64), (5120, 1))]; memory traffic=rmem:r16B/w0@logical,r16B/w0@total,r16B/w0@cta,r16B/w0@thread footprint-precision=exact
+# CLIREPORT-NEXT:                            lhs_ring = tf.empty(type=Tensor[(128, 64), "bf16", Layout(((2, 8, 8), (4, 16)), ((4096, 512, 64), (16, 1))) | Swizzle(3, 3, 3), "smem"], buffers=3)  # Tensor[(128, 64), "bf16", Layout(((2, 8, 8), (4, 16)), ((4096, 512, 64), (16, 1))) | Swizzle(3, 3, 3), "smem"]; memory footprint-precision=exact
+# CLIREPORT-NEXT:                            lhs = tf.schedule((v4, lhs_ring), op=T.copy_async_tensor())  # Tensor[(128, 64), "bf16", Layout(((2, 8, 8), (4, 16)), ((4096, 512, 64), (16, 1))) | Swizzle(3, 3, 3), "smem"]; memory traffic=gmem:r16.00KiB/w0@logical,r16.00KiB/w0@total,r16.00KiB/w0@cta,r16.00KiB/w0@thread;smem:r0/w16.00KiB@logical,r0/w16.00KiB@total,r0/w16.00KiB@cta,r0/w16.00KiB@thread footprint=a:16.00KiB footprint-precision=exact
+# CLIREPORT-NEXT:                            v8 = b[k, n]  # Tensor[(64, 256), "bf16", ((64, 256), (17408, 1))]; memory traffic=rmem:r16B/w0@logical,r16B/w0@total,r16B/w0@cta,r16B/w0@thread footprint-precision=exact
+# CLIREPORT-NEXT:                            rhs_ring = tf.empty(type=Tensor[(64, 256), "bf16", Layout(((4, 2, 8), (4, 64)), ((4096, 512, 64), (1024, 1))) | Swizzle(3, 3, 3), "smem"], buffers=3)  # Tensor[(64, 256), "bf16", Layout(((4, 2, 8), (4, 64)), ((4096, 512, 64), (1024, 1))) | Swizzle(3, 3, 3), "smem"]; memory footprint-precision=exact
+# CLIREPORT-NEXT:                            rhs = tf.schedule((v8, rhs_ring), op=T.copy_async_tensor())  # Tensor[(64, 256), "bf16", Layout(((4, 2, 8), (4, 64)), ((4096, 512, 64), (1024, 1))) | Swizzle(3, 3, 3), "smem"]; memory traffic=gmem:r32.00KiB/w0@logical,r32.00KiB/w0@total,r32.00KiB/w0@cta,r32.00KiB/w0@thread;smem:r0/w32.00KiB@logical,r0/w32.00KiB@total,r0/w32.00KiB@cta,r0/w32.00KiB@thread footprint=b:32.00KiB footprint-precision=exact
+# CLIREPORT-NEXT:                        with Mesh(thread[1:], layout=(2, 4, 8, 4), names=("group", "warp", "lane8", "lane4")) as thread_4:  # memory peak=rmem:128.00KiB;smem:144.00KiB
+# CLIREPORT-NEXT:                            acc_3 = tf.schedule((acc, lhs, rhs), op=T.tiled_mma(atom=T.cuda.sm90.Wgmma(n=256, dtype="bf16", form=T.cuda.sm90.Form.SS, a_major=T.cuda.sm90.Major.K, b_major=T.cuda.sm90.Major.MN)), repeat=(2, 1, 4))  # Tensor[(128, 256), "f32", ((2 @ thread_4.group, 4 @ thread_4.warp, 2, 8 @ thread_4.lane8, 32, 4 @ thread_4.lane4, 2), (16384, 16, 8, 1, 512, 128, 64)), "rmem"]; memory traffic=rmem:r128.00KiB/w128.00KiB@logical,r128.00KiB/w128.00KiB@total,r128.00KiB/w128.00KiB@cta,r512B/w512B@thread;smem:r48.00KiB/w0@logical,r48.00KiB/w0@total,r48.00KiB/w0@cta,r8.25KiB/w0@thread footprint-precision=exact
+# CLIREPORT-NEXT:                        acc = acc_3
+# CLIREPORT-NEXT:                    with Mesh(thread[1:], layout=(2, 4, 8, 4), names=("group", "warp", "lane8", "lane4")) as thread_5:  # memory peak=rmem:128.00KiB;smem:64.00KiB
+# CLIREPORT-NEXT:                        tile_out = tf.cast(acc, dtype="bf16")  # Tensor[(128, 256), "bf16", ((2 @ thread_5.group, 4 @ thread_5.warp, 2, 8 @ thread_5.lane8, 32, 4 @ thread_5.lane4, 2), (16384, 16, 8, 1, 512, 128, 64)), "rmem"]; memory traffic=rmem:r128.00KiB/w64.00KiB@logical,r128.00KiB/w64.00KiB@total,r128.00KiB/w64.00KiB@cta,r512B/w256B@thread footprint-precision=exact
+# CLIREPORT-NEXT:                        staged_dst = tf.empty(type=Tensor[(128, 256), "bf16", Layout((128, (4, 64)), (64, (8192, 1))) | Swizzle(3, 3, 3), "smem"])  # Tensor[(128, 256), "bf16", Layout((128, (4, 64)), (64, (8192, 1))) | Swizzle(3, 3, 3), "smem"]; memory footprint-precision=exact
+# CLIREPORT-NEXT:                        staged = tf.schedule((tile_out, staged_dst), op=T.copy())  # Tensor[(128, 256), "bf16", Layout((128, (4, 64)), (64, (8192, 1))) | Swizzle(3, 3, 3), "smem"]; memory traffic=rmem:r64.00KiB/w0@logical,r64.00KiB/w0@total,r64.00KiB/w0@cta,r256B/w0@thread;smem:r0/w64.00KiB@logical,r0/w64.00KiB@total,r0/w64.00KiB@cta,r0/w256B@thread footprint-precision=exact
+# CLIREPORT-NEXT:                    with thread[:1, :32] as thread_6:  # memory peak=gmem:272.00MiB;smem:64.00KiB
+# CLIREPORT-NEXT:                        tile_dst = tf.empty(type=Tensor[(128, 256), "bf16"])  # Tensor[(128, 256), "bf16"]; memory footprint-precision=exact
+# CLIREPORT-NEXT:                        tile = tf.schedule((staged, tile_dst), op=T.copy_async_tensor())  # Tensor[(128, 256), "bf16"]; memory traffic=gmem:r0/w64.00KiB@logical,r0/w64.00KiB@total,r0/w64.00KiB@cta,r0/w64.00KiB@thread;smem:r64.00KiB/w0@logical,r64.00KiB/w0@total,r64.00KiB/w0@cta,r64.00KiB/w0@thread footprint=tile_dst:64.00KiB footprint-precision=exact
+# CLIREPORT-NEXT:                        out_3 = tf.insert_slice(out, tile, (m, n))  # Tensor[(8192, 17408), "bf16"]; memory traffic=gmem:r64.00KiB/w64.00KiB@logical,r64.00KiB/w64.00KiB@total,r64.00KiB/w64.00KiB@cta,r64.00KiB/w64.00KiB@thread;rmem:r16B/w0@logical,r16B/w0@total,r16B/w0@cta,r16B/w0@thread footprint=tile_dst:64.00KiB;out_3:64.00KiB footprint-precision=exact
+# CLIREPORT-NEXT:                    out = out_3
+# CLIREPORT-NEXT:                out = out
+# CLIREPORT-NEXT:            return out
+# CLIREPORT-NOT:{{.+}}
+
+# RUN: analyze %s:GEMM_8192X17408X5120_TMA_STORE --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
+# RUN: lower %s:GEMM_8192X17408X5120_TMA_STORE --contracts > %t.lowered.py
+# RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
+# RUN: build %s:GEMM_8192X17408X5120_TMA_STORE
+
+# SCHEDULE: details.candidates_available = true
+# SCHEDULE: details.durations_ns.lhs = 118
+# SCHEDULE: details.loop_reads_outside = true
+# SCHEDULE: details.region_count = 7
+# SCHEDULE: details.rmem_peaks keys = ["thread@0:384#0", "thread@128:256#0", "thread@128:256#1", "thread@128:256#2"]
+# SCHEDULE: details.rmem_peaks["thread@0:384#0"] = 131072
+# SCHEDULE: details.rmem_peaks["thread@128:256#0"] = 131072
+# SCHEDULE: details.rmem_peaks["thread@128:256#1"] = 131072
+# SCHEDULE: details.rmem_peaks["thread@128:256#2"] = 131072
+# SCHEDULE: details.smem_peak = 212992
+
+# LAUNCH: launch(gemm,
+# LAUNCH-NOT: launch(
+# LAUNCH: dynamic_smem=213088
+
+# RUN: filecheck %s --input-file %t.lowered.py --check-prefix=SYNC0 --strict-whitespace --match-full-lines
 
 # SYNC0:    def gemm({{.*}}
 # SYNC0:            with Mesh(

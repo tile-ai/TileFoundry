@@ -335,5 +335,5 @@ def test_an_execution_mesh_may_omit_an_outside_topology_only_without_split_or_pa
 
 def test_per_cta_tiles_lower_through_thread_slices(tmp_path) -> None:
     """A tile Varying per CTA is one plain tile to the threads: WGMMA reads it, a Copy writes it."""
-    fixture = _FIXTURES / "ops" / "varying_tile_from_fragments.py"
+    fixture = Path(__file__).parents[4] / 'nvidia/cuda/ops/ir/varying_tile_from_fragments.py'
     assert cli.main(["schedule", "finalize", str(fixture), str(tmp_path / "tir.py")]) == 0

@@ -1,26 +1,14 @@
-"""A program with WGMMA group steps and the async proxy fence builds into one CUDA library."""
+"""WGMMA instruction names agree with CuTe's public register declarations."""
 
 import shutil
 import subprocess
-from pathlib import Path
 
 import pytest
 
-from tilefoundry import cli, codegen, passes
 from tilefoundry.ir import expr
 from tilefoundry_nvidia.cuda.codegen import module as cuda_module
 from tilefoundry_nvidia.cuda.codegen.tir.nn import mma
 from tilefoundry_nvidia.cuda.ir.tir.nn import wgmma
-
-CODEGEN = Path(__file__).parents[1] / "fixtures" / "codegen"
-
-
-@pytest.mark.skipif(shutil.which("nvcc") is None, reason="requires the CUDA compiler")
-def test_wgmma_units_build(tmp_path):
-    module = cli.load_authored_ir(f"{CODEGEN / 'wgmma_units.py'}:MixedUnits")
-    module = passes.default_pipeline(module).run(module)
-    linked = codegen.link_module(codegen.build_module(module), workdir=tmp_path, name=module.name)
-    assert linked.library_path.is_file()
 
 
 @pytest.mark.skipif(shutil.which("nvcc") is None, reason="requires the CUDA compiler")

@@ -369,7 +369,7 @@ def findings(path: Path) -> list[tuple[int, str]]:
             if token.string.startswith("# RUN:"):
                 for names in re.findall(r"--check-prefix(?:es)?(?:=|\s+)([A-Za-z0-9_,-]+)", token.string):
                     prefixes.update(names.split(","))
-        tool_comment = re.compile(r"# (?:RUN|(?:" + "|".join(map(re.escape, sorted(prefixes))) + r")[A-Z0-9_-]*)(?:\{LITERAL\})?:")
+        tool_comment = re.compile(r"# (?:RUN|REQUIRES|(?:" + "|".join(map(re.escape, sorted(prefixes))) + r")[A-Z0-9_-]*)(?:\{LITERAL\})?:")
         for token in tokens:
             if tool_comment.match(token.string):
                 row, column = token.start

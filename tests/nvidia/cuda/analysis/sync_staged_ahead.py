@@ -1,3 +1,14 @@
+# RUN: lower %s:FourSlices > %t.first.py
+# RUN: as_script %t.first.py > %t.second.py
+# RUN: as_script %t.second.py > %t.third.py
+# RUN: diff %t.second.py %t.third.py
+# RUN: filecheck %s --input-file %t.second.py --check-prefix=SCALARARITH
+# SCALARARITH: if k + 64 < 128:
+# REQUIRES: sm89
+# RUN: execute %s:Sm89OneSlice %s:ReferenceOneSlice
+# RUN: execute %s:Sm89FourSlices %s:ReferenceFourSlices
+# RUN: execute %s:Sm89FourWarps %s:ReferenceFourWarps
+# RUN: execute %s:Sm89MixedSlots %s:ReferenceMixedSlots
 # RUN: lower %s:FourSlices | filecheck %s --check-prefix=SYNC0 --strict-whitespace --match-full-lines
 # RUN: lower %s:FourWarps | filecheck %s --check-prefix=SYNC1 --strict-whitespace --match-full-lines
 # RUN: lower %s:MixedSlots | filecheck %s --check-prefix=SYNC2 --strict-whitespace --match-full-lines
@@ -296,7 +307,9 @@ each slice's copies two slices ahead, so a slice's read waits for one group less
 slot read two slices before.
 """
 
-from tests.nvidia.cuda.fixtures.integration.sm89_atom_windows import four_warps
+from dataclasses import replace as _replace_target
+
+from tests.nvidia.cuda.integration.sm89_atom_windows import four_warps
 from tilefoundry.dsl import *
 from tilefoundry_nvidia import cuda
 
@@ -384,3 +397,39 @@ OneSlice = _staged(32)
 FourSlices = _staged(128)
 FourWarps = four_warps(128, 3, 3)
 MixedSlots = four_warps(256, 4, 3)
+
+
+Sm89OneSlice = _replace_target(OneSlice, target=cuda.Target("nvidia.rtx_6000_ada"))
+
+@module(entry="run", target=cuda.Target("nvidia.rtx_6000_ada"))
+class ReferenceOneSlice:
+    @func
+    def run(a: Tensor[(16, 32), "fp8e4m3"], b: Tensor[(32, 8), "fp8e4m3"]):
+        return tf.matmul(tf.cast(a, dtype="f32"), tf.cast(b, dtype="f32"))
+
+
+Sm89FourSlices = _replace_target(FourSlices, target=cuda.Target("nvidia.rtx_6000_ada"))
+
+@module(entry="run", target=cuda.Target("nvidia.rtx_6000_ada"))
+class ReferenceFourSlices:
+    @func
+    def run(a: Tensor[(16, 128), "fp8e4m3"], b: Tensor[(128, 8), "fp8e4m3"]):
+        return tf.matmul(tf.cast(a, dtype="f32"), tf.cast(b, dtype="f32"))
+
+
+Sm89FourWarps = _replace_target(FourWarps, target=cuda.Target("nvidia.rtx_6000_ada"))
+
+@module(entry="run", target=cuda.Target("nvidia.rtx_6000_ada"))
+class ReferenceFourWarps:
+    @func
+    def run(a: Tensor[(64, 128), "fp8e4m3"], b: Tensor[(128, 32), "fp8e4m3"]):
+        return tf.matmul(tf.cast(a, dtype="f32"), tf.cast(b, dtype="f32"))
+
+
+Sm89MixedSlots = _replace_target(MixedSlots, target=cuda.Target("nvidia.rtx_6000_ada"))
+
+@module(entry="run", target=cuda.Target("nvidia.rtx_6000_ada"))
+class ReferenceMixedSlots:
+    @func
+    def run(a: Tensor[(64, 256), "fp8e4m3"], b: Tensor[(256, 32), "fp8e4m3"]):
+        return tf.matmul(tf.cast(a, dtype="f32"), tf.cast(b, dtype="f32"))

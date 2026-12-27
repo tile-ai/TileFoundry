@@ -16,7 +16,7 @@ from tilefoundry_nvidia.cuda.ir.tir import nn
 
 def test_operand_refusal_names_failed_pattern() -> None:
     function = cli.load_authored_ir(
-        str(Path(__file__).parents[1] / "fixtures" / "schedule" / "tir" / "wgmma_a_k_major.py")
+        str(Path(__file__).parents[1] / "schedule" / "tir_wgmma_a_k_major.py")
     ).lookup("gemm")
     rejected = None
 
@@ -45,7 +45,7 @@ def test_wgmma_stride_refusal_names_position(
     row_scale, leading, position
 ) -> None:
     function = cli.load_authored_ir(
-        str(Path(__file__).parents[1] / "fixtures" / "schedule" / "tir" / "wgmma_a_k_major.py")
+        str(Path(__file__).parents[1] / "schedule" / "tir_wgmma_a_k_major.py")
     ).lookup("gemm")
 
     class RejectOne(_OperandMatchVisitor):

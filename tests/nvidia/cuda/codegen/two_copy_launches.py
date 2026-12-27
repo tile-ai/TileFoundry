@@ -1,3 +1,4 @@
+# RUN: execute %s:_TwoCopyLaunches %s:Reference --writes out0,out1 --copies 2
 # RUN: roundtrip %s:_TwoCopyLaunches --prepare lower
 
 """A host entry that launches two copy kernels, one after the other."""
@@ -66,3 +67,10 @@ class _TwoCopyLaunches:
     ):
         launch(first, x0, out0, grid=(1, 1, 1), block=(1, 1, 1))
         launch(second, x1, out1, grid=(1, 1, 1), block=(1, 1, 1))
+
+
+@module(entry="run", target=cpu.Target())
+class Reference:
+    @func
+    def run(x0: Tensor[(1, 128), "f32"], x1: Tensor[(1, 128), "f32"]):
+        return x0, x1

@@ -1,4 +1,29 @@
-# RUN: lower %s:WGMMA_A_K_MAJOR | filecheck %s --check-prefix=SYNC0 --strict-whitespace --match-full-lines
+# RUN: tilefoundry schedule finalize %s %t.finalized.json --json 2>&1 | filecheck %s --check-prefix=QUIET --allow-empty
+# RUN: json_facts %t.finalized.json | filecheck %s --check-prefix=JSON --match-full-lines
+# RUN: json_facts %t.finalized.json --key /source > %t.finalized.py
+# RUN: verify %t.finalized.py
+# RUN: analyze %s:WGMMA_A_K_MAJOR --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
+# RUN: lower %s:WGMMA_A_K_MAJOR --contracts > %t.lowered.py
+# RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
+# RUN: execute %s:WGMMA_A_K_MAJOR
+
+# QUIET-NOT: {{.+}}
+# JSON: $ keys = ["source"]
+
+# SCHEDULE: details.candidates_available = true
+# SCHEDULE: details.loop_reads_outside = true
+# SCHEDULE: details.rmem_peaks keys = ["thread@0:256#0", "thread@128:128#0", "thread@128:128#1", "thread@128:128#2"]
+# SCHEDULE: details.rmem_peaks["thread@0:256#0"] = 8192
+# SCHEDULE: details.rmem_peaks["thread@128:128#0"] = 8192
+# SCHEDULE: details.rmem_peaks["thread@128:128#1"] = 8192
+# SCHEDULE: details.rmem_peaks["thread@128:128#2"] = 8192
+# SCHEDULE: details.smem_peak = 6144
+
+# LAUNCH: launch(gemm,
+# LAUNCH-NOT: launch(
+# LAUNCH: dynamic_smem=6208
+
+# RUN: filecheck %s --input-file %t.lowered.py --check-prefix=SYNC0 --strict-whitespace --match-full-lines
 
 # SYNC0:    def gemm({{.*}}
 # SYNC0:        with Mesh((Topology("cta", 1),), layout=(1,), names=("block",)) as cta:

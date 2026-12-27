@@ -20,7 +20,7 @@ from tilefoundry_nvidia import cuda
 from tilefoundry_nvidia.cuda import codegen as cuda_codegen
 
 OPS = Path(__file__).parents[2] / "fixtures" / "ops"
-SCHEDULE_TIR = Path(__file__).parents[2] / "fixtures" / "schedule" / "tir"
+SCHEDULE_TIR = Path(__file__).parents[2] / "schedule"
 _CUDA = cuda.Target("nvidia.h200_sxm")
 _MESH = Mesh((Topology("thread", 32),), Layout((32,), (1,)), ("t",))
 _OTHER_MESH = Mesh((Topology("thread", 32),), Layout((4, 8), (8, 1)), ("w", "t"))
@@ -514,7 +514,7 @@ def test_reduce_codegen_rejects_out_of_range_axes() -> None:
 
 def test_sparse_decode_reduces_all_column_modes() -> None:
     """Factored softmax reductions in sparse_decode emit all three column modes."""
-    module = cli.load_authored_ir(f"{SCHEDULE_TIR / 'sparse_decode.py'}:SparseDecode")
+    module = cli.load_authored_ir(f"{SCHEDULE_TIR / 'tir_sparse_decode.py'}:SparseDecode")
     emitter = cuda_codegen.CudaEmitter(target=_CUDA)
     ctx = emitter.context()
 

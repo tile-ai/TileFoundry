@@ -1,3 +1,11 @@
+# REQUIRES: sm89
+# RUN: execute %s:Sm89RowsAhead %s:ReferenceRowsAhead
+# RUN: execute %s:Sm89HalfOfFourWarps %s:ReferenceHalfOfFourWarps
+# RUN: execute %s:Sm89WrittenAfterCopy %s:ReferenceWrittenAfterCopy
+# RUN: execute %s:Sm89SharedSeed %s:ReferenceSharedSeed
+# RUN: execute %s:Sm89TwoCopiesOneRing %s:ReferenceTwoCopiesOneRing
+# RUN: execute %s:Sm89WrittenBeforeCopy %s:ReferenceWrittenBeforeCopy
+# RUN: emit %s:CopyInInnerLoop | filecheck %s --check-prefix=INDEX
 # RUN: lower %s:CopyInInnerLoop | filecheck %s --check-prefix=SYNC0 --strict-whitespace --match-full-lines
 # RUN: lower %s:HalfOfFourWarps | filecheck %s --check-prefix=SYNC1 --strict-whitespace --match-full-lines
 # RUN: lower %s:ReadInSlice | filecheck %s --check-prefix=SYNC2 --strict-whitespace --match-full-lines
@@ -9,6 +17,8 @@
 # RUN: lower %s:WrittenAfterCopy | filecheck %s --check-prefix=SYNC8 --strict-whitespace --match-full-lines
 # RUN: lower %s:WrittenBeforeCopy | filecheck %s --check-prefix=SYNC9 --strict-whitespace --match-full-lines
 # RUN: lower %s:WrittenSource | filecheck %s --check-prefix=SYNC10 --strict-whitespace --match-full-lines
+
+# INDEX: ring_stages_{{[0-9]+}}[(i_{{[0-9]+}} % 3)]
 
 # SYNC0-NOT:{{.*}}T.copy_async({{.*}}
 # SYNC0-NOT:{{.*}}T.cp_async_wait(n={{[1-9][0-9]*}}){{.*}}
@@ -272,6 +282,8 @@ copies rows ``i`` and ``i + 4`` into one ring, ``WrittenBeforeCopy`` writes the 
 copy, and ``WrittenSource`` copies a tensor the program wrote. These six keep each copy in place.
 """
 
+from dataclasses import replace as _replace_target
+
 from tilefoundry.dsl import *
 from tilefoundry_nvidia import cuda
 
@@ -472,3 +484,57 @@ class WrittenSource:
                     held = tf.schedule((row, tf.empty(Tensor[(1, 8), "f32", (1, 8), "rmem"])), op=T.copy())
                     acc = tf.insert_slice(acc, held, (i, 0))
                 return tf.schedule((acc, tf.empty(Tensor[(4, 8), "f32"])), op=T.copy())
+
+
+Sm89RowsAhead = _replace_target(RowsAhead, target=cuda.Target("nvidia.rtx_6000_ada"))
+
+@module(entry="run", target=cuda.Target("nvidia.rtx_6000_ada"))
+class ReferenceRowsAhead:
+    @func
+    def run(x: Tensor[(4, 8), "f32"]):
+        return x
+
+
+Sm89HalfOfFourWarps = _replace_target(HalfOfFourWarps, target=cuda.Target("nvidia.rtx_6000_ada"))
+
+@module(entry="run", target=cuda.Target("nvidia.rtx_6000_ada"))
+class ReferenceHalfOfFourWarps:
+    @func
+    def run(x: Tensor[(4, 8), "f32"]):
+        return x
+
+
+Sm89WrittenAfterCopy = _replace_target(WrittenAfterCopy, target=cuda.Target("nvidia.rtx_6000_ada"))
+
+@module(entry="run", target=cuda.Target("nvidia.rtx_6000_ada"))
+class ReferenceWrittenAfterCopy:
+    @func
+    def run(x: Tensor[(4, 8), "f32"]):
+        return x
+
+
+Sm89SharedSeed = _replace_target(SharedSeed, target=cuda.Target("nvidia.rtx_6000_ada"))
+
+@module(entry="run", target=cuda.Target("nvidia.rtx_6000_ada"))
+class ReferenceSharedSeed:
+    @func
+    def run(x: Tensor[(5, 8), "f32"]):
+        return x
+
+
+Sm89TwoCopiesOneRing = _replace_target(TwoCopiesOneRing, target=cuda.Target("nvidia.rtx_6000_ada"))
+
+@module(entry="run", target=cuda.Target("nvidia.rtx_6000_ada"))
+class ReferenceTwoCopiesOneRing:
+    @func
+    def run(x: Tensor[(8, 8), "f32"]):
+        return x
+
+
+Sm89WrittenBeforeCopy = _replace_target(WrittenBeforeCopy, target=cuda.Target("nvidia.rtx_6000_ada"))
+
+@module(entry="run", target=cuda.Target("nvidia.rtx_6000_ada"))
+class ReferenceWrittenBeforeCopy:
+    @func
+    def run(x: Tensor[(8, 8), "f32"]):
+        return x

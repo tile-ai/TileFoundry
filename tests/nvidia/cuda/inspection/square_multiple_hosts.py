@@ -1,6 +1,8 @@
+# RUN: emit %s:TirSquareMultipleHosts --contracts
 # RUN: verify %s:TirSquareMultipleHosts
 # RUN: roundtrip %s:TirSquareMultipleHosts
-
+# RUN: execute %s:TirSquareMultipleHosts %s:Reference --writes x --dim S=128
+# RUN: execute %s:TirSquareMultipleHosts.secondary_host %s:Reference --writes x --dim S=128
 
 from __future__ import annotations
 
@@ -9,11 +11,9 @@ from tilefoundry.target import cpu
 from tilefoundry_nvidia import cuda
 
 _S = DimVar("S", 1, 255)
+S = DimVar("S", 1, 255)
 
-
-@module(
-    entry="square_host", target=cuda.Target("nvidia.h200_sxm"), topologies=(Topology("thread", 128),)
-)
+@module(entry="square_host", target=cuda.Target("nvidia.h200_sxm"), topologies=(Topology("thread", 128),))
 class TirSquareMultipleHosts:
     @prim_func(target=cuda.Target("nvidia.h200_sxm"))
     def square_device(x: Tensor[(_S,), "f32"]):
@@ -49,7 +49,15 @@ class TirSquareMultipleHosts:
 
     @prim_func(target=cpu.Target())
     def secondary_host(x: Tensor[(_S,), "f32"]):
-        launch(square_device, x, grid=(1, 1, 1), block=(128, 1, 1))
+        launch(square_device, x, grid=(
+        1,
+        1,
+        1,
+    ), block=(
+        128,
+        1,
+        1,
+    ))
 
     @prim_func(target=cpu.Target())
     def square_host(x: Tensor[(_S,), "f32"]):
@@ -62,3 +70,12 @@ class TirSquareMultipleHosts:
         1,
         1,
     ))
+
+@module(entry="run", target=cpu.Target())
+class Reference:
+    @func
+    def run(
+        x: Tensor[(S,), "f32"]
+    ) -> Tensor[(S,), "f32"]:
+        v0 = tf.mul(x, x)
+        return v0

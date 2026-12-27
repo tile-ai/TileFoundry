@@ -41,7 +41,7 @@ def test_verifier_rejects_malformed_tir_calls(wrong, refused):
 
 
 def test_verifier_rejects_noninteger_slot_index():
-    source = Path(__file__).parents[1] / "fixtures/schedule/hir/module_instances.py"
+    source = Path(__file__).parents[1] / "schedule/hir_module_instances.py"
     lowered = lower(cli.load_authored_ir(str(source)))
     index = expr.Constant(0.5, type=types.TensorType.from_scalar(expr.DType.f32))
     target = core.FunctionRef(("layers", None), None)

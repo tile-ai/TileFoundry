@@ -1,4 +1,12 @@
-# RUN: lower %s:MeshZerosSubmesh | filecheck %s --check-prefix=SYNC0 --strict-whitespace --match-full-lines
+# RUN: analyze %s:MeshZerosSubmesh --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
+# RUN: lower %s:MeshZerosSubmesh --contracts > %t.lowered.py
+
+# SCHEDULE: details.candidates_available = false
+# SCHEDULE: details.candidates_refusal = "source has no unscheduled candidate site"
+# SCHEDULE: details.rmem_peaks = {}
+# SCHEDULE: details.smem_peak = 128
+
+# RUN: filecheck %s --input-file %t.lowered.py --check-prefix=SYNC0 --strict-whitespace --match-full-lines
 
 # SYNC0:    def gemm({{.*}}
 # SYNC0:        with Mesh((Topology("cta", 1),), layout=(1,), names=("block",)) as cta:

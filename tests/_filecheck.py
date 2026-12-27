@@ -33,4 +33,5 @@ def check(arguments, text):
             super().check_not(op, search_range)
 
     opts = options.parse_argv_options(["filecheck", *arguments])
-    return Matcher(opts, finput.FInput("<pipe>", text), parser.Parser.from_opts(opts)).run()
+    input_ = finput.FInput.from_opts(opts) if opts.input_file != "-" else finput.FInput("<pipe>", text)
+    return Matcher(opts, input_, parser.Parser.from_opts(opts)).run()

@@ -29,7 +29,7 @@ def _build_runtime_module():
 _HIR_LOWERING_ELSEWHERE = (
     "this program is authored in HIR, and HIR reaches TIR outside this pipeline; "
     "the claim it makes about dispatch is pinned on TIR in "
-    "tests/nvidia/cuda/codegen/test_device_dispatch.py"
+    "tests/nvidia/cuda/inspection/square.py"
 )
 
 

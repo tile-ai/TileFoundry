@@ -11,7 +11,7 @@
 
 from dataclasses import replace
 
-from tests.core.fixtures.autodiff.hsdp_block import HsdpBlock
+from tests.core.autodiff.hsdp_block import HsdpBlock
 from tilefoundry.dsl import Topology
 from tilefoundry_nvidia import cuda
 
