@@ -423,9 +423,8 @@ def _analysis_details(result, contexts, units):
     found = {}
     for local in contexts:
         function = local.function
-        scopes = tuple(
-            dict.fromkeys((local.scope, *local.scope.snapshot.definition.locations.values()))
-        )
+        root = analysis.build_scopes(result.module, function, ctx=local)
+        scopes = tuple(dict.fromkeys((root, *root.snapshot.definition.locations.values())))
         loops = {
             scope.owner.induction_var.name: scope
             for scope in scopes
