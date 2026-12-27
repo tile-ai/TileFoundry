@@ -11,12 +11,11 @@ import torch
 
 from tilefoundry import cli, runtime, utils
 from tilefoundry.interfaces import evaluator
-from tilefoundry.ir import core, expr
+from tilefoundry.ir import core
 
 FIXTURES = Path(__file__).parents[1] / "fixtures"
 CLASS_BODIES = FIXTURES / "dsl" / "class_body_modules.py"
 WEIGHTED = FIXTURES / "dsl" / "weighted_modules.py"
-DIAGNOSTICS = FIXTURES / "diagnostics"
 
 
 def test_module_collects_functions_in_order():
@@ -66,31 +65,16 @@ def test_module_accepts_only_its_member_kinds():
 
     assert _WithMethod.describe() == "_WithMethod/only"
 
-    with pytest.raises(TypeError, match="only these member kinds"):
-        cli.load_authored_ir(str(DIAGNOSTICS / "dsl_module_constant_member.py"))
 
 
-def test_module_refuses_empty_body():
-    """Only an empty body is refused: one function, one child, or one plain method is enough.
-
-    Only an empty body is refused: one function, one child, or one plain method
-    is enough, so a body of methods alone — refused before for owning no function —
-    is valid. A supplied ``entry`` is still checked, and a class-body ``__call__``
-    is refused rather than dropped.
-    """
-    with pytest.raises(TypeError, match="empty class body"):
-        cli.load_authored_ir(str(DIAGNOSTICS / "dsl_module_empty_body.py"))
-
+def test_module_accepts_methods_without_functions():
+    """An orchestration-only module retains its methods without collected functions."""
     _MethodsOnly = cli.load_authored_ir(f"{CLASS_BODIES}:_MethodsOnly")
 
     assert _MethodsOnly.entry is None
     assert _MethodsOnly.walk(3) == 3
 
-    with pytest.raises(ValueError, match=r"entry 'absent' names no collected function"):
-        cli.load_authored_ir(str(DIAGNOSTICS / "dsl_module_absent_entry.py"))
 
-    with pytest.raises(TypeError, match=r"__call__ has no effect"):
-        cli.load_authored_ir(str(DIAGNOSTICS / "dsl_module_class_call.py"))
 
 
 def test_stepless_module_reports_no_entry():
@@ -171,14 +155,3 @@ def test_shared_child_binds_per_owner():
     assert loaded_left.children["leaf"].module is loaded_right.children["leaf"].module
     assert evaluator.evaluate(loaded_left.leaf, ones).float().cpu().tolist() == [3.0, 3.0]
     assert evaluator.evaluate(loaded_right.leaf, ones).float().cpu().tolist() == [10.0, 10.0]
-
-
-def test_forward_reference_sibling_fails_loudly():
-    """Test forward reference sibling fails loudly.
-
-    A method that calls a sibling defined *below* it cannot resolve the
-    sibling (only callee-before-caller is supported) and raises rather than
-    silently mis-parsing the call.
-    """
-    with pytest.raises(expr.VerifyError):
-        cli.load_authored_ir(str(DIAGNOSTICS / "dsl_module_forward_sibling.py"))

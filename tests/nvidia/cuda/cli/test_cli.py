@@ -72,7 +72,7 @@ def test_root_selector_ignores_sibling_roots(tmp_path, capsys) -> None:
 @pytest.mark.parametrize("flags", [("--compute-cost",), ("--compute-cost", "--json")])
 def test_same_named_children_are_refused_with_both_locations(tmp_path, capsys, flags) -> None:
     """Two Modules named Expert would give two rows one name; both surfaces refuse and say where."""
-    source = FIXTURES / "diagnostics" / "analysis_same_named_children.py"
+    source = Path(__file__).parents[1] / 'analysis/analysis_same_named_children.py'
     assert cli.main(["analyze", f"{source}:Root", str(tmp_path / "report"), *flags]) == 1
     error = capsys.readouterr().err
     assert "two definitions report as 'Expert.run'" in error

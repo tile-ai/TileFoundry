@@ -60,6 +60,7 @@ CI uses `/__w/tf-cache` as its cache root.
 Common inner loops:
 
 ```sh
+pytest tests/core/parser/signed_literals.py -q  # one program
 pytest tests/core/passes tests/core/ir tests/nvidia/cuda/ir -q  # IR / passes edits
 pytest tests/nvidia/cuda/codegen tests/nvidia/cuda/runtime -q  # codegen-text edits
 pytest tests/nvidia/cuda/integration -q  # runtime header / host wrapper edits
@@ -146,20 +147,17 @@ short bullet list — keep it that way.
 
 ### Tests
 
-- Settle with the author how a milestone is accepted, while the plan is
-  written, in its `#### Accepted by`.
-  `scripts/finalize_plan_context.py` refuses to finalize a plan that leaves that choice open.
-  It prints the contract from `docs/policies/project-policy.json`.
-- Each milestone defines its own Target State Design before implementation: the
-  files, interfaces, data flow, constraints and failure behavior it settles.
-  Coding details are left to the implementer. Implementation and review match that design.
-- A Target State Design covers every step its milestone lists. A step it leaves
-  out is a reviewer's finding before implementation begins.
-- One workflow may evidence several acceptance criteria. An acceptance criterion
-  describes behaviour, not a one-test obligation.
-- Lock contracts, not implementation detail. Do not test source text, AST shape,
-  private calls, object identity, counts, or names merely to prevent a future
-  refactor.
+Write a test as a program. Follow LLVM's lit and FileCheck conventions: one file
+per test, `# RUN:` and `# CHECK:` in the file, helper files in `Inputs/`.
+
+Write a unit test only if no program can show the behaviour, and the function has
+a definition of its own to compare with: a mathematical rule, an external
+specification, or a file format. If it has neither, do not test it.
+
+Differences from lit:
+- pytest runs the files in process: `pytest tests/nvidia/cuda/schedule/foo.py`.
+- `RUN` can call a function of `tests/common.py`, for example `lower` or `execute`.
+- Compare data with `execute`. Use `CHECK` for what data cannot show.
 
 ### DSL / HIR authoring
 

@@ -66,18 +66,9 @@
         ]
       },
       "guidance": [
-        "Tests are evidence. One is committed only when it is",
-        "  necessary    -- no existing workflow reaches the behaviour",
-        "  reusable     -- more than this one change will depend on it",
-        "  fragile      -- a plausible future change breaks it",
-        "  non-trivial  -- what it asserts cannot be read off a signature",
-        "A negative case is committed only for an invalid input reachable from outside;",
-        "a hypothetical rewrite is not a plausible future change.",
-        "Anything else is run once and not committed.",
-        "",
-        "`#### Accepted by` states which of the two answers this milestone takes:",
-        "  - nothing new; name the existing suites that must still pass unchanged",
-        "  - the test that earns its place; say which bar it clears and what breaks it"
+        "Can a DSL program show the behavior through output, an error or execution? Write a program with RUN and CHECK.",
+        "Otherwise, does the function have an independent definition: a mathematical rule, external specification or file format? Write a unit test against that definition.",
+        "If neither applies, do not write a test."
       ]
     },
     {

@@ -344,7 +344,7 @@ FIXTURES = (
         argv=(
             'schedule',
             'finalize',
-            'tests/nvidia/cuda/fixtures/diagnostics/layout_crossing_axes.py',
+            'tests/nvidia/cuda/analysis/layout_crossing_axes.py',
             '{out}',
         ),
         code=1,

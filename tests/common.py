@@ -1,15 +1,19 @@
 """Program operations shared by program tests and unit tests."""
 
 from collections.abc import Mapping
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import torch
 
 import tilefoundry
-from tilefoundry import analysis, codegen, passes, runtime
+from tilefoundry import analysis, cli, codegen, inspection, passes, runtime
 from tilefoundry.interfaces import evaluator, valuation
 from tilefoundry.ir import core, expr, types
 from tilefoundry.passes import transforms
 from tilefoundry.schedule import finalize
+
+as_script = inspection.as_script
 
 
 def lower(module: core.Module, dims: Mapping[str, int] | None = None) -> core.Module:
@@ -94,3 +98,17 @@ def execute(
     assert report.passed, report
     for value, original in zip(inputs, originals, strict=True):
         torch.testing.assert_close(value, original, rtol=0, atol=0)
+
+
+def roundtrip(module: core.Module) -> str:
+    """Print, reload and print a program, requiring a fixed point."""
+    printed = inspection.as_script(module)
+    with TemporaryDirectory() as directory:
+        path = Path(directory) / "roundtrip.py"
+        path.write_text(printed)
+        rebuilt = cli.load_authored_ir(f"{path}:{module.name}")
+    assert inspection.as_script(rebuilt) == printed
+    return printed
+
+
+__all__ = ["as_script", "draw_inputs", "emit", "execute", "lower", "roundtrip"]

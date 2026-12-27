@@ -11,12 +11,14 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
 from contextlib import chdir, contextmanager, redirect_stderr, redirect_stdout
+from fnmatch import fnmatch
 from io import StringIO
 from pathlib import Path
 
@@ -180,13 +182,11 @@ def outside(tmp_path_factory) -> Path:
     return tmp_path_factory.mktemp("outside")
 
 
-@pytest.fixture
-def tf(outside: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest):
-    """Run one CLI command in this worker with isolated registration and output."""
+def _run_cli(arguments, outside: Path, builtin_targets) -> subprocess.CompletedProcess[str]:
+    """Run a CLI invocation with isolated output, targets and provider imports."""
     import tilefoundry
     from tilefoundry import cli, dump, target
 
-    builtin_targets = request.config.stash[_BUILTIN_TARGETS]
     supplied = os.environ.get("TF_SMOKE_VENV")
     venv = Path(supplied).resolve() if supplied else None
     if venv is not None:
@@ -194,43 +194,153 @@ def tf(outside: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRe
         if not origin.is_relative_to(venv):
             pytest.fail(f"TF_SMOKE_VENV={venv}: tilefoundry resolved outside the wheel environment: {origin}")
 
-    def run(*arguments: object) -> subprocess.CompletedProcess[str]:
-        argv = [str(argument) for argument in arguments]
-        stdout, stderr = StringIO(), StringIO()
-        modules = sys.modules.copy()
-        providers: set[str] = set()
-        load = cli.target.load_module
+    argv = [str(argument) for argument in arguments]
+    stdout, stderr = StringIO(), StringIO()
+    modules = sys.modules.copy()
+    providers: set[str] = set()
+    load = cli.target.load_module
 
-        def load_provider(entry):
-            providers.add(entry.key)
-            return load(entry)
+    def load_provider(entry):
+        providers.add(entry.key)
+        return load(entry)
 
-        with monkeypatch.context() as patch, _preserve_targets(), chdir(outside):
-            target.catalog.restore(builtin_targets)
-            patch.setattr(cli.target, "load_module", load_provider)
-            patch.setattr(cli.target.known_module_targets, "by_module", {})
-            if venv is not None:
-                patch.setattr(sys, "prefix", str(venv))
-            try:
-                with redirect_stdout(stdout), redirect_stderr(stderr), dump.Scope(
-                    dumper=dump.NullDumper, flags=dump.Flags.NONE
-                ):
-                    try:
-                        returncode = cli.main(argv)
-                    except SystemExit as error:
-                        if error.code is None or isinstance(error.code, int):
-                            returncode = error.code or 0
+    with pytest.MonkeyPatch.context() as patch, _preserve_targets(), chdir(outside):
+        target.catalog.restore(builtin_targets)
+        patch.setattr(cli.target, "load_module", load_provider)
+        patch.setattr(cli.target.known_module_targets, "by_module", {})
+        if venv is not None:
+            patch.setattr(sys, "prefix", str(venv))
+        try:
+            with redirect_stdout(stdout), redirect_stderr(stderr), dump.Scope(
+                dumper=dump.NullDumper, flags=dump.Flags.NONE
+            ):
+                try:
+                    returncode = cli.main(argv)
+                except SystemExit as error:
+                    if error.code is None or isinstance(error.code, int):
+                        returncode = error.code or 0
+                    else:
+                        print(error.code, file=stderr)
+                        returncode = 1
+        finally:
+            if providers:
+                for name in tuple(sys.modules):
+                    if any(name == provider or name.startswith(f"{provider}.") for provider in providers):
+                        if name in modules:
+                            sys.modules[name] = modules[name]
                         else:
-                            print(error.code, file=stderr)
-                            returncode = 1
-            finally:
-                if providers:
-                    for name in tuple(sys.modules):
-                        if any(name == provider or name.startswith(f"{provider}.") for provider in providers):
-                            if name in modules:
-                                sys.modules[name] = modules[name]
-                            else:
-                                sys.modules.pop(name, None)
-        return subprocess.CompletedProcess(argv, returncode, stdout.getvalue(), stderr.getvalue())
+                            sys.modules.pop(name, None)
+    return subprocess.CompletedProcess(argv, returncode, stdout.getvalue(), stderr.getvalue())
 
-    return run
+
+@pytest.fixture
+def tf(outside: Path, request: pytest.FixtureRequest):
+    """Run one CLI command in this worker with isolated registration and output."""
+    return lambda *arguments: _run_cli(arguments, outside, request.config.stash[_BUILTIN_TARGETS])
+
+
+class Program(pytest.Item):
+    """Execute a program's RUN pipeline inside its pytest worker."""
+
+    def runtest(self):
+        from tilefoundry import dump
+
+        worker = os.environ.get("PYTEST_XDIST_WORKER", "master")
+        dumper = dump.FileDumper(_RESULTS_ROOT / _dump_relpath(self.nodeid, worker))
+        with tempfile.TemporaryDirectory() as directory, _preserve_targets(), dump.Scope(dumper=dumper, flags=dump.Flags.ALL):
+            temporary = Path(directory) / "tmp"
+            for run in self.parent.runs:
+                text = ""
+                for command in run.split("|"):
+                    text = self.call(command.strip(), text, temporary)
+
+    def call(self, command: str, text: str, temporary: Path) -> str:
+        from tests import common
+        from tilefoundry import cli, inspection
+        from tilefoundry.cli import source
+        from tilefoundry.ir import core
+
+        words = shlex.split(command)
+        negate = words[0] == "not"
+        if negate:
+            words.pop(0)
+        merged = "2>&1" in words
+        words = [word.replace("%s", str(self.path)).replace("%t", str(temporary)) for word in words if word != "2>&1"]
+        stdout, stderr = StringIO(), StringIO()
+        status = 0
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            try:
+                name, *arguments = words
+                if name == "tilefoundry":
+                    result = _run_cli(arguments, temporary.parent, self.config.stash[_BUILTIN_TARGETS])
+                    status = result.returncode
+                    print(result.stdout, end="")
+                    print(result.stderr, end="", file=sys.stderr)
+                elif name == "filecheck":
+                    from filecheck import finput, matcher, options, parser
+
+                    opts = options.parse_argv_options([name, *arguments])
+                    status = matcher.Matcher(opts, finput.FInput("<pipe>", text), parser.Parser.from_opts(opts)).run()
+                else:
+                    functions = {name: getattr(common, name) for name in common.__all__}
+                    if name not in functions:
+                        raise ValueError(f"unknown function {name!r}; available: {', '.join(sorted(functions))}")
+                    positional, keywords, dims = [], {}, []
+                    index = 0
+                    while index < len(arguments):
+                        argument = arguments[index]
+                        if argument.startswith("--"):
+                            value = arguments[index + 1]
+                            if argument == "--dim":
+                                dims.append(value)
+                            else:
+                                keywords[argument[2:].replace("-", "_")] = value
+                            index += 2
+                        else:
+                            positional.append(cli.load_authored_ir(argument))
+                            index += 1
+                    if dims:
+                        keywords["dims"] = source.bind_dims(dims)
+                    result = functions[name](*positional, **keywords)
+                    if isinstance(result, core.Module):
+                        print(inspection.as_script(result), end="")
+                    elif isinstance(result, str):
+                        print(result, end="")
+            except Exception as error:
+                status = 1
+                print(f"{type(error).__name__}: {error}", file=sys.stderr)
+        output = stdout.getvalue() + (stderr.getvalue() if merged else "")
+        if (status == 0) == negate:
+            raise AssertionError(f"RUN command failed: {command}\n{stdout.getvalue()}{stderr.getvalue()}")
+        return output
+
+
+class ProgramFile(pytest.File):
+    """Collect exactly one test from each program file, requiring explicit RUN directives."""
+
+    def collect(self):
+        from scripts import program_test_lint
+
+        text = self.path.read_text()
+        self.runs = program_test_lint.RUN.findall(text)
+        if not self.runs:
+            raise self.CollectError(f"{self.path}: program has no RUN directive")
+        yield Program.from_parent(self, name=self.path.stem)
+
+
+def pytest_collect_file(file_path: Path, parent):
+    from scripts import program_test_lint
+
+    if program_test_lint.is_program(file_path):
+        standard = parent.session.isinitpath(file_path) or any(
+            fnmatch(file_path.name, pattern) for pattern in parent.config.getini("python_files")
+        )
+        if not standard:
+            return ProgramFile.from_parent(parent, path=file_path)
+
+
+def pytest_pycollect_makemodule(module_path: Path, parent):
+    from scripts import program_test_lint
+
+    if program_test_lint.is_program(module_path):
+        return ProgramFile.from_parent(parent, path=module_path)

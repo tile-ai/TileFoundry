@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.nvidia.cuda.ops.tir.targets import retarget
+from tests.nvidia.cuda.ops.tir._targets import retarget
 from tilefoundry import cli, target, verifier
 from tilefoundry.interfaces import schedule, valuation, verify
 from tilefoundry.ir import core, expr, hir, types

@@ -54,7 +54,7 @@ def test_nonempty_output_is_preserved(tmp_path, capsys):
 
 
 def test_scaffold_needs_a_device_target(tmp_path, capsys):
-    source = FIXTURES.parent / "diagnostics" / "scaffold_cpu.py"
+    source = Path(__file__).parents[1] / 'cli/scaffold_cpu.py'
     project = tmp_path / "project"
     assert cli.main(["scaffold", f"{source}:Root", str(project)]) == 1
     assert "expected one device Target, found 0" in capsys.readouterr().err

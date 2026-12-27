@@ -42,12 +42,12 @@ def mesh_slice_start() -> Path:
 
 @pytest.fixture(scope="module")
 def tuple_projection_diagnostic() -> Path:
-    return _fixture_path("diagnostics", "tuple_projection_diagnostic.py")
+    return Path(__file__).parents[1] / "analysis/tuple_projection_diagnostic.py"
 
 
 @pytest.fixture(scope="module")
 def dynamic_trip_count() -> Path:
-    return _fixture_path("diagnostics", "dynamic_trip_count.py")
+    return Path(__file__).parents[1] / "analysis/dynamic_trip_count.py"
 
 
 @pytest.fixture(scope="module")
