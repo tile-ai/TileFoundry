@@ -730,6 +730,21 @@ class TmaStoreCtaSlice(ScheduleCase):
 
 
 @case
+class TmaLoadStridedCtaWindows(ScheduleCase):
+    path: Path = ROOT / "hir/tma_load_strided_cta_windows.py"
+    execute: bool = True
+    inputs: Callable = lambda: (
+        (torch.arange(128 * 128, device="cuda") % 251 + 1).to(torch.bfloat16).reshape(128, 128)[:, :64],
+    )
+    smem_peak: int = 8_192
+    mbarriers: int = 1
+    candidates_refusal: str | None = "source has no unscheduled candidate site"
+
+    def reference(self, module, x):
+        return x.clone()
+
+
+@case
 class TmaPeakOverCapacity(ScheduleCase):
     path: Path = ROOT / "hir/tma_peak_over_capacity.py"
     smem_peak: int = 233_472
