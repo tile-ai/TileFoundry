@@ -144,11 +144,11 @@ class TmaStoreAfterPlainWrites(SyncCase):
         kinds = [
             (type(op), op.storage) if isinstance(op, sync.FenceProxyAsync) else type(op)
             for op in _lowered(state).operations
-            if isinstance(op, (memory.Fill, memory.Copy, sync.FenceProxyAsync, tir.sync.Sync, tir_memory.CopyAsyncTensor))
+            if isinstance(op, (memory.Fill, memory.Copy, sync.FenceProxyAsync, tir.sync.Sync, tir_memory.CopyAsyncTensorStore))
         ]
         fill = kinds.index(memory.Fill)
         assert kinds[fill : fill + 3] == [memory.Fill, (sync.FenceProxyAsync, expr.StorageKind.GMEM), tir.sync.Sync]
-        store = kinds.index(tir_memory.CopyAsyncTensor)
+        store = kinds.index(tir_memory.CopyAsyncTensorStore)
         assert kinds[store - 3 : store] == [memory.Copy, (sync.FenceProxyAsync, None), tir.sync.Sync]
 
 
@@ -166,13 +166,13 @@ class TmaStoreBetweenReads(SyncCase):
         kinds = [
             (type(op), op.storage) if isinstance(op, sync.FenceProxyAsync) else type(op)
             for op in _lowered(state).operations
-            if isinstance(op, (memory.Copy, sync.FenceProxyAsync, tir.sync.Sync, tir_memory.CopyAsyncTensor))
+            if isinstance(op, (memory.Copy, sync.FenceProxyAsync, tir.sync.Sync, tir_memory.CopyAsyncTensorStore))
         ]
-        store = kinds.index(tir_memory.CopyAsyncTensor)
+        store = kinds.index(tir_memory.CopyAsyncTensorStore)
         assert kinds[store - 2 : store + 3] == [
             (sync.FenceProxyAsync, expr.StorageKind.GMEM),
             tir.sync.Sync,
-            tir_memory.CopyAsyncTensor,
+            tir_memory.CopyAsyncTensorStore,
             tir.sync.Sync,
             memory.Copy,
         ]

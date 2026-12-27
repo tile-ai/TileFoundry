@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from tilefoundry import codegen, target
-from tilefoundry.ir import core, tir, types, utils
-from tilefoundry_nvidia.cuda import target as cuda_target
-from tilefoundry_nvidia.cuda.codegen import context
+from tilefoundry import codegen
+from tilefoundry.ir import dim, expr, tir, types, utils
+from tilefoundry_nvidia.cuda import target
+from tilefoundry_nvidia.cuda.codegen import abi, context
 from tilefoundry_nvidia.cuda.codegen.tir import cute_layout
 
 
@@ -21,17 +21,6 @@ def resolved(topology: types.Topology | str) -> types.Topology:
 
 def program_topologies(mesh: types.Mesh) -> tuple[types.Topology, ...]:
     return tuple(resolved(t) for t in mesh.topologies)
-
-
-def validate_topology(mesh: types.Mesh, tgt) -> None:
-    """Validate that the target supports every program topology.
-
-    Each program topology a mesh binds must be one this target
-    supports; finer groupings (e.g. warp) belong in the mesh layout, not as a
-    program topology. Defense-in-depth alongside the declared-topology
-    check at lowering entry.
-    """
-    validate_cuda_topology_levels(tgt, (resolved(t).name for t in mesh.topologies))
 
 
 def raw_groups(mesh: types.Mesh) -> tuple[tuple, tuple]:
@@ -123,7 +112,38 @@ def mesh_type(mesh: types.Mesh) -> str:
         layout = grouped_layout(mesh)
     if base:
         layout = f"cute::ComposedLayout<cute::identity, cute::Int<{base}>, {layout}>"
-    return f"tilefoundry::Mesh<{layout}, {', '.join(context.topology_enumerator(t.name) for t in topos)}>"
+    return f"tilefoundry::Mesh<{layout}, {', '.join(abi.topology_enumerator(t.name) for t in topos)}>"
+
+
+def mesh_name(mesh: types.Mesh, ctx: context.Context) -> str | None:
+    """The innermost enclosing mesh object with the same C++ type as *mesh*."""
+    if not ctx.mesh_scopes or is_dynamic_mesh(mesh):
+        return None
+    requested = mesh_type(mesh)
+    for scope in reversed(ctx.mesh_scopes):
+        if mesh_type(scope.mesh) == requested:
+            return f"{ctx.name_for(scope.binding)}_mesh"
+    return None
+
+
+@codegen.register(target.Target, dim.MeshCoord)
+def mesh_coord_value(call: expr.Call, ctx: context.Context) -> str:
+    """This unit's coordinate along one static mesh axis of its enclosing mesh."""
+    mesh_axis = expr.static_dim_value(call.args[0])
+    if mesh_axis is None:
+        raise NotImplementedError("CUDA MeshCoord requires a static mesh axis")
+    mesh = mesh_name(call.target.mesh, ctx)
+    if mesh is None:
+        if is_dynamic_mesh(call.target.mesh):
+            raise ValueError("CUDA MeshCoord requires its enclosing mesh binding")
+        mesh = f"{mesh_type(call.target.mesh)}{{}}"
+    return f"cute::get<{mesh_axis}>(cute::flatten(tilefoundry::mesh_coords({mesh}, tilefoundry::unit_ids())))"
+
+
+def render_mesh_type(mesh: types.Mesh, ctx: context.Context) -> str:
+    """The C++ mesh type, using its enclosing alias when available."""
+    name = mesh_name(mesh, ctx)
+    return mesh_type(mesh) if name is None else f"{name}_t"
 
 
 def is_dynamic_mesh(mesh: types.Mesh) -> bool:
@@ -137,68 +157,12 @@ def is_dynamic_mesh(mesh: types.Mesh) -> bool:
     return any(s is None for s in mesh.shape)
 
 
-def holds_first_unit(mesh: types.Mesh) -> bool:
-    """Whether the slice *mesh* holds unit 0 of its topologies, which every launch runs.
-
-    A slice holds the unit its base names, so it holds unit 0 -- CTA 0, or
-    thread 0 of each CTA -- when the base is 0. A launcher is handed its grid
-    and block and holds neither against the mesh, so no unit past 0 is known
-    to be launched.
-    """
-    return not is_dynamic_mesh(mesh) and first_unit(mesh) == 0
-
-
-def validate_cuda_topology_levels(tgt: target.Target, names) -> None:
-    """Validate names at the CUDA lowering boundary.
-
-    See docs/spec/target.md § Topology levels.
-    """
-    supported = tuple(
-        topology.name for topology in tgt.get_facts(target.TopologyFacts).topologies
-    )
-    for name in names:
-        if name not in supported:
-            raise ValueError(
-                f"cuda target supports {{{', '.join(supported)}}} "
-                f"topologies; got {name!r}"
-            )
-
-
-@codegen.register(cuda_target.Target, codegen.Role.EMIT, core.MeshScope)
-def emit_mesh_scope(node: core.MeshScope, emitter) -> None:
-    ctx = emitter.context
-    if ctx.target is None:
-        raise RuntimeError("CUDA MeshScope emission requires its Target")
-    validate_topology(node.mesh, ctx.target)
-    name = ctx.name_for(node.binding)
-    ctx.emit(f"// mesh scope: {program_topologies(node.mesh)[0].name}")
-
-    is_slice = isinstance(node.mesh.layout, types.ComposedLayout)
-    ctx.emit("{")
-    ctx.indent(always=True)
-    with ctx.nested_mesh_aliases():
-        if not is_dynamic_mesh(node.mesh):
-            alias = f"{name}_mesh_t"
-            mesh_type_str = mesh_type(node.mesh)
-            ctx.alias_mesh(node.mesh, alias, mesh_type_str)
-            ctx.emit(f"using {alias} = {mesh_type_str};")
-            ctx.emit(f"constexpr {alias} {name}_mesh{{}};")
-        if is_slice:
-            ctx.emit(f"if (tilefoundry::contains({name}_mesh, tilefoundry::unit_ids())) {{")
-            ctx.indent(always=holds_first_unit(node.mesh))
-        emitter.visit(node.body)
-        if is_slice:
-            ctx.dedent()
-            ctx.emit("}")
-    ctx.dedent()
-    ctx.emit("}")
-
-
 __all__ = [
-    "emit_mesh_scope",
     "first_unit",
+    "is_dynamic_mesh",
+    "mesh_name",
     "mesh_type",
     "program_topologies",
     "raw_groups",
-    "validate_cuda_topology_levels",
+    "render_mesh_type",
 ]

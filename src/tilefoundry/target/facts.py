@@ -16,7 +16,7 @@ from enum import Enum
 from typing import TypeVar
 
 from tilefoundry import dispatch
-from tilefoundry.ir import expr
+from tilefoundry.ir import expr, types
 
 FactsT = TypeVar("FactsT")
 
@@ -74,6 +74,22 @@ class MemoryExecutionFacts:
     """Topologies that may execute synchronous memory operations."""
 
     topologies: tuple[str, ...]
+
+
+@dataclasses.dataclass(frozen=True)
+class AlignmentQuery:
+    """One instruction operand whose address alignment the planner needs."""
+
+    op: expr.Op
+    operand: str
+    type: types.TensorType
+
+
+@dataclasses.dataclass(frozen=True)
+class AddressAlignmentFacts:
+    """Required starting-address alignment of one operand, in bytes."""
+
+    bytes: int
 
 
 class FactsError(Exception):
@@ -264,6 +280,8 @@ class ThroughputFacts:
 
 
 __all__ = [
+    "AddressAlignmentFacts",
+    "AlignmentQuery",
     "ExplicitMemoryLevelFacts",
     "FactsError",
     "FactsT",

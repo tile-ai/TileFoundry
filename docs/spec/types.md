@@ -29,7 +29,7 @@ flowchart TB
 ## 1. `Type`
 
 ```python
-Type = TensorType | TupleType | CallableType | PointerType
+Type = TensorType | TupleType | CallableType | PointerType | ObjectType
 ```
 
 ---
@@ -49,6 +49,25 @@ class PointerType:
   - `storage` is concrete and normalized to `StorageKind`; `None` is invalid.
   - A pointer carries no logical shape or layout. `TensorView` supplies those
     facts when it reconstructs a tensor value.
+
+---
+
+### 1.2 `ObjectType`
+
+```python
+class ObjectType:
+    kind: str
+```
+
+- constraints:
+  - An object is opaque: equality and hashing use only `kind`. It carries no
+    shape, element type, layout or storage. The target owns its representation.
+  - The DSL and canonical printer use `Object["kind"]`, for example
+    `Object["cuda.tensor_map"]`. Type visitors and mutators treat it as a leaf.
+  - An object can be a TIR binding or parameter. Host launch forwards its
+    address through a `const void*` C ABI parameter, without tensor device or
+    extent checks. Runtime tensor signatures omit object parameters;
+    `output_count` counts the trailing tensor parameters.
 
 ---
 
@@ -800,11 +819,14 @@ TensorType.from_umat_tensor(shape, dtype) # ranked: a shape vector
   - `TensorType.storage` MUST be a `StorageKind`. There is no unset residency;
     an undecided one is `UMAT`.
   - A value whose residency is undecided MUST carry `UMAT`.
-  - Shape elements and `dim.*` results MUST use `from_umat_scalar`. Shape-vector
-    construction sites MUST use `from_umat_tensor`. A statically indexed rank-0
-    result from a shape vector MUST use `from_umat_scalar`. Other ranked `Slice`
-    views retain their derived layouts. They are not required to be structurally
-    equal to `from_umat_tensor`.
+  - Shape elements and `dim.*` results MUST use `from_umat_scalar` except
+    for `MeshCoord`. Its results carry `UMAT` and retain the `ShardLayout`
+    with `Varying` on the mesh axes they read
+    ([hir §1.3](./hir.md#13-op)).
+  - Shape-vector construction sites MUST use `from_umat_tensor`. A statically
+    indexed rank-0 result from a shape vector MUST use `from_umat_scalar`.
+    Other ranked `Slice` views retain their derived layouts. They are not
+    required to be structurally equal to `from_umat_tensor`.
   - An operand carrying `UMAT` MUST NOT be charged to a memory level by the
     residency of its own type alone. What charges it is where it is consumed
     ([analysis §1.2.1](./analysis.md#121-compute-cost)).

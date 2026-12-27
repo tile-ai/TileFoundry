@@ -49,6 +49,7 @@ from .mesh_scope import (
     unit_change,
     unit_ids,
     unit_layout,
+    unit_set_in_scope,
     units_within,
     within_mesh_scope,
 )
@@ -63,7 +64,6 @@ from .partials import (
 from .sizes import (
     bytes_by_storage,
     numel,
-    shape_runtime_total,
     tensor_bytes,
 )
 from .tiler import axis_tiler

@@ -24,7 +24,7 @@ NONLINEAR = MappingProxyType(
 )
 
 
-@codegen.register(target.Target, codegen.Role.EMIT, tir.Conv)
+@codegen.register(target.Target, tir.Conv)
 def emit(call: expr.Call, ctx: context.Context) -> None:
     op = call.target
     if op.patch is not None:

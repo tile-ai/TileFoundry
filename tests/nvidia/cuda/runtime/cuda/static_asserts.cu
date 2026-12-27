@@ -207,6 +207,55 @@ __global__ void k() {
     static_assert(tilefoundry::floor_div(-7, 2) == -4,
                   "a device unit reaches the integer helpers here");
 }
+
+/// Positive control for CASE 31: the same row major order, its row stride
+/// written as a long, passes every check copy_async_bulk makes.
+__global__ void k_same_order(float *p, float *q) {
+    auto mesh = tmesh<32>();
+    auto src_lay =
+        cute::make_layout(cute::make_shape(cute::Int<8>{}, cute::Int<8>{}),
+                          cute::make_stride(cute::Int<8>{}, cute::Int<1>{}));
+    auto dst_lay =
+        cute::make_layout(cute::make_shape(cute::Int<8>{}, cute::Int<8>{}),
+                          cute::make_stride(cute::C<8L>{}, cute::Int<1>{}));
+    auto src = make_shard_tensor(
+        cute::make_tensor(cute::make_gmem_ptr(p), src_lay), src_lay,
+        make_shard_layout(src_lay, mesh, cute::make_tuple(shard::B{})));
+    auto dst = make_shard_tensor(
+        cute::make_tensor(cute::make_smem_ptr(q), dst_lay), dst_lay,
+        make_shard_layout(dst_lay, mesh, cute::make_tuple(shard::B{})));
+    copy_async_bulk_impl::check_operands<decltype(src), decltype(dst)>();
+}
+
+/// The order check takes layouts of any rank and nesting without a template
+/// error. It compares plain ones by value and a swizzled one by its type.
+template <class L>
+using gview = decltype(cute::make_tensor(
+    cute::make_gmem_ptr(static_cast<float *>(nullptr)), L{}));
+using col8 = cute::Layout<cute::Shape<cute::Int<8>, cute::Int<8>>,
+                          cute::Stride<cute::Int<1>, cute::Int<8>>>;
+using row8 = cute::Layout<cute::Shape<cute::Int<8>, cute::Int<8>>,
+                          cute::Stride<cute::Int<8>, cute::Int<1>>>;
+using swizzled =
+    cute::ComposedLayout<cute::Swizzle<3, 0, 3>, cute::Int<0>, row8>;
+static_assert(copy_async_bulk_impl::same_order_v<
+                  gview<cute::Layout<cute::C<64L>, cute::Int<1>>>, gview<col8>>,
+              "a run of one mode and a column major tile of one order");
+static_assert(
+    copy_async_bulk_impl::same_order_v<
+        gview<cute::Layout<
+            cute::Shape<cute::Shape<cute::Int<8>, cute::Int<1>>, cute::Int<8>>,
+            cute::Stride<cute::Stride<cute::Int<1>, cute::Int<0>>,
+                         cute::Int<8>>>>,
+        gview<col8>>,
+    "a nested mode of one element and the same order");
+static_assert(!copy_async_bulk_impl::same_order_v<gview<row8>, gview<col8>>,
+              "row major against column major");
+static_assert(
+    copy_async_bulk_impl::same_order_v<gview<swizzled>, gview<swizzled>>,
+    "a swizzled layout against its own type");
+static_assert(!copy_async_bulk_impl::same_order_v<gview<swizzled>, gview<row8>>,
+              "a swizzled layout against a plain one");
 #endif
 
 #if CASE == 1 || CASE == ALL
@@ -613,6 +662,29 @@ __global__ void k(unsigned char *g) {
     auto dst = cute::make_tensor(cute::make_smem_ptr(s),
                                  cute::make_layout(cute::Int<2>{}));
     copy_async(src, dst);
+}
+}
+#endif
+
+#if CASE == 31 || CASE == ALL
+namespace case_31 {
+/// copy_async_bulk: a row major (8, 8) source into a column major tile. Each
+/// side is one run, but the bulk tier would land the source transposed.
+__global__ void k(float *p, float *q, uint64_t *bar) {
+    auto mesh = tmesh<32>();
+    auto src_lay =
+        cute::make_layout(cute::make_shape(cute::Int<8>{}, cute::Int<8>{}),
+                          cute::make_stride(cute::Int<8>{}, cute::Int<1>{}));
+    auto dst_lay =
+        cute::make_layout(cute::make_shape(cute::Int<8>{}, cute::Int<8>{}),
+                          cute::make_stride(cute::Int<1>{}, cute::Int<8>{}));
+    auto src = make_shard_tensor(
+        cute::make_tensor(cute::make_gmem_ptr(p), src_lay), src_lay,
+        make_shard_layout(src_lay, mesh, cute::make_tuple(shard::B{})));
+    auto dst = make_shard_tensor(
+        cute::make_tensor(cute::make_smem_ptr(q), dst_lay), dst_lay,
+        make_shard_layout(dst_lay, mesh, cute::make_tuple(shard::B{})));
+    tilefoundry::ops::copy_async_bulk<decltype(mesh)>(src, dst, bar);
 }
 }
 #endif

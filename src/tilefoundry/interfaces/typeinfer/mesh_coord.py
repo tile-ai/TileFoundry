@@ -59,6 +59,6 @@ def infer_mesh_coord(call: "Call", ctx: "TypeInferContext") -> TypeInferResults:
         shape=held_shape,
         dtype=expr.DType.i64,
         layout=types.ShardLayout(types.Layout(held_shape), attrs, call.target.mesh),
-        storage=expr.StorageKind.RMEM,
+        storage=expr.StorageKind.UMAT,
     )
     return TypeInferResults(held, value_range=bounds)

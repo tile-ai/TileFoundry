@@ -300,7 +300,7 @@ class Context:
 
     def emit_call(self, call: expr.Call, label: str) -> None:
         """Emit the pass of one ``T.ane.*`` call through its registered handler."""
-        key = (target.Target, codegen.Role.EMIT, type(call.target))
+        key = (target.Target, type(call.target))
         handler = codegen.registry.get(key, None)
         if handler is None:
             name = expr.get_registered_name(type(call.target))

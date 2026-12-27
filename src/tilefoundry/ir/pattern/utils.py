@@ -127,21 +127,35 @@ def declared_execution_mesh(op_type, tgt=None) -> Mesh | Or:
         stated = getattr(declaration, "execution_mesh", None)
         declared = stated.pattern if isinstance(stated, expr.ParamDef) else stated
     choices = declared.patterns if isinstance(declared, Or) else (declared,)
-    if not choices or not all(isinstance(choice, Mesh) for choice in choices):
+    if declared is None or not choices or not all(choice is None or isinstance(choice, Mesh) for choice in choices):
         name = expr.get_registered_name(declaration)
         raise ValueError(
             f"{name} execution_mesh must be a constant, ParamDef, or operand mesh reference"
         )
-    if tgt is not None and any(isinstance(choice.topologies, Wildcard) for choice in choices):
+    if tgt is not None and any(isinstance(choice, Mesh) and isinstance(choice.topologies, Wildcard) for choice in choices):
         topologies = tgt.get_facts(target.MemoryExecutionFacts).topologies
         expanded = []
         for choice in choices:
-            if isinstance(choice.topologies, Wildcard):
+            if choice is None:
+                continue
+            if isinstance(choice, Mesh) and isinstance(choice.topologies, Wildcard):
                 expanded.extend(replace(choice, topologies=(topology,)) for topology in topologies)
             else:
                 expanded.append(choice)
         choices = tuple(expanded)
         return choices[0] if len(choices) == 1 else Or(*choices)
+    return declared
+
+
+def matching_execution_mesh(op_type, mesh, tgt=None):
+    """Select an explicit unscoped choice or the declaration's scoped alternatives."""
+    declared = declared_execution_mesh(op_type, tgt if mesh is not None else None)
+    if isinstance(declared, Or):
+        if mesh is None and any(choice is None for choice in declared.patterns):
+            return None
+        if mesh is not None:
+            choices = tuple(choice for choice in declared.patterns if choice is not None)
+            return choices[0] if len(choices) == 1 else Or(*choices)
     return declared
 
 
@@ -282,6 +296,7 @@ __all__ = [
     "fixed_value",
     "locate_dim_var",
     "mangle_variant_name",
+    "matching_execution_mesh",
     "memory_execution_mesh",
     "operand_tile",
     "selected",

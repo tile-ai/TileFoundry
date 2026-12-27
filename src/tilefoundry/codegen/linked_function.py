@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 
+from .linkable_function import LinkableFunction
 from .signature import CallableSignature
 
 
@@ -13,9 +14,9 @@ class LinkedFunction:
     signature: CallableSignature
 
     @classmethod
-    def create(cls, target, symbol) -> "LinkedFunction":
-        """Keep the export name and host signature of a resolved symbol as distinct identities."""
-        return cls(name=symbol.export_name, signature=symbol.callable)
+    def create(cls, target, function: LinkableFunction) -> "LinkedFunction":
+        """The export of a written host entry."""
+        return cls(name=function.name, signature=function.signature)
 
 
 __all__ = ["LinkedFunction"]

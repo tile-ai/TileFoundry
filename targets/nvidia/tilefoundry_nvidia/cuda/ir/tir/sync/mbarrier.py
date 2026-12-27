@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 from tilefoundry.interfaces import access, typeinfer, verify
-from tilefoundry.ir import expr, pattern, types
+from tilefoundry.ir import expr, pattern, types, utils
 
 __all__ = [
     "MBARRIER_BYTES",
@@ -15,6 +15,7 @@ __all__ = [
     "MBarrierWaitParity",
     "MBarrierInvalidate",
     "mbarrier_words",
+    "verify_word",
 ]
 
 MBARRIER_DTYPE = expr.DType.i64
@@ -96,6 +97,7 @@ def verify_parity(call, ctx) -> None:
     A value computed at run time reaches the check only by its type, so an
     integer one is refused rather than trusted to stay 0 or 1.
     """
+    verify_word(call, ctx)
     phase = call.args[1]
     if isinstance(phase, expr.Constant):
         if not (isinstance(phase.value, int) and phase.value in (0, 1)):
@@ -122,6 +124,22 @@ class MBarrierInvalidate(expr.Op):
 @typeinfer.register(MBarrierInvalidate)
 def _(call: "Call", ctx: "TypeInferContext") -> types.TupleType:
     return types.TupleType.Void
+
+
+@verify.register(MBarrierInit)
+@verify.register(MBarrierArriveExpectTx)
+@verify.register(MBarrierInvalidate)
+def verify_word(call, ctx, index=0) -> None:
+    """Require the physical layout of the barrier to share one word across the mesh."""
+    layout = ctx.type_of(call.args[index]).layout
+    if not isinstance(layout, types.ShardLayout):
+        return
+    physical = utils.physical_layout(layout)
+    if isinstance(physical, types.ShardLayout) and any(
+        not isinstance(attr, types.Broadcast) for attr in physical.attrs
+    ):
+        where = f" in {ctx.function.name!r}" if ctx.function is not None else ""
+        ctx.error(call, f"barrier{where}: an mbarrier is one word every unit of the mesh shares")
 
 
 def barrier_access(call, ctx):

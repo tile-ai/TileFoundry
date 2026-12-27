@@ -105,7 +105,7 @@ def cost_bound(
     nanosecond is what this could have priced, so a dtype whose rate is missing
     still owes one and a level nobody rated does not.
     """
-    reached = moved.traffic.storage.of(facts.bandwidth_level)
+    reached = moved.traffic.of(facts.bandwidth_level)
     crossed = 0 if reached is None else reached.total.total_bytes
     unique = None if moved.footprint is None else moved.footprint.bytes_at(facts.bandwidth_level)
     crossed = crossed if unique is None else unique[1]

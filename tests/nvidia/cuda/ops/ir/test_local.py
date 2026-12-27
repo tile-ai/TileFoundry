@@ -52,5 +52,5 @@ def test_local_view_zero_traffic(name, shape, dims) -> None:
         assert result.topology == topology
         assert record is not None
         assert record.flops.kinds == ()
-        assert moved.traffic.storage.kinds == ()
+        assert moved.traffic.kinds == ()
         assert moved.operands == (cost.TrafficBytes(), cost.TrafficBytes())

@@ -86,7 +86,7 @@ def _(call: "Call", ctx: "verify.Context") -> None:
 
 @access.register_relation(Dot)
 def dot_access(call, ctx):
-    """Pair inputs by their per-thread register index, then collapse the total."""
+    """Pair inputs by position in ascending stride order, then collapse the total."""
     type_list = tuple(ctx.type_of(arg) for arg in call.args)
     length = local_numel(type_list[0])
     if length is None:
@@ -102,7 +102,12 @@ def dot_access(call, ctx):
         coordinates = dim.layout_to_isl_map(
             type_.shape, shard, values, divided=lambda layer: range(len(layer.attrs))
         )
-        strides = utils.register_strides(shard)
+        local = types.shard_layout_local_shape(shard, require_static=False)
+        split_axes = {int(attr.axis) for attr in shard.attrs if isinstance(attr, types.Split)}
+        physical = types.flatten(types.plain_layout(shard.layout))
+        ranked = sorted(range(len(local)), key=lambda axis: utils.upper_bound(physical.strides[axis]))
+        widths = tuple(1 if axis in split_axes else utils.upper_bound(width) for axis, width in enumerate(local))
+        strides = types.compact_order(widths, tuple(map(ranked.index, range(len(local)))))
         modes = ", ".join(f"p{axis}" for axis in range(len(strides)))
         index = " + ".join(f"{step} * p{axis}" for axis, step in enumerate(strides) if step) or "0"
         slots = coordinates.apply_range(isl.map(f"{{ [{modes}] -> [{index}] }}"))

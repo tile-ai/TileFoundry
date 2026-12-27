@@ -88,7 +88,7 @@ class CompiledModule(Module):
     ) -> None: ...
 
     @classmethod
-    def create(cls, target, mod: core.Module, options) -> CompiledModule: ...
+    def create(cls, target, linked: codegen.LinkedModule) -> CompiledModule: ...
 
     @classmethod
     def from_library(
@@ -124,10 +124,8 @@ codegen from lowered IR, never guessed at runtime). This convention is specific
 to `CompiledModule`; other `runtime.Module.forward` implementations are not
 bound by it.
 
-- **Target build**: `tilefoundry.build` hands a Module whose entry is not a CPU
-  host `PrimFunction` to `target.resolve(CompiledModule, mod, options)`. The class a
-  Target binds to `CompiledModule` builds and returns it from its `create`. The base
-  `create` raises `ValueError` naming the entry as not a CPU host entry.
+- **Create**: `create(target, linked)` loads the library of a `LinkedModule` and binds
+  its first export. A Target whose entries need more state binds its own subclass.
 - **Export**: `export_library(path)` copies the shared library to `path` and writes
   the entry's `CallableSignature` beside it. The signature is pickled to `<path>.pkl`.
 - **Reload**: `cls.from_library(path)` reads that signature and binds the entry as
@@ -226,7 +224,8 @@ passes only activations; constants come from its resource at first use.
     children before their parent, using the same key and index segments as load.
     Each instance MUST run its definition's converters independently against its
     own raw subtree. For each declared weight, fetch its converter's parameters by their
-    own (raw) names. `prepare` assembles a one-to-many alias here via
+    own (raw) names. `prepare` releases each single-tensor resource entry after
+    reading it and assembles a one-to-many alias here via
     `torch.stack`, its only reshaping. Run the converter through
     the evaluator. Then strictly validate the result's shape and dtype
     against the weight's declared `ConstTensor` type. A weight with no
@@ -332,7 +331,7 @@ class Attention:
 <!-- generated: py-loader -->
 ```python
 # src/tilefoundry/runtime/loader.py
-def load_linked_module(linked: "LinkedModule") -> CompiledModule: ...
+def load_linked_module(linked: "LinkedModule", target) -> CompiledModule: ...
 ```
 <!-- /generated -->
 
@@ -344,10 +343,11 @@ LinkedModule → load → CompiledModule (fully-loaded, public, callable runtime
 `LinkedModule` is a codegen product
 ([codegen §4.3](./codegen.md#43-linkedmodule)); the loader that turns it into a
 `CompiledModule` is owned here. The loader and `LinkedModule` are not public
-API; only `CompiledModule` (a `runtime.Module`) is. `load_linked_module` returns
-`CompiledModule.from_library(linked.library_path, replace(entry.signature, name=entry.name))`,
-where `entry` is the first `LinkedFunction` (codegen sorts the `Module.entry`
-host first); `name` / `entry` are its registration name. Its `forward`
+API; only `CompiledModule` (a `runtime.Module`) is. `load_linked_module` creates
+the `CompiledModule` that the target of the entry binds. It holds
+`from_library(linked.library_path, replace(entry.signature, name=entry.name))`,
+where `entry` is the first export, the `LinkedFunction` for `Module.entry`.
+The `name` and `entry` attributes are its registration name. Its `forward`
 implements the out-param calling convention directly
 ([§1.1](#11-runtimemodulepy)). The compiled path has no `resource` / `weights`
 (weights are ordinary entry arguments), so `load` only records the
@@ -356,9 +356,8 @@ implements the out-param calling convention directly
 #### Launcher ABI
 
 `tilefoundry.build(mod)` runs codegen, links the artifact (see
-[codegen](./codegen.md)), loads it and binds the entry. When `Module.entry` is not a
-CPU host `PrimFunction` it delegates to the Target's `CompiledModule` class
-([§1.1](#11-runtimemodulepy)). Users interact
+[codegen §1.1](./codegen.md#11-execution-flow)), loads it and binds the entry. Every
+Target takes this path. Users interact
 only with `runtime.Module.__call__` / `runtime.Function.__call__`.
 
 Load contract:
@@ -424,7 +423,6 @@ def placement_from_env(topology: str = "gpu") -> types.Placement: ...
 class Options:
     target: tilefoundry_target.Target
     passes: passes.Options = passes.Options()
-    codegen: codegen.Options = codegen.Options()
     dump: dump.Flags = dump.Flags.ALL
 ```
 <!-- /generated -->
@@ -534,6 +532,8 @@ def resolved_device(device: str) -> str: ...
 class Resource(Protocol):
     def load(self, name: str) -> utils.torch.Tensor: ...
 
+    def release(self, name: str) -> None: ...
+
     def load_group(self, name: str) -> "tuple[utils.torch.Tensor, ...] | None": ...
 
     def subtree(self, seg: str) -> "Resource": ...
@@ -548,6 +548,8 @@ class DictResource:
     ) -> None: ...
 
     def load(self, name: str) -> utils.torch.Tensor: ...
+
+    def release(self, name: str) -> None: ...
 
     def load_group(self, name: str) -> "tuple[utils.torch.Tensor, ...] | None": ...
 
@@ -567,6 +569,8 @@ class SafetensorsResource:
 
     def load(self, name: str) -> utils.torch.Tensor: ...
 
+    def release(self, name: str) -> None: ...
+
     def load_group(self, name: str) -> "tuple[utils.torch.Tensor, ...] | None": ...
 
     def subtree(self, seg: str) -> "SafetensorsResource": ...
@@ -583,6 +587,8 @@ class DrawnResource:
     ) -> None: ...
 
     def load(self, name: str) -> utils.torch.Tensor: ...
+
+    def release(self, name: str) -> None: ...
 
     def load_group(self, name: str) -> None: ...
 
@@ -646,12 +652,15 @@ the same shape as a tuple-valued hit. The reason is that a subtree segment must 
 to one relative name.
 
 - constraints:
+  - `load` retains its result until `release` drops the resource's reference.
+    Releasing a name with no retained tensor is a no-op. A caller holding the
+    tensor may keep using it after release.
   - `DictResource` is an in-memory / test double over a flat, dot-prefixed
     `{"layer0.w": tensor, ...}` mapping. `subtree` only extends the prefix
     that each `load` / `load_group` name joins onto. It carries `alias` down to
-    every child view.
+    every child view. `release` leaves the supplied mapping intact.
   - `SafetensorsResource` reads a safetensors checkpoint directory. `load` /
-    `load_group` open at most one shard handle per shard file (mmap'd via
+    `load_group` open at most one handle per shard file and resolved device (mmap'd via
     `safetensors.safe_open`, shared across `subtree` views). They read only the
     requested tensor(s), placed on *device*. Two directory shapes MUST be
     accepted. The first has N shard files and a `model.safetensors.index.json`,
@@ -659,19 +668,23 @@ to one relative name.
     `model.safetensors` with no index, and its own key list is that map.
     A directory with
     neither MUST be reported as such rather than as a missing index.
-    A raw key is cached weakly. Repeated reads return the same tensor while a
-    caller holds it. The entry may disappear after the last reference is
-    collected. Scoped views share the index, shard handles, and tensor cache.
+    `load` retains the tensor after applying any alias preprocessing. The
+    cache key is the complete requested name, including its subtree prefix,
+    and the resolved device. Repeated loads return the retained tensor.
+    After `release`, the next `load` reads and preprocesses it again.
+    Scoped views share the index, shard handles, and retained tensors.
+    `load_group` reads raw tensors without retaining them.
   - The resource resolves *device* on every read. The shard handles and the
     tensor cache are both keyed by that resolved device alongside the name. A device name
     without an index means the process's currently selected device. A
     single-process multi-device host can change that device between reads.
+    `release` only removes the entry for the device resolved at that call.
   - `DrawnResource` draws a declared weight lazily with `draw_tensor`, keeps
     the result strongly, and shares its generator and drawing ledger across
     `subtree` views without reseeding. The strong ledger is a contract. Drawing
     the same name again would produce another random tensor. The two sides
     of a comparison would then receive different values. It has no alias
-    groups, so `load_group` always returns `None`.
+    groups, so `load_group` always returns `None`. `release` preserves the drawing ledger.
 
 ### 1.9 `runtime/measure.py`
 
@@ -889,9 +902,9 @@ class ShardTensor:
     receives the local `torch.Tensor`. A returned tensor is already one
     unit's. It is returned as a local view, this unit's piece under the
     declared global type. The runtime never narrows it again.
-  - a weight narrowed on first use is copied out of the read it came from.
-    The whole canonical tensor is therefore released once every shard it contributes is
-    held. A weight the mesh does not divide is kept as the read itself.
+  - `runtime.Module` releases the resource's reference immediately after reading a
+    weight. A weight narrowed on first use is copied out of the canonical tensor.
+    A weight the mesh does not divide is kept as the read itself.
   - what remembers a read weight is keyed by name, unit ids and the current
     device together. One weight read on two cards is two tensors.
 
@@ -942,7 +955,7 @@ TILEFOUNDRY_HOST_DEVICE constexpr auto next_index(I i, S stop, D step) -> I;
 **Terms.** A dimension divides to the floor, and its remainder is zero or has the divisor's sign ([types §4](./types.md#4-dim--symbolic-shape-dimensions)). C++ `/` and `%` truncate toward zero instead. The two agree when the dividend is not negative and the divisor is positive. A loop runs while its index is below the stop; `next_index` is the index after `i`. `TILEFOUNDRY_HOST_DEVICE` is `__host__ __device__` when nvcc compiles the unit and nothing otherwise.
 
 - constraints:
-  - Codegen writes `floor_div` and `floor_mod` for a `DimFloorDiv` or `DimMod` whose operand bounds do not show that agreement, and `next_index` for a `For` with an `int64_t` index whose last increment may pass it or whose bounds are not known ([codegen §2.3](./codegen.md#23-emitcontext)). Every C++ unit that codegen writes reaches this header: a host unit through `cpu/runtime.h`, a CUDA device unit through `cuda/runtime.cuh`.
+  - Codegen writes `floor_div` and `floor_mod` for a `DimFloorDiv` or `DimMod` whose operand bounds do not show that agreement, and `next_index` for a `For` with an `int64_t` index whose last increment may pass it or whose bounds are not known ([codegen §2.3](./codegen.md#23-cppemitter)). Every C++ unit that codegen writes reaches this header: a host unit through `cpu/runtime.h`, a CUDA device unit through `cuda/runtime.cuh`.
   - `floor_div` and `floor_mod` return the type `a / b` has. Two `int` operands stay 32-bit; codegen widens an operand itself when the result needs `int64_t`. That type MUST be signed: codegen casts an unsigned operand first, and the helpers reject an unsigned type when they compile.
   - `b` is not zero, and the floor of `a / b` fits the type. The helpers do not check either, as `/` does not. `floor_mod(a, -1)` is 0 without dividing, so the least value of a type has a remainder although its quotient by -1 does not fit.
   - `next_index(i, stop, step)` takes `i` below `stop` and a positive `step`. It is `i + step` when that is below `stop`, and `stop` otherwise. It compares in the unsigned type of `i`, so no value it forms passes the type of `i`.

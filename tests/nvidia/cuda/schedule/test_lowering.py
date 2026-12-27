@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import isl
 import pytest
+import torch
 
 from tests.core._corpus import Case, case, check_case, reload, special
 from tests.nvidia.cuda.schedule._support import (
@@ -17,7 +18,7 @@ from tests.nvidia.cuda.schedule._support import (
     _UnstatedInstruction,
     entry_function,
 )
-from tilefoundry import analysis, cli, inspection, services, verifier
+from tilefoundry import analysis, build, cli, inspection, services, verifier
 from tilefoundry.interfaces import access, schedule, typeinfer
 from tilefoundry.ir import core, dim, expr, hir, types
 from tilefoundry.ir.hir import tensor
@@ -223,6 +224,7 @@ class RegisterRows(LoweringCase):
         slices = [
             node
             for value in visitor.bindings.values()
+            if isinstance(value, expr.Expr)
             for node in core.collect_exprs(value)
             if isinstance(node, expr.Call)
             and isinstance(node.target, tensor.Slice)
@@ -250,7 +252,7 @@ class ComposedRankView(LoweringCase):
         ]
         assert any(
             value.type.layout
-            == types.ComposedLayout(types.Swizzle(3, 4, 3), self.offset, types.Layout((8, 8, 16, 4), (512, 64, 4, 1)))
+            == types.ComposedLayout(types.Swizzle(3, 3, 3), self.offset, types.Layout((8, 8, 16, 4), (512, 64, 4, 1)))
             for value in views
         )
 
@@ -277,7 +279,7 @@ class ComposedOuterReshape(LoweringCase):
         verifier.verify_module(reload(inspection.as_script(lowered), lowered.name))
         visitor = _RetainedStatements()
         visitor.visit(lowered.lookup("gemm").body)
-        expected = types.ComposedLayout(types.Swizzle(3, 4, 3), self.offset, types.Layout(self.modes, self.strides))
+        expected = types.ComposedLayout(types.Swizzle(3, 3, 3), self.offset, types.Layout(self.modes, self.strides))
         assert any(
             isinstance(value, expr.Call)
             and isinstance(value.target, memory.TensorView)
@@ -367,8 +369,9 @@ class _StorageBindings(core.StmtVisitor[None]):
         value = stmt.value
         if isinstance(value, expr.Call) and isinstance(value.target, memory.TensorView):
             self.found.append((stmt.var.type.layout, value.target.layout, value.type.layout))
-        elif isinstance(value, expr.Call) and isinstance(value.target, memory.AllocTensor):
-            self.found.append((stmt.var.type.layout, value.target.tensor_type.layout, value.type.layout))
+
+    def visit_Allocate(self, stmt, ctx=None):
+        self.found.append((stmt.var.type.layout,))
 
 
 @pytest.mark.parametrize(
@@ -391,29 +394,114 @@ def test_lowered_storage_holds_its_layout_as_the_parser_does(fixture):
         if isinstance(function, core.PrimFunction):
             bindings.visit(function)
     assert bindings.found
-    for held, stored, typed in bindings.found:
-        assert held == stored == typed == types.normalize_layout(stored)
+    for held, *layouts in bindings.found:
+        assert held == types.normalize_layout(held)
+        assert all(layout == held for layout in layouts)
+
+
+@pytest.mark.parametrize(
+    "selection",
+    (
+        "integration/tuple_selections.py:ScalarRuntimePick",
+        "passes/loop_scalars.py:CountDown",
+        "passes/sync_staged_ahead.py:FourSlices",
+    ),
+    ids=("bound", "argument", "condition"),
+)
+def test_lowered_scalar_arithmetic_loads_back_as_dimension_ops(selection):
+    """Lowered dimension arithmetic survives printing and loading a prim_func.
+
+    FourSlices folds a constant stage index during the first load, and its condition
+    retains the printed integer arithmetic.
+    """
+    lowered = _finalized(cli.load_authored_ir(str(FIXTURES / selection)))
+    printed = inspection.as_script(lowered)
+    again = inspection.as_script(reload(printed, lowered.name))
+    assert inspection.as_script(reload(again, lowered.name)) == again
+    if selection.endswith(":FourSlices"):
+        assert "if k + 64 < 128:" in again
+    else:
+        assert again == printed
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
+@pytest.mark.parametrize("name", ("CastLoopIndex", "CastMeshCoordinate", "ReadMeshCoordinate"))
+def test_scalar_cast_operands_survive_finalize_and_reload(name):
+    module = cli.load_authored_ir(f"{FIXTURES / 'passes/scalar_cast.py'}:{name}")
+    lowered = _finalized(module)
+    run = build(reload(inspection.as_script(lowered), lowered.name))
+    dtype = torch.int64 if name == "ReadMeshCoordinate" else torch.float32
+    index = torch.arange(32, device="cuda", dtype=dtype)
+    data = 2 * index - 5
+    out = torch.empty_like(data)
+    run(data, out)
+    torch.cuda.synchronize()
+    assert torch.equal(out, data + (6 if name == "CastLoopIndex" else index))
+
+
+class _Coordinates(core.StmtVisitor[None]):
+    def __init__(self):
+        self.found = []
+
+    def visit_LetStmt(self, stmt, ctx=None):
+        if isinstance(stmt.value, expr.Call) and isinstance(stmt.value.target, dim.MeshCoord):
+            self.found.append((stmt.var.type, stmt.value.type))
+
+
+def test_lowering_binds_a_unit_coordinate_as_a_dimension():
+    """A local view starts at its unit's coordinate, a dimension, which is bound unmaterialized.
+
+    Codegen declares that form as a scalar, the form in which the view reads it. See
+    [types §10](docs/spec/types.md#10-unmaterialized-values).
+    """
+    fixture = FIXTURES / "ops" / "varying_tile_from_fragments.py"
+    lowered = _finalized(cli.load_authored_ir(str(fixture)))
+
+    def coordinate_types(module):
+        coordinates = _Coordinates()
+        for function in module.functions:
+            if isinstance(function, core.PrimFunction):
+                coordinates.visit(function)
+        return coordinates.found
+
+    before = coordinate_types(lowered)
+    assert before
+    assert all(bound == typed == types.TensorType.from_umat_scalar() for bound, typed in before)
+
+    restored = reload(inspection.as_script(lowered), lowered.name)
+    after = coordinate_types(restored)
+    assert len(after) == len(before)
+    for bound, typed in after:
+        assert bound == typed
+        assert typed.shape == ()
+        assert typed.storage is expr.StorageKind.UMAT
+        assert isinstance(typed.layout, types.ShardLayout)
+        assert any(isinstance(attr, types.Varying) for attr in typed.layout.attrs)
 
 
 _UNIT =expr.Var("unit", type=types.TensorType.from_scalar(expr.DType.i64))
 
 
 @pytest.mark.parametrize(
-    ("placed_at", "column", "reduced"),
+    ("placed_at", "column", "offset"),
     [
-        pytest.param(services.simplify_dim("mul", (4096, _UNIT)), 16, 16, id="period-multiple"),
+        pytest.param(
+            services.simplify_dim("mul", (4096, _UNIT)), 16,
+            services.simplify_dim("add", (services.simplify_dim("mul", (4096, _UNIT)), 16)),
+            id="period-multiple",
+        ),
         pytest.param(
             services.simplify_dim("sub", (_UNIT, 16)),
             16,
-            services.simplify_dim("mod", (_UNIT, 1024)),
+            _UNIT,
             id="moved-back-to-the-coordinate",
         ),
     ],
 )
-def test_swizzled_window_over_a_mesh_coordinate_stores_its_reduced_offset_normalized(
-    placed_at, column, reduced
+def test_swizzled_window_over_a_mesh_coordinate_stores_its_full_offset_normalized(
+    placed_at, column, offset
 ):
-    swizzled = types.ComposedLayout(types.Swizzle(3, 4, 3), placed_at, types.Layout((64, 64), (64, 1)))
+    swizzled = types.ComposedLayout(types.Swizzle(3, 3, 3), placed_at, types.Layout((64, 64), (64, 1)))
     written = types.TensorType((64, 64), expr.DType.f16, swizzled, expr.StorageKind.SMEM)
     ring = expr.Var("ring", type=written)
     desired = replace(written, shape=(64, 16), layout=types.Layout((64, 16), (64, 1)))
@@ -422,7 +510,7 @@ def test_swizzled_window_over_a_mesh_coordinate_stores_its_reduced_offset_normal
     assert held.type.layout.offset == services.normalize_dim(placed_at)
     starts = (dim.i64_const(0), dim.i64_const(column))
     _, placed = transforms.StoragePlan(function).window(held, desired, starts)
-    assert placed.layout.offset == services.normalize_dim(reduced)
+    assert placed.layout.offset == services.normalize_dim(offset)
     for stored in (held.type.layout.offset, placed.layout.offset):
         assert all(leaf is _UNIT for leaf in _runtime_leaves(stored))
 
@@ -578,7 +666,10 @@ def test_lowering_issues_statically_without_readmission(name, issues, monkeypatc
     assert len(issued) == issues
     for stmt in issued:
         for arg in stmt.args:
-            for node in core.collect_exprs(statements.bindings.get(id(arg), arg)):
+            value = statements.bindings.get(id(arg), arg)
+            if isinstance(value, core.Allocate):
+                continue
+            for node in core.collect_exprs(value):
                 if isinstance(node, expr.Call) and isinstance(node.target, tensor.Slice):
                     assert all(
                         expr.static_dim_value(start) is not None for start in node.args[1].elements
@@ -822,3 +913,71 @@ CASES = special(LoweringCase)
 @pytest.mark.parametrize("case", CASES, ids=lambda case: case.id)
 def test_lowering_case(case: LoweringCase) -> None:
     check_case(case)
+
+
+def test_tensor_map_lowering_refuses_nonunit_leading_stride(monkeypatch):
+    operand = passes_transforms.CudaLowering.tensor_map_operand
+
+    def strided(visitor, global_, global_type, shared_type, ctx):
+        layout = global_type.layout
+        global_type = replace(global_type, layout=types.Layout(layout.shape, tuple(2 * stride for stride in layout.strides)))
+        return operand(visitor, global_, global_type, shared_type, ctx)
+
+    monkeypatch.setattr(passes_transforms.CudaLowering, "tensor_map_operand", strided)
+    source = Path(__file__).parents[1] / "fixtures/schedule/hir/grouped_persistent_store.py"
+    with pytest.raises(transforms.LoweringError, match="TMA leading global stride must be 1, got 2"):
+        _finalized(cli.load_authored_ir(str(source)))
+
+
+@pytest.mark.parametrize("start, aligned", (("1", False), ("i", False), ("4 * i", True)))
+def test_tensor_map_lowering_checks_plain_shared_window_start(start, aligned):
+    source = '''
+from tilefoundry.dsl import *
+from tilefoundry_nvidia import cuda
+
+@module(entry="copy", target=cuda.Target("nvidia.h200_sxm"), topologies=(Topology("cta", 1), Topology("thread", 32)))
+class UnalignedTmaWindow:
+    @func
+    def copy(x: Tensor[(8, 16), "bf16"]) -> Tensor[(8, 16), "bf16"]:
+        with Mesh(("cta",), layout=(1,), names=("block",)) as cta:
+            with Mesh(("thread",), layout=(32,), names=("lane",)) as threads:
+                root = tf.empty(Tensor[(12, 16), "bf16", (12, 16), "smem"])
+                result = tf.empty(Tensor[(8, 16), "bf16"])
+                for i in tf.tile(2, 1):
+                    base = i + 0
+                    value = tf.schedule((x, root[START:START + 8, :]), op=T.copy_async_tensor())
+                    result = tf.schedule((value, result), op=T.copy_async_tensor())
+                return result
+'''
+    module = reload(source.replace("START", start.replace("i", "base")), "UnalignedTmaWindow")
+    if aligned:
+        verifier.verify_module(_finalized(module))
+    else:
+        with pytest.raises(transforms.LoweringError, match="TMA shared window element offset .* requires 128-byte alignment"):
+            _finalized(module)
+
+
+@pytest.mark.parametrize("offset", (4, 8))
+def test_wgmma_lowering_checks_full_shared_window_start(offset):
+    source = (FIXTURES / "schedule/hir/wgmma_b_mn_major_wide_lbo.py").read_text()
+    for old, new in (
+        ('"f16"', '"bf16"'),
+        ('Layout(((8, 8), 16), ((512, 64), 1))', 'Layout(((8, 8), 32), ((512, 64), 1))'),
+        ('tf.empty(Tensor[(64, 16), "bf16", A_SMEM, "smem"])',
+         f'tf.empty(Tensor[(64, 32), "bf16", A_SMEM, "smem"])[:, {offset}:{offset + 16}]'),
+    ):
+        replaced = source.replace(old, new)
+        assert replaced != source
+        source = replaced
+    module = reload(source, "MnMajorB")
+    if offset == 4:
+        with pytest.raises(transforms.LoweringError, match="WGMMA shared window element offset 4 requires 16-byte alignment"):
+            _finalized(module)
+    else:
+        verifier.verify_module(_finalized(module))
+
+
+def test_lowering_rejects_readwrite_input_window_seed_copy():
+    module = cli.load_authored_ir(str(FIXTURES / "diagnostics/lowering_readwrite_input_window.py"))
+    with pytest.raises(transforms.LoweringError, match="caller-owned read/write operand requires a whole compact global tensor copy before launch"):
+        _finalized(module)

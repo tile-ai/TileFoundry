@@ -1,5 +1,7 @@
 """SM90 operand ownership and shared-memory atom addresses compared with CuTe."""
 
+from dataclasses import replace
+
 from tilefoundry.dsl import T
 from tilefoundry.ir import types
 from tilefoundry_nvidia.cuda.ir.tir.nn import wgmma
@@ -49,7 +51,7 @@ def _atom_slices(dtype, major, swizzle, role, raw):
     offsets = range(0, ref_shape[1], issue_k) if suffix == "k_major_sliced" else (0,)
     for offset in offsets:
         ours = types.ComposedLayout(
-            types.Swizzle(swizzle, 4, 3),
+            types.Swizzle(swizzle, 4 - (eb.bit_length() - 1), 3),
             offset,
             types.Layout(
                 shape if role == "A" else shape[::-1], strides if role == "A" else strides[::-1]
@@ -64,6 +66,8 @@ def _atom_slices(dtype, major, swizzle, role, raw):
             offset,
             ours,
         )
+        wrong_units = replace(canonical, inner=types.Swizzle(swizzle, ours.inner.base + 1, 3))
+        assert pattern.match(wrong_units, {"n": extent}) is None
         region = (ref_shape[0], min(issue_k, ref_shape[1]))
         theirs = types.ComposedLayout(
             types.Swizzle(*raw["swizzle"]),
@@ -120,7 +124,7 @@ def test_wgmma_atom():
                 reference[key],
             ):
                 actual = to_byte_layout(ours, shape, eb, region)
-                expected = to_byte_layout(theirs, region, eb, region)
+                expected = to_byte_layout(theirs, region, eb, region, byte_swizzle=True)
                 if actual != expected:
                     first = next(
                         i for i, pair in enumerate(zip(actual, expected)) if pair[0] != pair[1]

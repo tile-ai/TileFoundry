@@ -13,7 +13,7 @@ raises `MissingHandlerError` where it is looked up
 The split:
 
 - **`typeinfer`** dispatches on any Expr-producing `Op`'s `Call` —
-  HIR value Ops plus TIR-owned Expr Ops (`tir.memory.{AllocTensor,PtrOf,Span,
+  HIR value Ops plus TIR-owned Expr Ops (`tir.memory.{PtrOf,Span,
   TensorView}`) and the TIR effect Ops with a void result. It
   fills / refreshes `Expr.type`.
 - **`verify`** dispatches on TIR `Stmt` (control-flow / binding /
@@ -37,7 +37,7 @@ flowchart LR
         Reg["<b>Registry</b>"]
         TypeVis["<b>TypeInferVisitor</b>"]
         VerifyVis["<b>verifier Visitor</b>"]
-        CodegenVis["<b>codegen.Visitor</b>"]
+        CodegenVis["<b>codegen.CppEmitter</b>"]
         CostVis["<b>cost.Visitor</b>"]
         TICtx["<b>TypeInferContext</b>"]
         VCtx["<b>verify.Context</b>"]
@@ -46,8 +46,7 @@ flowchart LR
 
     ExprVis --> TypeVis
     StmtExprVis --> VerifyVis
-    StmtVis --> CodegenVis
-    ExprVis --> CodegenVis
+    StmtExprVis --> CodegenVis
     ExprVis --> CostVis
 
     Reg --> TypeVis
@@ -119,7 +118,7 @@ class alongside the other two things the answer depends on
 |---|---|---|---|
 | **typeinfer** | `(Call, TypeInferContext) -> Type` | — | Call result typing, including `TupleType.Void` for effect Ops |
 | **verify** | — | `(Stmt, verify.Context) -> None` | Effect-side constraints; for `Evaluate(op, args)`, dispatch keys on the Op class — see [§5](#5-instance-2--verify) |
-| **codegen** | `(Call, EmitContext) -> str` | `(Stmt, EmitContext) -> None` | Both sides are emitted; the key also carries the target and the position — see [§6](#6-instance-3--codegen) |
+| **codegen** | `(Call, EmitContext) -> str` | `(Evaluate, EmitContext) -> None` | The key pairs a Target class with an Op class ([§6](#6-instance-3--codegen)) |
 | **cost** | `(Call, cost.Context) -> Cost` | `(Stmt, cost.Context) -> Cost` (optional) | Recursive-local logical work |
 
 The visitor base's `generic_visit` recurses the generic control-flow / binding
@@ -184,7 +183,7 @@ registry lives in a package that depends on the Ops it dispatches.
 | `access.relation_registry` | `type[Op]` | `(Call, ctx) -> tuple[access.Relation, ...]` | `interfaces/access` |
 | `verify.registry` | `type` (Stmt or Op) | `(node, verify.Context) -> None` | `interfaces/verify` |
 | `access.alias_registry` | `type[Op]` | `(Call) -> int \| None` | `interfaces/access` |
-| `codegen.registry` | `(type[Target], Role, type)` | by role ([§6](#6-instance-3--codegen)) | `codegen` |
+| `codegen.registry` | `(type[Target], type[Op])` | `(node, emitter) -> str \| None` ([§6](#6-instance-3--codegen)) | `codegen` |
 | `passes.registry` | a pass class | its registered entry | `passes` |
 | `inspection.tir_printer.registry` | `type` | the TIR printer's entry for that class | `inspection` |
 | `target.bindings` | `(type[Target], type)` | the bound implementation class (`target.bind`) | `target` |
@@ -420,8 +419,8 @@ Visitor:
 `TypeInferVisitor` and `inference_type` live in
 `tilefoundry.interfaces.typeinfer`, beside shard propagation. Each other
 visitor lives beside its registry: `cost.Visitor` in
-`tilefoundry.interfaces.cost`, and `codegen.Visitor` in
-`tilefoundry.codegen.visitor`. The verifier's program visitor and the HIR/TIR
+`tilefoundry.interfaces.cost`, and `codegen.CppEmitter` in
+`tilefoundry.codegen.emitter`. The verifier's program visitor and the HIR/TIR
 whole-program verification entry points are not an interface: they live in
 `tilefoundry.verifier` ([§5](#5-instance-2--verify)).
 
@@ -687,7 +686,7 @@ it.
 # tilefoundry.verifier.verify
 class Visitor(StmtExprVisitor[None]):
     def __init__(self, function: PrimFunction): ...   # visible / ever-bound Vars of this function
-    def visit_Sequential(self, stmt, ctx): ...        # also LetStmt, For, While, If, MeshScope, Return, Evaluate
+    def visit_Sequential(self, stmt, ctx): ...        # also Allocate, LetStmt, For, While, If, MeshScope, Return, Evaluate
     def generic_visit(self, stmt, ctx): ...           # any other Stmt: its verify.registry entry, then its Expr fields
     def visit_Var(self, var, ctx): ...                # every use must be visible
     def visit_Call(self, call, ctx): ...              # bound values and embedded ShardLayout meshes
@@ -710,113 +709,39 @@ rejected with `no verify_stmt registered for <Stmt>`.
 
 ## 6. Instance 3 — `codegen`
 
-The concrete `EmitContext` interface is owned by
-[codegen §2.3](./codegen.md#23-emitcontext). This section owns only the
-registry-dispatch contract that consumes that context.
-
-One registry, shared by every target, in the module `tilefoundry.codegen.registry`.
-A generated line depends on three things. The first is the language it is
-written in. The second is the position of a call it is written at. The third is
-the class being asked about. All three are the key:
-```python
-class Role(Enum):
-    """Which position of a call a code-generation handler answers for.
-
-    Attributes:
-        EMIT: attribute; the node is written where it stands.
-        CALLEE: attribute; the parameters a function declares.
-        CALLER: attribute; the arguments a scope supplies for them.
-        LAUNCH: attribute; how a host entry launches a function of this target.
-    """
-
-    EMIT = "emit"
-    CALLEE = "callee"
-    CALLER = "caller"
-    LAUNCH = "launch"
-
-
-registry: Registry[tuple[type[Target], Role, type], Callable]
-
-
-def register(
-    target: type[Target], role: Role, cls: type
-) -> Callable[[Callable], Callable]: ...
-```
-
-- constraints:
-  - There is one code-generation registry. A target is a dimension of its key,
-    never a registry of its own. A translation unit that writes a call to
-    another target's function MUST reach that target's answer. It MUST NOT
-    import that target's code generator.
-  - The target a key names is the one whose language the answer is written in.
-    For a call, that target is the **callee's**. The callee's own convention
-    spells a call to it. The calling scope fills in only the names it already
-    holds.
-  - `LAUNCH` keys on `tir.launch.Launch`. The CPU host target's `EMIT` handler
-    for `Launch` forwards to the `LAUNCH` handler of the callee's target. That
-    handler states how its function is launched ([codegen](./codegen.md)).
-  - `EMIT` keys on a node class: `type[Op]` for an Op reached through its
-    `Call`, or `type[Stmt]`. `CALLEE` and `CALLER` key on a signature class
-    ([codegen §4.4](./codegen.md#44-signatures)). They read one signature from
-    opposite ends. So they are one key apart, not two registries apart.
-  - A miss is an error naming the whole key. Codegen has no fallback
-    emission. A node or signature nothing answers for MUST NOT be written. The
-    registry is partial by design. An Op has an entry only for the targets that
-    emit it ([§3.1](#31-registry-instances)).
-
-Handler signatures:
-
-- `EMIT`: `(node, ctx: EmitContext) -> None`. It writes its lines through
-  `ctx.emit`. It reaches its operands through the context and does not return a
-  fragment. `node` is the `Call` for an Op and the Stmt itself
-  otherwise. `Launch` is the exception. Its `EMIT` handler and the `LAUNCH`
-  handler it forwards to take `(entry, stmt, ctx)`. These arguments are the host
-  entry and the `Evaluate` statement. Both handlers return the launch's text and
-  do not write it.
-- `CALLEE`: `(signature: Signature, ctx: EmitContext) -> tuple[str, ...]` —
-  the C++ parameters this one logical parameter declares. Any derived name it
-  invents there is its own and is never parsed back.
-- `CALLER`: `(signature: Signature, ctx: EmitContext) -> tuple[str, ...]` —
-  the arguments the writing scope passes for it, in the order and count the
-  callee declared.
+[codegen §2.2](./codegen.md#22-emitcontext) defines the context passed to
+each handler. The shared registry lives in `tilefoundry.codegen.registry`.
 
 ```python
-# example
-# one handler per (target, position, class):
-@codegen.register(Target, Role.EMIT, ReLU)
-def _(call: Call, ctx: EmitContext) -> None: ...
-@codegen.register(Target, Role.EMIT, For)
-def _(node: For, ctx: EmitContext) -> None: ...
-@codegen.register(Target, Role.CALLEE, TensorSignature)
-def _(sig: TensorSignature, ctx: EmitContext) -> tuple[str, ...]: ...
+registry: Registry[tuple[type[Target], type[Op]], Callable]
+
+def register(target: type[Target], op: type[Op]) -> Callable[[Callable], Callable]: ...
 ```
 
-`codegen.Visitor`, in `tilefoundry.codegen.visitor`:
+- The key uses the concrete Target class of the translation unit and the Op
+  class from `Call.target` or `Evaluate.callable`. A missing key raises an
+  error naming the Op and Target. ANE also registers its `PrimFunction`
+  handler to build ANE descriptors.
+- A handler takes the node and its emission context. It uses `ctx.expr(arg)`
+  or `ctx.scalar(arg)` for operand text. Value handlers return source text.
+  Effect handlers write through `ctx.emit` and return `None`. The emitter
+  checks the result type.
+- Structural nodes such as `For`, `MeshScope`, and `Allocate` are written by
+  emitter methods. Each emitter also owns its function headers and calls.
+- `Launch` is an effect Op registered on `cpu.Target`. The CPU handler uses
+  the callee resolved by the compile-wide context and writes the C ABI call.
 
 ```python
-class Visitor:  # codegen.Visitor
-    """Dispatch a node to the handler that writes it, for a caller holding a registry."""
+@codegen.register(Target, ReLU)
+def _(stmt: Evaluate, ctx: EmitContext) -> None: ...
 
-    def __init__(self, ctx, registry: Registry, *, target: type): ...
-    def emit_stmt(self, stmt: Stmt) -> None: ...   # Stmt-side entry
-    def emit_expr(self, expr: Expr) -> None: ...   # Op-side entry, through the Call
+@codegen.register(Target, PtrOf)
+def _(node: Call, ctx: EmitContext) -> str: ...
 ```
 
-- constraints:
-  - A Stmt is reached by its own class. An Op is reached through the `Call`
-    carrying it. So the visitor has two entries. `target` is the key's first
-    dimension, not diagnostic text. A leaf `Expr` has no emission of its own and raises.
-
-User extension path — adding a new Stmt `MyIntrinsic`:
-
-1. `ir/tir/<cat>/my_intrinsic.py`: define `MyIntrinsic(Stmt)` and
-   `@verify.register(MyIntrinsic)`.
-2. In a target package, add `codegen/tir/<cat>/my_intrinsic.py` and register
-   `@codegen.register(MyTarget, Role.EMIT, MyIntrinsic)`.
-3. For another target, register the same class against its concrete Target
-   subclass in that target package.
-
-The visitor / pass pipeline / parser do not change.
+To add a TIR Op, define it and its verification rule in its IR module.
+A backend adds an emitter in its `codegen/tir` package and registers the
+handler with its concrete Target class.
 
 ## 7. Instance 4 — `cost`
 
@@ -853,7 +778,7 @@ class Cost:
             result last.
         service: attribute; results asked for that are not floating point,
             grouped by the kind of service the machine provides.
-        sent: attribute; bytes that left the unit they were on, by the
+        communication: attribute; bytes that left the unit they were on, by the
             boundary they crossed.
         bytes: attribute; derived read-only traffic over every operand.
     """
@@ -861,7 +786,7 @@ class Cost:
     flops: Mapping[DType, int]
     traffic: tuple[TrafficBytes, ...]
     service: Mapping[str, int] = {}
-    sent: tuple[tuple[str, TrafficBytes], ...] = ()
+    communication: tuple[tuple[str, TrafficBytes], ...] = ()
 
     @property
     def bytes(self) -> int: ...

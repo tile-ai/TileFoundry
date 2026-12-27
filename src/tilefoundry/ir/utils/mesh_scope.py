@@ -18,7 +18,7 @@ from tilefoundry.ir.types import int_tuple, layout_algebra
 
 
 def flat_layout(mesh: types.Mesh) -> types.Layout | types.ComposedLayout:
-    """The whole mesh as one layout, offset included: the form a mesh is written and printed in.
+    """The mesh axes end to end in one layout, offset included.
 
     The index runs across all topologies of the mesh. The reverse of ``nested_layout``.
     A sliced mesh keeps its ``ComposedLayout``, a zero offset included.
@@ -391,6 +391,16 @@ def units_within(mesh: types.Mesh, scope: types.Mesh) -> bool:
     return True
 
 
+def unit_set_in_scope(unit: types.Mesh, scope: types.Mesh) -> types.Mesh:
+    """*scope* with the topologies *unit* names replaced by *unit*'s; its other topologies stay."""
+    held, named = topology_names(scope), topology_names(unit)
+    if set(named) >= set(held):
+        return unit
+    if held[-len(named):] == named:
+        return from_meshes(scope, unit)
+    return from_meshes(*(topology_mesh(unit if name in named else scope, name) for name in held))
+
+
 __all__ = [
     "attrs_by_topology",
     "axis_keys",
@@ -409,6 +419,7 @@ __all__ = [
     "unit_change",
     "unit_ids",
     "unit_layout",
+    "unit_set_in_scope",
     "units_within",
     "within_mesh_scope",
     "UnitChange",

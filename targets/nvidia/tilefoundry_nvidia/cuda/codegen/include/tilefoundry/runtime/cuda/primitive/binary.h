@@ -26,3 +26,33 @@ struct min_op {
 struct div_op {
     template <class T> __device__ T operator()(T a, T b) const { return a / b; }
 };
+struct eq_op {
+    template <class T> __device__ bool operator()(T a, T b) const {
+        return a == b;
+    }
+};
+struct ne_op {
+    template <class T> __device__ bool operator()(T a, T b) const {
+        return a != b;
+    }
+};
+struct lt_op {
+    template <class T> __device__ bool operator()(T a, T b) const {
+        return a < b;
+    }
+};
+struct le_op {
+    template <class T> __device__ bool operator()(T a, T b) const {
+        return a <= b;
+    }
+};
+struct gt_op {
+    template <class T> __device__ bool operator()(T a, T b) const {
+        return a > b;
+    }
+};
+struct ge_op {
+    template <class T> __device__ bool operator()(T a, T b) const {
+        return a >= b;
+    }
+};

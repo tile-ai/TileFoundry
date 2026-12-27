@@ -3,9 +3,7 @@
 from types import MappingProxyType
 
 from tilefoundry import services
-from tilefoundry.ir import core, dim, expr
-
-from .signature import tensor_signature_of
+from tilefoundry.ir import dim, expr
 
 SCALAR_BINARY_OP = MappingProxyType({
     expr.BinaryKind.EQ: "==",
@@ -114,68 +112,17 @@ def render_dim_call(node: expr.Call, operand) -> str | None:
     return f"(({lhs}) {compare} ({rhs}) ? ({lhs}) : ({rhs}))"
 
 
-class PredicateVisitor(core.ExprVisitor[str]):
-    def visit_Constant(self, node: expr.Constant, ctx: "EmitContext") -> str:
-        if isinstance(node.value, bool):
-            return "true" if node.value else "false"
-        if isinstance(node.value, int):
-            return integer_literal(node.value)
-        raise NotImplementedError(
-            f"render_scalar_expr: Constant value of type {type(node.value).__name__!r} "
-            "is not supported (only int / bool)."
-        )
-
-    def visit_Var(self, node: expr.Var, ctx: "EmitContext") -> str:
-        return ctx.name_for(node)
-
-    def visit_ShapeOf(self, node: core.ShapeOf, ctx: "EmitContext") -> str:
-        extent = node.param.type.shape[node.axis]
-        return (
-            integer_literal(extent)
-            if isinstance(extent, int)
-            else ctx.local_extent(tensor_signature_of(node.param), node.axis)
-        )
-
-    def visit_Call(self, node: expr.Call, ctx: "EmitContext") -> str:
-        rendered = render_dim_call(node, lambda arg: self.visit(arg, ctx))
-        if rendered is not None:
-            return rendered
-        kind = getattr(node.target, "kind", None)
-        if not isinstance(kind, expr.BinaryKind):
-            return ctx.handler_for(type(node.target))(node, ctx)
-        if kind not in SCALAR_BINARY_OP:
-            raise NotImplementedError(
-                f"render_scalar_expr: Call target {type(node.target).__name__} "
-                f"with kind {kind!r} is not a supported scalar binary. "
-                f"Supported kinds: {sorted(k.name for k in SCALAR_BINARY_OP)}."
-            )
-        if len(node.args) != 2:
-            raise ValueError(
-                f"render_scalar_expr: scalar Binary expects 2 args, got {len(node.args)}"
-            )
-        return compare(node, kind, [self.visit(arg, ctx) for arg in node.args])
-
-    def default_visit(self, node, ctx: "EmitContext") -> str:
-        raise NotImplementedError(
-            f"render_scalar_expr: Expr type {type(node).__name__!r} is not supported."
-        )
-
-
-def compare(node: expr.Call, kind: expr.BinaryKind, written: list[str]) -> str:
-    """C for scalar Binary *node*, its operands *written*, which compares integers by value.
-
-    C++ compares a signed and an unsigned integer in the unsigned type, so an unsigned
-    operand is cast first, to an `int` when both operands are bounded within one, else to
-    an `int64_t`. Operands that are not integers are compared as they are written.
-    """
+def compare(node: expr.Call, operand) -> str | None:
+    """Render scalar comparisons, with mixed integer signs compared by value."""
+    kind = getattr(node.target, "kind", None)
+    if not isinstance(kind, expr.BinaryKind) or kind not in SCALAR_BINARY_OP:
+        return None
+    if len(node.args) != 2:
+        raise ValueError(f"scalar Binary expects 2 args, got {len(node.args)}")
     bounds = [dim_bounds(arg) for arg in node.args]
     ctype = "int" if all(within_int(bound) for bound in bounds) else "int64_t"
-    written = [signed(arg, text, ctype) for arg, text in zip(node.args, written, strict=True)]
+    written = [signed(arg, operand(arg), ctype) for arg in node.args]
     return f"({written[0]}) {SCALAR_BINARY_OP[kind]} ({written[1]})"
-
-
-def render_scalar_expr(node, ctx: "EmitContext") -> str:
-    return PredicateVisitor().visit(node, ctx)
 
 
 __all__ = [
@@ -183,7 +130,7 @@ __all__ = [
     "dim_bounds",
     "integer_literal",
     "render_dim_call",
-    "render_scalar_expr",
+    "compare",
     "signed",
     "within_int",
 ]

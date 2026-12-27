@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from . import differentiate
+from . import convert_hir_to_tir, differentiate
 from .convert_hir_to_tir import (
     BINDING,
     INDEX,

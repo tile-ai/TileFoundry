@@ -1,15 +1,14 @@
 """``Resource`` — checkpoint access surface.
 
-``Resource`` — checkpoint access surface: load a tensor (or group)
-by name, scope to a child namespace. ``DictResource`` is an in-memory/test
-double; ``SafetensorsResource`` reads a safetensors checkpoint
+Load and release a tensor by name, read a group, or scope to a child namespace.
+``DictResource`` is an in-memory test double; ``SafetensorsResource`` reads a
+safetensors checkpoint
 directory. See [runtime §1.8](docs/spec/runtime.md#18-runtimeresourcepy).
 """
 from __future__ import annotations
 
 import dataclasses
 import json
-import weakref
 from pathlib import Path
 from typing import Any, Callable, Mapping, Protocol, Union
 
@@ -127,13 +126,11 @@ def reject_group(where: str, name: str, resolved: "str | tuple[str, ...]") -> st
 
 
 class Resource(Protocol):
-    """Checkpoint access surface: load one tensor (or group) by name, scope to a subtree.
-
-    Checkpoint access surface: load one tensor (or group) by name, scope
-    to a subtree.
-    """
+    """Load and release named tensors, read groups, and scope to a subtree."""
 
     def load(self, name: str) -> utils.torch.Tensor: ...
+
+    def release(self, name: str) -> None: ...
 
     def load_group(self, name: str) -> "tuple[utils.torch.Tensor, ...] | None": ...
 
@@ -167,6 +164,9 @@ class DictResource:
                 f"DictResource: no tensor named {name!r} (raw key {raw_key!r})"
             ) from None
         return value if read is None else read(value)
+
+    def release(self, name: str) -> None:
+        """Leave the caller's mapping intact."""
 
     def load_group(self, name: str) -> "tuple[utils.torch.Tensor, ...] | None":
         resolved, _ = resolve_key(self.alias, self.prefix, name)
@@ -205,10 +205,9 @@ class SafetensorsResource:
 
     Reads a safetensors checkpoint directory via mmap'd ``safe_open``: either
     N shards plus ``model.safetensors.index.json``, or a single unsharded
-    ``model.safetensors`` with no index. One shard handle is opened at most once
-    and reused across ``subtree`` views. The tensor cache is also shared across
-    those views. Reads are idempotent, so that cache is weak: overlapping users
-    hit it, and an entry disappears after the last user releases its tensor.
+    ``model.safetensors`` with no index. The ``subtree`` views share one handle
+    per shard and device, and the converted tensors retained by ``load`` until
+    ``release``.
     """
 
     def __init__(
@@ -221,9 +220,7 @@ class SafetensorsResource:
         self.alias = alias or {}
         self.open_shards: dict[tuple[str, str], Any] = {}
         self.shard_of_key: dict[str, str] | None = None
-        self.read_tensors: weakref.WeakValueDictionary[
-            tuple[str, str], utils.torch.Tensor
-        ] = weakref.WeakValueDictionary()
+        self.read_tensors: dict[tuple[str, str], utils.torch.Tensor] = {}
 
     def share_cache_of(self, parent: "SafetensorsResource") -> None:
         """Use *parent*'s index, shard handles and tensor cache."""
@@ -243,17 +240,8 @@ class SafetensorsResource:
         return self.shard_of_key
 
     def read_one(self, raw_key: str) -> utils.torch.Tensor:
-        """One tensor, read onto the device this process has selected right now.
-
-        A handle carries the device it was opened with, and the same key read
-        from two cards is two tensors, so both the handle and the tensor are
-        remembered under the resolved device beside the name. Keying either by
-        name alone would hand a reader on one card what another card holds.
-        """
+        """Read one raw tensor through the shard handle for the current device."""
         device = resolved_device(self.device)
-        hit = self.read_tensors.get((raw_key, device))
-        if hit is not None:
-            return hit
         shard = self.index()[raw_key]
         handle = self.open_shards.get((shard, device))
         if handle is None:
@@ -261,11 +249,13 @@ class SafetensorsResource:
                 str(Path(self.ckpt_dir) / shard), framework="pt", device=device,
             )
             self.open_shards[(shard, device)] = handle
-        value = handle.get_tensor(raw_key)
-        self.read_tensors[(raw_key, device)] = value
-        return value
+        return handle.get_tensor(raw_key)
 
     def load(self, name: str) -> utils.torch.Tensor:
+        key = (f"{self.prefix}{name}", resolved_device(self.device))
+        hit = self.read_tensors.get(key)
+        if hit is not None:
+            return hit
         resolved, read = resolve_key(self.alias, self.prefix, name)
         raw_key = reject_group(
             "SafetensorsResource.load", name, resolved
@@ -276,7 +266,14 @@ class SafetensorsResource:
             raise KeyError(
                 f"SafetensorsResource: no tensor named {name!r} (raw key {raw_key!r})"
             ) from None
-        return value if read is None else read(value)
+        if read is not None:
+            value = read(value)
+        self.read_tensors[key] = value
+        return value
+
+    def release(self, name: str) -> None:
+        """Drop the retained tensor for this name on the current device."""
+        self.read_tensors.pop((f"{self.prefix}{name}", resolved_device(self.device)), None)
 
     def load_group(self, name: str) -> "tuple[utils.torch.Tensor, ...] | None":
         resolved, _ = resolve_key(self.alias, self.prefix, name)
@@ -329,6 +326,9 @@ class DrawnResource:
             declared: types.TensorType = self.module.weights[name]
             self.drawn[key] = draw_tensor(declared, self.generator, self.device)
         return self.drawn[key]
+
+    def release(self, name: str) -> None:
+        """Keep the original draw for subsequent evaluations."""
 
     def load_group(self, name: str) -> None:
         """Drawn tensors have no one-to-many alias map."""

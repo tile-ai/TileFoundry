@@ -8,13 +8,17 @@ target_repo: tilefoundry
 
      Round 1 -- audit the code and write `### Current state`. Settle the open
      questions one by one into `### Decisions`, and write each milestone's
-     `##### Delivered` as a sketch. Stop and show it to the author.
+     `#### Target State Design` as a sketch. Stop and show it to the author.
 
-     Round 2 -- refine `##### Delivered` into the delivered code, and write
-     `##### Accepted by`. Stop and show it to the author.
-
-     Round 3 -- add the constraints and failure paths, then run
-     scripts/finalize_plan_context.py.
+     Round 2 -- in `#### Target State Design`, name the core files to add, change,
+     or remove.
+     Group changes by behavior and specify file paths, constraints, and failure
+     behavior, using minimal diffs for changes to existing interfaces and
+     representative call sites, signatures for new interfaces, pseudocode to
+     trace key call paths, data flow, and state changes, and tables for
+     repetitive changes, so that only coding details remain for the implementer
+     to decide.
+     Write `#### Accepted by`. Stop and show it to the author.
 
      Settle with the author anything an implementer would otherwise decide alone.
      Use only the headings below. -->
@@ -45,17 +49,9 @@ target_repo: tilefoundry
 - None
 
 #### Target State Design
-
-##### Delivered
-<!-- The final form, with whichever fits each part:
-     - a ```text tree of the files or modules, or the output a caller sees;
-     - an ADT: the types and the signatures, in a ```python block;
-     - a table: fields, states, rules, or a mapping;
-     - a ```diff headed by `# <path>`, with `+`, `-`, and context lines, for a
-       change to an existing file. At least one block MUST be a ```diff.
-     Head each block with `# <path>`; these paths select the acceptance criteria
-     the milestone inherits, so name every file it touches, the owning
-     docs/spec/*.md included when a public contract changes. -->
+<!-- Head each block with `# <path>`: these paths select the acceptance criteria
+     the milestone inherits. Name the owning docs/spec/*.md too when a public
+     contract changes. -->
 ```diff
 # path/to/module.py
  def <the function this lands in>(...):
@@ -63,7 +59,7 @@ target_repo: tilefoundry
 +    <the line that replaces it>
 ```
 
-##### Accepted by
+#### Accepted by
 <!-- First the means: existing tests that must still pass, or the new test and
      what failure it catches. Then one checkbox for each observable behaviour. -->
 - [ ] <observable behaviour>

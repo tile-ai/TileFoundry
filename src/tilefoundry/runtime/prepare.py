@@ -77,7 +77,10 @@ def prepare_into(
 
     def fetch(name):
         parts = raw.load_group(name)
-        value = utils.torch.stack(parts) if parts is not None else raw.load(name)
+        if parts is not None:
+            return utils.torch.stack(parts).to(device)
+        value = raw.load(name)
+        raw.release(name)
         return value.to(device)
 
     reading = core.LoadedModule(

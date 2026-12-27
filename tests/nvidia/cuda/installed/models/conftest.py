@@ -29,13 +29,7 @@ def comparison_cache(tmp_path_factory) -> Path:
 
 @pytest.fixture(scope="session")
 def _copied_sources() -> dict[str, Path]:
-    """One copy per model, not one per case.
-
-    Every ``tilefoundry`` invocation pays its own interpreter start and import --
-    measured at about 2.4 s -- so asking ``--source`` again for each of a model's
-    cases would cost more than all of that model's questions put together. The copy
-    is only ever read from, so the cases can share it.
-    """
+    """Each worker shares one read-only source copy across a model's cases."""
     return {}
 
 

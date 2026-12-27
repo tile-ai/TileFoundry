@@ -1,72 +1,23 @@
-"""Emitter for ``tir.memory.AllocTensor`` (Expr Op) anchored by a LetStmt.
-
-Handler signature: ``(let_stmt: LetStmt, ctx: Context) -> None``.
-Materialises a CuTe tensor bound to the storage class indicated by the
-LetStmt's var TensorType.
-
-When the var's layout is a ``ShardLayout``, the emitted CUDA wraps the per-thread
-backing cute Tensor in ``tilefoundry::make_shard_tensor(...)``. A non-shard
-storage (``gmem`` / ``smem`` / ``rmem``) keeps the plain ``TensorType.shape``
-materialisation path.
-"""
+"""Emit plain or sharded CUDA tensor storage for an Allocate statement."""
 
 from __future__ import annotations
 
-from tilefoundry import codegen
-from tilefoundry.ir import core, expr, types, utils
-from tilefoundry.ir.tir import memory
-from tilefoundry_nvidia.cuda import target
-from tilefoundry_nvidia.cuda.codegen import context
+from types import MappingProxyType
 
-from .tensor_view import render_layout_value, render_shard_layout_value, shard_engine_layout
+from tilefoundry import services
+from tilefoundry.ir import core, expr, types
+from tilefoundry_nvidia.cuda.codegen import abi, context
+from tilefoundry_nvidia.cuda.target import facts
 
+from .tensor_view import shard_engine_layout, tensor_value
 
-def literal(value):
-    return f"cute::Int<{utils.upper_bound(value)}>{{}}"
-
-
-def emit_plain_alloc(
-    ctx: context.Context,
-    var,
-    name: str,
-    storage: expr.StorageKind,
-    engine_layout,
-) -> str:
-    """Emit the backing cute tensor and return the identifier for it.
-
-    The caller uses it as the engine of a ``make_shard_tensor`` wrap, or
-    directly as the visible name when no wrap is needed.
-
-    Registers get a named array and a pointer engine, never
-    ``make_tensor<T>(layout)``: that builds an ``ArrayEngine`` holding its
-    storage inside the tensor object, and ``ShardTensor`` keeps its engine by
-    value, so wrapping one copies the registers and writes through ``local()``
-    land in the copy.
-    """
-    if storage is expr.StorageKind.UMAT:
-        raise ValueError(
-            f"AllocTensor for {name!r} has unmaterialized storage (storage=umat); "
-            "a memory-resident tensor must carry a concrete StorageKind"
-        )
-    total = int(utils.upper_bound(types.cosize(engine_layout)))
-
-    layout = render_layout_value(engine_layout, literal, literal)
-    cpp_type = ctx.dtype_to_cpp(var.type.dtype.name)
-    if storage == expr.StorageKind.SMEM:
-        ctx.emit(f"__shared__ __align__({context.ALLOCATION_BYTES}) {cpp_type} {name}_buf[{total}];")
-        ctx.emit(f"auto {name} = cute::make_tensor(cute::make_smem_ptr({name}_buf), {layout});")
-        ctx.place(var, context.ALLOCATION_BYTES)
-    elif storage == expr.StorageKind.RMEM:
-        ctx.emit(f"__align__({context.ALLOCATION_BYTES}) {cpp_type} {name}_buf[{total}];")
-        ctx.emit(f"auto {name} = cute::make_tensor(cute::make_rmem_ptr({name}_buf), {layout});")
-        ctx.place(var, context.ALLOCATION_BYTES)
-    else:
-        ctx.emit(f"auto {name} = cute::make_tensor<{cpp_type}>({layout});")
-    return name
+ARRAY = MappingProxyType({
+    expr.StorageKind.SMEM: ("__shared__ ", "cute::make_smem_ptr"),
+    expr.StorageKind.RMEM: ("", "cute::make_rmem_ptr"),
+})
 
 
-@codegen.register(target.Target, codegen.Role.EMIT, memory.AllocTensor)
-def emit(let: core.LetStmt, ctx: context.Context) -> None:
+def emit_allocate(stmt: core.Allocate, ctx: context.Context) -> None:
     """Materialize plain or sharded storage for one allocation.
 
     Shard layout shapes are global and backing storage uses their derived local
@@ -77,29 +28,20 @@ def emit(let: core.LetStmt, ctx: context.Context) -> None:
     registers are its own -- and for a cta-scoped mesh, where each CTA owns its
     slice. See [shard §7.1.1](docs/spec/shard.md#711-layoutshape).
     """
-    var = let.var
-    name = ctx.name_for(var)
-    storage = var.type.storage
-    layout_obj = context.materialised_layout(var.type.layout)
-
-    if isinstance(layout_obj, types.ShardLayout):
-        engine_layout = shard_engine_layout(layout_obj, storage)
-        buf_name = f"{name}_buf_t"
-        emit_plain_alloc(ctx, var, buf_name, storage, engine_layout)
-
-        global_total = utils.shape_numel_upper_bound(utils.shape_upper_bound(var.type.shape))
-        global_layout = f"cute::make_layout(cute::Shape<cute::Int<{global_total}>>{{}})"
-        preamble, shard_value = render_shard_layout_value(
-            name, layout_obj, ctx.dynamic_extents, storage, ctx
-        )
-        for line in preamble:
-            ctx.emit(line)
-        ctx.emit(
-            f"auto {name} = tilefoundry::make_shard_tensor("
-            f"{buf_name}, {global_layout}, {shard_value});"
-        )
-    else:
-        emit_plain_alloc(ctx, var, name, storage, layout_obj)
+    var, type_ = stmt.var, stmt.var.type
+    if type_.storage not in ARRAY:
+        raise NotImplementedError(f"CUDA allocates shared memory or registers, not {type_.storage}")
+    space, pointer = ARRAY[type_.storage]
+    layout = abi.materialised_layout(type_.layout)
+    held = shard_engine_layout(layout, type_.storage) if isinstance(layout, types.ShardLayout) else layout
+    bounds = services.dim_range(types.cosize(held))
+    if bounds is None:
+        raise NotImplementedError(f"CUDA allocation needs an upper bound for {var.name!r}")
+    total = bounds[1] - 1
+    name = f"{ctx.name_for(var)}_buf"
+    alignment = facts.shared_alignment(type_, 128) if type_.storage is expr.StorageKind.SMEM else max(16, -(-type_.dtype.bit_width // 8))
+    ctx.emit(f"{space}__align__({alignment}) {abi.dtype_to_cpp(type_.dtype.name)} {name}[{total}];")
+    ctx.emit_declaration(var, tensor_value(f"{pointer}({name})", type_, type_.layout, ctx))
 
 
-__all__: list[str] = []
+__all__ = ["emit_allocate"]

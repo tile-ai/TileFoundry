@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from math import prod
+
 from tilefoundry.ir import expr, types
 
 __all__ = ["register_strides", "shape_numel_upper_bound", "shape_upper_bound", "upper_bound"]
@@ -35,18 +37,22 @@ def shape_upper_bound(shape) -> tuple[int, ...]:
 
 
 def register_strides(sl: types.ShardLayout) -> tuple[int, ...]:
-    """``sl``'s strides as steps on a *register* engine, not on a shared buffer.
+    """Project stated strides onto a per-unit register engine.
 
-    Registers are the distinct-engine-per-unit case of [shard
-    §7.1.2](docs/spec/shard.md#712-layoutstrides): a ``Split(k)`` axis gets
-    ``0``, so the projection offsets no instance along it, and the rest get
-    the array's own compact steps, assigned from smallest to largest stated
-    physical stride. This preserves register numbering when modes are reordered.
-    An extent-1 axis names no step.
+    Split and extent-1 axes step zero. Divide every other stride by the
+    extents of faster Split axes with nonzero stated strides.
     """
-    local = types.shard_layout_local_shape(sl, require_static=False)
     split_axes = {int(a.axis) for a in sl.attrs if isinstance(a, types.Split)}
     physical = types.flatten(types.plain_layout(sl.layout))
-    ranked = sorted(range(len(local)), key=lambda axis: int(upper_bound(physical.strides[axis])))
-    widths = tuple(1 if axis in split_axes else int(upper_bound(local[axis])) for axis in range(len(local)))
-    return types.compact_order(widths, tuple(map(ranked.index, range(len(local)))))
+    shape, strides = map(shape_upper_bound, (physical.shape, physical.strides))
+    split_modes = tuple((strides[axis], shape[axis]) for axis in split_axes if strides[axis] != 0)
+    steps = []
+    for axis, (extent, stride) in enumerate(zip(shape, strides, strict=True)):
+        if axis in split_axes or extent == 1:
+            steps.append(0)
+            continue
+        divisor = prod(width for step, width in split_modes if step < stride)
+        if divisor == 0 or stride % divisor:
+            raise ValueError(f"register axis {axis}: stride {stride} is not divisible by {divisor}")
+        steps.append(stride // divisor)
+    return tuple(steps)

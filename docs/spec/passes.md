@@ -156,13 +156,11 @@ class Options:  # compiler.Options; the root re-exports it as CompilerOptions
     Attributes:
         target: attribute; Constructed compilation Target.
         passes: attribute; ``passes.Options`` handed to ``passes.default_pipeline``.
-        codegen: attribute; ``codegen.Options`` handed to ``codegen.link_program``.
         dump: attribute; ``dump.Flags`` that choose what the pipeline dumps.
     """
 
     target: Target
     passes: passes.Options = passes.Options()
-    codegen: codegen.Options = codegen.Options()
     dump: dump.Flags = dump.Flags.ALL
 
 
@@ -170,13 +168,14 @@ def build(mod: core.Module, /, *, target: Target | None = None, options: Options
 def compile(mod: core.Module, /, *, target: Target | None = None, options: Options | None = None) -> runtime.Module: ...
 ```
 
-`build` takes a TIR `Module` whose `Module.entry` is a CPU host entry, then
-codegen → toolchain link → loader, and returns a `runtime.Module`
+`build` takes a TIR `Module`. It runs `codegen.build_module`, `codegen.link_module`
+and `runtime.load_linked_module` in turn, for every Target, and returns a `runtime.Module`
 ([runtime](./runtime.md)). It requires the Module to own its Target; an
 explicit Target that disagrees with the declared one is an error.
+If `Module.entry` is unexported, `build` MUST raise `ValueError` before linking.
 
 `compile` runs `passes.default_pipeline(module, options.passes)` over the
-Module. Then it runs `build`, which hands `options.codegen` to `codegen.link_program`.
+Module. Then it runs `build`.
 Both steps run inside a `dump.Scope` opened with `options.dump`. That scope only narrows
 the scope already active. The pass list is [§7.2](#72-target-pass-points). The
 `jit` convenience, which also accepts a bare Function, and its cache contract
@@ -274,10 +273,13 @@ class ConvertHIRToTIR(ModulePass):
     the loop's builder region.
   - The pass lowers the device root: the callee of the `Launch` in `Module.entry`
     when that entry is a CPU host, otherwise `Module.entry` itself. It returns the
-    Module unchanged under `passes.Options(lower=False)` or when the Module has no
-    HIR function. When lowering HIR from a CPU host root, exactly one `Launch` MUST
+    Module unchanged when the Module has no HIR function. When lowering HIR from a CPU host root, exactly one `Launch` MUST
     resolve to an HIR function. Otherwise `LoweringError` names the host and the
     number of such launches.
+  - Under `passes.Options(lower=False)` the pass does not visit a body. Each HIR
+    function that a `Launch` starts becomes a `PrimFunction` with an empty body,
+    with its name, its variants, and the arguments of the `Launch` as parameters.
+    The other HIR functions are dropped. A TIR function is not changed.
   - Address assignment comes only from `MemoryMetadata`: integer shared-memory
     addresses are byte offsets, and every analyzed offset becomes one concrete
     buffer view. Multiple offsets bind one view per offset. They also bind one tuple of
@@ -320,7 +322,7 @@ class ConvertHIRToTIR(ModulePass):
   - One `LoweringContext` carries read-only `StoragePlan` and `IssuePlan`
     answers, `Names`, and a `TirBuilder`. Only the builder writes TIR.
   - HIR mesh and loop regions become `MeshScope` and `For`; register allocations
-    become `AllocTensor`; scheduled and ordinary value operations become
+    become `Allocate` statements. Scheduled and ordinary value operations become
     effect-form TIR calls. Views follow their storage root, so a parameter view
     is addressed through `PtrOf` rather than an analyzed arena offset.
   - Lowering MUST obtain HIR lexical ownership, captures and enclosing execution
@@ -373,7 +375,7 @@ class ConvertHIRToTIR(ModulePass):
     refusals, including duplicate output storage, retain their text.
     Only `gmem` and `smem` have physical address assignments. Optional `rmem`
     IN_PLACE sharing is a live-byte peak estimate: each result retains its own
-    typed AllocTensor. Semantic views, forwards, InsertSlice destinations and
+    `Allocate` with its tensor type. Semantic views, forwards, InsertSlice destinations and
     carry ties share register storage. Placed `smem` views MUST state their dtype
     explicitly at the analyzed byte offset. TensorView does not reinterpret a
     typed pointer's dtype. Loop coordinates in those relations MUST bind to their
@@ -398,10 +400,20 @@ class ConvertHIRToTIR(ModulePass):
     refusal.
     Each external output's address is the caller's responsibility; host entry,
     automatic runtime outputs and the codegen signature add no alias contract.
+    Storage planning MUST give a scheduled result its own storage when the
+    WRITE operand belongs to a function parameter. A returned result uses its
+    independent output parameter. If that operand also declares READ, the host
+    MUST issue an explicit whole-tensor `T.copy(input, result_storage)` before
+    launch; the kernel writes the result storage and leaves the input unchanged.
+    This seed copy currently requires a whole, compact GMEM parameter of the
+    result's exact type and launch-visible destination storage; otherwise lowering
+    MUST raise `LoweringError`. Function-owned buffers retain their existing
+    storage reuse, including rings and accumulators. Cross-boundary coalescing
+    is not performed.
     `Zeros` and `FullLike` share fill lowering; the scalar constant uses the
     destination dtype and requested value. Each fill is emitted in its producer's
-    scope; `Empty` emits no fill. Lowering does not add output or retained-call
-    copies. Carry entry and backedge copies execute the analyzed storage decisions.
+    scope; `Empty` emits no fill. Except for seeding an independent read/write result
+    before launch, lowering does not add output or retained-call copies. Carry entry and backedge copies execute the analyzed storage decisions.
     Slice starts MUST materialize on-demand Call results as TIR scalar operands,
     including Calls nested in dimension expressions. The materialized binding
     MUST be visible where the slice key is emitted.
@@ -428,12 +440,13 @@ Call boundaries MAY create matching views of
 existing buffers, but MUST NOT insert copies, scheduling, or storage transfers.
 The original destination remains the call's result after passing its view.
 
-A callee output MAY be in on-chip memory. An smem return MUST copy into the smem
-output buffer supplied by its caller. Other callee returns not bound to that
-output buffer MUST fail with `LoweringError`. The error names the callee and call path.
-It requires an explicit HIR `tf.schedule` copy. Lowering MUST NOT repair such an
-input or schedule logical HIR automatically. Existing root output copying is
-unchanged. Codegen does not support these retained TIR calls and MUST refuse them
+On-chip returns follow the same rules. A read-only view retains its input
+storage. A callee that writes a result MUST write through the caller's
+analyzed destination. Lowering MUST refuse incompatible placement. The
+program MUST schedule any required copy explicitly in HIR. Root output
+copying is unchanged.
+
+Codegen does not support these retained TIR calls and MUST refuse them
 with `no codegen handler for Op <type>` when emission reaches one.
 
 ### 7.2 Target pass points
@@ -468,9 +481,9 @@ def for_target(module: core.Module, point: PassPoint) -> list[ModulePass]: ...
   - Finalize, compile and scaffold MUST run the same pass list
     (`passes.default_pipeline`). The list is, in order: `BEFORE_LOWER` target passes,
     `InsertHostEntryPass`, `ConvertHIRToTIR`, `AFTER_LOWER` target passes,
-    `BEFORE_CODEGEN` target passes. Scaffold passes
-    `passes.Options(lower=False)` here and `codegen.Options(emit="skeleton")` to
-    `link_program`.
+    `BEFORE_CODEGEN` target passes. Scaffold differs only in
+    `passes.Options(lower=False)`, which makes `ConvertHIRToTIR` write no bodies
+    ([§7.1](#71-converthirtotir)). Codegen then runs as for compile.
 
 ### 7.3 `InsertHostEntryPass`
 

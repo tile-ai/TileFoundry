@@ -42,7 +42,7 @@ class WGMMA_A_MN_MAJOR:
                         lhs_ring = tf.empty(
                             Tensor[
                                 (64, 16), "bf16",
-                                Layout(((1, 64), (2, 8)), ((1024, 1), (512, 64))) | Swizzle(3, 4, 3),
+                                Layout(((1, 64), (2, 8)), ((1024, 1), (512, 64))) | Swizzle(3, 3, 3),
                                 "smem",
                             ],
                             buffers=STAGES,
@@ -54,7 +54,7 @@ class WGMMA_A_MN_MAJOR:
                         rhs_ring = tf.empty(
                             Tensor[
                                 (16, 32), "bf16",
-                                Layout(((2, 8), (1, 32)), ((256, 32), (512, 1))) | Swizzle(2, 4, 3),
+                                Layout(((2, 8), (1, 32)), ((256, 32), (512, 1))) | Swizzle(2, 3, 3),
                                 "smem",
                             ],
                             buffers=STAGES,

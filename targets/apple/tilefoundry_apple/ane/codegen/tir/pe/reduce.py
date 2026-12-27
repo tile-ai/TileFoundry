@@ -34,7 +34,7 @@ POSTS = MappingProxyType(
 )
 
 
-@codegen.register(target.Target, codegen.Role.EMIT, tir.Reduce)
+@codegen.register(target.Target, tir.Reduce)
 def emit(call: expr.Call, ctx: context.Context) -> None:
     op = call.target
     if op.width_code is not None:

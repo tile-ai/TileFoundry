@@ -136,7 +136,7 @@ def test_wave_truncation_counts_resident_ctas() -> None:
     )
     all_declared = all_declared_data["functions"][0]["function_records"]["memory"]
 
-    assert all_declared["traffic"]["storage"]["gmem"]["total"] == {"read": 2048, "write": 0}
+    assert all_declared["traffic"]["gmem"]["total"] == {"read": 2048, "write": 0}
     assert _footprint_bytes(all_declared, "x") == 256 * 4 * 2
     assert all_declared["footprint"]["buffers"]["x"]["gmem"]["total"] == 2048
 

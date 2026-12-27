@@ -43,7 +43,7 @@ class WGMMA_REPEAT_ALONG_K:
                         lhs_ring = tf.empty(
                             Tensor[
                                 (128, 64), "bf16",
-                                Layout(((2, 8, 8), (4, 16)), ((4096, 512, 64), (16, 1))) | Swizzle(3, 4, 3),
+                                Layout(((2, 8, 8), (4, 16)), ((4096, 512, 64), (16, 1))) | Swizzle(3, 3, 3),
                                 "smem",
                             ],
                             buffers=STAGES,
