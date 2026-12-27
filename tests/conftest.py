@@ -277,10 +277,9 @@ class Program(pytest.Item):
                     print(result.stdout, end="")
                     print(result.stderr, end="", file=sys.stderr)
                 elif name == "filecheck":
-                    from filecheck import finput, matcher, options, parser
+                    from tests._filecheck import check
 
-                    opts = options.parse_argv_options([name, *arguments])
-                    status = matcher.Matcher(opts, finput.FInput("<pipe>", text), parser.Parser.from_opts(opts)).run()
+                    status = check(arguments, text)
                 else:
                     functions = {name: getattr(common, name) for name in common.__all__}
                     if name not in functions:

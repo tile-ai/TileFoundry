@@ -15,7 +15,7 @@ def cpu_gen() -> torch.Generator:
 
 
 def test_drawn_resource_never_redraws():
-    leaf_weights = Path(__file__).parents[2] / "fixtures/placed/leaf_weights.py"
+    leaf_weights = Path(__file__).parents[2] / "analysis/leaf_weights.py"
     Small = cli.load_authored_ir(f"{leaf_weights}:Small")
     resource = runtime.DrawnResource(Small, cpu_gen(), "cpu")
     assert resource.load("w") is resource.load("w")

@@ -315,7 +315,7 @@ FIXTURES = (
         name='check binds two DimVars in a reshape',
         argv=(
             'check',
-            'tests/nvidia/cuda/fixtures/placed/two_dimvar_reshape.py:TwoDimVarReshape',
+            'tests/nvidia/cuda/analysis/two_dimvar_reshape.py:TwoDimVarReshape',
             '--inputs',
             'files:{tmp}/x.pt',
             '--expected',
@@ -442,7 +442,7 @@ FIXTURES = (
             name=name,
             argv=(
                 'check',
-                f'tests/nvidia/cuda/fixtures/schedule/{stage}/sm89_e4m3_gemm.py:SM89_E4M3_GEMM',
+                ('tests/nvidia/cuda/schedule/sm89_e4m3_gemm.py:SM89_E4M3_GEMM' if stage == 'hir' else f'tests/nvidia/cuda/fixtures/schedule/{stage}/sm89_e4m3_gemm.py:SM89_E4M3_GEMM'),
                 '--inputs',
                 'files:{tmp}/a.pt,{tmp}/b.pt',
                 '--expected',
@@ -505,7 +505,7 @@ FIXTURES = (
         name='analyze writes the memory report',
         argv=(
             'analyze',
-            'tests/nvidia/cuda/fixtures/schedule/hir/gemm_8192x17408x5120_tma_store.py',
+            'tests/nvidia/cuda/schedule/gemm_8192x17408x5120_tma_store.py',
             '{out}',
             '--memory',
         ),

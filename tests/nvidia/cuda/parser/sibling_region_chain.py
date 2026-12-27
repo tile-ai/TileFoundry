@@ -35,5 +35,5 @@ class SiblingRegionChain:
                     acc = acc + rhs
                 return acc
 
-# RUN: roundtrip %s:SiblingRegionChain
-# RUN: tilefoundry analyze %s:SiblingRegionChain %t --memory
+# RUN: as_script %s:SiblingRegionChain
+# RUN: analyze %s:SiblingRegionChain --cli-source %s:SiblingRegionChain

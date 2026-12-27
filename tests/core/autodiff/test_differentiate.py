@@ -10,10 +10,11 @@ from types import MappingProxyType
 import pytest
 import torch
 
+from tests.common import gradients
 from tests.core._corpus import Case, case, check_case, reload, special
 from tilefoundry import cli, inspection, runtime
 from tilefoundry.interfaces import autodiff, evaluator
-from tilefoundry.ir import core, dim, expr, types, utils
+from tilefoundry.ir import core, expr, types, utils
 from tilefoundry.ir.hir import sharding
 from tilefoundry.passes.transforms import differentiate
 
@@ -24,38 +25,12 @@ def loaded(module: core.Module):
     return module.load(runtime.DictResource({}))
 
 
-def inputs_for(type_: types.Type, generator: torch.Generator):
-    if isinstance(type_, types.TupleType):
-        return tuple(inputs_for(item, generator) for item in type_.fields)
-    if isinstance(type_.dtype, expr.FloatDType):
-        return torch.randn(tuple(type_.shape), generator=generator) * 0.5 + 0.1
-    return torch.randint(0, 3, tuple(type_.shape), generator=generator)
-
-
 def leaves(value):
     if isinstance(value, tuple):
         for item in value:
             yield from leaves(item)
     else:
         yield value
-
-
-def detached(value):
-    if isinstance(value, tuple):
-        return tuple(detached(item) for item in value)
-    return value.detach() if isinstance(value, torch.Tensor) else value
-
-
-def ones_like(type_: types.Type):
-    if isinstance(type_, types.TupleType):
-        return tuple(ones_like(item) for item in type_.fields)
-    return torch.ones(tuple(type_.shape))
-
-
-def is_float(type_: types.Type) -> bool:
-    if isinstance(type_, types.TupleType):
-        return any(is_float(item) for item in type_.fields)
-    return isinstance(type_.dtype, expr.FloatDType)
 
 
 def flat(type_: types.Type):
@@ -65,47 +40,6 @@ def flat(type_: types.Type):
 
 def fields(type_: types.Type) -> tuple[types.Type, ...]:
     return type_.fields if isinstance(type_, types.TupleType) else (type_,)
-
-
-def pieces(value) -> tuple:
-    """Each unit's own piece of a local view, which the loss sums; a tensor is one piece."""
-    if isinstance(value, torch.Tensor) or value.is_global:
-        return (value,)
-    return tuple(data for _, data in value.tensor)
-
-
-def check_gradients(
-    module: core.Module, forward: core.Module, backward: core.Module, wrt, rtol: float = 1e-5, atol: float = 1e-6,
-    dims: Mapping[str, int] = MappingProxyType({}),
-) -> None:
-    """The backward's gradients equal autograd's through the evaluator, for ones (D36).
-
-    *dims* binds each open dimension to the extent its inputs are drawn at.
-    """
-    function = module.entry_function()
-    generator = torch.Generator().manual_seed(0)
-    inputs = [inputs_for(dim.substitute_dims(param.type, dims), generator) for param in function.params]
-    names = [param.name for param in function.params]
-    trained = [leaf for name in wrt for leaf in leaves(inputs[names.index(name)])]
-    for leaf in trained:
-        leaf.requires_grad_(True)
-    results = evaluator.evaluate(loaded(module), *inputs)
-    results = results if isinstance(function.return_type, types.TupleType) else (results,)
-    total = sum(
-        piece.sum()
-        for value, type_ in zip(results, fields(function.return_type))
-        if is_float(type_)
-        for piece in pieces(value)
-    )
-    reference = torch.autograd.grad(total, trained, allow_unused=True)
-    saved = detached(evaluator.evaluate(loaded(forward), *detached(tuple(inputs)))[-1])
-    returned = dim.substitute_dims(function.return_type, dims)
-    gradients = [ones_like(type_) for type_ in fields(returned) if is_float(type_)]
-    computed = evaluator.evaluate(loaded(backward), *gradients, saved)
-    computed = computed if len(wrt) > 1 else (computed,)
-    for want, got in zip(reference, leaves(computed), strict=True):
-        want = torch.zeros_like(got) if want is None else want
-        torch.testing.assert_close(got, want, rtol=rtol, atol=atol)
 
 
 def where(value: expr.Expr) -> str:
@@ -152,7 +86,7 @@ class Differentiated(Case):
         forward, backward = differentiate.differentiate(module, wrt=self.wrt, recompute=self.recompute)
         assert inspection.as_script(module) == before, "differentiate changed its input Module"
         assert (forward.name, backward.name) == (f"{module.name}Forward", f"{module.name}Backward")
-        check_gradients(module, forward, backward, self.wrt, self.rtol, self.atol, self.dims)
+        gradients(module, forward, backward, wrt=self.wrt, rtol=self.rtol, atol=self.atol, dims=self.dims)
         if self.saved is not None:
             assert {value.name for value in differentiate.saved_values(forward)} == self.saved
         if self.saved_shapes is not None:

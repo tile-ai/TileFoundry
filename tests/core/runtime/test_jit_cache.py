@@ -8,7 +8,7 @@ import pytest
 from tilefoundry import cli, jit
 
 FIXTURES = Path(__file__).parents[1] / "fixtures" / "logical"
-SIBLINGS = f"{FIXTURES / 'sibling_call.py'}:_Siblings"
+SIBLINGS = f"{Path(__file__).parents[1] / 'inspection/sibling_call.py'}:_Siblings"
 ROOTED = f"{FIXTURES / 'callee_dim.py'}:Rooted"
 
 

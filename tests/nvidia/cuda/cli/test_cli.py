@@ -370,7 +370,7 @@ def test_analyze_binds_composed_root_extent(tmp_path, capsys) -> None:
 
 
 def test_analyze_reports_retained_occurrences(tmp_path) -> None:
-    source = Path(__file__).parents[1] / "fixtures" / "placed" / "moe_mega_kernel.py"
+    source = Path(__file__).parents[1] / "analysis" / "moe_mega_kernel.py"
     selector = f"{source}:MoEMegaKernel"
     flags = ["--compute-cost", "--memory", "--roofline", "--performance"]
 
@@ -543,14 +543,14 @@ def test_analyze_reports_retained_occurrences(tmp_path) -> None:
 
 
 def test_analyze_writes_stdout_without_path(capsys) -> None:
-    source = Path(__file__).parents[1] / "fixtures" / "placed" / "rmsnorm.py"
+    source = Path(__file__).parents[1] / "analysis" / "rmsnorm.py"
     assert cli.main(["analyze", f"{source}:RmsnormModule", "--memory"]) == 0
     assert "# memory traffic=" in capsys.readouterr().out
 
 
 def test_memory_lines_match_json_totals(tmp_path) -> None:
     """Each Function's # memory @total is that Function's JSON totals."""
-    source = Path(__file__).parents[1] / "fixtures" / "placed" / "moe_mega_kernel.py"
+    source = Path(__file__).parents[1] / "analysis" / "moe_mega_kernel.py"
     selector = f"{source}:MoEMegaKernel"
     flags = ["--compute-cost", "--memory"]
 

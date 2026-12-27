@@ -10,7 +10,7 @@ from tilefoundry.ir import core, dim
 
 
 def test_dim_var_makes_arithmetic_symbolic() -> None:
-    persistent_gemm_tiled = Path(__file__).parents[2] / "fixtures/placed/persistent_gemm_tiled.py"
+    persistent_gemm_tiled = Path(__file__).parents[2] / "analysis/persistent_gemm_tiled.py"
     PersistentGemmTiled = cli.load_authored_ir(f"{persistent_gemm_tiled}:PersistentGemmTiled")
     outer = PersistentGemmTiled.entry_function().body.body
     assert isinstance(outer, core.LoopRegion)

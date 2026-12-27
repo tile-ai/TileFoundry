@@ -9,7 +9,7 @@ import pytest
 from tests.core._corpus import Case, case, check_case, special
 from tilefoundry import codegen
 
-SQUARE = Path(__file__).parents[1] / "fixtures" / "tir" / "square.py"
+SQUARE = Path(__file__).parents[1] / "inspection" / "square.py"
 
 
 def _linkable_function(name: str) -> codegen.LinkableFunction:

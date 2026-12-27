@@ -18,7 +18,7 @@ from tilefoundry.ir import core
 from tilefoundry_nvidia import cuda
 
 _CUDA = cuda.Target("nvidia.h200_sxm")
-SQUARE = Path(__file__).parents[1] / "fixtures" / "tir" / "square.py"
+SQUARE = Path(__file__).parents[1] / "inspection" / "square.py"
 
 
 def _source(square, target) -> str:

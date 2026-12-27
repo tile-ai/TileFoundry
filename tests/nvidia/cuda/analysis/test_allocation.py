@@ -53,7 +53,7 @@ class SequentialCarries(AllocationCase):
 class StagesShareAddresses(AllocationCase):
     """Values on different GPUs do not contend: the Reshard's source and result share an address."""
 
-    path: Path = Path(__file__).parents[1] / "fixtures/placed/pipeline_cuda.py"
+    path: Path = Path(__file__).parents[1] / "analysis/pipeline_cuda.py"
     name: str | None = "Pipeline"
 
     def guard(self, state, problems):

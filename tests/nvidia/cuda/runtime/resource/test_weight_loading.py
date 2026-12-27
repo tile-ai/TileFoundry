@@ -1,7 +1,7 @@
 """Two cards, one process, one checkpoint: does each get the shard it is owed.
 
 The judgement is in the twin's own function bodies
-(``tests/nvidia/cuda/fixtures/placed/tiny_tp_decoder.py``), where the runtime hands one
+(``tests/nvidia/cuda/analysis/tiny_tp_decoder.py``), where the runtime hands one
 program its weights. What is left here is the staging a distributed read needs
 and the two properties a body cannot see: that the checkpoint was read once per
 card rather than once per call, and that a repeated dispatch is handed back the
@@ -19,7 +19,7 @@ import torch
 from tilefoundry import cli, runtime
 from tilefoundry.ir import types
 
-PLACED = Path(__file__).parents[2] / "fixtures" / "placed"
+PLACED = Path(__file__).parents[2] / "analysis"
 
 
 class _Counted:

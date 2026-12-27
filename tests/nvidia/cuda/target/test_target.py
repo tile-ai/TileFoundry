@@ -24,7 +24,7 @@ from tilefoundry_nvidia import cuda
 from tilefoundry_nvidia.cuda import target as cuda_target
 from tilefoundry_nvidia.cuda.ir.tir import memory, nn
 
-PLACED = Path(__file__).parents[1] / "fixtures" / "placed"
+PLACED = Path(__file__).parents[1] / "analysis"
 _WGMMA = nn.TiledMma(atom=nn.Wgmma(
     n=64, dtype=expr.DType.bf16, form=nn.Form.SS,
     a_major=nn.wgmma.Major.K, b_major=nn.wgmma.Major.K,

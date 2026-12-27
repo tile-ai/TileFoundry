@@ -27,13 +27,13 @@ class ControlFlowCase(Case):
 
 @case
 class Square(ControlFlowCase):
-    path: Path = Path(__file__).parents[1] / "fixtures/tir/square.py"
+    path: Path = Path(__file__).parents[1] / "inspection/square.py"
     name: str | None = "TirSquare"
 
 
 @case
 class MultipleHosts(ControlFlowCase):
-    path: Path = Path(__file__).parents[1] / "fixtures/tir/square_multiple_hosts.py"
+    path: Path = Path(__file__).parents[1] / "inspection/square_multiple_hosts.py"
     name: str | None = "TirSquareMultipleHosts"
 
     def guard(self, state, problems):

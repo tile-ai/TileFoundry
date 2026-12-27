@@ -20,7 +20,7 @@ class HostEntryCase(Case):
 class ExistingHostEntry(HostEntryCase):
     """A module that already has a host entry is left alone."""
 
-    path: Path = Path(__file__).parents[1] / "fixtures/tir/square.py"
+    path: Path = Path(__file__).parents[1] / "inspection/square.py"
 
     def guard(self, state, problems):
         assert passes_transforms.insert_default_host_entry(state) is state

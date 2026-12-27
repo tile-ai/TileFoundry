@@ -363,8 +363,15 @@ def findings(path: Path) -> list[tuple[int, str]]:
     relative = path.resolve().relative_to(ROOT).as_posix() if path.resolve().is_relative_to(ROOT) else ""
     if any(relative.startswith(prefix) for prefix in _RULES["program_test_prefixes"]):
         lines = text.splitlines(keepends=True)
-        for token in comment_tokens(text):
-            if re.match(r"# (?:RUN|CHECK[A-Z0-9_-]*)(?:\{LITERAL\})?:", token.string):
+        tokens = comment_tokens(text)
+        prefixes = {"CHECK"}
+        for token in tokens:
+            if token.string.startswith("# RUN:"):
+                for names in re.findall(r"--check-prefix(?:es)?(?:=|\s+)([A-Za-z0-9_,-]+)", token.string):
+                    prefixes.update(names.split(","))
+        tool_comment = re.compile(r"# (?:RUN|(?:" + "|".join(map(re.escape, sorted(prefixes))) + r")[A-Z0-9_-]*)(?:\{LITERAL\})?:")
+        for token in tokens:
+            if tool_comment.match(token.string):
                 row, column = token.start
                 lines[row - 1] = lines[row - 1][:column] + " " * len(token.string) + "\n"
         text = "".join(lines)

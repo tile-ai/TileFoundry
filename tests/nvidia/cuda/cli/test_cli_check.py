@@ -20,7 +20,7 @@ from tilefoundry import cli, runtime
 from tilefoundry.interfaces import evaluator
 
 ROUTING = f"{MODELS_ROOT / 'qwen3_5_35b_a3b' / 'model.py'}:Qwen3_5Router.routing"
-LEAF_WEIGHTS = Path(__file__).parents[1] / "fixtures" / "placed" / "leaf_weights.py"
+LEAF_WEIGHTS = Path(__file__).parents[1] / "analysis" / "leaf_weights.py"
 
 
 def cpu_gen() -> torch.Generator:

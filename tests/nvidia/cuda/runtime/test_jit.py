@@ -23,7 +23,7 @@ def test_jit_rejects_bad_arguments() -> None:
     with pytest.raises(TypeError, match="expected Function or Module"):
         jit(raw_fn, target=cuda.Target("nvidia.h200_sxm"))
 
-    rmsnorm = Path(__file__).parents[1] / "fixtures/placed/rmsnorm.py"
+    rmsnorm = Path(__file__).parents[1] / "analysis/rmsnorm.py"
     fn = cli.load_authored_ir(f"{rmsnorm}:RmsnormModule").entry_function()
     with pytest.raises(TypeError, match="Target instance, not a string"):
         jit(fn, target="vulkan")

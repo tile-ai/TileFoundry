@@ -11,7 +11,7 @@ from tilefoundry import cli
 from tilefoundry.interfaces import typeinfer
 from tilefoundry.ir import core, expr
 
-PLACED = Path(__file__).parents[1] / "fixtures" / "placed"
+PLACED = Path(__file__).parents[1] / "analysis"
 
 
 class MeshVisibilityCase(Case):

@@ -7,7 +7,7 @@ import torch
 from tilefoundry import analysis, cli
 from tilefoundry.interfaces import evaluator
 
-FIXTURE = Path(__file__).parents[1] / "fixtures" / "evaluator" / "nested_tuple_call.py"
+FIXTURE = Path(__file__).parents[1] / "evaluator" / "nested_tuple_call.py"
 
 
 def test_nested_tuple_argument_preserves_participant_values():

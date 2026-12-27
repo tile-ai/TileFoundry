@@ -293,7 +293,7 @@ class MoEMegaKernelBranches(CrossModuleCase):
     selected, as its own extent and origin rather than an extent alone.
     """
 
-    path: Path = FIXTURES / "placed" / "moe_mega_kernel.py"
+    path: Path = FIXTURES.parent / "analysis" / "moe_mega_kernel.py"
     name: str | None = "MoEMegaKernel"
 
     def guard(self, state, problems):

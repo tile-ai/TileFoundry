@@ -10,7 +10,7 @@ import pytest
 from tilefoundry import analysis, cli
 from tilefoundry.ir import core, expr
 
-INVARIANT_REUSE = f"{Path(__file__).parents[1] / 'fixtures/placed/hand_checked.py'}:InvariantReuse"
+INVARIANT_REUSE = f"{Path(__file__).parents[1] / 'analysis/hand_checked.py'}:InvariantReuse"
 
 
 @pytest.mark.parametrize("counted_precision", tuple(analysis.Precision))

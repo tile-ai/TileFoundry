@@ -22,7 +22,7 @@ from tilefoundry.ir import core, expr
 from tilefoundry.ir.hir import math, sharding, tensor
 from tilefoundry_nvidia import cuda
 
-PLACED = Path(__file__).parents[1] / "fixtures" / "placed"
+PLACED = Path(__file__).parents[1] / "analysis"
 ANALYSIS = Path(__file__).parents[1] / "fixtures" / "analysis"
 ACCESS_FOOTPRINT = Path(__file__).parents[1] / "models" / "access_footprint" / "model.py"
 
@@ -250,7 +250,7 @@ def test_symbolic_stride_adds_address_ops() -> None:
         ("literal", "_LiteralStoreOffset"),
         ("symbolic", "_SymbolicStoreOffset"),
     ):
-        owner = cli.load_authored_ir(f"{PLACED / 'symbolic_offset.py'}:{root}")
+        owner = cli.load_authored_ir(f"{PLACED.parent / 'fixtures/placed/symbolic_offset.py'}:{root}")
         result = analysis.analyze(
             *analysis.check_program(owner, owner.entry_function(), dims={"seq_len": 8192}),
             analysis=_ALL_FAMILIES,

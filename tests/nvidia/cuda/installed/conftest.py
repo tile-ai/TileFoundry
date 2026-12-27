@@ -37,7 +37,7 @@ def siblings(tmp_path) -> Callable[[str, str], Path]:
 
 @pytest.fixture(scope="module")
 def mesh_slice_start() -> Path:
-    return _fixture_path("placed", "mesh_slice_start.py")
+    return Path(__file__).parents[1] / "analysis/mesh_slice_start.py"
 
 
 @pytest.fixture(scope="module")
@@ -47,17 +47,17 @@ def dynamic_trip_count() -> Path:
 
 @pytest.fixture(scope="module")
 def derived_prefill() -> Path:
-    return _fixture_path("placed", "derived_prefill.py")
+    return Path(__file__).parents[1] / "analysis/derived_prefill.py"
 
 
 @pytest.fixture
 def cwide() -> Path:
-    return _fixture_path("placed", "square_cuda.py")
+    return Path(__file__).parents[1] / "analysis/square_cuda.py"
 
 
 @pytest.fixture(scope="module")
 def leaf_weights() -> Path:
-    return _fixture_path("placed", "leaf_weights.py")
+    return Path(__file__).parents[1] / "analysis/leaf_weights.py"
 
 
 @pytest.fixture(scope="module")
@@ -67,7 +67,7 @@ def hir_composition() -> Path:
 
 @pytest.fixture(scope="module")
 def specialize_through_call() -> Path:
-    return _fixture_path("placed", "specialize_through_call.py")
+    return Path(__file__).parents[1] / "analysis/specialize_through_call.py"
 
 
 def _fixture_path(category: str, name: str) -> Path:

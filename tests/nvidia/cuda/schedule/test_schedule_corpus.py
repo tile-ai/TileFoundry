@@ -575,7 +575,7 @@ class BulkReduceIntoInput(ScheduleCase):
 
 @case
 class CapturedInsertUpdate(ScheduleCase):
-    path: Path = ROOT / "hir/captured_insert_update.py"
+    path: Path = ROOT.parent.parent / "schedule/captured_insert_update.py"
     smem_peak: int = 24
     candidates_refusal: str | None = "source has no unscheduled candidate site"
 
@@ -658,7 +658,7 @@ class GemmRegisterStore(WgmmaPrice):
 
 @case
 class GemmTmaStore(ScheduleCase):
-    path: Path = ROOT / "hir/gemm_8192x17408x5120_tma_store.py"
+    path: Path = ROOT.parent.parent / "schedule/gemm_8192x17408x5120_tma_store.py"
     smem_peak: int = 212_992
     mbarriers: int = 12
     rmem_peaks: Mapping[str, RmemPeak] = MappingProxyType(
@@ -907,7 +907,7 @@ class ViewVisitMemo(ScheduleCase):
 
 @case
 class WgmmaBMnMajorGroupedN64(PhysicalSlots):
-    path: Path = ROOT / "hir/wgmma_b_mn_major_grouped_n64.py"
+    path: Path = ROOT.parent.parent / "schedule/wgmma_b_mn_major_grouped_n64.py"
     smem_peak: int = 18432
     rmem_peaks: Mapping[str, RmemPeak] = MappingProxyType(
         {
@@ -1179,7 +1179,7 @@ class WgmmaTma3Stage(ScheduleCase):
 
 @case
 class Sm89E4m3Gemm(ScheduleCase):
-    path: Path = ROOT / "hir/sm89_e4m3_gemm.py"
+    path: Path = ROOT.parent.parent / "schedule/sm89_e4m3_gemm.py"
     smem_peak: int = 512
     rmem_peaks: Mapping[str, RmemPeak] = MappingProxyType(
         {
@@ -1693,8 +1693,16 @@ CASES = cases(
     ROOT / "plain",
     ROOT / "tir",
     case_type=ScheduleCase,
-    expected=EXPECTED,
+    expected={key: value for key, value in EXPECTED.items() if key not in {'hir/wgmma_a_k_major', 'hir/staged_nested', 'hir/mesh_zeros_submesh'}},
 ) + (
+    CapturedInsertUpdate(),
+    GemmTmaStore(),
+    WgmmaBMnMajorGroupedN64(),
+    Sm89E4m3Gemm(),
+    ScheduleCase(path=ROOT.parent.parent / "schedule/mesh_zeros_submesh.py", **EXPECTED["hir/mesh_zeros_submesh"]),
+    ScheduleCase(path=ROOT.parent.parent / "schedule/staged_nested.py", **EXPECTED["hir/staged_nested"]),
+    ScheduleCase(path=ROOT.parent.parent / "schedule/wgmma_a_k_major.py", **EXPECTED["hir/wgmma_a_k_major"]),
+
     ScheduleCase(
         path=ROOT.parent / "ops/varying_tile_from_fragments.py",
         smem_peak=61_440,
@@ -1707,7 +1715,7 @@ CASES = cases(
         },
     ),
     ScheduleCase(
-        path=ROOT.parent / "placed/varying_ring_bitcast.py",
+        path=ROOT.parent.parent / "analysis/varying_ring_bitcast.py",
         smem_peak=36_864,
         mbarriers=12,
         candidates_refusal="source has no unscheduled candidate site",
@@ -1718,7 +1726,7 @@ CASES = cases(
         },
     ),
 )
-STAGES = {"hir": _hir, "plain": _plain, "tir": _tir, "dim": _dim, "ops": _hir, "placed": _hir}
+STAGES = {"hir": _hir, "plain": _plain, "tir": _tir, "dim": _dim, "ops": _hir, "analysis": _hir, "schedule": _hir}
 
 
 @pytest.mark.parametrize("case", CASES, ids=lambda case: case.id)

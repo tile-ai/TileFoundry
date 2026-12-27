@@ -148,3 +148,12 @@ def test_exit_status_names_the_file_and_line(lint, tmp_path, capsys) -> None:
     target.write_text("value = 1\n# prose\n", encoding="utf-8")
     assert lint.main([str(target)]) == 1
     assert f"{target}:2:" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("fixture,accepted", [("custom_check_prefixes.txt", True), ("undeclared_check_prefix.txt", False)])
+def test_run_declared_check_prefixes_are_tool_comments(lint, monkeypatch, tmp_path, fixture, accepted):
+    monkeypatch.setattr(lint, "ROOT", tmp_path)
+    path = tmp_path / "tests" / "program.py"
+    path.parent.mkdir()
+    path.write_text((Path(__file__).parent / "Inputs" / fixture).read_text())
+    assert (lint.findings(path) == []) is accepted

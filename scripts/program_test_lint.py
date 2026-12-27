@@ -13,7 +13,7 @@ from io import StringIO
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-EXCLUDED = {"fixtures", "Inputs", "models", "installed", "sync_cases"}
+EXCLUDED = {"fixtures", "Inputs", "models", "installed"}
 RUN = re.compile(r"^\s*# RUN:\s*(.*)$", re.MULTILINE)
 GUIDANCE = (
     "Can a DSL program show this behavior? Write a program with RUN/CHECK. "
@@ -98,8 +98,8 @@ def program_findings(text: str) -> list[tuple[int, str]]:
     runs = RUN.findall(text)
     if not runs:
         findings.append((1, "program has no RUN directive"))
-    if not checks and not any(re.search(r"(?:^|\|)\s*(?:execute|gradients|roundtrip)\b", run) for run in runs):
-        findings.append((1, "RUN must check output with CHECK, execute, gradients or roundtrip"))
+    if not checks and not any(re.search(r"(?:^|\|)\s*(?:analyze|execute|gradients|roundtrip|verify)\b", run) for run in runs):
+        findings.append((1, "RUN must check output with CHECK, analyze, execute, gradients, roundtrip or verify"))
     return findings
 
 

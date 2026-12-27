@@ -25,7 +25,7 @@ class _AnalysisTarget(target.Target):
         return super().get_analyzer(selector)
 
 
-RMSNORM = f"{Path(__file__).parents[1] / 'fixtures/placed/rmsnorm.py'}:RmsnormModule"
+RMSNORM = f"{Path(__file__).parents[1] / 'analysis/rmsnorm.py'}:RmsnormModule"
 
 
 def _module(tgt: target.Target) -> tuple[core.Module, object]:

@@ -9,8 +9,8 @@ import pytest
 
 from examples.qwen3_training import facts, policies, step
 from examples.qwen3_training.configs import CONFIGS
+from tests.common import gradients
 from tests.core._corpus import Case, case, check_case, special
-from tests.core.autodiff.test_differentiate import check_gradients
 from tilefoundry import cli
 from tilefoundry.dsl import differentiate
 from tilefoundry.passes.transforms import differentiate as diff_pass
@@ -145,7 +145,7 @@ class StackedGradients(CPAttentionCase):
             assert (2, 2, 4, 16) in shapes
             assert (2, 2, 16, 64) not in shapes
             assert ((2, 2, 16, 2, 16) in shapes) is saves_gathered_kv
-            check_gradients(module, forward, backward, wrt=("q", "k", "v"), rtol=1e-4, atol=1e-5)
+            gradients(module, forward, backward, wrt=("q", "k", "v"), rtol=1e-4, atol=1e-5)
 
 
 CASES = special(CPAttentionCase)
