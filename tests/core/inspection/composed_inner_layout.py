@@ -1,6 +1,10 @@
-# RUN: roundtrip %s:OffsetZero
-# RUN: roundtrip %s:OffsetEight
-# RUN: roundtrip %s:StridedOuter
+# RUN: roundtrip %s:OffsetZero | filecheck %s --check-prefix=OFFSETZERO
+# RUN: roundtrip %s:OffsetEight | filecheck %s --check-prefix=OFFSETEIGHT
+# RUN: roundtrip %s:StridedOuter | filecheck %s --check-prefix=STRIDEDOUTER
+
+# OFFSETZERO: Layout((1, 8), (8, 1))
+# OFFSETEIGHT: Layout((1, 8), (8, 1))
+# STRIDEDOUTER: Layout((1, 8), (8, 1))
 
 from tilefoundry.dsl import *
 from tilefoundry.target import cpu

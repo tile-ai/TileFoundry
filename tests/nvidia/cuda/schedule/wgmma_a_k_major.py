@@ -1,12 +1,36 @@
-# RUN: lower %s:WGMMA_A_K_MAJOR | filecheck %s --check-prefix=SYNC0
+# RUN: lower %s:WGMMA_A_K_MAJOR | filecheck %s --check-prefix=SYNC0 --strict-whitespace --match-full-lines
 
-# SYNC0: T.sync([[MESH0:[a-zA-Z_][a-zA-Z0-9_]*]])
-# SYNC0: T.fence_proxy_async(storage="gmem")
-# SYNC0: T.sync([[MESH1:[a-zA-Z_][a-zA-Z0-9_]*]])
-# SYNC0: T.cuda.copy_async_tensor_tx(
-# SYNC0: T.cuda.copy_async_tensor_tx(
-# SYNC0: T.sync([[MESH0]])
-# SYNC0: T.tiled_mma(
+# SYNC0:    def gemm({{.*}}
+# SYNC0:        with Mesh((Topology("cta", 1),), layout=(1,), names=("block",)) as cta:
+# SYNC0:            with Mesh(
+# SYNC0:                (Topology("thread", 256),), layout=(2, 128), names=("role", "participant")
+# SYNC0:            ) as [[MESH0:[a-zA-Z_][a-zA-Z0-9_]*]]:
+# SYNC0:                for k in range(0, 64, 32):
+# SYNC0:                    T.sync([[MESH0]])
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0:                    with [[MESH0]][:1, :32] as [[MESH1:[a-zA-Z_][a-zA-Z0-9_]*]]:
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0:                        T.copy({{.*}}
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0:                        T.fence_proxy_async(storage="gmem")
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0:                        T.sync([[MESH1]])
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0:                        T.cuda.copy_async_tensor_tx({{.*}}
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0:                        T.cuda.copy_async_tensor_tx({{.*}}
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0:                    T.sync([[MESH0]])
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0:                    with Mesh(
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0:                        [[MESH0]][1:], layout=(4, 8, 4), names=("warp", "lane8", "lane4")
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0:                    ) as scope_3:
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0:                        T.wgmma_fence()
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0:                        T.tiled_mma({{.*}}
 
 """Run a two-stage 64x32 FP8 WGMMA with K-major A and B descriptors.
 

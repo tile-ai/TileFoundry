@@ -1,10 +1,10 @@
-# RUN: roundtrip %s:Online | filecheck %s
+# RUN: roundtrip %s:Online | filecheck %s --strict-whitespace --match-full-lines
 
-# CHECK: m_new = tf.max(m, x)
-# CHECK: corr = tf.sub(m, m_new)
-# CHECK: o = o_2
-# CHECK-NEXT: m = m_new
-# CHECK-NEXT: return (m, o)
+# CHECK:            m_new = tf.max(m, x)
+# CHECK:            corr = tf.sub(m, m_new)
+# CHECK:            o = o_2
+# CHECK-NEXT:            m = m_new
+# CHECK-NEXT:        return (m, o)
 
 from __future__ import annotations
 

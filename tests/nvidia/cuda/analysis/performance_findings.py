@@ -1,137 +1,85 @@
-# RUN: analyze %s:Compare.kernel --cli-source %s:Compare.kernel | filecheck %s --check-prefix=CASE0
-# RUN: analyze %s:GmemSquare.kernel --cli-source %s:GmemSquare.kernel | filecheck %s --check-prefix=CASE1
-# RUN: analyze %s:Levels.kernel --cli-source %s:Levels.kernel | filecheck %s --check-prefix=CASE2
-# RUN: analyze %s:LevelsNested.kernel --cli-source %s:LevelsNested.kernel | filecheck %s --check-prefix=CASE3
-# RUN: analyze %s:LevelsOnOneMesh.kernel --cli-source %s:LevelsOnOneMesh.kernel | filecheck %s --check-prefix=CASE4
-# RUN: analyze %s:LocalTier.kernel --cli-source %s:LocalTier.kernel | filecheck %s --check-prefix=CASE5
+# RUN: analyze %s:Compare.kernel --cli-source %s:Compare.kernel | filecheck %s --check-prefix=CASE0 --match-full-lines
+# RUN: analyze %s:GmemSquare.kernel --cli-source %s:GmemSquare.kernel | filecheck %s --check-prefix=CASE1 --match-full-lines
+# RUN: analyze %s:Levels.kernel --cli-source %s:Levels.kernel | filecheck %s --check-prefix=CASE2 --match-full-lines
+# RUN: analyze %s:LevelsNested.kernel --cli-source %s:LevelsNested.kernel | filecheck %s --check-prefix=CASE3 --match-full-lines
+# RUN: analyze %s:LevelsOnOneMesh.kernel --cli-source %s:LevelsOnOneMesh.kernel | filecheck %s --check-prefix=CASE4 --match-full-lines
+# RUN: analyze %s:LocalTier.kernel --cli-source %s:LocalTier.kernel | filecheck %s --check-prefix=CASE5 --match-full-lines
 
-# CASE0: "allocation_over_bound": [],
-# CASE0: "functions": [
-# CASE0: {
-# CASE0: "function_records": {
-# CASE0: "memory": {
-# CASE0: "peaks": [
-# CASE0: {
-# CASE0-NOT: "memory_level":
-# CASE0: "memory_level": "gmem",
-# CASE0-NEXT: "peak_bytes": 135696,
-# CASE0: }
-# CASE0-NOT: "memory_level":
-# CASE0: ],
-# CASE0: },
-# CASE0: },
-# CASE0: }
-# CASE0: ],
+# CASE0-NOT: allocation_over_bound{{.*}}
+# CASE0: allocation_over_bound = []
+# CASE0-NOT: allocation_over_bound{{.*}}
+# CASE0-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE0: functions[0].function_records.memory.peaks[0].capacity_bytes = {{.*}}
+# CASE0-NEXT: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE0-NEXT: functions[0].function_records.memory.peaks[0].peak_bytes = 135696
+# CASE0-NEXT: functions[0].function_records.memory.peaks[0].persistent_bytes = {{.*}}
+# CASE0-NOT: functions[0].function_records.memory.peaks{{.*}}
 
-# CASE1: "allocation_over_bound": [],
-# CASE1: "functions": [
-# CASE1: {
-# CASE1: "function_records": {
-# CASE1: "memory": {
-# CASE1: "peaks": [
-# CASE1: {
-# CASE1-NOT: "memory_level":
-# CASE1: "memory_level": "gmem",
-# CASE1-NEXT: "peak_bytes": 68096,
-# CASE1: }
-# CASE1-NOT: "memory_level":
-# CASE1: ],
-# CASE1: },
-# CASE1: },
-# CASE1: }
-# CASE1: ],
+# CASE1-NOT: allocation_over_bound{{.*}}
+# CASE1: allocation_over_bound = []
+# CASE1-NOT: allocation_over_bound{{.*}}
+# CASE1-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE1: functions[0].function_records.memory.peaks[0].capacity_bytes = {{.*}}
+# CASE1-NEXT: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE1-NEXT: functions[0].function_records.memory.peaks[0].peak_bytes = 68096
+# CASE1-NEXT: functions[0].function_records.memory.peaks[0].persistent_bytes = {{.*}}
+# CASE1-NOT: functions[0].function_records.memory.peaks{{.*}}
 
-# CASE2: "allocation_over_bound": [],
-# CASE2: "functions": [
-# CASE2: {
-# CASE2: "function_records": {
-# CASE2: "memory": {
-# CASE2: "peaks": [
-# CASE2: {
-# CASE2-NOT: "memory_level":
-# CASE2: "memory_level": "gmem",
-# CASE2-NEXT: "peak_bytes": 2113536,
-# CASE2: },
-# CASE2: {
-# CASE2-NOT: "memory_level":
-# CASE2: "memory_level": "rmem",
-# CASE2-NEXT: "peak_bytes": 16384,
-# CASE2: }
-# CASE2-NOT: "memory_level":
-# CASE2: ],
-# CASE2: },
-# CASE2: },
-# CASE2: }
-# CASE2: ],
+# CASE2-NOT: allocation_over_bound{{.*}}
+# CASE2: allocation_over_bound = []
+# CASE2-NOT: allocation_over_bound{{.*}}
+# CASE2-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE2: functions[0].function_records.memory.peaks[0].capacity_bytes = {{.*}}
+# CASE2-NEXT: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE2-NEXT: functions[0].function_records.memory.peaks[0].peak_bytes = 2113536
+# CASE2-NEXT: functions[0].function_records.memory.peaks[0].persistent_bytes = {{.*}}
+# CASE2-NEXT: functions[0].function_records.memory.peaks[1].capacity_bytes = {{.*}}
+# CASE2-NEXT: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE2-NEXT: functions[0].function_records.memory.peaks[1].peak_bytes = 16384
+# CASE2-NEXT: functions[0].function_records.memory.peaks[1].persistent_bytes = {{.*}}
+# CASE2-NOT: functions[0].function_records.memory.peaks{{.*}}
 
-# CASE3: "allocation_over_bound": [],
-# CASE3: "functions": [
-# CASE3: {
-# CASE3: "function_records": {
-# CASE3: "memory": {
-# CASE3: "peaks": [
-# CASE3: {
-# CASE3-NOT: "memory_level":
-# CASE3: "memory_level": "gmem",
-# CASE3-NEXT: "peak_bytes": 2113536,
-# CASE3: },
-# CASE3: {
-# CASE3-NOT: "memory_level":
-# CASE3: "memory_level": "rmem",
-# CASE3-NEXT: "peak_bytes": 16384,
-# CASE3: }
-# CASE3-NOT: "memory_level":
-# CASE3: ],
-# CASE3: },
-# CASE3: },
-# CASE3: }
-# CASE3: ],
+# CASE3-NOT: allocation_over_bound{{.*}}
+# CASE3: allocation_over_bound = []
+# CASE3-NOT: allocation_over_bound{{.*}}
+# CASE3-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE3: functions[0].function_records.memory.peaks[0].capacity_bytes = {{.*}}
+# CASE3-NEXT: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE3-NEXT: functions[0].function_records.memory.peaks[0].peak_bytes = 2113536
+# CASE3-NEXT: functions[0].function_records.memory.peaks[0].persistent_bytes = {{.*}}
+# CASE3-NEXT: functions[0].function_records.memory.peaks[1].capacity_bytes = {{.*}}
+# CASE3-NEXT: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE3-NEXT: functions[0].function_records.memory.peaks[1].peak_bytes = 16384
+# CASE3-NEXT: functions[0].function_records.memory.peaks[1].persistent_bytes = {{.*}}
+# CASE3-NOT: functions[0].function_records.memory.peaks{{.*}}
 
-# CASE4: "allocation_over_bound": [],
-# CASE4: "functions": [
-# CASE4: {
-# CASE4: "function_records": {
-# CASE4: "memory": {
-# CASE4: "peaks": [
-# CASE4: {
-# CASE4-NOT: "memory_level":
-# CASE4: "memory_level": "gmem",
-# CASE4-NEXT: "peak_bytes": 2113536,
-# CASE4: },
-# CASE4: {
-# CASE4-NOT: "memory_level":
-# CASE4: "memory_level": "rmem",
-# CASE4-NEXT: "peak_bytes": 16384,
-# CASE4: }
-# CASE4-NOT: "memory_level":
-# CASE4: ],
-# CASE4: },
-# CASE4: },
-# CASE4: }
-# CASE4: ],
+# CASE4-NOT: allocation_over_bound{{.*}}
+# CASE4: allocation_over_bound = []
+# CASE4-NOT: allocation_over_bound{{.*}}
+# CASE4-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE4: functions[0].function_records.memory.peaks[0].capacity_bytes = {{.*}}
+# CASE4-NEXT: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE4-NEXT: functions[0].function_records.memory.peaks[0].peak_bytes = 2113536
+# CASE4-NEXT: functions[0].function_records.memory.peaks[0].persistent_bytes = {{.*}}
+# CASE4-NEXT: functions[0].function_records.memory.peaks[1].capacity_bytes = {{.*}}
+# CASE4-NEXT: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE4-NEXT: functions[0].function_records.memory.peaks[1].peak_bytes = 16384
+# CASE4-NEXT: functions[0].function_records.memory.peaks[1].persistent_bytes = {{.*}}
+# CASE4-NOT: functions[0].function_records.memory.peaks{{.*}}
 
-# CASE5: "allocation_over_bound": [],
-# CASE5: "functions": [
-# CASE5: {
-# CASE5: "function_records": {
-# CASE5: "memory": {
-# CASE5: "peaks": [
-# CASE5: {
-# CASE5-NOT: "memory_level":
-# CASE5: "memory_level": "gmem",
-# CASE5-NEXT: "peak_bytes": 68096,
-# CASE5: },
-# CASE5: {
-# CASE5-NOT: "memory_level":
-# CASE5: "memory_level": "rmem",
-# CASE5-NEXT: "peak_bytes": 512,
-# CASE5: }
-# CASE5-NOT: "memory_level":
-# CASE5: ],
-# CASE5: },
-# CASE5: },
-# CASE5: }
-# CASE5: ],
+# CASE5-NOT: allocation_over_bound{{.*}}
+# CASE5: allocation_over_bound = []
+# CASE5-NOT: allocation_over_bound{{.*}}
+# CASE5-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE5: functions[0].function_records.memory.peaks[0].capacity_bytes = {{.*}}
+# CASE5-NEXT: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE5-NEXT: functions[0].function_records.memory.peaks[0].peak_bytes = 68096
+# CASE5-NEXT: functions[0].function_records.memory.peaks[0].persistent_bytes = {{.*}}
+# CASE5-NEXT: functions[0].function_records.memory.peaks[1].capacity_bytes = {{.*}}
+# CASE5-NEXT: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE5-NEXT: functions[0].function_records.memory.peaks[1].peak_bytes = 512
+# CASE5-NEXT: functions[0].function_records.memory.peaks[1].persistent_bytes = {{.*}}
+# CASE5-NOT: functions[0].function_records.memory.peaks{{.*}}
 
 """The programs a round reported `performance` could not answer, and the controls.
 

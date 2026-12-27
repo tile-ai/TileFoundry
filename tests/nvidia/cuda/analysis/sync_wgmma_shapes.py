@@ -1,40 +1,44 @@
-# RUN: lower %s:WgmmaShapes | filecheck %s --check-prefix=SYNC0
+# RUN: lower %s:WgmmaShapes | filecheck %s --check-prefix=SYNC0 --strict-whitespace --match-full-lines
 
-# SYNC0-NOT: {{T\.(sync|cp_async_commit|cp_async_wait|wgmma_fence|wgmma_commit_group|wgmma_wait_group|fence_proxy_async)\(}}
-# SYNC0: T.fence_proxy_async()
-# SYNC0-NOT: {{T\.(sync|cp_async_commit|cp_async_wait|wgmma_fence|wgmma_commit_group|wgmma_wait_group|fence_proxy_async)\(}}
-# SYNC0: T.sync([[MESH0:[a-zA-Z_][a-zA-Z0-9_]*]])
-# SYNC0-NOT: {{T\.(sync|cp_async_commit|cp_async_wait|wgmma_fence|wgmma_commit_group|wgmma_wait_group|fence_proxy_async)\(}}
-# SYNC0: T.wgmma_fence()
-# SYNC0-NOT: {{T\.(sync|cp_async_commit|cp_async_wait|wgmma_fence|wgmma_commit_group|wgmma_wait_group|fence_proxy_async)\(}}
-# SYNC0: T.tiled_mma(
-# SYNC0-NOT: {{T\.(sync|cp_async_commit|cp_async_wait|wgmma_fence|wgmma_commit_group|wgmma_wait_group|fence_proxy_async)\(}}
-# SYNC0: T.tiled_mma(
-# SYNC0-NOT: {{T\.(sync|cp_async_commit|cp_async_wait|wgmma_fence|wgmma_commit_group|wgmma_wait_group|fence_proxy_async)\(}}
-# SYNC0: T.wgmma_commit_group()
-# SYNC0-NOT: {{T\.(sync|cp_async_commit|cp_async_wait|wgmma_fence|wgmma_commit_group|wgmma_wait_group|fence_proxy_async)\(}}
-# SYNC0: T.wgmma_wait_group(n=0)
-# SYNC0-NOT: {{T\.(sync|cp_async_commit|cp_async_wait|wgmma_fence|wgmma_commit_group|wgmma_wait_group|fence_proxy_async)\(}}
-# SYNC0: T.fence_proxy_async()
-# SYNC0-NOT: {{T\.(sync|cp_async_commit|cp_async_wait|wgmma_fence|wgmma_commit_group|wgmma_wait_group|fence_proxy_async)\(}}
-# SYNC0: T.sync([[MESH0]])
-# SYNC0-NOT: {{T\.(sync|cp_async_commit|cp_async_wait|wgmma_fence|wgmma_commit_group|wgmma_wait_group|fence_proxy_async)\(}}
-# SYNC0: T.wgmma_fence()
-# SYNC0-NOT: {{T\.(sync|cp_async_commit|cp_async_wait|wgmma_fence|wgmma_commit_group|wgmma_wait_group|fence_proxy_async)\(}}
-# SYNC0: T.tiled_mma(
-# SYNC0-NOT: {{T\.(sync|cp_async_commit|cp_async_wait|wgmma_fence|wgmma_commit_group|wgmma_wait_group|fence_proxy_async)\(}}
-# SYNC0: T.wgmma_commit_group()
-# SYNC0-NOT: {{T\.(sync|cp_async_commit|cp_async_wait|wgmma_fence|wgmma_commit_group|wgmma_wait_group|fence_proxy_async)\(}}
-# SYNC0: T.wgmma_wait_group(n=0)
-# SYNC0-NOT: {{T\.(sync|cp_async_commit|cp_async_wait|wgmma_fence|wgmma_commit_group|wgmma_wait_group|fence_proxy_async)\(}}
-# SYNC0: T.wgmma_fence()
-# SYNC0-NOT: {{T\.(sync|cp_async_commit|cp_async_wait|wgmma_fence|wgmma_commit_group|wgmma_wait_group|fence_proxy_async)\(}}
-# SYNC0: T.tiled_mma(
-# SYNC0-NOT: {{T\.(sync|cp_async_commit|cp_async_wait|wgmma_fence|wgmma_commit_group|wgmma_wait_group|fence_proxy_async)\(}}
-# SYNC0: T.wgmma_commit_group()
-# SYNC0-NOT: {{T\.(sync|cp_async_commit|cp_async_wait|wgmma_fence|wgmma_commit_group|wgmma_wait_group|fence_proxy_async)\(}}
-# SYNC0: T.wgmma_wait_group(n=0)
-# SYNC0-NOT: {{T\.(sync|cp_async_commit|cp_async_wait|wgmma_fence|wgmma_commit_group|wgmma_wait_group|fence_proxy_async)\(}}
+# SYNC0-NOT:{{.*T\.(sync|cp_async_commit|cp_async_wait|wgmma_fence|wgmma_commit_group|wgmma_wait_group|fence_proxy_async)\(.*}}
+# SYNC0:    def gemm({{.*}}
+# SYNC0:        with Mesh((Topology("cta", 1),), layout=(1,), names=("block",)) as cta:
+# SYNC0:            with Mesh(
+# SYNC0:                (Topology("thread", 128),), layout=(4, 8, 4), names=("warp", "lane8", "lane4")
+# SYNC0:            ) as [[MESH0:[a-zA-Z_][a-zA-Z0-9_]*]]:
+# SYNC0:                T.fence_proxy_async()
+# SYNC0-NOT:{{ *T\.(sync|tiled_mma|cp_async|wgmma|fence_proxy_async).*}}
+# SYNC0:                T.sync([[MESH0]])
+# SYNC0-NOT:{{ *T\.(sync|tiled_mma|cp_async|wgmma|fence_proxy_async).*}}
+# SYNC0:                T.wgmma_fence()
+# SYNC0-NOT:{{ *T\.(sync|tiled_mma|cp_async|wgmma|fence_proxy_async).*}}
+# SYNC0:                T.tiled_mma({{.*}}
+# SYNC0-NOT:{{ *T\.(sync|tiled_mma|cp_async|wgmma|fence_proxy_async).*}}
+# SYNC0:                T.tiled_mma({{.*}}
+# SYNC0-NOT:{{ *T\.(sync|tiled_mma|cp_async|wgmma|fence_proxy_async).*}}
+# SYNC0:                T.wgmma_commit_group()
+# SYNC0-NOT:{{ *T\.(sync|tiled_mma|cp_async|wgmma|fence_proxy_async).*}}
+# SYNC0:                T.wgmma_wait_group(n=0)
+# SYNC0-NOT:{{ *T\.(sync|tiled_mma|cp_async|wgmma|fence_proxy_async).*}}
+# SYNC0:                T.fence_proxy_async()
+# SYNC0-NOT:{{ *T\.(sync|tiled_mma|cp_async|wgmma|fence_proxy_async).*}}
+# SYNC0:                T.sync([[MESH0]])
+# SYNC0-NOT:{{ *T\.(sync|tiled_mma|cp_async|wgmma|fence_proxy_async).*}}
+# SYNC0:                T.wgmma_fence()
+# SYNC0-NOT:{{ *T\.(sync|tiled_mma|cp_async|wgmma|fence_proxy_async).*}}
+# SYNC0:                T.tiled_mma({{.*}}
+# SYNC0-NOT:{{ *T\.(sync|tiled_mma|cp_async|wgmma|fence_proxy_async).*}}
+# SYNC0:                T.wgmma_commit_group()
+# SYNC0-NOT:{{ *T\.(sync|tiled_mma|cp_async|wgmma|fence_proxy_async).*}}
+# SYNC0:                T.wgmma_wait_group(n=0)
+# SYNC0-NOT:{{ *T\.(sync|tiled_mma|cp_async|wgmma|fence_proxy_async).*}}
+# SYNC0:                T.wgmma_fence()
+# SYNC0-NOT:{{ *T\.(sync|tiled_mma|cp_async|wgmma|fence_proxy_async).*}}
+# SYNC0:                T.tiled_mma({{.*}}
+# SYNC0-NOT:{{ *T\.(sync|tiled_mma|cp_async|wgmma|fence_proxy_async).*}}
+# SYNC0:                T.wgmma_commit_group()
+# SYNC0-NOT:{{ *T\.(sync|tiled_mma|cp_async|wgmma|fence_proxy_async).*}}
+# SYNC0:                T.wgmma_wait_group(n=0)
 
 """Two BF16 WGMMAs chain, then E4M3 and BF16 change shape on the same accumulator.
 

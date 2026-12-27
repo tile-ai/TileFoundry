@@ -1,9 +1,9 @@
-# RUN: analyze %s:PrefillLayer.layer_decode --dim ctx_len=128 --dim seq=128 --details scopes | filecheck %s --check-prefix=CASE0
-# RUN: analyze %s:PrefillLayer.layer_prefill --dim ctx_len=128 --dim seq=128 --details scopes | filecheck %s --check-prefix=CASE1
-# RUN: analyze %s:PrefillLayer.model --dim ctx_len=0 --dim seq=512 --cli-source %s:PrefillLayer.model | filecheck %s --check-prefix=CASE2
-# RUN: analyze %s:PrefillLayer.model --dim ctx_len=4608 --dim seq=1 --cli-source %s:PrefillLayer.model | filecheck %s --check-prefix=CASE3
-# RUN: analyze %s:PrefillLayer.model --dim ctx_len=512 --dim seq=1 --cli-source %s:PrefillLayer.model | filecheck %s --check-prefix=CASE4
-# RUN: analyze %s:PrefillLayer.model --dim ctx_len=512 --dim seq=512 --cli-source %s:PrefillLayer.model | filecheck %s --check-prefix=CASE5
+# RUN: analyze %s:PrefillLayer.layer_decode --dim ctx_len=128 --dim seq=128 --details scopes | filecheck %s --check-prefix=CASE0 --match-full-lines
+# RUN: analyze %s:PrefillLayer.layer_prefill --dim ctx_len=128 --dim seq=128 --details scopes | filecheck %s --check-prefix=CASE1 --match-full-lines
+# RUN: analyze %s:PrefillLayer.model --dim ctx_len=0 --dim seq=512 --cli-source %s:PrefillLayer.model | filecheck %s --check-prefix=CASE2 --match-full-lines
+# RUN: analyze %s:PrefillLayer.model --dim ctx_len=4608 --dim seq=1 --cli-source %s:PrefillLayer.model | filecheck %s --check-prefix=CASE3 --match-full-lines
+# RUN: analyze %s:PrefillLayer.model --dim ctx_len=512 --dim seq=1 --cli-source %s:PrefillLayer.model | filecheck %s --check-prefix=CASE4 --match-full-lines
+# RUN: analyze %s:PrefillLayer.model --dim ctx_len=512 --dim seq=512 --cli-source %s:PrefillLayer.model | filecheck %s --check-prefix=CASE5 --match-full-lines
 
 # RUN: tilefoundry analyze %s:PrefillLayer --performance --topology cta --dim ctx_len=512 --dim seq=1 | filecheck %s --check-prefix=SMALLER1
 
@@ -13,214 +13,156 @@
 
 # SMALLER1: predicted-ns=32171835{{\b}}
 
-# CASE0: "allocation_over_bound": [],
-# CASE0: "details": {
-# CASE0: "PrefillLayer.layer_decode": {
-# CASE0: "rms_norm_scopes": {
-# CASE0-NEXT: "count": 4,
-# CASE0-NEXT: "has_outer_loop": false
-# CASE0: "functions": [
-# CASE0: {
-# CASE0: "function_records": {
-# CASE0: "memory": {
-# CASE0: "peaks": [
-# CASE0: {
-# CASE0-NOT: "memory_level":
-# CASE0: "memory_level": "gmem",
-# CASE0-NEXT: "peak_bytes": 152184080,
-# CASE0: },
-# CASE0: {
-# CASE0-NOT: "memory_level":
-# CASE0: "memory_level": "rmem",
-# CASE0-NEXT: "peak_bytes": 1552,
-# CASE0: },
-# CASE0: {
-# CASE0-NOT: "memory_level":
-# CASE0: "memory_level": "smem",
-# CASE0-NEXT: "peak_bytes": 65792,
-# CASE0: }
-# CASE0-NOT: "memory_level":
-# CASE0: ],
-# CASE0: "traffic": {
-# CASE0: "gmem": {
-# CASE0: "logical": {
-# CASE0: "read": 101950996,
-# CASE0: "write": 221184{{$}}
-# CASE0: },
-# CASE0: "total": {
-# CASE0: "read": 13650037248,
-# CASE0: "write": 28311552{{$}}
-# CASE0: }
-# CASE0: },
-# CASE0: }
-# CASE0: },
-# CASE0: },
-# CASE0: }
-# CASE0: ],
+# CASE0-NOT: allocation_over_bound{{.*}}
+# CASE0: allocation_over_bound = []
+# CASE0-NOT: allocation_over_bound{{.*}}
+# CASE0: details["PrefillLayer.layer_decode"].scopes_by_op.RMSNorm.count = 4
+# CASE0: details["PrefillLayer.layer_decode"].scopes_by_op.RMSNorm.has_outer_loop = false
+# CASE0-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE0: functions[0].function_records.memory.peaks[0].capacity_bytes = {{.*}}
+# CASE0-NEXT: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE0-NEXT: functions[0].function_records.memory.peaks[0].peak_bytes = 152184080
+# CASE0-NEXT: functions[0].function_records.memory.peaks[0].persistent_bytes = {{.*}}
+# CASE0-NEXT: functions[0].function_records.memory.peaks[1].capacity_bytes = {{.*}}
+# CASE0-NEXT: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE0-NEXT: functions[0].function_records.memory.peaks[1].peak_bytes = 1552
+# CASE0-NEXT: functions[0].function_records.memory.peaks[1].persistent_bytes = {{.*}}
+# CASE0-NEXT: functions[0].function_records.memory.peaks[2].capacity_bytes = {{.*}}
+# CASE0-NEXT: functions[0].function_records.memory.peaks[2].memory_level = "smem"
+# CASE0-NEXT: functions[0].function_records.memory.peaks[2].peak_bytes = 65792
+# CASE0-NEXT: functions[0].function_records.memory.peaks[2].persistent_bytes = {{.*}}
+# CASE0-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE0: functions[0].function_records.memory.traffic.gmem.logical.read = 101950996
+# CASE0: functions[0].function_records.memory.traffic.gmem.logical.write = 221184
+# CASE0: functions[0].function_records.memory.traffic.gmem.total.read = 13650037248
+# CASE0: functions[0].function_records.memory.traffic.gmem.total.write = 28311552
 
-# CASE1: "allocation_over_bound": [],
-# CASE1: "details": {
-# CASE1: "PrefillLayer.layer_prefill": {
-# CASE1: "writes": {
-# CASE1: "m": {
-# CASE1: "kc2": [
-# CASE1: "precision": "upper_bound"
-# CASE1: "vc2": [
-# CASE1: "precision": "upper_bound"
-# CASE1: "functions": [
-# CASE1: {
-# CASE1: "function_records": {
-# CASE1: "memory": {
-# CASE1: "peaks": [
-# CASE1: {
-# CASE1-NOT: "memory_level":
-# CASE1: "memory_level": "gmem",
-# CASE1-NEXT: "peak_bytes": 173417488,
-# CASE1: },
-# CASE1: {
-# CASE1-NOT: "memory_level":
-# CASE1: "memory_level": "rmem",
-# CASE1-NEXT: "peak_bytes": 198656,
-# CASE1: },
-# CASE1: {
-# CASE1-NOT: "memory_level":
-# CASE1: "memory_level": "smem",
-# CASE1-NEXT: "peak_bytes": 98304,
-# CASE1: }
-# CASE1-NOT: "memory_level":
-# CASE1: ],
-# CASE1: },
-# CASE1: },
-# CASE1: }
-# CASE1: ],
+# CASE1-NOT: allocation_over_bound{{.*}}
+# CASE1: allocation_over_bound = []
+# CASE1-NOT: allocation_over_bound{{.*}}
+# CASE1-NOT: details["PrefillLayer.layer_prefill"].writes{{.*}}
+# CASE1: details["PrefillLayer.layer_prefill"].writes.g.ab[0].precision = {{.*}}
+# CASE1-NEXT: details["PrefillLayer.layer_prefill"].writes.kv.ab[0].precision = {{.*}}
+# CASE1-NEXT: details["PrefillLayer.layer_prefill"].writes.layer_prefill.ab[0].precision = {{.*}}
+# CASE1-NEXT: details["PrefillLayer.layer_prefill"].writes.layer_prefill.acb[0].precision = {{.*}}
+# CASE1-NEXT: details["PrefillLayer.layer_prefill"].writes.layer_prefill.gb[0].precision = {{.*}}
+# CASE1-NEXT: details["PrefillLayer.layer_prefill"].writes.layer_prefill.hb[0].precision = {{.*}}
+# CASE1-NEXT: details["PrefillLayer.layer_prefill"].writes.layer_prefill.kc2[0].precision = "upper_bound"
+# CASE1-NEXT: details["PrefillLayer.layer_prefill"].writes.layer_prefill.o[0].precision = {{.*}}
+# CASE1-NEXT: details["PrefillLayer.layer_prefill"].writes.layer_prefill.p[0].precision = {{.*}}
+# CASE1-NEXT: details["PrefillLayer.layer_prefill"].writes.layer_prefill.qb[0].precision = {{.*}}
+# CASE1-NEXT: details["PrefillLayer.layer_prefill"].writes.layer_prefill.vc2[0].precision = "upper_bound"
+# CASE1-NEXT: details["PrefillLayer.layer_prefill"].writes.layer_prefill.xb[0].precision = {{.*}}
+# CASE1-NEXT: details["PrefillLayer.layer_prefill"].writes.m.ab[0].precision = {{.*}}
+# CASE1-NEXT: details["PrefillLayer.layer_prefill"].writes.m.acb[0].precision = {{.*}}
+# CASE1-NEXT: details["PrefillLayer.layer_prefill"].writes.m.gb[0].precision = {{.*}}
+# CASE1-NEXT: details["PrefillLayer.layer_prefill"].writes.m.hb[0].precision = {{.*}}
+# CASE1-NEXT: details["PrefillLayer.layer_prefill"].writes.m.kc2[0].precision = "upper_bound"
+# CASE1-NEXT: details["PrefillLayer.layer_prefill"].writes.m.o[0].precision = {{.*}}
+# CASE1-NEXT: details["PrefillLayer.layer_prefill"].writes.m.p[0].precision = {{.*}}
+# CASE1-NEXT: details["PrefillLayer.layer_prefill"].writes.m.qb[0].precision = {{.*}}
+# CASE1-NEXT: details["PrefillLayer.layer_prefill"].writes.m.vc2[0].precision = "upper_bound"
+# CASE1-NEXT: details["PrefillLayer.layer_prefill"].writes.m.xb[0].precision = {{.*}}
+# CASE1-NEXT: details["PrefillLayer.layer_prefill"].writes.n.acb[0].precision = {{.*}}
+# CASE1-NEXT: details["PrefillLayer.layer_prefill"].writes.n.gb[0].precision = {{.*}}
+# CASE1-NEXT: details["PrefillLayer.layer_prefill"].writes.n.hb[0].precision = {{.*}}
+# CASE1-NEXT: details["PrefillLayer.layer_prefill"].writes.n.o[0].precision = {{.*}}
+# CASE1-NEXT: details["PrefillLayer.layer_prefill"].writes.n.p[0].precision = {{.*}}
+# CASE1-NOT: details["PrefillLayer.layer_prefill"].writes{{.*}}
+# CASE1-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE1: functions[0].function_records.memory.peaks[0].capacity_bytes = {{.*}}
+# CASE1-NEXT: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE1-NEXT: functions[0].function_records.memory.peaks[0].peak_bytes = 173417488
+# CASE1-NEXT: functions[0].function_records.memory.peaks[0].persistent_bytes = {{.*}}
+# CASE1-NEXT: functions[0].function_records.memory.peaks[1].capacity_bytes = {{.*}}
+# CASE1-NEXT: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE1-NEXT: functions[0].function_records.memory.peaks[1].peak_bytes = 198656
+# CASE1-NEXT: functions[0].function_records.memory.peaks[1].persistent_bytes = {{.*}}
+# CASE1-NEXT: functions[0].function_records.memory.peaks[2].capacity_bytes = {{.*}}
+# CASE1-NEXT: functions[0].function_records.memory.peaks[2].memory_level = "smem"
+# CASE1-NEXT: functions[0].function_records.memory.peaks[2].peak_bytes = 98304
+# CASE1-NEXT: functions[0].function_records.memory.peaks[2].persistent_bytes = {{.*}}
+# CASE1-NOT: functions[0].function_records.memory.peaks{{.*}}
 
-# CASE2: "allocation_over_bound": [],
-# CASE2: "functions": [
-# CASE2: {
-# CASE2: "function_records": {
-# CASE2: "memory": {
-# CASE2: "peaks": [
-# CASE2: {
-# CASE2-NOT: "memory_level":
-# CASE2: "memory_level": "gmem",
-# CASE2-NEXT: "peak_bytes": 5269475856,
-# CASE2: },
-# CASE2: {
-# CASE2-NOT: "memory_level":
-# CASE2: "memory_level": "rmem",
-# CASE2-NEXT: "peak_bytes": 198656,
-# CASE2: },
-# CASE2: {
-# CASE2-NOT: "memory_level":
-# CASE2: "memory_level": "smem",
-# CASE2-NEXT: "peak_bytes": 98304,
-# CASE2: }
-# CASE2-NOT: "memory_level":
-# CASE2: ],
-# CASE2: },
-# CASE2: },
-# CASE2: },
-# CASE2: ],
+# CASE2-NOT: allocation_over_bound{{.*}}
+# CASE2: allocation_over_bound = []
+# CASE2-NOT: allocation_over_bound{{.*}}
+# CASE2-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE2: functions[0].function_records.memory.peaks[0].capacity_bytes = {{.*}}
+# CASE2-NEXT: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE2-NEXT: functions[0].function_records.memory.peaks[0].peak_bytes = 5269475856
+# CASE2-NEXT: functions[0].function_records.memory.peaks[0].persistent_bytes = {{.*}}
+# CASE2-NEXT: functions[0].function_records.memory.peaks[1].capacity_bytes = {{.*}}
+# CASE2-NEXT: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE2-NEXT: functions[0].function_records.memory.peaks[1].peak_bytes = 198656
+# CASE2-NEXT: functions[0].function_records.memory.peaks[1].persistent_bytes = {{.*}}
+# CASE2-NEXT: functions[0].function_records.memory.peaks[2].capacity_bytes = {{.*}}
+# CASE2-NEXT: functions[0].function_records.memory.peaks[2].memory_level = "smem"
+# CASE2-NEXT: functions[0].function_records.memory.peaks[2].peak_bytes = 98304
+# CASE2-NEXT: functions[0].function_records.memory.peaks[2].persistent_bytes = {{.*}}
+# CASE2-NOT: functions[0].function_records.memory.peaks{{.*}}
 
-# CASE3: "allocation_over_bound": [],
-# CASE3: "functions": [
-# CASE3: {
-# CASE3: "function_records": {
-# CASE3: "memory": {
-# CASE3: "peaks": [
-# CASE3: {
-# CASE3-NOT: "memory_level":
-# CASE3: "memory_level": "gmem",
-# CASE3-NEXT: "peak_bytes": 4611686688,
-# CASE3: },
-# CASE3: {
-# CASE3-NOT: "memory_level":
-# CASE3: "memory_level": "rmem",
-# CASE3-NEXT: "peak_bytes": 1552,
-# CASE3: },
-# CASE3: {
-# CASE3-NOT: "memory_level":
-# CASE3: "memory_level": "smem",
-# CASE3-NEXT: "peak_bytes": 65792,
-# CASE3: }
-# CASE3-NOT: "memory_level":
-# CASE3: ],
-# CASE3: },
-# CASE3: "performance": {
-# CASE3: "timeline": {
-# CASE3: "end_ns": 43626299,
-# CASE3: "start_ns": 0,
-# CASE3: "stride_ns": 0,
-# CASE3: "trips": 1{{$}}
-# CASE3: },
-# CASE3: },
-# CASE3: },
-# CASE3: },
-# CASE3: ],
+# CASE3-NOT: allocation_over_bound{{.*}}
+# CASE3: allocation_over_bound = []
+# CASE3-NOT: allocation_over_bound{{.*}}
+# CASE3-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE3: functions[0].function_records.memory.peaks[0].capacity_bytes = {{.*}}
+# CASE3-NEXT: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE3-NEXT: functions[0].function_records.memory.peaks[0].peak_bytes = 4611686688
+# CASE3-NEXT: functions[0].function_records.memory.peaks[0].persistent_bytes = {{.*}}
+# CASE3-NEXT: functions[0].function_records.memory.peaks[1].capacity_bytes = {{.*}}
+# CASE3-NEXT: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE3-NEXT: functions[0].function_records.memory.peaks[1].peak_bytes = 1552
+# CASE3-NEXT: functions[0].function_records.memory.peaks[1].persistent_bytes = {{.*}}
+# CASE3-NEXT: functions[0].function_records.memory.peaks[2].capacity_bytes = {{.*}}
+# CASE3-NEXT: functions[0].function_records.memory.peaks[2].memory_level = "smem"
+# CASE3-NEXT: functions[0].function_records.memory.peaks[2].peak_bytes = 65792
+# CASE3-NEXT: functions[0].function_records.memory.peaks[2].persistent_bytes = {{.*}}
+# CASE3-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE3: functions[0].function_records.performance.timeline.end_ns = 43626299
+# CASE3: functions[0].function_records.performance.timeline.start_ns = 0
+# CASE3: functions[0].function_records.performance.timeline.stride_ns = 0
+# CASE3: functions[0].function_records.performance.timeline.trips = 1
 
-# CASE4: "allocation_over_bound": [],
-# CASE4: "functions": [
-# CASE4: {
-# CASE4: "function_records": {
-# CASE4: "memory": {
-# CASE4: "peaks": [
-# CASE4: {
-# CASE4-NOT: "memory_level":
-# CASE4: "memory_level": "gmem",
-# CASE4-NEXT: "peak_bytes": 4611686688,
-# CASE4: },
-# CASE4: {
-# CASE4-NOT: "memory_level":
-# CASE4: "memory_level": "rmem",
-# CASE4-NEXT: "peak_bytes": 1552,
-# CASE4: },
-# CASE4: {
-# CASE4-NOT: "memory_level":
-# CASE4: "memory_level": "smem",
-# CASE4-NEXT: "peak_bytes": 65792,
-# CASE4: }
-# CASE4-NOT: "memory_level":
-# CASE4: ],
-# CASE4: },
-# CASE4: },
-# CASE4: },
-# CASE4: ],
+# CASE4-NOT: allocation_over_bound{{.*}}
+# CASE4: allocation_over_bound = []
+# CASE4-NOT: allocation_over_bound{{.*}}
+# CASE4-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE4: functions[0].function_records.memory.peaks[0].capacity_bytes = {{.*}}
+# CASE4-NEXT: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE4-NEXT: functions[0].function_records.memory.peaks[0].peak_bytes = 4611686688
+# CASE4-NEXT: functions[0].function_records.memory.peaks[0].persistent_bytes = {{.*}}
+# CASE4-NEXT: functions[0].function_records.memory.peaks[1].capacity_bytes = {{.*}}
+# CASE4-NEXT: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE4-NEXT: functions[0].function_records.memory.peaks[1].peak_bytes = 1552
+# CASE4-NEXT: functions[0].function_records.memory.peaks[1].persistent_bytes = {{.*}}
+# CASE4-NEXT: functions[0].function_records.memory.peaks[2].capacity_bytes = {{.*}}
+# CASE4-NEXT: functions[0].function_records.memory.peaks[2].memory_level = "smem"
+# CASE4-NEXT: functions[0].function_records.memory.peaks[2].peak_bytes = 65792
+# CASE4-NEXT: functions[0].function_records.memory.peaks[2].persistent_bytes = {{.*}}
+# CASE4-NOT: functions[0].function_records.memory.peaks{{.*}}
 
-# CASE5: "allocation_over_bound": [],
-# CASE5: "functions": [
-# CASE5: {
-# CASE5: "function_records": {
-# CASE5: "memory": {
-# CASE5: "peaks": [
-# CASE5: {
-# CASE5-NOT: "memory_level":
-# CASE5: "memory_level": "gmem",
-# CASE5-NEXT: "peak_bytes": 5269475856,
-# CASE5: },
-# CASE5: {
-# CASE5-NOT: "memory_level":
-# CASE5: "memory_level": "rmem",
-# CASE5-NEXT: "peak_bytes": 198656,
-# CASE5: },
-# CASE5: {
-# CASE5-NOT: "memory_level":
-# CASE5: "memory_level": "smem",
-# CASE5-NEXT: "peak_bytes": 98304,
-# CASE5: }
-# CASE5-NOT: "memory_level":
-# CASE5: ],
-# CASE5: },
-# CASE5: "performance": {
-# CASE5: "timeline": {
-# CASE5: "end_ns": 411403424,
-# CASE5: "start_ns": 0,
-# CASE5: "stride_ns": 0,
-# CASE5: "trips": 1{{$}}
-# CASE5: },
-# CASE5: },
-# CASE5: },
-# CASE5: },
-# CASE5: ],
+# CASE5-NOT: allocation_over_bound{{.*}}
+# CASE5: allocation_over_bound = []
+# CASE5-NOT: allocation_over_bound{{.*}}
+# CASE5-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE5: functions[0].function_records.memory.peaks[0].capacity_bytes = {{.*}}
+# CASE5-NEXT: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE5-NEXT: functions[0].function_records.memory.peaks[0].peak_bytes = 5269475856
+# CASE5-NEXT: functions[0].function_records.memory.peaks[0].persistent_bytes = {{.*}}
+# CASE5-NEXT: functions[0].function_records.memory.peaks[1].capacity_bytes = {{.*}}
+# CASE5-NEXT: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE5-NEXT: functions[0].function_records.memory.peaks[1].peak_bytes = 198656
+# CASE5-NEXT: functions[0].function_records.memory.peaks[1].persistent_bytes = {{.*}}
+# CASE5-NEXT: functions[0].function_records.memory.peaks[2].capacity_bytes = {{.*}}
+# CASE5-NEXT: functions[0].function_records.memory.peaks[2].memory_level = "smem"
+# CASE5-NEXT: functions[0].function_records.memory.peaks[2].peak_bytes = 98304
+# CASE5-NEXT: functions[0].function_records.memory.peaks[2].persistent_bytes = {{.*}}
+# CASE5-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE5: functions[0].function_records.performance.timeline.end_ns = 411403424
+# CASE5: functions[0].function_records.performance.timeline.start_ns = 0
+# CASE5: functions[0].function_records.performance.timeline.stride_ns = 0
+# CASE5: functions[0].function_records.performance.timeline.trips = 1
 
 """Qwen3-1.7B prefill and decode layer fixture.
 

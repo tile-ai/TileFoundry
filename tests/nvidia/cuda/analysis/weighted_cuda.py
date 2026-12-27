@@ -1,27 +1,18 @@
-# RUN: analyze %s:Weighted.scaled --cli-source %s:Weighted.scaled | filecheck %s --check-prefix=CASE0
+# RUN: analyze %s:Weighted.scaled --cli-source %s:Weighted.scaled | filecheck %s --check-prefix=CASE0 --match-full-lines
 
-# CASE0: "allocation_over_bound": [],
-# CASE0: "functions": [
-# CASE0: {
-# CASE0: "function_records": {
-# CASE0: "memory": {
-# CASE0: "peaks": [
-# CASE0: {
-# CASE0-NOT: "memory_level":
-# CASE0: "memory_level": "gmem",
-# CASE0-NEXT: "peak_bytes": 1348,
-# CASE0: },
-# CASE0: {
-# CASE0-NOT: "memory_level":
-# CASE0: "memory_level": "rmem",
-# CASE0-NEXT: "peak_bytes": 8,
-# CASE0: }
-# CASE0-NOT: "memory_level":
-# CASE0: ],
-# CASE0: },
-# CASE0: },
-# CASE0: }
-# CASE0: ],
+# CASE0-NOT: allocation_over_bound{{.*}}
+# CASE0: allocation_over_bound = []
+# CASE0-NOT: allocation_over_bound{{.*}}
+# CASE0-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE0: functions[0].function_records.memory.peaks[0].capacity_bytes = {{.*}}
+# CASE0-NEXT: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE0-NEXT: functions[0].function_records.memory.peaks[0].peak_bytes = 1348
+# CASE0-NEXT: functions[0].function_records.memory.peaks[0].persistent_bytes = {{.*}}
+# CASE0-NEXT: functions[0].function_records.memory.peaks[1].capacity_bytes = {{.*}}
+# CASE0-NEXT: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE0-NEXT: functions[0].function_records.memory.peaks[1].peak_bytes = 8
+# CASE0-NEXT: functions[0].function_records.memory.peaks[1].persistent_bytes = {{.*}}
+# CASE0-NOT: functions[0].function_records.memory.peaks{{.*}}
 
 """The placed weighted product of the core fixtures, declared for a CUDA target."""
 

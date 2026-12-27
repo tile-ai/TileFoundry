@@ -1,18 +1,24 @@
-# RUN: lower %s:WgmmaReturn | filecheck %s --check-prefix=SYNC0
+# RUN: lower %s:WgmmaReturn | filecheck %s --check-prefix=SYNC0 --strict-whitespace --match-full-lines
 
-# SYNC0-NOT: {{T\.(sync|cp_async_commit|cp_async_wait|wgmma_fence|wgmma_commit_group|wgmma_wait_group|fence_proxy_async)\(}}
-# SYNC0: T.fence_proxy_async()
-# SYNC0-NOT: {{T\.(sync|cp_async_commit|cp_async_wait|wgmma_fence|wgmma_commit_group|wgmma_wait_group|fence_proxy_async)\(}}
-# SYNC0: T.sync(cta)
-# SYNC0-NOT: {{T\.(sync|cp_async_commit|cp_async_wait|wgmma_fence|wgmma_commit_group|wgmma_wait_group|fence_proxy_async)\(}}
-# SYNC0: T.wgmma_fence()
-# SYNC0-NOT: {{T\.(sync|cp_async_commit|cp_async_wait|wgmma_fence|wgmma_commit_group|wgmma_wait_group|fence_proxy_async)\(}}
-# SYNC0: T.tiled_mma(
-# SYNC0-NOT: {{T\.(sync|cp_async_commit|cp_async_wait|wgmma_fence|wgmma_commit_group|wgmma_wait_group|fence_proxy_async)\(}}
-# SYNC0: T.wgmma_commit_group()
-# SYNC0-NOT: {{T\.(sync|cp_async_commit|cp_async_wait|wgmma_fence|wgmma_commit_group|wgmma_wait_group|fence_proxy_async)\(}}
-# SYNC0: T.wgmma_wait_group(n=0)
-# SYNC0-NOT: {{T\.(sync|cp_async_commit|cp_async_wait|wgmma_fence|wgmma_commit_group|wgmma_wait_group|fence_proxy_async)\(}}
+# SYNC0-NOT:{{.*T\.(sync|cp_async_commit|cp_async_wait|wgmma_fence|wgmma_commit_group|wgmma_wait_group|fence_proxy_async)\(.*}}
+# SYNC0:    def issue({{.*}}
+# SYNC0:        with Mesh(
+# SYNC0:            (Topology("thread", 128),), layout=(4, 8, 4), names=("warp", "lane8", "lane4")
+# SYNC0:        ) as [[MESH0:[a-zA-Z_][a-zA-Z0-9_]*]]:
+# SYNC0:            T.fence_proxy_async()
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0:            T.sync([[MESH0]])
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0:            T.wgmma_fence()
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0:            T.tiled_mma({{.*}}
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0:            T.wgmma_commit_group()
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0:            T.wgmma_wait_group(n=0)
+# SYNC0:    def gemm({{.*}}
+# SYNC0-NOT:{{ *T\.(sync|cp_async|wgmma|fence_proxy_async).*}}
+# SYNC0:    def gemm_host({{.*}}
 
 """A retained callee returns a WGMMA accumulator before its group completes."""
 

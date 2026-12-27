@@ -1,8 +1,15 @@
-# RUN: lower %s:LaneRows | filecheck %s --check-prefix=SYNC0
+# RUN: lower %s:LaneRows | filecheck %s --check-prefix=SYNC0 --strict-whitespace --match-full-lines
 
-# SYNC0-NOT: T.sync(
-# SYNC0: T.copy(
-# SYNC0-NOT: T.sync(
+# SYNC0-NOT:{{.*}}T.sync({{.*}}
+# SYNC0-NOT:{{.*T\.sync\(.*}}
+# SYNC0:    def gemm({{.*}}
+# SYNC0-NOT:{{.*T\.sync\(.*}}
+# SYNC0:        with Mesh((Topology("cta", 1),), layout=(1,), names=("block",)) as cta:
+# SYNC0-NOT:{{.*T\.sync\(.*}}
+# SYNC0:            with Mesh((Topology("thread", 32),), layout=(32,), names=("lane",)) as scope:
+# SYNC0-NOT:{{.*T\.sync\(.*}}
+# SYNC0:                T.copy({{.*}}
+# SYNC0-NOT:{{.*T\.sync\(.*}}
 
 """Each lane stages its own row through shared memory, in a loop whose trip count is its lane.
 

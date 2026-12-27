@@ -1,13 +1,18 @@
-# RUN: lower %s:SyncCurrentSlice | filecheck %s --check-prefix=SYNC0
+# RUN: lower %s:SyncCurrentSlice | filecheck %s --check-prefix=SYNC0 --strict-whitespace --match-full-lines
 
-# SYNC0: with Mesh(
-# SYNC0: (Topology("thread", 384),), layout=(3, 128), names=("warpgroup", "participant")
-# SYNC0: ) as [[MESH0:[a-zA-Z_][a-zA-Z0-9_]*]]:
-# SYNC0: with Mesh(
-# SYNC0: [[MESH0]][1:], layout=(2, 4, 8, 4), names=("group", "warp", "lane8", "lane4")
-# SYNC0: ) as [[MESH1:[a-zA-Z_][a-zA-Z0-9_]*]]:
-# SYNC0: T.sync([[MESH1]])
-# SYNC0: T.sync([[MESH1]])
+# SYNC0:    def gemm({{.*}}
+# SYNC0:        with Mesh((Topology("cta", 1),), layout=(1,), names=("row",)) as cta:
+# SYNC0:            with Mesh(
+# SYNC0:                (Topology("thread", 384),), layout=(3, 128), names=("warpgroup", "participant")
+# SYNC0:            ) as [[MESH0:[a-zA-Z_][a-zA-Z0-9_]*]]:
+# SYNC0:                with Mesh(
+# SYNC0:                    [[MESH0]][1:], layout=(2, 4, 8, 4), names=("group", "warp", "lane8", "lane4")
+# SYNC0:                ) as [[MESH1:[a-zA-Z_][a-zA-Z0-9_]*]]:
+# SYNC0:                    T.sync([[MESH1]])
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0:                    T.copy({{.*}}
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0:                    T.sync([[MESH1]])
 
 """The consumer warpgroups multiply, stage the result in shared memory and store it, in one slice.
 

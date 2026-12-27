@@ -1,477 +1,270 @@
-# RUN: analyze %s:CapacityExceeded.read --cli-source %s:CapacityExceeded.read | filecheck %s --check-prefix=CASE0
-# RUN: analyze %s:CausalStartReuse.read --cli-source %s:CausalStartReuse.read | filecheck %s --check-prefix=CASE1
-# RUN: analyze %s:InvariantReuse.reuse --cli-source %s:InvariantReuse.reuse --details scopes | filecheck %s --check-prefix=CASE2
-# RUN: analyze %s:OverlappingReads.read --cli-source %s:OverlappingReads.read | filecheck %s --check-prefix=CASE3
-# RUN: analyze %s:PackedDtype.read --cli-source %s:PackedDtype.read | filecheck %s --check-prefix=CASE4
-# RUN: analyze %s:SiblingLoopReuse.read | filecheck %s --check-prefix=CASE5
-# RUN: analyze %s:SlicedView.read --cli-source %s:SlicedView.read | filecheck %s --check-prefix=CASE6
-# RUN: analyze %s:StoreOnly.store --cli-source %s:StoreOnly.store | filecheck %s --check-prefix=CASE7
-# RUN: analyze %s:TruncatedWaveReuse.read --cli-source %s:TruncatedWaveReuse.read | filecheck %s --check-prefix=CASE8
-# RUN: analyze %s:TruncatedWaveReuse.view --cli-source %s:TruncatedWaveReuse.view | filecheck %s --check-prefix=CASE9
-# RUN: analyze %s:WaveTruncation.read --cli-source %s:WaveTruncation.read | filecheck %s --check-prefix=CASE10
+# RUN: analyze %s:CapacityExceeded.read --cli-source %s:CapacityExceeded.read | filecheck %s --check-prefix=CASE0 --match-full-lines
+# RUN: analyze %s:CausalStartReuse.read --cli-source %s:CausalStartReuse.read | filecheck %s --check-prefix=CASE1 --match-full-lines
+# RUN: analyze %s:InvariantReuse.reuse --cli-source %s:InvariantReuse.reuse --details scopes | filecheck %s --check-prefix=CASE2 --match-full-lines
+# RUN: analyze %s:OverlappingReads.read --cli-source %s:OverlappingReads.read | filecheck %s --check-prefix=CASE3 --match-full-lines
+# RUN: analyze %s:PackedDtype.read --cli-source %s:PackedDtype.read | filecheck %s --check-prefix=CASE4 --match-full-lines
+# RUN: analyze %s:SiblingLoopReuse.read | filecheck %s --check-prefix=CASE5 --match-full-lines
+# RUN: analyze %s:SlicedView.read --cli-source %s:SlicedView.read | filecheck %s --check-prefix=CASE6 --match-full-lines
+# RUN: analyze %s:StoreOnly.store --cli-source %s:StoreOnly.store | filecheck %s --check-prefix=CASE7 --match-full-lines
+# RUN: analyze %s:TruncatedWaveReuse.read --cli-source %s:TruncatedWaveReuse.read | filecheck %s --check-prefix=CASE8 --match-full-lines
+# RUN: analyze %s:TruncatedWaveReuse.view --cli-source %s:TruncatedWaveReuse.view | filecheck %s --check-prefix=CASE9 --match-full-lines
+# RUN: analyze %s:WaveTruncation.read --cli-source %s:WaveTruncation.read | filecheck %s --check-prefix=CASE10 --match-full-lines
 
-# CASE0: "allocation_over_bound": [],
-# CASE0: "functions": [
-# CASE0: {
-# CASE0: "function_records": {
-# CASE0: "memory": {
-# CASE0: "peaks": [
-# CASE0: {
-# CASE0-NOT: "memory_level":
-# CASE0: "memory_level": "gmem",
-# CASE0-NEXT: "peak_bytes": 1572864,
-# CASE0: },
-# CASE0: {
-# CASE0-NOT: "memory_level":
-# CASE0: "memory_level": "rmem",
-# CASE0-NEXT: "peak_bytes": 1572864,
-# CASE0: }
-# CASE0-NOT: "memory_level":
-# CASE0: ],
-# CASE0: },
-# CASE0: },
-# CASE0: }
-# CASE0: ],
+# CASE0-NOT: allocation_over_bound{{.*}}
+# CASE0: allocation_over_bound = []
+# CASE0-NOT: allocation_over_bound{{.*}}
+# CASE0-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE0: functions[0].function_records.memory.peaks[0].capacity_bytes = {{.*}}
+# CASE0-NEXT: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE0-NEXT: functions[0].function_records.memory.peaks[0].peak_bytes = 1572864
+# CASE0-NEXT: functions[0].function_records.memory.peaks[0].persistent_bytes = {{.*}}
+# CASE0-NEXT: functions[0].function_records.memory.peaks[1].capacity_bytes = {{.*}}
+# CASE0-NEXT: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE0-NEXT: functions[0].function_records.memory.peaks[1].peak_bytes = 1572864
+# CASE0-NEXT: functions[0].function_records.memory.peaks[1].persistent_bytes = {{.*}}
+# CASE0-NOT: functions[0].function_records.memory.peaks{{.*}}
 
-# CASE1: "allocation_over_bound": [],
-# CASE1: "functions": [
-# CASE1: {
-# CASE1: "function_records": {
-# CASE1: "memory": {
-# CASE1: "peaks": [
-# CASE1: {
-# CASE1-NOT: "memory_level":
-# CASE1: "memory_level": "gmem",
-# CASE1-NEXT: "peak_bytes": 64,
-# CASE1: },
-# CASE1: {
-# CASE1-NOT: "memory_level":
-# CASE1: "memory_level": "rmem",
-# CASE1-NEXT: "peak_bytes": 16,
-# CASE1: }
-# CASE1-NOT: "memory_level":
-# CASE1: ],
-# CASE1: "reuse_windows": [
-# CASE1: {
-# CASE1: "buffer": "x",
-# CASE1: "precision": "unknown",
-# CASE1: "reuse_bytes": null,
-# CASE1: }
-# CASE1: ],
-# CASE1: },
-# CASE1: },
-# CASE1: }
-# CASE1: ],
+# CASE1-NOT: allocation_over_bound{{.*}}
+# CASE1: allocation_over_bound = []
+# CASE1-NOT: allocation_over_bound{{.*}}
+# CASE1-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE1: functions[0].function_records.memory.peaks[0].capacity_bytes = {{.*}}
+# CASE1-NEXT: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE1-NEXT: functions[0].function_records.memory.peaks[0].peak_bytes = 64
+# CASE1-NEXT: functions[0].function_records.memory.peaks[0].persistent_bytes = {{.*}}
+# CASE1-NEXT: functions[0].function_records.memory.peaks[1].capacity_bytes = {{.*}}
+# CASE1-NEXT: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE1-NEXT: functions[0].function_records.memory.peaks[1].peak_bytes = 16
+# CASE1-NEXT: functions[0].function_records.memory.peaks[1].persistent_bytes = {{.*}}
+# CASE1-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE1-NOT: functions[0].function_records.memory.reuse_windows{{.*}}.buffer = "x"
+# CASE1: functions[0].function_records.memory.reuse_windows[0].buffer = "x"
+# CASE1: functions[0].function_records.memory.reuse_windows[0].precision = "unknown"
+# CASE1: functions[0].function_records.memory.reuse_windows[0].reuse_bytes = null
+# CASE1-NOT: functions[0].function_records.memory.reuse_windows{{.*}}.buffer = "x"
 
-# CASE2: "allocation_over_bound": [],
-# CASE2: "details": {
-# CASE2: "InvariantReuse.reuse": {
-# CASE2: "loops": {
-# CASE2: "n": {
-# CASE2-NEXT: "trips": 3,
-# CASE2-NEXT: "variant": {
-# CASE2-NEXT: "loaded": false
-# CASE2: "functions": [
-# CASE2: {
-# CASE2: "calls": [
-# CASE2: {
-# CASE2: "performance": {
-# CASE2: "timeline": {
-# CASE2: "end_ns": 1,
-# CASE2: "start_ns": 0,
-# CASE2: "stride_ns": 0,
-# CASE2: "trips": 1{{$}}
-# CASE2: }
-# CASE2: },
-# CASE2: "value": "result:{{[0-9]+}}"
-# CASE2: },
-# CASE2: {
-# CASE2: "performance": {
-# CASE2: "timeline": {
-# CASE2: "end_ns": 2,
-# CASE2: "start_ns": 1,
-# CASE2: "stride_ns": 2,
-# CASE2: "trips": 12{{$}}
-# CASE2: }
-# CASE2: },
-# CASE2: "value": "loaded:{{[0-9]+}}"
-# CASE2: },
-# CASE2: {
-# CASE2: "performance": {
-# CASE2: "timeline": {
-# CASE2: "end_ns": 3,
-# CASE2: "start_ns": 2,
-# CASE2: "stride_ns": 2,
-# CASE2: "trips": 12{{$}}
-# CASE2: }
-# CASE2: },
-# CASE2: "value": "result_2:{{[0-9]+}}"
-# CASE2: }
-# CASE2: ],
-# CASE2: "function_records": {
-# CASE2: "compute-cost": {
-# CASE2: "flops": {
-# CASE2: "bf16": {
-# CASE2: "logical": 32,
-# CASE2: "per_unit": [
-# CASE2: 96{{$}}
-# CASE2: ],
-# CASE2: "total": 384{{$}}
-# CASE2: }
-# CASE2: },
-# CASE2: },
-# CASE2: "memory": {
-# CASE2: "footprint": {
-# CASE2: "buffers": {
-# CASE2: "x": {
-# CASE2: "gmem": {
-# CASE2: "logical": 16,
-# CASE2: "per_unit": [],
-# CASE2: "total": 192{{$}}
-# CASE2: }
-# CASE2: }
-# CASE2: },
-# CASE2: },
-# CASE2: "peaks": [
-# CASE2: {
-# CASE2-NOT: "memory_level":
-# CASE2: "memory_level": "gmem",
-# CASE2-NEXT: "peak_bytes": 64,
-# CASE2: },
-# CASE2: {
-# CASE2-NOT: "memory_level":
-# CASE2: "memory_level": "rmem",
-# CASE2-NEXT: "peak_bytes": 0,
-# CASE2: },
-# CASE2: {
-# CASE2-NOT: "memory_level":
-# CASE2: "memory_level": "smem",
-# CASE2-NEXT: "peak_bytes": 32,
-# CASE2: }
-# CASE2-NOT: "memory_level":
-# CASE2: ],
-# CASE2: "traffic": {
-# CASE2: "gmem": {
-# CASE2: "logical": {
-# CASE2: "read": 64,
-# CASE2: "write": 0{{$}}
-# CASE2: },
-# CASE2: "per_unit": [
-# CASE2: {
-# CASE2: "read": 192,
-# CASE2: "write": 0{{$}}
-# CASE2: }
-# CASE2: ],
-# CASE2: "total": {
-# CASE2: "read": 768,
-# CASE2: "write": 0{{$}}
-# CASE2: }
-# CASE2: },
-# CASE2: }
-# CASE2: },
-# CASE2: "roofline": {
-# CASE2: "memory_ns": 2{{$}}
-# CASE2: }
-# CASE2: },
-# CASE2: }
-# CASE2: ],
+# CASE2-NOT: allocation_over_bound{{.*}}
+# CASE2: allocation_over_bound = []
+# CASE2-NOT: allocation_over_bound{{.*}}
+# CASE2: details["InvariantReuse.reuse"].loops.n.trips = 3
+# CASE2: details["InvariantReuse.reuse"].loops.n.variant.loaded = false
+# CASE2: functions[0].calls[0].performance.timeline.end_ns = 1
+# CASE2: functions[0].calls[0].performance.timeline.start_ns = 0
+# CASE2: functions[0].calls[0].performance.timeline.stride_ns = 0
+# CASE2: functions[0].calls[0].performance.timeline.trips = 1
+# CASE2: functions[0].calls[0].value = "result:{{[0-9]+}}"
+# CASE2: functions[0].calls[2].performance.timeline.end_ns = 2
+# CASE2: functions[0].calls[2].performance.timeline.start_ns = 1
+# CASE2: functions[0].calls[2].performance.timeline.stride_ns = 2
+# CASE2: functions[0].calls[2].performance.timeline.trips = 12
+# CASE2: functions[0].calls[2].value = "loaded:{{[0-9]+}}"
+# CASE2: functions[0].calls[3].performance.timeline.end_ns = 3
+# CASE2: functions[0].calls[3].performance.timeline.start_ns = 2
+# CASE2: functions[0].calls[3].performance.timeline.stride_ns = 2
+# CASE2: functions[0].calls[3].performance.timeline.trips = 12
+# CASE2: functions[0].calls[3].value = "result_2:{{[0-9]+}}"
+# CASE2-NOT: functions[0].function_records["compute-cost"].flops.bf16{{.*}}
+# CASE2: functions[0].function_records["compute-cost"].flops.bf16.logical = 32
+# CASE2-NEXT: functions[0].function_records["compute-cost"].flops.bf16.per_unit[0] = 96
+# CASE2-NEXT: functions[0].function_records["compute-cost"].flops.bf16.total = 384
+# CASE2-NOT: functions[0].function_records["compute-cost"].flops.bf16{{.*}}
+# CASE2: functions[0].function_records.memory.footprint.buffers.x.gmem.logical = 16
+# CASE2: functions[0].function_records.memory.footprint.buffers.x.gmem.per_unit = []
+# CASE2: functions[0].function_records.memory.footprint.buffers.x.gmem.total = 192
+# CASE2-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE2: functions[0].function_records.memory.peaks[0].capacity_bytes = {{.*}}
+# CASE2-NEXT: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE2-NEXT: functions[0].function_records.memory.peaks[0].peak_bytes = 64
+# CASE2-NEXT: functions[0].function_records.memory.peaks[0].persistent_bytes = {{.*}}
+# CASE2-NEXT: functions[0].function_records.memory.peaks[1].capacity_bytes = {{.*}}
+# CASE2-NEXT: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE2-NEXT: functions[0].function_records.memory.peaks[1].peak_bytes = 0
+# CASE2-NEXT: functions[0].function_records.memory.peaks[1].persistent_bytes = {{.*}}
+# CASE2-NEXT: functions[0].function_records.memory.peaks[2].capacity_bytes = {{.*}}
+# CASE2-NEXT: functions[0].function_records.memory.peaks[2].memory_level = "smem"
+# CASE2-NEXT: functions[0].function_records.memory.peaks[2].peak_bytes = 32
+# CASE2-NEXT: functions[0].function_records.memory.peaks[2].persistent_bytes = {{.*}}
+# CASE2-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE2-NOT: functions[0].function_records.memory.traffic.gmem{{.*}}
+# CASE2: functions[0].function_records.memory.traffic.gmem.logical.read = 64
+# CASE2-NEXT: functions[0].function_records.memory.traffic.gmem.logical.write = 0
+# CASE2-NEXT: functions[0].function_records.memory.traffic.gmem.per_unit[0].read = 192
+# CASE2-NEXT: functions[0].function_records.memory.traffic.gmem.per_unit[0].write = 0
+# CASE2-NEXT: functions[0].function_records.memory.traffic.gmem.total.read = 768
+# CASE2-NEXT: functions[0].function_records.memory.traffic.gmem.total.write = 0
+# CASE2-NOT: functions[0].function_records.memory.traffic.gmem{{.*}}
+# CASE2: functions[0].function_records.roofline.memory_ns = 2
 
-# CASE3: "allocation_over_bound": [],
-# CASE3: "functions": [
-# CASE3: {
-# CASE3: "function_records": {
-# CASE3: "memory": {
-# CASE3: "footprint": {
-# CASE3: "buffers": {
-# CASE3: "x": {
-# CASE3: "gmem": {
-# CASE3: "logical": 24,
-# CASE3: }
-# CASE3: }
-# CASE3: },
-# CASE3: "precision": "exact"
-# CASE3: },
-# CASE3: "peaks": [
-# CASE3: {
-# CASE3-NOT: "memory_level":
-# CASE3: "memory_level": "gmem",
-# CASE3-NEXT: "peak_bytes": 32,
-# CASE3: },
-# CASE3: {
-# CASE3-NOT: "memory_level":
-# CASE3: "memory_level": "rmem",
-# CASE3-NEXT: "peak_bytes": 32,
-# CASE3: }
-# CASE3-NOT: "memory_level":
-# CASE3: ],
-# CASE3: },
-# CASE3: },
-# CASE3: }
-# CASE3: ],
+# CASE3-NOT: allocation_over_bound{{.*}}
+# CASE3: allocation_over_bound = []
+# CASE3-NOT: allocation_over_bound{{.*}}
+# CASE3: functions[0].function_records.memory.footprint.buffers.x.gmem.logical = 24
+# CASE3: functions[0].function_records.memory.footprint.precision = "exact"
+# CASE3-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE3: functions[0].function_records.memory.peaks[0].capacity_bytes = {{.*}}
+# CASE3-NEXT: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE3-NEXT: functions[0].function_records.memory.peaks[0].peak_bytes = 32
+# CASE3-NEXT: functions[0].function_records.memory.peaks[0].persistent_bytes = {{.*}}
+# CASE3-NEXT: functions[0].function_records.memory.peaks[1].capacity_bytes = {{.*}}
+# CASE3-NEXT: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE3-NEXT: functions[0].function_records.memory.peaks[1].peak_bytes = 32
+# CASE3-NEXT: functions[0].function_records.memory.peaks[1].persistent_bytes = {{.*}}
+# CASE3-NOT: functions[0].function_records.memory.peaks{{.*}}
 
-# CASE4: "allocation_over_bound": [],
-# CASE4: "functions": [
-# CASE4: {
-# CASE4: "function_records": {
-# CASE4: "memory": {
-# CASE4: "footprint": {
-# CASE4: "buffers": {
-# CASE4: "x": {
-# CASE4: "gmem": {
-# CASE4: "logical": 5,
-# CASE4: }
-# CASE4: }
-# CASE4: },
-# CASE4: },
-# CASE4: "peaks": [
-# CASE4: {
-# CASE4-NOT: "memory_level":
-# CASE4: "memory_level": "gmem",
-# CASE4-NEXT: "peak_bytes": 5,
-# CASE4: },
-# CASE4: {
-# CASE4-NOT: "memory_level":
-# CASE4: "memory_level": "rmem",
-# CASE4-NEXT: "peak_bytes": 5,
-# CASE4: }
-# CASE4-NOT: "memory_level":
-# CASE4: ],
-# CASE4: },
-# CASE4: },
-# CASE4: }
-# CASE4: ],
+# CASE4-NOT: allocation_over_bound{{.*}}
+# CASE4: allocation_over_bound = []
+# CASE4-NOT: allocation_over_bound{{.*}}
+# CASE4: functions[0].function_records.memory.footprint.buffers.x.gmem.logical = 5
+# CASE4-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE4: functions[0].function_records.memory.peaks[0].capacity_bytes = {{.*}}
+# CASE4-NEXT: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE4-NEXT: functions[0].function_records.memory.peaks[0].peak_bytes = 5
+# CASE4-NEXT: functions[0].function_records.memory.peaks[0].persistent_bytes = {{.*}}
+# CASE4-NEXT: functions[0].function_records.memory.peaks[1].capacity_bytes = {{.*}}
+# CASE4-NEXT: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE4-NEXT: functions[0].function_records.memory.peaks[1].peak_bytes = 5
+# CASE4-NEXT: functions[0].function_records.memory.peaks[1].persistent_bytes = {{.*}}
+# CASE4-NOT: functions[0].function_records.memory.peaks{{.*}}
 
-# CASE5: "allocation_over_bound": [],
-# CASE5: "functions": [
-# CASE5: {
-# CASE5: "function_records": {
-# CASE5: "memory": {
-# CASE5: "peaks": [
-# CASE5: {
-# CASE5-NOT: "memory_level":
-# CASE5: "memory_level": "gmem",
-# CASE5-NEXT: "peak_bytes": 32,
-# CASE5: },
-# CASE5: {
-# CASE5-NOT: "memory_level":
-# CASE5: "memory_level": "rmem",
-# CASE5-NEXT: "peak_bytes": 32,
-# CASE5: }
-# CASE5-NOT: "memory_level":
-# CASE5: ],
-# CASE5: "reuse_windows": [
-# CASE5: {
-# CASE5: "buffer": "x",
-# CASE5: "fits": true,
-# CASE5: "holds_bytes": 16,
-# CASE5: "reuse_bytes": 32,
-# CASE5: "space": "",
-# CASE5: "time": "n"
-# CASE5: }
-# CASE5: ],
-# CASE5: },
-# CASE5: },
-# CASE5: }
-# CASE5: ],
+# CASE5-NOT: allocation_over_bound{{.*}}
+# CASE5: allocation_over_bound = []
+# CASE5-NOT: allocation_over_bound{{.*}}
+# CASE5-NOT: functions[0].function_records.memory.footprint.buffers{{.*}}
+# CASE5: functions[0].function_records.memory.footprint.buffers.x.gmem.logical = {{.*}}
+# CASE5-NEXT: functions[0].function_records.memory.footprint.buffers.x.gmem.per_unit = {{.*}}
+# CASE5-NEXT: functions[0].function_records.memory.footprint.buffers.x.gmem.total = {{.*}}
+# CASE5-NEXT: functions[0].function_records.memory.footprint.buffers.y.gmem.logical = {{.*}}
+# CASE5-NEXT: functions[0].function_records.memory.footprint.buffers.y.gmem.per_unit = {{.*}}
+# CASE5-NEXT: functions[0].function_records.memory.footprint.buffers.y.gmem.total = {{.*}}
+# CASE5-NOT: functions[0].function_records.memory.footprint.buffers{{.*}}
+# CASE5-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE5: functions[0].function_records.memory.peaks[0].capacity_bytes = {{.*}}
+# CASE5-NEXT: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE5-NEXT: functions[0].function_records.memory.peaks[0].peak_bytes = 32
+# CASE5-NEXT: functions[0].function_records.memory.peaks[0].persistent_bytes = {{.*}}
+# CASE5-NEXT: functions[0].function_records.memory.peaks[1].capacity_bytes = {{.*}}
+# CASE5-NEXT: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE5-NEXT: functions[0].function_records.memory.peaks[1].peak_bytes = 32
+# CASE5-NEXT: functions[0].function_records.memory.peaks[1].persistent_bytes = {{.*}}
+# CASE5-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE5-NOT: functions[0].function_records.memory.reuse_windows{{.*}}
+# CASE5: functions[0].function_records.memory.reuse_windows[0].buffer = "x"
+# CASE5-NEXT: functions[0].function_records.memory.reuse_windows[0].fits = true
+# CASE5-NEXT: functions[0].function_records.memory.reuse_windows[0].holds_bytes = 16
+# CASE5-NEXT: functions[0].function_records.memory.reuse_windows[0].precision = {{.*}}
+# CASE5-NEXT: functions[0].function_records.memory.reuse_windows[0].reuse_bytes = 32
+# CASE5-NEXT: functions[0].function_records.memory.reuse_windows[0].space = ""
+# CASE5-NEXT: functions[0].function_records.memory.reuse_windows[0].time = "n"
+# CASE5-NOT: functions[0].function_records.memory.reuse_windows{{.*}}
 
-# CASE6: "allocation_over_bound": [],
-# CASE6: "functions": [
-# CASE6: {
-# CASE6: "function_records": {
-# CASE6: "memory": {
-# CASE6: "footprint": {
-# CASE6: "buffers": {
-# CASE6: "x": {
-# CASE6: "gmem": {
-# CASE6: "logical": 32,
-# CASE6: }
-# CASE6: }
-# CASE6: },
-# CASE6: },
-# CASE6: "peaks": [
-# CASE6: {
-# CASE6-NOT: "memory_level":
-# CASE6: "memory_level": "gmem",
-# CASE6-NEXT: "peak_bytes": 64,
-# CASE6: },
-# CASE6: {
-# CASE6-NOT: "memory_level":
-# CASE6: "memory_level": "rmem",
-# CASE6-NEXT: "peak_bytes": 0,
-# CASE6: },
-# CASE6: {
-# CASE6-NOT: "memory_level":
-# CASE6: "memory_level": "smem",
-# CASE6-NEXT: "peak_bytes": 32,
-# CASE6: }
-# CASE6-NOT: "memory_level":
-# CASE6: ],
-# CASE6: },
-# CASE6: },
-# CASE6: }
-# CASE6: ],
+# CASE6-NOT: allocation_over_bound{{.*}}
+# CASE6: allocation_over_bound = []
+# CASE6-NOT: allocation_over_bound{{.*}}
+# CASE6-NOT: functions[0].function_records.memory.footprint.buffers{{.*}}
+# CASE6: functions[0].function_records.memory.footprint.buffers.x.gmem.logical = 32
+# CASE6-NEXT: functions[0].function_records.memory.footprint.buffers.x.gmem.per_unit = {{.*}}
+# CASE6-NEXT: functions[0].function_records.memory.footprint.buffers.x.gmem.total = {{.*}}
+# CASE6-NOT: functions[0].function_records.memory.footprint.buffers{{.*}}
+# CASE6-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE6: functions[0].function_records.memory.peaks[0].capacity_bytes = {{.*}}
+# CASE6-NEXT: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE6-NEXT: functions[0].function_records.memory.peaks[0].peak_bytes = 64
+# CASE6-NEXT: functions[0].function_records.memory.peaks[0].persistent_bytes = {{.*}}
+# CASE6-NEXT: functions[0].function_records.memory.peaks[1].capacity_bytes = {{.*}}
+# CASE6-NEXT: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE6-NEXT: functions[0].function_records.memory.peaks[1].peak_bytes = 0
+# CASE6-NEXT: functions[0].function_records.memory.peaks[1].persistent_bytes = {{.*}}
+# CASE6-NEXT: functions[0].function_records.memory.peaks[2].capacity_bytes = {{.*}}
+# CASE6-NEXT: functions[0].function_records.memory.peaks[2].memory_level = "smem"
+# CASE6-NEXT: functions[0].function_records.memory.peaks[2].peak_bytes = 32
+# CASE6-NEXT: functions[0].function_records.memory.peaks[2].persistent_bytes = {{.*}}
+# CASE6-NOT: functions[0].function_records.memory.peaks{{.*}}
 
-# CASE7: "allocation_over_bound": [],
-# CASE7: "functions": [
-# CASE7: {
-# CASE7: "function_records": {
-# CASE7: "memory": {
-# CASE7: "footprint": {
-# CASE7: "buffers": {
-# CASE7: "v1": {
-# CASE7: "gmem": {
-# CASE7: "logical": 16,
-# CASE7: }
-# CASE7: }
-# CASE7: },
-# CASE7: },
-# CASE7: "peaks": [
-# CASE7: {
-# CASE7-NOT: "memory_level":
-# CASE7: "memory_level": "gmem",
-# CASE7-NEXT: "peak_bytes": 16,
-# CASE7: },
-# CASE7: {
-# CASE7-NOT: "memory_level":
-# CASE7: "memory_level": "rmem",
-# CASE7-NEXT: "peak_bytes": 16,
-# CASE7: }
-# CASE7-NOT: "memory_level":
-# CASE7: ],
-# CASE7: "traffic": {
-# CASE7: "gmem": {
-# CASE7: "total": {
-# CASE7: "read": 0,
-# CASE7: "write": 16{{$}}
-# CASE7: }
-# CASE7: },
-# CASE7: }
-# CASE7: },
-# CASE7: },
-# CASE7: }
-# CASE7: ],
+# CASE7-NOT: allocation_over_bound{{.*}}
+# CASE7: allocation_over_bound = []
+# CASE7-NOT: allocation_over_bound{{.*}}
+# CASE7-NOT: functions[0].function_records.memory.footprint.buffers{{.*}}
+# CASE7: functions[0].function_records.memory.footprint.buffers.v1.gmem.logical = 16
+# CASE7-NEXT: functions[0].function_records.memory.footprint.buffers.v1.gmem.per_unit = {{.*}}
+# CASE7-NEXT: functions[0].function_records.memory.footprint.buffers.v1.gmem.total = 16
+# CASE7-NOT: functions[0].function_records.memory.footprint.buffers{{.*}}
+# CASE7-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE7: functions[0].function_records.memory.peaks[0].capacity_bytes = {{.*}}
+# CASE7-NEXT: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE7-NEXT: functions[0].function_records.memory.peaks[0].peak_bytes = 16
+# CASE7-NEXT: functions[0].function_records.memory.peaks[0].persistent_bytes = {{.*}}
+# CASE7-NEXT: functions[0].function_records.memory.peaks[1].capacity_bytes = {{.*}}
+# CASE7-NEXT: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE7-NEXT: functions[0].function_records.memory.peaks[1].peak_bytes = 16
+# CASE7-NEXT: functions[0].function_records.memory.peaks[1].persistent_bytes = {{.*}}
+# CASE7-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE7: functions[0].function_records.memory.traffic.gmem.total.read = 0
+# CASE7: functions[0].function_records.memory.traffic.gmem.total.write = 16
 
-# CASE8: "allocation_over_bound": [],
-# CASE8: "functions": [
-# CASE8: {
-# CASE8: "function_records": {
-# CASE8: "memory": {
-# CASE8: "footprint": {
-# CASE8: "buffers": {
-# CASE8: "view::viewed:{{[0-9]+}}": {
-# CASE8: "gmem": {
-# CASE8: "logical": 32,
-# CASE8: "total": 64{{$}}
-# CASE8: }
-# CASE8: }
-# CASE8: },
-# CASE8: },
-# CASE8: "peaks": [
-# CASE8: {
-# CASE8-NOT: "memory_level":
-# CASE8: "memory_level": "gmem",
-# CASE8-NEXT: "peak_bytes": 96,
-# CASE8: },
-# CASE8: {
-# CASE8-NOT: "memory_level":
-# CASE8: "memory_level": "rmem",
-# CASE8-NEXT: "peak_bytes": 32,
-# CASE8: }
-# CASE8-NOT: "memory_level":
-# CASE8: ],
-# CASE8: "reuse_windows": [
-# CASE8: {
-# CASE8: "buffer": "view::viewed:{{[0-9]+}}",
-# CASE8: "fits": true,
-# CASE8: "holds_bytes": 32,
-# CASE8: "reuse_bytes": 4192,
-# CASE8: "space": "cta.i",
-# CASE8: "time": ""
-# CASE8: }
-# CASE8: ],
-# CASE8: "traffic": {
-# CASE8: "gmem": {
-# CASE8: "total": {
-# CASE8: "read": 8192,
-# CASE8: "write": 0{{$}}
-# CASE8: }
-# CASE8: },
-# CASE8: }
-# CASE8: },
-# CASE8: "roofline": {
-# CASE8: "memory_ns": 1{{$}}
-# CASE8: }
-# CASE8: },
-# CASE8: },
-# CASE8: ],
+# CASE8-NOT: allocation_over_bound{{.*}}
+# CASE8: allocation_over_bound = []
+# CASE8-NOT: allocation_over_bound{{.*}}
+# CASE8-NOT: functions[0].function_records.memory.footprint.buffers{{.*}}
+# CASE8: functions[0].function_records.memory.footprint.buffers["view::viewed:11"].gmem.logical = 32
+# CASE8-NEXT: functions[0].function_records.memory.footprint.buffers["view::viewed:11"].gmem.per_unit = {{.*}}
+# CASE8-NEXT: functions[0].function_records.memory.footprint.buffers["view::viewed:11"].gmem.total = 64
+# CASE8-NOT: functions[0].function_records.memory.footprint.buffers{{.*}}
+# CASE8-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE8: functions[0].function_records.memory.peaks[0].capacity_bytes = {{.*}}
+# CASE8-NEXT: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE8-NEXT: functions[0].function_records.memory.peaks[0].peak_bytes = 96
+# CASE8-NEXT: functions[0].function_records.memory.peaks[0].persistent_bytes = {{.*}}
+# CASE8-NEXT: functions[0].function_records.memory.peaks[1].capacity_bytes = {{.*}}
+# CASE8-NEXT: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE8-NEXT: functions[0].function_records.memory.peaks[1].peak_bytes = 32
+# CASE8-NEXT: functions[0].function_records.memory.peaks[1].persistent_bytes = {{.*}}
+# CASE8-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE8-NOT: functions[0].function_records.memory.reuse_windows{{.*}}
+# CASE8: functions[0].function_records.memory.reuse_windows[0].buffer = "view::viewed:11"
+# CASE8-NEXT: functions[0].function_records.memory.reuse_windows[0].fits = true
+# CASE8-NEXT: functions[0].function_records.memory.reuse_windows[0].holds_bytes = 32
+# CASE8-NEXT: functions[0].function_records.memory.reuse_windows[0].precision = {{.*}}
+# CASE8-NEXT: functions[0].function_records.memory.reuse_windows[0].reuse_bytes = 4192
+# CASE8-NEXT: functions[0].function_records.memory.reuse_windows[0].space = "cta.i"
+# CASE8-NEXT: functions[0].function_records.memory.reuse_windows[0].time = ""
+# CASE8-NOT: functions[0].function_records.memory.reuse_windows{{.*}}
+# CASE8: functions[0].function_records.memory.traffic.gmem.total.read = 8192
+# CASE8: functions[0].function_records.memory.traffic.gmem.total.write = 0
+# CASE8: functions[0].function_records.roofline.memory_ns = 1
 
-# CASE9: "allocation_over_bound": [],
-# CASE9: "functions": [
-# CASE9: {
-# CASE9: "function_records": {
-# CASE9: "memory": {
-# CASE9: "peaks": [
-# CASE9: {
-# CASE9-NOT: "memory_level":
-# CASE9: "memory_level": "gmem",
-# CASE9-NEXT: "peak_bytes": 96,
-# CASE9: },
-# CASE9: {
-# CASE9-NOT: "memory_level":
-# CASE9: "memory_level": "rmem",
-# CASE9-NEXT: "peak_bytes": 0,
-# CASE9: }
-# CASE9-NOT: "memory_level":
-# CASE9: ],
-# CASE9: },
-# CASE9: },
-# CASE9: }
-# CASE9: ],
+# CASE9-NOT: allocation_over_bound{{.*}}
+# CASE9: allocation_over_bound = []
+# CASE9-NOT: allocation_over_bound{{.*}}
+# CASE9-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE9: functions[0].function_records.memory.peaks[0].capacity_bytes = {{.*}}
+# CASE9-NEXT: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE9-NEXT: functions[0].function_records.memory.peaks[0].peak_bytes = 96
+# CASE9-NEXT: functions[0].function_records.memory.peaks[0].persistent_bytes = {{.*}}
+# CASE9-NEXT: functions[0].function_records.memory.peaks[1].capacity_bytes = {{.*}}
+# CASE9-NEXT: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE9-NEXT: functions[0].function_records.memory.peaks[1].peak_bytes = 0
+# CASE9-NEXT: functions[0].function_records.memory.peaks[1].persistent_bytes = {{.*}}
+# CASE9-NOT: functions[0].function_records.memory.peaks{{.*}}
 
-# CASE10: "allocation_over_bound": [],
-# CASE10: "functions": [
-# CASE10: {
-# CASE10: "function_records": {
-# CASE10: "memory": {
-# CASE10: "footprint": {
-# CASE10: "buffers": {
-# CASE10: "x": {
-# CASE10: "gmem": {
-# CASE10: "logical": 1056,
-# CASE10: "per_unit": [],
-# CASE10: "total": 2112{{$}}
-# CASE10: }
-# CASE10: }
-# CASE10: },
-# CASE10: },
-# CASE10: "peaks": [
-# CASE10: {
-# CASE10-NOT: "memory_level":
-# CASE10: "memory_level": "gmem",
-# CASE10-NEXT: "peak_bytes": 2048,
-# CASE10: },
-# CASE10: {
-# CASE10-NOT: "memory_level":
-# CASE10: "memory_level": "rmem",
-# CASE10-NEXT: "peak_bytes": 8,
-# CASE10: }
-# CASE10-NOT: "memory_level":
-# CASE10: ],
-# CASE10: "traffic": {
-# CASE10: "gmem": {
-# CASE10: "total": {
-# CASE10: "read": 2048,
-# CASE10: "write": 0{{$}}
-# CASE10: }
-# CASE10: },
-# CASE10: }
-# CASE10: },
-# CASE10: "roofline": {
-# CASE10: "memory_ns": 1{{$}}
-# CASE10: }
-# CASE10: },
-# CASE10: }
-# CASE10: ],
+# CASE10-NOT: allocation_over_bound{{.*}}
+# CASE10: allocation_over_bound = []
+# CASE10-NOT: allocation_over_bound{{.*}}
+# CASE10: functions[0].function_records.memory.footprint.buffers.x.gmem.logical = 1056
+# CASE10: functions[0].function_records.memory.footprint.buffers.x.gmem.per_unit = []
+# CASE10: functions[0].function_records.memory.footprint.buffers.x.gmem.total = 2112
+# CASE10-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE10: functions[0].function_records.memory.peaks[0].capacity_bytes = {{.*}}
+# CASE10-NEXT: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE10-NEXT: functions[0].function_records.memory.peaks[0].peak_bytes = 2048
+# CASE10-NEXT: functions[0].function_records.memory.peaks[0].persistent_bytes = {{.*}}
+# CASE10-NEXT: functions[0].function_records.memory.peaks[1].capacity_bytes = {{.*}}
+# CASE10-NEXT: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE10-NEXT: functions[0].function_records.memory.peaks[1].peak_bytes = 8
+# CASE10-NEXT: functions[0].function_records.memory.peaks[1].persistent_bytes = {{.*}}
+# CASE10-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE10: functions[0].function_records.memory.traffic.gmem.total.read = 2048
+# CASE10: functions[0].function_records.memory.traffic.gmem.total.write = 0
+# CASE10: functions[0].function_records.roofline.memory_ns = 1
 
 """Small placed programs whose analysis results fit in handwritten arithmetic."""
 

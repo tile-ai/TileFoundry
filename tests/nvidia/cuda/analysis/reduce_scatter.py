@@ -1,24 +1,20 @@
-# RUN: analyze %s:ReduceScatter --cli-source %s:ReduceScatter | filecheck %s --check-prefix=CASE0
-# RUN: tilefoundry analyze %s:ReduceScatter --roofline --performance --topology gpu | filecheck %s --check-prefix=GPU
+# RUN: analyze %s:ReduceScatter --cli-source %s:ReduceScatter | filecheck %s --check-prefix=CASE0 --match-full-lines
+# RUN: analyze %s:ReduceScatter --topology gpu | filecheck %s --check-prefix=GPU --match-full-lines
 
-# CASE0: "allocation_over_bound": [],
-# CASE0: "functions": [
-# CASE0: {
-# CASE0: "function_records": {
-# CASE0: "memory": {
-# CASE0: "peaks": [
-# CASE0: {
-# CASE0-NOT: "memory_level":
-# CASE0: "memory_level": "gmem",
-# CASE0-NEXT: "peak_bytes": 294912,
-# CASE0: }
-# CASE0-NOT: "memory_level":
-# CASE0: ],
-# CASE0: },
-# CASE0: },
-# CASE0: }
-# CASE0: ],
-# GPU: roofline ideal-ns=510 bound-by=communication
+# GPU: functions[0].calls[0].performance.timeline.end_ns = 510
+# GPU-NEXT: functions[0].calls[0].performance.timeline.start_ns = 0
+# GPU: functions[0].calls[0].roofline.communication_ns = 510
+
+
+# CASE0-NOT: allocation_over_bound{{.*}}
+# CASE0: allocation_over_bound = []
+# CASE0-NOT: allocation_over_bound{{.*}}
+# CASE0-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE0: functions[0].function_records.memory.peaks[0].capacity_bytes = {{.*}}
+# CASE0-NEXT: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE0-NEXT: functions[0].function_records.memory.peaks[0].peak_bytes = 294912
+# CASE0-NEXT: functions[0].function_records.memory.peaks[0].persistent_bytes = {{.*}}
+# CASE0-NOT: functions[0].function_records.memory.peaks{{.*}}
 
 """One ReduceScatter over the NVLink of eight GPUs."""
 

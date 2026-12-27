@@ -1,10 +1,37 @@
-# RUN: lower %s:CarryCopies | filecheck %s --check-prefix=SYNC0
+# RUN: lower %s:CarryCopies | filecheck %s --check-prefix=SYNC0 --strict-whitespace --match-full-lines
 
-# SYNC0: T.tiled_mma(
-# SYNC0: T.sync([[MESH0:[a-zA-Z_][a-zA-Z0-9_]*]])
-# SYNC0: T.copy(
-# SYNC0: T.copy(
-# SYNC0: T.copy(
+# SYNC0:    def gemm({{.*}}
+# SYNC0:        with Mesh((Topology("cta", 1),), layout=(1,), names=("block",)) as cta:
+# SYNC0:            with Mesh(
+# SYNC0:                (Topology("thread", 384),), layout=(3, 128), names=("warpgroup", "participant")
+# SYNC0:            ) as [[MESH0:[a-zA-Z_][a-zA-Z0-9_]*]]:
+# SYNC0:                for k in range(0, 64, 16):
+# SYNC0:                    with Mesh(
+# SYNC0:                        [[MESH0]][1:], layout=(2, 4, 8, 4), names=("group", "warp", "lane8", "lane4")
+# SYNC0:                    ) as scope_4:
+# SYNC0:                        T.tiled_mma({{.*}}
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0:                    T.wgmma_commit_group()
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0:                    T.wgmma_wait_group(n=0)
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0:                    T.sync([[MESH0]])
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0:                    with Mesh(
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0:                        (Topology("thread", 384),), layout=((1,), (1,)), names=("writer",)
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0:                    ) as threads_6:
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0:                        T.copy({{.*}}
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0:                    with Mesh(
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0:                        (Topology("thread", 384),), layout=((1,), (1,)), names=("writer",)
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0:                    ) as threads_7:
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0:                        T.copy({{.*}}
 
 """TMA loads into a ring at the end of each iteration, carried to the next iteration's WGMMA.
 

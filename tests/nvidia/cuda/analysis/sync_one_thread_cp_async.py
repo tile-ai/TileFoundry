@@ -1,11 +1,30 @@
-# RUN: lower %s:OneThreadCpAsync | filecheck %s --check-prefix=SYNC0
+# RUN: lower %s:OneThreadCpAsync | filecheck %s --check-prefix=SYNC0 --strict-whitespace --match-full-lines
 
-# SYNC0-NOT: T.sync(
-# SYNC0: T.copy_async(
-# SYNC0: T.cp_async_commit()
-# SYNC0: T.cp_async_wait(n=0)
-# SYNC0: T.copy(
-# SYNC0-NOT: T.sync(
+# SYNC0-NOT:{{.*}}T.sync({{.*}}
+# SYNC0-NOT:{{.*T\.sync\(.*}}
+# SYNC0:    def gemm({{.*}}
+# SYNC0-NOT:{{.*T\.sync\(.*}}
+# SYNC0:        with Mesh((Topology("cta", 1),), layout=(1,), names=("block",)) as cta:
+# SYNC0-NOT:{{.*T\.sync\(.*}}
+# SYNC0:            with Mesh((Topology("thread", 32),), layout=(32,), names=("lane",)) as [[MESH0:[a-zA-Z_][a-zA-Z0-9_]*]]:
+# SYNC0-NOT:{{.*T\.sync\(.*}}
+# SYNC0:                with [[MESH0]][:1] as scope_1:
+# SYNC0-NOT:{{.*T\.sync\(.*}}
+# SYNC0:                    T.copy_async({{.*}}
+# SYNC0-NOT:{{.*T\.sync\(.*}}
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0-NOT:{{.*T\.sync\(.*}}
+# SYNC0:                    T.cp_async_commit()
+# SYNC0-NOT:{{.*T\.sync\(.*}}
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0-NOT:{{.*T\.sync\(.*}}
+# SYNC0:                    T.cp_async_wait(n=0)
+# SYNC0-NOT:{{.*T\.sync\(.*}}
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0-NOT:{{.*T\.sync\(.*}}
+# SYNC0:                    T.copy({{.*}}
+# SYNC0-NOT:{{.*T\.sync\(.*}}
+# SYNC0-NOT:{{.*}}T.sync({{.*}}
 
 """One thread lands a row through cp.async and reads it back.
 

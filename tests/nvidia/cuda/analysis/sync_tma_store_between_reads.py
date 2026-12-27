@@ -1,10 +1,17 @@
-# RUN: lower %s:TmaStoreBetweenReads | filecheck %s --check-prefix=SYNC0
+# RUN: lower %s:TmaStoreBetweenReads | filecheck %s --check-prefix=SYNC0 --strict-whitespace --match-full-lines
 
-# SYNC0: T.fence_proxy_async(storage="gmem")
-# SYNC0: T.sync([[MESH0:[a-zA-Z_][a-zA-Z0-9_]*]])
-# SYNC0: T.cuda.copy_async_tensor_store(
-# SYNC0: T.sync([[MESH0]])
-# SYNC0: T.copy(
+# SYNC0:    def kernel({{.*}}
+# SYNC0:        with Mesh((Topology("cta", 1),), layout=(1,), names=("block",)) as cta:
+# SYNC0:            with Mesh((Topology("thread", 32),), layout=(32,), names=("lane",)) as [[MESH0:[a-zA-Z_][a-zA-Z0-9_]*]]:
+# SYNC0:                T.fence_proxy_async(storage="gmem")
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0:                T.sync([[MESH0]])
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0:                T.cuda.copy_async_tensor_store({{.*}}
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0:                T.sync([[MESH0]])
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0:                T.copy({{.*}}
 
 """A tensor-map store between two plain reads of the global tile it overwrites.
 

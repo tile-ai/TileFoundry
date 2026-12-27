@@ -1,42 +1,28 @@
-# RUN: analyze %s:CallChain | filecheck %s --check-prefix=CASE0
+# RUN: analyze %s:CallChain | filecheck %s --check-prefix=CASE0 --match-full-lines
 # RUN: tilefoundry autodiff %s:CallChain %t.py --wrt x,w
+# RUN: as_script %t.py:CallChainForward %t.py:CallChainBackward > %t.reprinted.py
+# RUN: diff %t.py %t.reprinted.py
 # RUN: gradients %s:CallChain %t.py:CallChainForward %t.py:CallChainBackward --wrt x,w --rtol 0.0001 --atol 0.00001
 # RUN: roundtrip %t.py:CallChainForward
-# RUN: analyze %t.py:CallChainForward | filecheck %s --check-prefix=CASE0FORWARD
+# RUN: analyze %t.py:CallChainForward | filecheck %s --check-prefix=CASE0FORWARD --match-full-lines
 # RUN: roundtrip %t.py:CallChainBackward
-# RUN: analyze %t.py:CallChainBackward | filecheck %s --check-prefix=CASE0BACKWARD
+# RUN: analyze %t.py:CallChainBackward | filecheck %s --check-prefix=CASE0BACKWARD --match-full-lines
 
-# CASE0: "allocation_over_bound": [],
-# CASE0: "functions": [
-# CASE0: {
-# CASE0: "function_records": {
-# CASE0: "memory": {
-# CASE0: "peaks": [
-# CASE0: {
-# CASE0-NOT: "memory_level":
-# CASE0: "memory_level": "gmem",
-# CASE0-NEXT: "peak_bytes": 2048,
-# CASE0: }
-# CASE0-NOT: "memory_level":
-# CASE0: ],
-# CASE0: },
-# CASE0: },
-# CASE0: },
-# CASE0: ],
+# CASE0-NOT: allocation_over_bound{{.*}}
+# CASE0: allocation_over_bound = []
+# CASE0-NOT: allocation_over_bound{{.*}}
+# CASE0-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE0: functions[0].function_records.memory.peaks[0].capacity_bytes = {{.*}}
+# CASE0-NEXT: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE0-NEXT: functions[0].function_records.memory.peaks[0].peak_bytes = 2048
+# CASE0-NEXT: functions[0].function_records.memory.peaks[0].persistent_bytes = {{.*}}
+# CASE0-NOT: functions[0].function_records.memory.peaks{{.*}}
 
-# CASE0FORWARD: "function_records": {
-# CASE0FORWARD: "memory": {
-# CASE0FORWARD: "peaks": [
-# CASE0FORWARD-NOT: "memory_level":
-# CASE0FORWARD: "memory_level": "gmem",
-# CASE0FORWARD-NEXT: "peak_bytes": 2820,
+# CASE0FORWARD: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE0FORWARD: functions[0].function_records.memory.peaks[0].peak_bytes = 2820
 
-# CASE0BACKWARD: "function_records": {
-# CASE0BACKWARD: "memory": {
-# CASE0BACKWARD: "peaks": [
-# CASE0BACKWARD-NOT: "memory_level":
-# CASE0BACKWARD: "memory_level": "gmem",
-# CASE0BACKWARD-NEXT: "peak_bytes": 5648,
+# CASE0BACKWARD: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE0BACKWARD: functions[0].function_records.memory.peaks[0].peak_bytes = 5648
 
 """A function that calls a function that calls a function, on two H200s.
 

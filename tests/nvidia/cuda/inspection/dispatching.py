@@ -1,6 +1,7 @@
 # RUN: as_script %s:_Dispatching | filecheck %s
 
-# CHECK: @dispatch.specialize(
+# CHECK: ConstTensor[
+# CHECK: @dispatch.specialize(pattern.Range("n_print", 1, 8))
 # CHECK: leaf(x)
 
 from tilefoundry.dsl import *

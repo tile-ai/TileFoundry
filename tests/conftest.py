@@ -266,6 +266,13 @@ class Program(pytest.Item):
             words.pop(0)
         merged = "2>&1" in words
         words = [word.replace("%s", str(self.path)).replace("%t", str(temporary)) for word in words if word != "2>&1"]
+        destination = None
+        if ">" in words:
+            redirect = words.index(">")
+            if redirect != len(words) - 2:
+                raise ValueError("redirection must end a command")
+            destination = Path(words[-1])
+            words = words[:redirect]
         stdout, stderr = StringIO(), StringIO()
         status = 0
         with redirect_stdout(stdout), redirect_stderr(stderr):
@@ -276,6 +283,13 @@ class Program(pytest.Item):
                     status = result.returncode
                     print(result.stdout, end="")
                     print(result.stderr, end="", file=sys.stderr)
+                elif name == "diff":
+                    from difflib import unified_diff
+
+                    left, right = (Path(argument).read_text() for argument in arguments)
+                    if left != right:
+                        status = 1
+                        print("".join(unified_diff(left.splitlines(True), right.splitlines(True))), end="")
                 elif name == "filecheck":
                     from tests._filecheck import check
 
@@ -300,6 +314,8 @@ class Program(pytest.Item):
                             index += 1
                     if dims:
                         keywords["dims"] = source.bind_dims(dims)
+                    if name == "as_script" and len(positional) > 1:
+                        positional = [tuple(positional)]
                     result = functions[name](*positional, **keywords)
                     if isinstance(result, core.Module):
                         print(inspection.as_script(result), end="")
@@ -309,6 +325,9 @@ class Program(pytest.Item):
                 status = 1
                 print(f"{type(error).__name__}: {error}", file=sys.stderr)
         output = stdout.getvalue() + (stderr.getvalue() if merged else "")
+        if destination is not None:
+            destination.write_text(output)
+            output = ""
         if (status == 0) == negate:
             raise AssertionError(f"RUN command failed: {command}\n{stdout.getvalue()}{stderr.getvalue()}")
         return output

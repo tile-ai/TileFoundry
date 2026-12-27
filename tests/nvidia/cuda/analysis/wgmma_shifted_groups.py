@@ -1,10 +1,14 @@
-# RUN: lower %s:ShiftedGroups | filecheck %s --check-prefix=SYNC0
+# RUN: lower %s:ShiftedGroups | filecheck %s --check-prefix=SYNC0 --strict-whitespace --match-full-lines
 
-# SYNC0: with Mesh((Topology("thread", 384),), layout=(384,), names=("t",)) as [[MESH0:[a-zA-Z_][a-zA-Z0-9_]*]]:
-# SYNC0: with Mesh(
-# SYNC0: [[MESH0]][128:], layout=(2, 4, 8, 4), names=("group", "warp", "lane8", "lane4")
-# SYNC0: ) as [[MESH1:[a-zA-Z_][a-zA-Z0-9_]*]]:
-# SYNC0: T.tiled_mma(
+# SYNC0:    def gemm({{.*}}
+# SYNC0:        with Mesh((Topology("cta", 1),), layout=(1,), names=("block",)) as cta:
+# SYNC0:            with Mesh((Topology("thread", 384),), layout=(384,), names=("t",)) as [[MESH0:[a-zA-Z_][a-zA-Z0-9_]*]]:
+# SYNC0:                with Mesh(
+# SYNC0:                    [[MESH0]][128:], layout=(2, 4, 8, 4), names=("group", "warp", "lane8", "lane4")
+# SYNC0:                ) as [[MESH1:[a-zA-Z_][a-zA-Z0-9_]*]]:
+# SYNC0:                    [[ACC:[a-zA-Z_][a-zA-Z0-9_]*]] = T.tensor_view({{\n[^\n]*\n}}                        layout={{.*}} @ {[[MESH1]].group @ V()},
+# SYNC0:                    T.tiled_mma({{.*}}
+# SYNC0-NEXT:                        [[ACC]],
 
 """``schedule/hir/wgmma_b_mn_major_grouped_n64.py`` with its two warpgroups at threads 128 to 383.
 

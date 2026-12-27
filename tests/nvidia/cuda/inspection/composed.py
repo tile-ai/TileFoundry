@@ -1,11 +1,12 @@
 # RUN: roundtrip %s:_Composed | filecheck %s
 
+# CHECK-NOT: .run(
 # CHECK: class Expert:
 # CHECK: first = Expert
 # CHECK-NEXT: second = Expert
 # CHECK: def fused(
-# CHECK: [[FIRST:v[0-9]+]] = first(x)
-# CHECK-NEXT: [[SECOND:v[0-9]+]] = second(x)
+# CHECK: {{v[0-9]+}} = first(x)
+# CHECK-NEXT: {{v[0-9]+}} = second(x)
 # CHECK-NOT: .run(
 
 from tests.nvidia.cuda.fixtures.logical.hir_composition import Expert

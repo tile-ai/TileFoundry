@@ -1,18 +1,36 @@
-# RUN: lower %s:WgmmaRs | filecheck %s --check-prefix=SYNC0
+# RUN: lower %s:WgmmaRs | filecheck %s --check-prefix=SYNC0 --strict-whitespace --match-full-lines
 
-# SYNC0: T.wgmma_commit_group()
-# SYNC0: T.wgmma_wait_group(n=0)
-# SYNC0: T.copy(
-# SYNC0: T.wgmma_fence()
-# SYNC0: T.tiled_mma(
-# SYNC0: T.wgmma_fence()
-# SYNC0: T.tiled_mma(
-# SYNC0: T.wgmma_fence()
-# SYNC0: T.tiled_mma(
-# SYNC0: T.wgmma_fence()
-# SYNC0: T.tiled_mma(
-# SYNC0: T.wgmma_commit_group()
-# SYNC0: T.wgmma_wait_group(n=0)
+# SYNC0:    def gemm({{.*}}
+# SYNC0:        with Mesh((Topology("cta", 1),), layout=(1,), names=("block",)) as cta:
+# SYNC0:            with Mesh(
+# SYNC0:                (Topology("thread", 128),), layout=(4, 8, 4), names=("warp", "lane8", "lane4")
+# SYNC0:            ) as scope:
+# SYNC0:                for _k in range(0, 2, 1):
+# SYNC0:                    T.wgmma_commit_group()
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0:                    T.wgmma_wait_group(n=0)
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0:                    T.copy({{.*}}
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0:                    T.wgmma_fence()
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0:                    T.tiled_mma({{.*}}
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0:                    T.wgmma_fence()
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0:                    T.tiled_mma({{.*}}
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0:                    T.wgmma_fence()
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0:                    T.tiled_mma({{.*}}
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0:                    T.wgmma_fence()
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0:                    T.tiled_mma({{.*}}
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0:                T.wgmma_commit_group()
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0:                T.wgmma_wait_group(n=0)
 
 """An RS WGMMA issues four times and shares A with an ordinary register copy."""
 

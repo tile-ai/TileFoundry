@@ -1,20 +1,30 @@
-# RUN: lower %s:NestedSubsets | filecheck %s --check-prefix=SYNC0
+# RUN: lower %s:NestedSubsets | filecheck %s --check-prefix=SYNC0 --strict-whitespace --match-full-lines
 
-# SYNC0-NOT: {{T\.(sync|cp_async_commit|cp_async_wait|wgmma_fence|wgmma_commit_group|wgmma_wait_group|fence_proxy_async)\(}}
-# SYNC0: with Mesh((Topology("thread", 64),), layout=(64,), names=("t",)) as [[MESH0:[a-zA-Z_][a-zA-Z0-9_]*]]:
-# SYNC0-NOT: {{T\.(sync|cp_async_commit|cp_async_wait|wgmma_fence|wgmma_commit_group|wgmma_wait_group|fence_proxy_async)\(}}
-# SYNC0: T.sync([[MESH1:[a-zA-Z_][a-zA-Z0-9_]*]])
-# SYNC0-NOT: {{T\.(sync|cp_async_commit|cp_async_wait|wgmma_fence|wgmma_commit_group|wgmma_wait_group|fence_proxy_async)\(}}
-# SYNC0: T.copy(
-# SYNC0-NOT: {{T\.(sync|cp_async_commit|cp_async_wait|wgmma_fence|wgmma_commit_group|wgmma_wait_group|fence_proxy_async)\(}}
-# SYNC0: T.sync([[MESH1]])
-# SYNC0-NOT: {{T\.(sync|cp_async_commit|cp_async_wait|wgmma_fence|wgmma_commit_group|wgmma_wait_group|fence_proxy_async)\(}}
-# SYNC0: T.copy(
-# SYNC0-NOT: {{T\.(sync|cp_async_commit|cp_async_wait|wgmma_fence|wgmma_commit_group|wgmma_wait_group|fence_proxy_async)\(}}
-# SYNC0: T.sync([[MESH0]])
-# SYNC0-NOT: {{T\.(sync|cp_async_commit|cp_async_wait|wgmma_fence|wgmma_commit_group|wgmma_wait_group|fence_proxy_async)\(}}
-# SYNC0: T.copy(
-# SYNC0-NOT: {{T\.(sync|cp_async_commit|cp_async_wait|wgmma_fence|wgmma_commit_group|wgmma_wait_group|fence_proxy_async)\(}}
+# SYNC0-NOT:{{.*T\.(sync|cp_async_commit|cp_async_wait|wgmma_fence|wgmma_commit_group|wgmma_wait_group|fence_proxy_async)\(.*}}
+# SYNC0:    def gemm({{.*}}
+# SYNC0:        with Mesh((Topology("cta", 1),), layout=(1,), names=("b",)) as cta:
+# SYNC0:            with Mesh((Topology("thread", 64),), layout=(64,), names=("t",)) as [[MESH0:[a-zA-Z_][a-zA-Z0-9_]*]]:
+# SYNC0:                with [[MESH0]][:32] as [[MESH1:[a-zA-Z_][a-zA-Z0-9_]*]]:
+# SYNC0:                    for _row in range(0, 2, 1):
+# SYNC0:                        T.sync([[MESH1]])
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0:                        with [[MESH0]][:1] as scope_2:
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0:                            T.copy({{.*}}
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0:                        T.sync([[MESH1]])
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0:                        with [[MESH0]][1:2] as scope_3:
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0:                            T.copy({{.*}}
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0:                T.sync([[MESH0]])
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0:                with [[MESH0]][32:] as scope_4:
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0:                    for _row_2 in range(0, 2, 1):
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0:                        T.copy({{.*}}
 
 """A handoff in a loop on the first half of the threads, a read in a loop on the second half.
 

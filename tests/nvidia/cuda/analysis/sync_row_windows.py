@@ -1,10 +1,23 @@
-# RUN: lower %s:RowWindows | filecheck %s --check-prefix=SYNC0
+# RUN: lower %s:RowWindows | filecheck %s --check-prefix=SYNC0 --strict-whitespace --match-full-lines
 
-# SYNC0: T.copy_async(
-# SYNC0: {{^}}[[READIND0: *]]T.cp_async_commit()
-# SYNC0-NEXT: {{^}}[[READIND0]]T.cp_async_wait(n=0)
-# SYNC0-NEXT: {{^}}[[READIND0]]T.sync([[MESH0:[a-zA-Z_][a-zA-Z0-9_]*]])
-# SYNC0: T.copy(
+# SYNC0:    def gemm({{.*}}
+# SYNC0:        with Mesh((Topology("cta", 1),), layout=(1,), names=("block",)) as cta:
+# SYNC0:            with Mesh((Topology("thread", 8),), layout=(8,), names=("row",)) as [[MESH0:[a-zA-Z_][a-zA-Z0-9_]*]]:
+# SYNC0:                T.copy_async({{.*}}
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0:                T.cp_async_commit()
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0:                T.cp_async_wait(n=0)
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0:                T.sync([[MESH0]])
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0:                with Mesh(
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0:                    (Topology("thread", 8),), layout=((1,), (1,)), names=("writer",)
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0:                ) as threads_2:
+# SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC0:                    T.copy({{.*}}
 
 """Each of 8 threads lands its own row of x through cp.async, then reads one column in halves.
 

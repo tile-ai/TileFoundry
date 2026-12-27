@@ -2,35 +2,25 @@
 
 # TOPOLOGY: topologies=(Topology("cta", 128),)
 
-# RUN: analyze %s:FlashSplitKDecode.flash_split_k_decode --dim ctx=128 | filecheck %s --check-prefix=CASE0
+# RUN: analyze %s:FlashSplitKDecode.flash_split_k_decode --dim ctx=128 | filecheck %s --check-prefix=CASE0 --match-full-lines
 
-# CASE0: "allocation_over_bound": [],
-# CASE0: "functions": [
-# CASE0: {
-# CASE0: "function_records": {
-# CASE0: "memory": {
-# CASE0: "peaks": [
-# CASE0: {
-# CASE0-NOT: "memory_level":
-# CASE0: "memory_level": "gmem",
-# CASE0-NEXT: "peak_bytes": 526464,
-# CASE0: },
-# CASE0: {
-# CASE0-NOT: "memory_level":
-# CASE0: "memory_level": "rmem",
-# CASE0-NEXT: "peak_bytes": 512,
-# CASE0: },
-# CASE0: {
-# CASE0-NOT: "memory_level":
-# CASE0: "memory_level": "smem",
-# CASE0-NEXT: "peak_bytes": 34084,
-# CASE0: }
-# CASE0-NOT: "memory_level":
-# CASE0: ],
-# CASE0: },
-# CASE0: },
-# CASE0: }
-# CASE0: ],
+# CASE0-NOT: allocation_over_bound{{.*}}
+# CASE0: allocation_over_bound = []
+# CASE0-NOT: allocation_over_bound{{.*}}
+# CASE0-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE0: functions[0].function_records.memory.peaks[0].capacity_bytes = {{.*}}
+# CASE0-NEXT: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE0-NEXT: functions[0].function_records.memory.peaks[0].peak_bytes = 526464
+# CASE0-NEXT: functions[0].function_records.memory.peaks[0].persistent_bytes = {{.*}}
+# CASE0-NEXT: functions[0].function_records.memory.peaks[1].capacity_bytes = {{.*}}
+# CASE0-NEXT: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE0-NEXT: functions[0].function_records.memory.peaks[1].peak_bytes = 512
+# CASE0-NEXT: functions[0].function_records.memory.peaks[1].persistent_bytes = {{.*}}
+# CASE0-NEXT: functions[0].function_records.memory.peaks[2].capacity_bytes = {{.*}}
+# CASE0-NEXT: functions[0].function_records.memory.peaks[2].memory_level = "smem"
+# CASE0-NEXT: functions[0].function_records.memory.peaks[2].peak_bytes = 34084
+# CASE0-NEXT: functions[0].function_records.memory.peaks[2].persistent_bytes = {{.*}}
+# CASE0-NOT: functions[0].function_records.memory.peaks{{.*}}
 
 """Split-K decode attention over a two-dimensional CTA mesh.
 

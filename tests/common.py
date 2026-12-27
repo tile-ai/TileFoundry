@@ -1,6 +1,7 @@
 """Program operations shared by program tests and unit tests."""
 
 import json
+import re
 from collections.abc import Mapping
 from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import fields, is_dataclass
@@ -15,7 +16,7 @@ import tilefoundry
 from tilefoundry import analysis, cli, codegen, inspection, passes, runtime, target, verifier
 from tilefoundry.interfaces import evaluator, valuation
 from tilefoundry.ir import core, dim, expr, types
-from tilefoundry.ir.hir import nn, sharding, tensor
+from tilefoundry.ir.hir import sharding, tensor
 from tilefoundry.passes import transforms
 from tilefoundry.passes.transforms import differentiate
 from tilefoundry.schedule import finalize
@@ -121,7 +122,7 @@ def _difference(a, b, path: str, seen=None) -> str | None:
     if type(a) is not type(b):
         return path
     if isinstance(a, expr.Var):
-        if a.name != b.name:
+        if a.name != b.name or a.is_const != b.is_const:
             return path
         pairs = [(".type", a.type, b.type)]
     elif isinstance(a, (tuple, list)):
@@ -149,8 +150,17 @@ def _difference(a, b, path: str, seen=None) -> str | None:
     return None
 
 
+def _require_call_spans(module):
+    for ctx in valuation.collect_functions(module).values():
+        if isinstance(ctx.function, core.Function):
+            for node in core.collect_exprs(ctx.function.body):
+                if isinstance(node, expr.Call):
+                    assert expr.get_metadata(node, expr.SourceSpanMetadata) is not None
+
+
 def roundtrip(module: core.Module, *, prepare: str | None = None) -> str:
     """Require a print fixed point and structural equality, optionally after lowering."""
+    _require_call_spans(module)
     if prepare not in (None, "lower"):
         raise ValueError("prepare must be lower")
     if prepare == "lower":
@@ -160,6 +170,7 @@ def roundtrip(module: core.Module, *, prepare: str | None = None) -> str:
         path = Path(directory) / "roundtrip.py"
         path.write_text(printed)
         rebuilt = cli.load_authored_ir(f"{path}:{module.name}")
+    _require_call_spans(rebuilt)
     assert inspection.as_script(rebuilt) == printed
     before, after = (valuation.collect_functions(value) for value in (module, rebuilt))
     assert before.keys() == after.keys()
@@ -451,15 +462,17 @@ def _analysis_details(result, contexts, units):
                 interval = liveness.interval_of(core.SSAValue(call))
                 if interval is not None:
                     row["last_used_at"][binding] = interval.last_used_at
-        rms_scopes = [
-            scope
-            for scope in scopes
-            for path, (call, _) in scope.access.accesses.get("narrow", {}).items()
-            if len(path) == 1 and scope.at(path) is scope and isinstance(call.target, nn.RMSNorm)
-        ]
-        row["rms_norm_scopes"] = {
-            "count": len(rms_scopes),
-            "has_outer_loop": any(scope.loop_scopes for scope in rms_scopes),
+        scopes_by_op = {}
+        for scope in scopes:
+            for path, (call, _) in scope.access.accesses.get("narrow", {}).items():
+                if len(path) == 1 and scope.at(path) is scope:
+                    scopes_by_op.setdefault(type(call.target).__name__, []).append(scope)
+        row["scopes_by_op"] = {
+            name: {
+                "count": len(op_scopes),
+                "has_outer_loop": any(scope.loop_scopes for scope in op_scopes),
+            }
+            for name, op_scopes in scopes_by_op.items()
         }
         for scope in scopes:
             scope_name = (
@@ -495,6 +508,38 @@ def _analysis_details(result, contexts, units):
                         bucket.append(record)
         found[names[id(function)]] = row
     return found
+
+
+def annotated(module: core.Module) -> str:
+    """Print analyzed source and require that annotations preserve its plain source."""
+    result = analysis.analyze(
+        *analysis.check_program(module, module.entry_function()), analysis=("compute-cost", "memory")
+    )
+    rendered = inspection.render_analysis(result)
+    def without_comments(text):
+        return "\n".join(line.split("  # ", 1)[0].rstrip() for line in text.splitlines())
+    plain = inspection.HirPrinter().render(
+        result.function, target=result.module.target, module=result.module
+    ).source
+    assert without_comments(rendered.annotated) == without_comments(plain)
+    return rendered.annotated
+
+
+def _analysis_lines(value, path=""):
+    """Render sorted leaf paths, retaining empty containers as JSON values."""
+    if isinstance(value, dict) and value:
+        return "".join(
+            _analysis_lines(
+                value[key],
+                (f"{path}." if path else "") + key
+                if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key)
+                else f"{path}[{json.dumps(key)}]",
+            )
+            for key in sorted(value)
+        )
+    if isinstance(value, list) and value:
+        return "".join(_analysis_lines(item, f"{path}[{index}]") for index, item in enumerate(value))
+    return f"{path} = {json.dumps(value)}\n"
 
 
 def analyze(
@@ -568,11 +613,12 @@ def analyze(
     report["allocation_over_bound"] = sorted(over_bound)
     if details is not None or units is not None:
         report["details"] = _analysis_details(result, context, units)
-    return inspection.render_json(report)
+    return _analysis_lines(report)
 
 
 __all__ = [
     "analyze",
+    "annotated",
     "as_script",
     "draw_inputs",
     "emit",

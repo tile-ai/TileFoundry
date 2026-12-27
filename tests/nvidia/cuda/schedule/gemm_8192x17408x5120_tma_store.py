@@ -1,12 +1,25 @@
-# RUN: lower %s:GEMM_8192X17408X5120_TMA_STORE | filecheck %s --check-prefix=SYNC0
+# RUN: lower %s:GEMM_8192X17408X5120_TMA_STORE | filecheck %s --check-prefix=SYNC0 --strict-whitespace --match-full-lines
 
-# SYNC0: T.fill(
-# SYNC0: T.fence_proxy_async(storage="gmem")
-# SYNC0: T.sync([[MESH0:[a-zA-Z_][a-zA-Z0-9_]*]])
-# SYNC0: T.copy(
-# SYNC0: T.fence_proxy_async()
-# SYNC0: T.sync([[MESH0]])
-# SYNC0: T.cuda.copy_async_tensor_store(
+# SYNC0:    def gemm({{.*}}
+# SYNC0:            with Mesh(
+# SYNC0-NEXT:                (Topology("thread", 384),), layout=(3, 128), names=("warpgroup", "participant")
+# SYNC0-NEXT:            ) as [[MESH:[a-zA-Z_][a-zA-Z0-9_]*]]:
+# SYNC0:                T.fill({{.*}}
+# SYNC0-NOT:{{ *T\.(copy|fill|sync|fence_proxy_async|cuda\.copy_async_tensor_store).*}}
+# SYNC0:                T.fence_proxy_async(storage="gmem")
+# SYNC0-NOT:{{ *T\.(copy|fill|sync|fence_proxy_async|cuda\.copy_async_tensor_store).*}}
+# SYNC0:                T.sync([[MESH]])
+# SYNC0:                for m in range(0, 8192, 128):
+# SYNC0:                    for n in range(0, 17408, 256):
+# SYNC0:                            T.copy({{.*}}
+# SYNC0-NOT:{{ *T\.(copy|fill|sync|fence_proxy_async|cuda\.copy_async_tensor_store).*}}
+# SYNC0:                        T.fence_proxy_async()
+# SYNC0-NOT:{{ *T\.(copy|fill|sync|fence_proxy_async|cuda\.copy_async_tensor_store).*}}
+# SYNC0:                        T.sync([[MESH]])
+# SYNC0-NOT:{{ *T\.(copy|fill|sync|fence_proxy_async|cuda\.copy_async_tensor_store).*}}
+# SYNC0:                        with [[MESH]][:1, :32] as {{[a-zA-Z_][a-zA-Z0-9_]*}}:
+# SYNC0-NOT:{{ *T\.(copy|fill|sync|fence_proxy_async|cuda\.copy_async_tensor_store).*}}
+# SYNC0:                            T.cuda.copy_async_tensor_store({{.*}}
 
 """Store the winning three-stage schedule through shared memory with TMA.
 

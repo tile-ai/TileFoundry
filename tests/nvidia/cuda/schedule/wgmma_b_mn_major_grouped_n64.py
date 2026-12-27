@@ -1,9 +1,13 @@
-# RUN: lower %s:GroupedMnMajorB | filecheck %s --check-prefix=SYNC0
+# RUN: lower %s:GroupedMnMajorB | filecheck %s --check-prefix=SYNC0 --strict-whitespace --match-full-lines
 
-# SYNC0: with Mesh(
-# SYNC0: (Topology("thread", 256),), layout=(2, 4, 8, 4), names=("group", "warp", "lane8", "lane4")
-# SYNC0: ) as [[MESH0:[a-zA-Z_][a-zA-Z0-9_]*]]:
-# SYNC0: T.tiled_mma(
+# SYNC0:    def gemm({{.*}}
+# SYNC0:        with Mesh((Topology("cta", 1),), layout=(1,), names=("block",)) as cta:
+# SYNC0:            with Mesh(
+# SYNC0:                (Topology("thread", 256),), layout=(2, 4, 8, 4), names=("group", "warp", "lane8", "lane4")
+# SYNC0:            ) as [[MESH0:[a-zA-Z_][a-zA-Z0-9_]*]]:
+# SYNC0:                [[ACC:[a-zA-Z_][a-zA-Z0-9_]*]] = T.tensor_view({{\n[^\n]*\n}}                    layout={{.*}} @ {[[MESH0]].group @ V()},
+# SYNC0:                T.tiled_mma({{.*}}
+# SYNC0-NEXT:                    [[ACC]],
 
 """Preserve MN-major B unit modes when two groups issue n64 WGMMA tiles."""
 from tilefoundry.dsl import *

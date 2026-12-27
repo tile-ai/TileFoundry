@@ -1,6 +1,7 @@
 # RUN: roundtrip %s:Gather | filecheck %s
 
-# CHECK-DAG: for i in range(0, 8, 2):
+# CHECK-NOT: for i in tf.tile(
+# CHECK: for i in range(0, 8, 2):
 # CHECK-NOT: for i in tf.tile(
 
 from __future__ import annotations

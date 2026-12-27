@@ -3,7 +3,7 @@
 # RUN: roundtrip %s:Reserved | filecheck %s --check-prefix=RESERVED
 
 # NAMED: result = tf.add(source, source)
-# GENERATED: [[VALUE:v[0-9]+]] = tf.add(source, source)
+# GENERATED: v0 = tf.add(source, source)
 # RESERVED: [[INNER:v[0-9]+_2]] = tf.add(source, source)
 # RESERVED-NEXT: v0 = tf.add([[INNER]], source)
 

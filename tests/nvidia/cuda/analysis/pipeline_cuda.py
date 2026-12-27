@@ -1,204 +1,133 @@
 # RUN: tilefoundry autodiff %s:Pipeline %t.py --wrt x,w0,w1
-# RUN: analyze %t.py:PipelineBackward --cli-source %t.py:PipelineBackward | filecheck %s --check-prefix=CASE0
-# RUN: analyze %t.py:PipelineForward --cli-source %t.py:PipelineForward | filecheck %s --check-prefix=CASE1
-# RUN: analyze %s:Pipeline --cli-source %s:Pipeline | filecheck %s --check-prefix=CASE2
+# RUN: analyze %t.py:PipelineBackward --cli-source %t.py:PipelineBackward | filecheck %s --check-prefix=CASE0 --match-full-lines
+# RUN: analyze %t.py:PipelineForward --cli-source %t.py:PipelineForward | filecheck %s --check-prefix=CASE1 --match-full-lines
+# RUN: analyze %s:Pipeline --cli-source %s:Pipeline | filecheck %s --check-prefix=CASE2 --match-full-lines
 
-# CASE0: "allocation_over_bound": [],
-# CASE0: "functions": [
-# CASE0: {
-# CASE0: "calls": [
-# CASE0: {
-# CASE0: "memory": {
-# CASE0: "communication": {
-# CASE0: "gpu": {
-# CASE0: "logical": {
-# CASE0: "read": 128,
-# CASE0: "write": 128{{$}}
-# CASE0: },
-# CASE0: "per_unit": [
-# CASE0: {
-# CASE0: "read": 128,
-# CASE0: "write": 128{{$}}
-# CASE0: },
-# CASE0: {
-# CASE0: "read": 0,
-# CASE0: "write": 0{{$}}
-# CASE0: }
-# CASE0: ],
-# CASE0: "total": {
-# CASE0: "read": 128,
-# CASE0: "write": 128{{$}}
-# CASE0: }
-# CASE0: }
-# CASE0: },
-# CASE0: },
-# CASE0: "value": "grad:{{[0-9]+}}"
-# CASE0: },
-# CASE0: ],
-# CASE0: "function_records": {
-# CASE0: "memory": {
-# CASE0: "peaks": [
-# CASE0: {
-# CASE0-NOT: "memory_level":
-# CASE0: "memory_level": "gmem",
-# CASE0-NEXT: "peak_bytes": 896,
-# CASE0: }
-# CASE0-NOT: "memory_level":
-# CASE0: ],
-# CASE0: },
-# CASE0: },
-# CASE0: }
-# CASE0: ],
+# CASE0-NOT: allocation_over_bound{{.*}}
+# CASE0: allocation_over_bound = []
+# CASE0-NOT: allocation_over_bound{{.*}}
+# CASE0: functions[0].calls[5].memory.communication.gpu.logical.read = 128
+# CASE0: functions[0].calls[5].memory.communication.gpu.logical.write = 128
+# CASE0: functions[0].calls[5].memory.communication.gpu.per_unit[0].read = 128
+# CASE0: functions[0].calls[5].memory.communication.gpu.per_unit[0].write = 128
+# CASE0: functions[0].calls[5].memory.communication.gpu.per_unit[1].read = 0
+# CASE0: functions[0].calls[5].memory.communication.gpu.per_unit[1].write = 0
+# CASE0: functions[0].calls[5].memory.communication.gpu.total.read = 128
+# CASE0: functions[0].calls[5].memory.communication.gpu.total.write = 128
+# CASE0: functions[0].calls[5].value = "grad:{{[0-9]+}}"
+# CASE0-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE0: functions[0].function_records.memory.peaks[0].capacity_bytes = {{.*}}
+# CASE0-NEXT: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE0-NEXT: functions[0].function_records.memory.peaks[0].peak_bytes = 896
+# CASE0-NEXT: functions[0].function_records.memory.peaks[0].persistent_bytes = {{.*}}
+# CASE0-NOT: functions[0].function_records.memory.peaks{{.*}}
 
-# CASE1: "allocation_over_bound": [],
-# CASE1: "functions": [
-# CASE1: {
-# CASE1: "function_records": {
-# CASE1: "memory": {
-# CASE1: "peaks": [
-# CASE1: {
-# CASE1-NOT: "memory_level":
-# CASE1: "memory_level": "gmem",
-# CASE1-NEXT: "peak_bytes": 512,
-# CASE1: }
-# CASE1-NOT: "memory_level":
-# CASE1: ],
-# CASE1: },
-# CASE1: },
-# CASE1: }
-# CASE1: ],
+# CASE1-NOT: allocation_over_bound{{.*}}
+# CASE1: allocation_over_bound = []
+# CASE1-NOT: allocation_over_bound{{.*}}
+# CASE1: functions[0].calls[1].memory.communication.gpu.logical.read = 128
+# CASE1: functions[0].calls[1].memory.communication.gpu.logical.write = 128
+# CASE1: functions[0].calls[1].memory.communication.gpu.per_unit[0].read = 128
+# CASE1: functions[0].calls[1].memory.communication.gpu.per_unit[0].write = 128
+# CASE1: functions[0].calls[1].memory.communication.gpu.per_unit[1].read = 0
+# CASE1: functions[0].calls[1].memory.communication.gpu.per_unit[1].write = 0
+# CASE1: functions[0].calls[1].memory.communication.gpu.total.read = 128
+# CASE1: functions[0].calls[1].memory.communication.gpu.total.write = 128
+# CASE1: functions[0].calls[1].value = "moved:{{[0-9]+}}"
+# CASE1-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE1: functions[0].function_records.memory.peaks[0].capacity_bytes = {{.*}}
+# CASE1-NEXT: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE1-NEXT: functions[0].function_records.memory.peaks[0].peak_bytes = 512
+# CASE1-NEXT: functions[0].function_records.memory.peaks[0].persistent_bytes = {{.*}}
+# CASE1-NOT: functions[0].function_records.memory.peaks{{.*}}
 
-# CASE2: "allocation_over_bound": [],
-# CASE2: "functions": [
-# CASE2: {
-# CASE2: "calls": [
-# CASE2: {
-# CASE2: "memory": {
-# CASE2: "communication": {
-# CASE2: "gpu": {
-# CASE2: "logical": {
-# CASE2: "read": 128,
-# CASE2: "write": 128{{$}}
-# CASE2: },
-# CASE2: "per_unit": [
-# CASE2: {
-# CASE2: "read": 128,
-# CASE2: "write": 128{{$}}
-# CASE2: },
-# CASE2: {
-# CASE2: "read": 0,
-# CASE2: "write": 0{{$}}
-# CASE2: }
-# CASE2: ],
-# CASE2: "total": {
-# CASE2: "read": 128,
-# CASE2: "write": 128{{$}}
-# CASE2: }
-# CASE2: }
-# CASE2: },
-# CASE2: "traffic": {
-# CASE2: "gmem": {
-# CASE2: "logical": {
-# CASE2: "read": 128,
-# CASE2: "write": 128{{$}}
-# CASE2: },
-# CASE2: "per_unit": [
-# CASE2: {
-# CASE2: "read": 128,
-# CASE2: "write": 128{{$}}
-# CASE2: },
-# CASE2: {
-# CASE2: "read": 128,
-# CASE2: "write": 128{{$}}
-# CASE2: }
-# CASE2: ],
-# CASE2: "total": {
-# CASE2: "read": 128,
-# CASE2: "write": 128{{$}}
-# CASE2: }
-# CASE2: }
-# CASE2: }
-# CASE2: },
-# CASE2: "value": "moved:{{[0-9]+}}"
-# CASE2: },
-# CASE2: {
-# CASE2: "memory": {
-# CASE2: "footprint": {
-# CASE2: "buffers": {
-# CASE2: "moved": {
-# CASE2: "gmem": {
-# CASE2: "logical": 128,
-# CASE2: "per_unit": [],
-# CASE2: "total": 128{{$}}
-# CASE2: }
-# CASE2: },
-# CASE2: "v3": {
-# CASE2: "gmem": {
-# CASE2: "logical": 128,
-# CASE2: "per_unit": [],
-# CASE2: "total": 128{{$}}
-# CASE2: }
-# CASE2: },
-# CASE2: "w1": {
-# CASE2: "gmem": {
-# CASE2: "logical": 256,
-# CASE2: "per_unit": [],
-# CASE2: "total": 256{{$}}
-# CASE2: }
-# CASE2: }
-# CASE2: },
-# CASE2: },
-# CASE2: },
-# CASE2: "value": "{{v[0-9]+}}:{{[0-9]+}}"
-# CASE2: }
-# CASE2: ],
-# CASE2: "function_records": {
-# CASE2: "memory": {
-# CASE2: "peaks": [
-# CASE2: {
-# CASE2-NOT: "memory_level":
-# CASE2: "memory_level": "gmem",
-# CASE2-NEXT: "peak_bytes": 512,
-# CASE2: "persistent_bytes": 384{{$}}
-# CASE2: }
-# CASE2-NOT: "memory_level":
-# CASE2: ],
-# CASE2: },
-# CASE2: },
-# CASE2: "meshes": [
-# CASE2: {
-# CASE2: "memory": {
-# CASE2: "peaks": [
-# CASE2: {
-# CASE2: "peak_bytes": 512,
-# CASE2: }
-# CASE2-NOT: "memory_level":
-# CASE2: ],
-# CASE2: },
-# CASE2: },
-# CASE2: {
-# CASE2: "memory": {
-# CASE2: "peaks": [
-# CASE2: {
-# CASE2: "peak_bytes": 512,
-# CASE2: }
-# CASE2-NOT: "memory_level":
-# CASE2: ],
-# CASE2: },
-# CASE2: },
-# CASE2: {
-# CASE2: "memory": {
-# CASE2: "peaks": [
-# CASE2: {
-# CASE2: "peak_bytes": 512,
-# CASE2: }
-# CASE2-NOT: "memory_level":
-# CASE2: ],
-# CASE2: },
-# CASE2: }
-# CASE2: ],
-# CASE2: }
-# CASE2: ],
+# CASE2-NOT: allocation_over_bound{{.*}}
+# CASE2: allocation_over_bound = []
+# CASE2-NOT: allocation_over_bound{{.*}}
+# CASE2-NOT: functions[0].calls[1].memory.communication{{.*}}
+# CASE2: functions[0].calls[1].memory.communication.gpu.logical.read = 128
+# CASE2-NEXT: functions[0].calls[1].memory.communication.gpu.logical.write = 128
+# CASE2-NEXT: functions[0].calls[1].memory.communication.gpu.per_unit[0].read = 128
+# CASE2-NEXT: functions[0].calls[1].memory.communication.gpu.per_unit[0].write = 128
+# CASE2-NEXT: functions[0].calls[1].memory.communication.gpu.per_unit[1].read = 0
+# CASE2-NEXT: functions[0].calls[1].memory.communication.gpu.per_unit[1].write = 0
+# CASE2-NEXT: functions[0].calls[1].memory.communication.gpu.total.read = 128
+# CASE2-NEXT: functions[0].calls[1].memory.communication.gpu.total.write = 128
+# CASE2-NOT: functions[0].calls[1].memory.communication{{.*}}
+# CASE2-NOT: functions[0].calls[1].memory.traffic{{.*}}
+# CASE2: functions[0].calls[1].memory.traffic.gmem.logical.read = 128
+# CASE2-NEXT: functions[0].calls[1].memory.traffic.gmem.logical.write = 128
+# CASE2-NEXT: functions[0].calls[1].memory.traffic.gmem.per_unit[0].read = 128
+# CASE2-NEXT: functions[0].calls[1].memory.traffic.gmem.per_unit[0].write = 128
+# CASE2-NEXT: functions[0].calls[1].memory.traffic.gmem.per_unit[1].read = 128
+# CASE2-NEXT: functions[0].calls[1].memory.traffic.gmem.per_unit[1].write = 128
+# CASE2-NEXT: functions[0].calls[1].memory.traffic.gmem.total.read = 128
+# CASE2-NEXT: functions[0].calls[1].memory.traffic.gmem.total.write = 128
+# CASE2-NOT: functions[0].calls[1].memory.traffic{{.*}}
+# CASE2: functions[0].calls[1].value = "moved:{{[0-9]+}}"
+# CASE2: functions[0].calls[2].memory.footprint.buffers.moved.gmem.logical = 128
+# CASE2: functions[0].calls[2].memory.footprint.buffers.moved.gmem.per_unit = []
+# CASE2: functions[0].calls[2].memory.footprint.buffers.moved.gmem.total = 128
+# CASE2: functions[0].calls[2].memory.footprint.buffers.v3.gmem.logical = 128
+# CASE2: functions[0].calls[2].memory.footprint.buffers.v3.gmem.per_unit = []
+# CASE2: functions[0].calls[2].memory.footprint.buffers.v3.gmem.total = 128
+# CASE2: functions[0].calls[2].memory.footprint.buffers.w1.gmem.logical = 256
+# CASE2: functions[0].calls[2].memory.footprint.buffers.w1.gmem.per_unit = []
+# CASE2: functions[0].calls[2].memory.footprint.buffers.w1.gmem.total = 256
+# CASE2: functions[0].calls[2].value = "{{v[0-9]+}}:{{[0-9]+}}"
+# CASE2-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE2: functions[0].function_records.memory.peaks[0].capacity_bytes = {{.*}}
+# CASE2-NEXT: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE2-NEXT: functions[0].function_records.memory.peaks[0].peak_bytes = 512
+# CASE2-NEXT: functions[0].function_records.memory.peaks[0].persistent_bytes = 384
+# CASE2-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE2-NOT: functions[0].meshes{{.*}}
+# CASE2: functions[0].meshes[0].memory.advisories = {{.*}}
+# CASE2-NEXT: functions[0].meshes[0].memory.communication = {{.*}}
+# CASE2-NEXT: functions[0].meshes[0].memory.errors = {{.*}}
+# CASE2-NEXT: functions[0].meshes[0].memory.footprint = {{.*}}
+# CASE2-NEXT: functions[0].meshes[0].memory.lifetimes = {{.*}}
+# CASE2-NEXT: functions[0].meshes[0].memory.peaks[0].capacity_bytes = {{.*}}
+# CASE2-NEXT: functions[0].meshes[0].memory.peaks[0].memory_level = {{.*}}
+# CASE2-NEXT: functions[0].meshes[0].memory.peaks[0].peak_bytes = 512
+# CASE2-NEXT: functions[0].meshes[0].memory.peaks[0].persistent_bytes = {{.*}}
+# CASE2-NEXT: functions[0].meshes[0].memory.reuse_windows = {{.*}}
+# CASE2-NEXT: functions[0].meshes[0].memory.solver_status = {{.*}}
+# CASE2-NEXT: functions[0].meshes[0].memory.topologies[0] = {{.*}}
+# CASE2-NEXT: functions[0].meshes[0].memory.topologies[1] = {{.*}}
+# CASE2-NEXT: functions[0].meshes[0].memory.traffic = {{.*}}
+# CASE2-NEXT: functions[0].meshes[0].value = {{.*}}
+# CASE2-NEXT: functions[0].meshes[1].memory.advisories = {{.*}}
+# CASE2-NEXT: functions[0].meshes[1].memory.communication = {{.*}}
+# CASE2-NEXT: functions[0].meshes[1].memory.errors = {{.*}}
+# CASE2-NEXT: functions[0].meshes[1].memory.footprint = {{.*}}
+# CASE2-NEXT: functions[0].meshes[1].memory.lifetimes = {{.*}}
+# CASE2-NEXT: functions[0].meshes[1].memory.peaks[0].capacity_bytes = {{.*}}
+# CASE2-NEXT: functions[0].meshes[1].memory.peaks[0].memory_level = {{.*}}
+# CASE2-NEXT: functions[0].meshes[1].memory.peaks[0].peak_bytes = 512
+# CASE2-NEXT: functions[0].meshes[1].memory.peaks[0].persistent_bytes = {{.*}}
+# CASE2-NEXT: functions[0].meshes[1].memory.reuse_windows = {{.*}}
+# CASE2-NEXT: functions[0].meshes[1].memory.solver_status = {{.*}}
+# CASE2-NEXT: functions[0].meshes[1].memory.topologies[0] = {{.*}}
+# CASE2-NEXT: functions[0].meshes[1].memory.topologies[1] = {{.*}}
+# CASE2-NEXT: functions[0].meshes[1].memory.traffic = {{.*}}
+# CASE2-NEXT: functions[0].meshes[1].value = {{.*}}
+# CASE2-NEXT: functions[0].meshes[2].memory.advisories = {{.*}}
+# CASE2-NEXT: functions[0].meshes[2].memory.communication = {{.*}}
+# CASE2-NEXT: functions[0].meshes[2].memory.errors = {{.*}}
+# CASE2-NEXT: functions[0].meshes[2].memory.footprint = {{.*}}
+# CASE2-NEXT: functions[0].meshes[2].memory.lifetimes = {{.*}}
+# CASE2-NEXT: functions[0].meshes[2].memory.peaks[0].capacity_bytes = {{.*}}
+# CASE2-NEXT: functions[0].meshes[2].memory.peaks[0].memory_level = {{.*}}
+# CASE2-NEXT: functions[0].meshes[2].memory.peaks[0].peak_bytes = 512
+# CASE2-NEXT: functions[0].meshes[2].memory.peaks[0].persistent_bytes = {{.*}}
+# CASE2-NEXT: functions[0].meshes[2].memory.reuse_windows = {{.*}}
+# CASE2-NEXT: functions[0].meshes[2].memory.solver_status = {{.*}}
+# CASE2-NEXT: functions[0].meshes[2].memory.topologies[0] = {{.*}}
+# CASE2-NEXT: functions[0].meshes[2].memory.topologies[1] = {{.*}}
+# CASE2-NEXT: functions[0].meshes[2].memory.traffic = {{.*}}
+# CASE2-NEXT: functions[0].meshes[2].value = {{.*}}
+# CASE2-NOT: functions[0].meshes{{.*}}
 
 """The two-stage pipeline of the core fixtures, declared for a two-GPU CUDA target."""
 

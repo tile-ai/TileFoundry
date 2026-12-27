@@ -1,45 +1,27 @@
-# RUN: analyze %s:SharedWeight --cli-source %s:SharedWeight --details scopes | filecheck %s --check-prefix=CASE0
+# RUN: analyze %s:SharedWeight --cli-source %s:SharedWeight --details scopes | filecheck %s --check-prefix=CASE0 --match-full-lines
 
-# CASE0: "allocation_over_bound": [],
-# CASE0: "details": {
-# CASE0: "SharedWeight.forward": {
-# CASE0: "owners": {
-# CASE0: "shared": {
-# CASE0-NEXT: "gpu": null
-# CASE0-NEXT: }
-# CASE0: "w1": {
-# CASE0-NEXT: "gpu": [
-# CASE0-NEXT: 1{{$}}
-# CASE0-NEXT: ]
-# CASE0-NEXT: }
-# CASE0: "x": {
-# CASE0-NEXT: "gpu": [
-# CASE0-NEXT: 0{{$}}
-# CASE0-NEXT: ]
-# CASE0-NEXT: }
-# CASE0: "functions": [
-# CASE0: {
-# CASE0: "function_records": {
-# CASE0: "memory": {
-# CASE0: "peaks": [
-# CASE0: {
-# CASE0-NOT: "memory_level":
-# CASE0: "memory_level": "gmem",
-# CASE0-NEXT: "peak_bytes": 1280,
-# CASE0: "persistent_bytes": 768{{$}}
-# CASE0: },
-# CASE0: {
-# CASE0-NOT: "memory_level":
-# CASE0: "memory_level": "rmem",
-# CASE0-NEXT: "peak_bytes": 0,
-# CASE0: "persistent_bytes": 0{{$}}
-# CASE0: }
-# CASE0-NOT: "memory_level":
-# CASE0: ],
-# CASE0: },
-# CASE0: },
-# CASE0: }
-# CASE0: ],
+# CASE0-NOT: allocation_over_bound{{.*}}
+# CASE0: allocation_over_bound = []
+# CASE0-NOT: allocation_over_bound{{.*}}
+# CASE0-NOT: details["SharedWeight.forward"].owners.shared{{.*}}
+# CASE0: details["SharedWeight.forward"].owners.shared.gpu = null
+# CASE0-NOT: details["SharedWeight.forward"].owners.shared{{.*}}
+# CASE0-NOT: details["SharedWeight.forward"].owners.w1{{.*}}
+# CASE0: details["SharedWeight.forward"].owners.w1.gpu[0] = 1
+# CASE0-NOT: details["SharedWeight.forward"].owners.w1{{.*}}
+# CASE0-NOT: details["SharedWeight.forward"].owners.x{{.*}}
+# CASE0: details["SharedWeight.forward"].owners.x.gpu[0] = 0
+# CASE0-NOT: details["SharedWeight.forward"].owners.x{{.*}}
+# CASE0-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE0: functions[0].function_records.memory.peaks[0].capacity_bytes = {{.*}}
+# CASE0-NEXT: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE0-NEXT: functions[0].function_records.memory.peaks[0].peak_bytes = 1280
+# CASE0-NEXT: functions[0].function_records.memory.peaks[0].persistent_bytes = 768
+# CASE0-NEXT: functions[0].function_records.memory.peaks[1].capacity_bytes = {{.*}}
+# CASE0-NEXT: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE0-NEXT: functions[0].function_records.memory.peaks[1].peak_bytes = 0
+# CASE0-NEXT: functions[0].function_records.memory.peaks[1].persistent_bytes = 0
+# CASE0-NOT: functions[0].function_records.memory.peaks{{.*}}
 
 """Two pipeline stages beside a value every GPU holds."""
 

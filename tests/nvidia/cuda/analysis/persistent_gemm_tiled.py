@@ -1,100 +1,47 @@
-# RUN: analyze %s:PersistentGemmTiled.gemm --units 0,0:1,0 | filecheck %s --check-prefix=CASE0
+# RUN: analyze %s:PersistentGemmTiled.gemm --units 0,0:1,0 | filecheck %s --check-prefix=CASE0 --match-full-lines
 
-# CASE0: "allocation_over_bound": [],
-# CASE0: "details": {
-# CASE0: "PersistentGemmTiled.gemm": {
-# CASE0: "loops": {
-# CASE0: "ki": {
-# CASE0-NEXT: "trips": 128,
-# CASE0: "mi": {
-# CASE0-NEXT: "trips": 5,
-# CASE0: "ni": {
-# CASE0-NEXT: "trips": 6,
-# CASE0: "writes": {
-# CASE0: "ni": {
-# CASE0: "out": [
-# CASE0: "disjoint": true,
-# CASE0-NEXT: "precision": "exact"
-# CASE0: "functions": [
-# CASE0: {
-# CASE0: "calls": [
-# CASE0: {
-# CASE0: "compute-cost": {
-# CASE0: "flops": {
-# CASE0: "bf16": {
-# CASE0: "per_unit": [
-# CASE0: 262144{{$}}
-# CASE0: ],
-# CASE0: }
-# CASE0: },
-# CASE0: },
-# CASE0: "memory": {
-# CASE0: "operands": [
-# CASE0: {
-# CASE0: "arg": 0,
-# CASE0: "name": "lhs",
-# CASE0: "read": 4096,
-# CASE0: "type": "bf16[64,32] smem",
-# CASE0: "write": 0{{$}}
-# CASE0: },
-# CASE0: {
-# CASE0: "arg": 1,
-# CASE0: "name": "rhs",
-# CASE0: "read": 4096,
-# CASE0: "type": "bf16[32,64] smem",
-# CASE0: "write": 0{{$}}
-# CASE0: },
-# CASE0: {
-# CASE0: "arg": "result",
-# CASE0: "name": "product",
-# CASE0: "read": 0,
-# CASE0: "type": "f32[64,64] rmem",
-# CASE0: "write": 16384{{$}}
-# CASE0: }
-# CASE0: ],
-# CASE0: },
-# CASE0: "value": "product:{{[0-9]+}}"
-# CASE0: },
-# CASE0: ],
-# CASE0: "function_records": {
-# CASE0: "memory": {
-# CASE0: "footprint": {
-# CASE0: "buffers": {
-# CASE0: "a": {
-# CASE0: "gmem": {
-# CASE0: "logical": 49152,
-# CASE0: }
-# CASE0: },
-# CASE0: "b": {
-# CASE0: "gmem": {
-# CASE0: "logical": 45056,
-# CASE0: }
-# CASE0: },
-# CASE0: },
-# CASE0: "precision": "exact"
-# CASE0: },
-# CASE0: "peaks": [
-# CASE0: {
-# CASE0-NOT: "memory_level":
-# CASE0: "memory_level": "gmem",
-# CASE0-NEXT: "peak_bytes": 130940928,
-# CASE0: },
-# CASE0: {
-# CASE0-NOT: "memory_level":
-# CASE0: "memory_level": "rmem",
-# CASE0-NEXT: "peak_bytes": 32768,
-# CASE0: },
-# CASE0: {
-# CASE0-NOT: "memory_level":
-# CASE0: "memory_level": "smem",
-# CASE0-NEXT: "peak_bytes": 8192,
-# CASE0: }
-# CASE0-NOT: "memory_level":
-# CASE0: ],
-# CASE0: },
-# CASE0: },
-# CASE0: }
-# CASE0: ],
+# CASE0-NOT: allocation_over_bound{{.*}}
+# CASE0: allocation_over_bound = []
+# CASE0-NOT: allocation_over_bound{{.*}}
+# CASE0: details["PersistentGemmTiled.gemm"].loops.ki.trips = 128
+# CASE0: details["PersistentGemmTiled.gemm"].loops.mi.trips = 5
+# CASE0: details["PersistentGemmTiled.gemm"].loops.ni.trips = 6
+# CASE0: details["PersistentGemmTiled.gemm"].writes.ni.out[0].disjoint = true
+# CASE0: details["PersistentGemmTiled.gemm"].writes.ni.out[0].precision = "exact"
+# CASE0: functions[0].calls[6]["compute-cost"].flops.bf16.per_unit[0] = 262144
+# CASE0: functions[0].calls[6].memory.operands[0].arg = 0
+# CASE0: functions[0].calls[6].memory.operands[0].name = "lhs"
+# CASE0: functions[0].calls[6].memory.operands[0].read = 4096
+# CASE0: functions[0].calls[6].memory.operands[0].type = "bf16[64,32] smem"
+# CASE0: functions[0].calls[6].memory.operands[0].write = 0
+# CASE0: functions[0].calls[6].memory.operands[1].arg = 1
+# CASE0: functions[0].calls[6].memory.operands[1].name = "rhs"
+# CASE0: functions[0].calls[6].memory.operands[1].read = 4096
+# CASE0: functions[0].calls[6].memory.operands[1].type = "bf16[32,64] smem"
+# CASE0: functions[0].calls[6].memory.operands[1].write = 0
+# CASE0: functions[0].calls[6].memory.operands[2].arg = "result"
+# CASE0: functions[0].calls[6].memory.operands[2].name = "product"
+# CASE0: functions[0].calls[6].memory.operands[2].read = 0
+# CASE0: functions[0].calls[6].memory.operands[2].type = "f32[64,64] rmem"
+# CASE0: functions[0].calls[6].memory.operands[2].write = 16384
+# CASE0: functions[0].calls[6].value = "product:{{[0-9]+}}"
+# CASE0: functions[0].function_records.memory.footprint.buffers.a.gmem.logical = 49152
+# CASE0: functions[0].function_records.memory.footprint.buffers.b.gmem.logical = 45056
+# CASE0: functions[0].function_records.memory.footprint.precision = "exact"
+# CASE0-NOT: functions[0].function_records.memory.peaks{{.*}}
+# CASE0: functions[0].function_records.memory.peaks[0].capacity_bytes = {{.*}}
+# CASE0-NEXT: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE0-NEXT: functions[0].function_records.memory.peaks[0].peak_bytes = 130940928
+# CASE0-NEXT: functions[0].function_records.memory.peaks[0].persistent_bytes = {{.*}}
+# CASE0-NEXT: functions[0].function_records.memory.peaks[1].capacity_bytes = {{.*}}
+# CASE0-NEXT: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE0-NEXT: functions[0].function_records.memory.peaks[1].peak_bytes = 32768
+# CASE0-NEXT: functions[0].function_records.memory.peaks[1].persistent_bytes = {{.*}}
+# CASE0-NEXT: functions[0].function_records.memory.peaks[2].capacity_bytes = {{.*}}
+# CASE0-NEXT: functions[0].function_records.memory.peaks[2].memory_level = "smem"
+# CASE0-NEXT: functions[0].function_records.memory.peaks[2].peak_bytes = 8192
+# CASE0-NEXT: functions[0].function_records.memory.peaks[2].persistent_bytes = {{.*}}
+# CASE0-NOT: functions[0].function_records.memory.peaks{{.*}}
 
 """Persistent GEMM with a two-dimensional rectangular CTA schedule."""
 
