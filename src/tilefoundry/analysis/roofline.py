@@ -61,30 +61,28 @@ def memory_time_ns(crossed: int, facts: target.ThroughputFacts) -> int:
     return -(-(crossed * 1_000_000_000) // facts.memory_bandwidth_bytes_per_second)
 
 
-def bound_of(compute_ns: int, memory_ns: int, *, has_work: bool) -> RooflineMetadata:
-    """Combine the two sides into one bound and name the one that set it.
+def bound_of(
+    compute_ns: int, memory_ns: int, communication_ns: int = 0, *, has_work: bool
+) -> RooflineMetadata:
+    """Combine the resource times into one bound and name the one that set it.
 
     A nanosecond is owed by what this could have priced: work of a rated kind
     whose own rate is missing reports at least one, because reporting zero for
     it would read as free. Bytes at a level with no published bandwidth owe
     nothing -- no rate was ever stated for them, so no floor follows.
     """
-    ideal = max(compute_ns, memory_ns)
-    if not ideal:
-        ideal = 1 if has_work else 0
-    if not ideal:
-        bound_by = "none"
-    elif compute_ns and compute_ns == memory_ns:
-        bound_by = "balanced"
-    elif memory_ns > compute_ns:
-        bound_by = "memory"
-    elif compute_ns:
-        bound_by = "compute"
+    times = {"compute": compute_ns, "memory": memory_ns, "communication": communication_ns}
+    ideal = max(times.values())
+    if ideal:
+        winners = [name for name, time in times.items() if time == ideal]
+        bound_by = winners[0] if len(winners) == 1 else "balanced"
     else:
-        bound_by = "unrated"
+        ideal = int(has_work)
+        bound_by = "unrated" if has_work else "none"
     return RooflineMetadata(
         compute_ns=compute_ns,
         memory_ns=memory_ns,
+        communication_ns=communication_ns,
         ideal_ns=ideal,
         bound_by=bound_by,
     )
@@ -105,13 +103,22 @@ def cost_bound(
     nanosecond is what this could have priced, so a dtype whose rate is missing
     still owes one and a level nobody rated does not.
     """
-    reached = moved.traffic.storage.of(facts.bandwidth_level)
+    communication_ns = 0
+    for topology, rate in facts.communication_bandwidth_bytes_per_second:
+        exchanged = moved.communication.of(topology)
+        if exchanged is None:
+            continue
+        if rate <= 0:
+            raise Error(f"roofline: nonpositive communication bandwidth for {topology!r}")
+        communication_ns = max(communication_ns, -(-(exchanged.total.total_bytes * 1_000_000_000) // rate))
+    reached = moved.traffic.of(facts.bandwidth_level)
     crossed = 0 if reached is None else reached.total.total_bytes
     unique = None if moved.footprint is None else moved.footprint.bytes_at(facts.bandwidth_level)
     crossed = crossed if unique is None else unique[1]
     return bound_of(
         compute_time_ns(totals_of(cost.flops), facts),
         memory_time_ns(crossed, facts),
+        communication_ns,
         has_work=bool(any(value for _, value in totals_of(cost.flops)) or crossed),
     )
 

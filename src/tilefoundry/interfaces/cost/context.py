@@ -73,7 +73,7 @@ class Cost:
     flops: Mapping[expr.DType, int]
     traffic: tuple[TrafficBytes, ...]
     service: Mapping[str, int] = field(default_factory=dict)
-    sent: tuple[tuple[str, TrafficBytes], ...] = ()
+    communication: tuple[tuple[str, TrafficBytes], ...] = ()
     """Bytes that left the unit they were on, by the boundary they crossed.
 
     ``traffic`` says which storage level each operand touched. Data handed

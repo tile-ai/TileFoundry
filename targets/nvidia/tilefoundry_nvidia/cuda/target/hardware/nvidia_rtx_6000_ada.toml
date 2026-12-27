@@ -52,6 +52,10 @@ conditions = "960 GB/s peak GDDR6 bandwidth over a 384-bit interface, decimal"
 status = "unavailable"
 conditions = "No cited global-memory load latency is recorded for this product, so no per-CTA in-flight bandwidth cap applies."
 
+[facts.communication.gpu.bandwidth]
+status = "unavailable"
+conditions = "The product has no NVLink."
+
 [facts.memory.l2.capacity]
 value = 100663296
 unit = "byte"

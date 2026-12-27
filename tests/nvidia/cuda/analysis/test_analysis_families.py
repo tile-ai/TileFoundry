@@ -44,7 +44,7 @@ class InvariantGemmOperands(FamilyCase):
             analysis="memory",
         )
         record = expr.get_metadata(result.function, analysis.RegionMemoryMetadata)
-        gmem = record.traffic.storage.of("gmem")
+        gmem = record.traffic.of("gmem")
 
         assert gmem is not None
         assert gmem.logical == cost.TrafficBytes(read=27_262_976, write=16_777_216)
@@ -72,8 +72,8 @@ class PartialReshard(FamilyCase):
                 for node in core.collect_exprs(result.function.body)
                 if isinstance(node, expr.Call) and isinstance(node.target, sharding.Reshard)
             )
-            assert unchanged.traffic.communication.of("gpu") is None
-            moved = completed.traffic.communication.of("gpu")
+            assert unchanged.communication.of("gpu") is None
+            moved = completed.communication.of("gpu")
             if replicas == 1:
                 assert moved is None
             else:
@@ -102,7 +102,7 @@ def test_reshard_across_cards_is_communication() -> None:
     assert access.aliased_operand(reshard, target.StorageOwners()) is None
     record = expr.get_metadata(reshard, analysis.MemoryMetadata)
     assert record.buffer_bytes == held
-    moved = record.traffic.communication.of("gpu").total
+    moved = record.communication.of("gpu").total
     assert (moved.read, moved.write) == (cards * sent, cards * sent)
     assert (
         expr.get_metadata(result.function, analysis.RegionMemoryMetadata).peak_for("gmem").peak_bytes
@@ -434,6 +434,22 @@ def test_capacity_overflow_reports_error() -> None:
     ]
 
 
+def test_performance_runs_without_the_target_parallel_level() -> None:
+    """A program that declares only cards counts its waves over the cards."""
+    _GpuOnlyGemm = cli.load_authored_ir(f"{ANALYSIS / 'gpu_only_gemm.py'}:_GpuOnlyGemm")
+    predicted = []
+    for chosen in ({}, {"topology": "gpu"}):
+        result = analysis.analyze(
+            *analysis.check_program(_GpuOnlyGemm, _GpuOnlyGemm.functions[0], **chosen),
+            analysis="performance",
+            **chosen,
+        )
+        summary = expr.get_metadata(result.function, analysis.PerformanceSummaryMetadata)
+        predicted.append((result.topology, summary.timeline))
+
+    assert predicted[0] == predicted[1]
+
+
 def test_local_duration_prices_stated_rates() -> None:
     """Compute holes fail while unstated memory levels remain unpriced.
 
@@ -481,27 +497,25 @@ def test_local_duration_prices_stated_rates() -> None:
 
     crossed = analysis.MemoryMetadata(
         topologies=("cta",),
-        traffic=analysis.Traffic(
-            storage=analysis.Breakdown(
+        traffic=analysis.Breakdown(
+            (
                 (
-                    (
-                        throughput.bandwidth_level,
-                        analysis.Spread(
-                            total=cost.TrafficBytes(read=4096),
-                            per_unit=(cost.TrafficBytes(read=4096),),
-                            logical_groups=(((), cost.TrafficBytes(read=4096)),),
-                        ),
+                    throughput.bandwidth_level,
+                    analysis.Spread(
+                        total=cost.TrafficBytes(read=4096),
+                        per_unit=(cost.TrafficBytes(read=4096),),
+                        logical_groups=(((), cost.TrafficBytes(read=4096)),),
                     ),
-                    (
-                        "smem",
-                        analysis.Spread(
-                            total=cost.TrafficBytes(read=8192),
-                            per_unit=(cost.TrafficBytes(read=8192),),
-                            logical_groups=(((), cost.TrafficBytes(read=8192)),),
-                        ),
+                ),
+                (
+                    "smem",
+                    analysis.Spread(
+                        total=cost.TrafficBytes(read=8192),
+                        per_unit=(cost.TrafficBytes(read=8192),),
+                        logical_groups=(((), cost.TrafficBytes(read=8192)),),
                     ),
-                )
-            ),
+                ),
+            )
         ),
     )
     assert (

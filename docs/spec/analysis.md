@@ -257,7 +257,8 @@ class MemoryMetadata(IRMetadata):
     """One primitive Call's memory behavior for one occurrence."""
 
     topologies: tuple[str, ...] = ()
-    traffic: Traffic = Traffic()
+    traffic: Breakdown[TrafficBytes] = Breakdown()
+    communication: Breakdown[TrafficBytes] = Breakdown()
     operands: tuple[TrafficBytes, ...] = ()
     footprint: Footprint | None = None
     buffer_bytes: int | None = None
@@ -282,7 +283,8 @@ class RegionMemoryMetadata(IRMetadata):
 
     solver_status: str
     topologies: tuple[str, ...] = ()
-    traffic: Traffic = Traffic()
+    traffic: Breakdown[TrafficBytes] = Breakdown()
+    communication: Breakdown[TrafficBytes] = Breakdown()
     footprint: Footprint | None = None
     reuse_windows: tuple[ReuseWindow, ...] = ()
     lifetimes: tuple[ValueLifetime, ...] = ()
@@ -291,7 +293,7 @@ class RegionMemoryMetadata(IRMetadata):
     advisories: tuple[str, ...] = ()
 ```
 
-##### `Traffic`
+##### Traffic
 
 ```python
 class Spread[V]:
@@ -314,13 +316,6 @@ class Breakdown[V]:
     """One category's quantities, split by kind."""
 
     kinds: tuple[tuple[str, Spread[V]], ...] = ()
-
-
-class Traffic:
-    """Movement grouped by storage and communication boundary."""
-
-    storage: Breakdown[TrafficBytes] = Breakdown()
-    communication: Breakdown[TrafficBytes] = Breakdown()
 ```
 
 Every traffic amount is what a boundary's own relation reaches. The Op's
@@ -335,12 +330,12 @@ counts one slice per index as an upper bound.
 | Field | How it is computed | Reads the target |
 |---|---|---|
 | `MemoryMetadata.topologies` | The effective Module topologies, coarsest first. | No |
-| `MemoryMetadata.traffic` | One occurrence's per-boundary movement, grouped by storage and communication boundary. | No; projection reads resolved Mesh and topology extents. |
+| `MemoryMetadata.traffic`, `communication` | One occurrence's movement, grouped by storage level and by communication boundary. | No; projection reads resolved Mesh and topology extents. |
 | `MemoryMetadata.operands` | One occurrence's movement in order `(*call.args, call)`. | No |
 | `MemoryMetadata.buffer_bytes` | The size in bytes of one physical copy of an address-placed `gmem` or `smem` tensor result. The size includes a carried phi. It also includes all contributions on Partial axes finer than its storage owner. It is `None` for tuple results or results that are not address-placed. | No |
 | `MemoryMetadata.offsets` | The byte offset of each physical result slot: each copy of a staged tensor in copy order, or each tuple `AllocationValue` in flattened result-index order. An `rmem` result has no reported offsets. Staged tuple results MUST raise `analysis.Error`. | No |
 | `RegionMemoryMetadata.topologies` | The same effective Module topologies. | No |
-| `RegionMemoryMetadata.traffic` | Every reachable occurrence. `logical` multiplies only loops the value varies in; `total` and `per_unit` multiply every enclosing loop. | No |
+| `RegionMemoryMetadata.traffic`, `communication` | Every reachable occurrence. `logical` multiplies only loops the value varies in; `total` and `per_unit` multiply every enclosing loop. | No |
 
 - constraints:
   - A Call's traffic `total` MUST equal the counted unit's share multiplied by
@@ -354,8 +349,8 @@ counts one slice per index as an upper bound.
     so from one registration. Every boundary MUST be held to the iterations its
     unit performs. Projecting an operand's Type is not enough. A value that
     nobody sharded projects to the whole of itself. So a broadcast operand costs
-    its own size. A `Reshard` costs the distinct coordinates it reaches, not a
-    full source per unit.
+    its own size. A `Reshard` costs the distinct coordinates it reaches. One that
+    communicates costs its full local source and destination.
   - Each leaf's bytes are charged at the level that leaf sits at. A `UMAT` leaf
     in `Call.args` charges its own bytes at `rmem`. A leaf that appears only in an
     Op attribute charges nothing. Readers MUST NOT assume a whole traffic amount equals an `operands`
@@ -366,12 +361,9 @@ counts one slice per index as an upper bound.
   - Every `Spread` MUST state a share for each declared topology, not only
     for the topology the call selected. The record MUST name those topologies once in
     `topologies`, not beside each share.
-  - A movement has two coordinates and MUST be stated in both. `storage` names
-    the level the bytes entered or left. `communication` names the topology
-    whose boundary they crossed. No storage level can answer that. Data
-    handed from one unit to another is the same storage at both ends. It has
-    still gone somewhere. The same bytes MUST appear under both. A move between
-    two storage levels reads the bytes at one level and writes them at the other.
+  - `traffic` is movement between a unit and storage it can address.
+    `communication` is movement between two units of one topology that hold
+    separate storage. Communicated bytes MUST also count in `traffic`.
   - Under `communication`, `read` and `write` are the unit's own view: what it
     received and what it sent. A unit finer than the boundary MUST state no
     share of it. Crossing is what the units on either side do. Dividing
@@ -379,9 +371,9 @@ counts one slice per index as an upper bound.
   - When a `Reshard`'s units change, a unit's share is the local bytes one
     added unit receives, at the coarsest topology whose units differ; `logical`
     is that share times the added units.
-  - When a same-mesh `Reshard` resolves a `Partial` mesh axis across multiple
-    units, communication MUST be recorded at that topology boundary. This holds
-    even when every `Split` mesh axis is unchanged. An extent-one mesh axis contributes no communication.
+  - Across `n` units, each direction of `communication` is `(n - 1) / n` of the
+    local source for reduce-scatter and all-to-all, of the local result for
+    all-gather, and the sum of both for all-reduce.
   - A duration MUST take whichever of compute, storage movement and crossing is
     longest. It MUST NOT sum them. One movement spends two resources over one
     span of time. A crossing at a topology the target publishes no rate for MUST
@@ -1034,7 +1026,7 @@ class MemoryHierarchyFacts:
 Requesting memory adds one Function line and one line per finding:
 
 ```text
-memory traffic=<memory-level>:r<bytes>/w<bytes>@logical,r<bytes>/w<bytes>@total,r<bytes>/w<bytes>@<topology>[,...] footprint=<buffer>:<bytes>[;<buffer>:<bytes>] footprint-precision=<exact|upper_bound|lower_bound|unknown> peak=<level>:<bytes>[,...] persistent=<level>:<bytes>[,...]
+memory traffic=<memory-level>:r<bytes>/w<bytes>@logical,r<bytes>/w<bytes>@total,r<bytes>/w<bytes>@<topology>[,...] [communication=<topology>:r<bytes>/w<bytes>@logical,r<bytes>/w<bytes>@total,r<bytes>/w<bytes>@<topology>[,...]] footprint=<buffer>:<bytes>[;<buffer>:<bytes>] footprint-precision=<exact|upper_bound|lower_bound|unknown> peak=<level>:<bytes>[,...] persistent=<level>:<bytes>[,...]
   buffer=<buffer> holds=<bytes> time=<loop|none> space=<mesh-axis|none> reuse=<bytes> fits=<yes|no>
   error="<text>"
   advisory="<text>"
@@ -1054,7 +1046,7 @@ measured Call receives a `memory` annotation. The text form emits `operands`
 only when asked for ([cli Analyze](./cli.md#analyze)):
 
 ```text
-memory traffic=<memory-level>:r<bytes>/w<bytes>@logical,r<bytes>/w<bytes>@total,r<bytes>/w<bytes>@<topology>[,...] footprint=<buffer>:<bytes>[;<buffer>:<bytes>] footprint-precision=<exact|upper_bound|lower_bound|unknown> [operands=<position>:r<bytes>/w<bytes>[;<position>:...]]
+memory traffic=<memory-level>:r<bytes>/w<bytes>@logical,r<bytes>/w<bytes>@total,r<bytes>/w<bytes>@<topology>[,...] [communication=<topology>:r<bytes>/w<bytes>@logical,r<bytes>/w<bytes>@total,r<bytes>/w<bytes>@<topology>[,...]] footprint=<buffer>:<bytes>[;<buffer>:<bytes>] footprint-precision=<exact|upper_bound|lower_bound|unknown> [operands=<position>:r<bytes>/w<bytes>[;<position>:...]]
 ```
 
 In the printed `footprint` field, the value label of a buffer may itself contain
@@ -1071,8 +1063,8 @@ under `function_records.memory`:
 
 ```text
 {"topologies": [<topology>, ...],
- "traffic": {"storage": {<memory-level>: <spread>, ...},
-             "communication": {<topology>: <spread>, ...}},
+ "traffic": {<memory-level>: <spread>, ...},
+ "communication": {<topology>: <spread>, ...},
  "footprint": {"buffers": {<buffer>: {<memory-level>: <spread>}, ...},
                "precision": <"exact"|"upper_bound"|"lower_bound"|"unknown">} | null,
  "reuse_windows": [{"buffer": <name>, "time": <loop|"">,
@@ -1097,7 +1089,7 @@ under `function_records.memory`:
 #### 1.2.3 `roofline`
 
 `roofline` converts recorded work into a lower time bound at the target's
-published compute and memory rates.
+published compute, memory and communication rates.
 
 ```python
 class RooflineMetadata(IRMetadata):
@@ -1106,7 +1098,8 @@ class RooflineMetadata(IRMetadata):
     Attributes:
         compute_ns: attribute; Time the flops imply at the target's rates.
         memory_ns: attribute; Time the traffic imply at the target's bandwidth.
-        ideal_ns: attribute; The ideal bound the two imply.
+        ideal_ns: attribute; The ideal bound the times imply.
+        communication_ns: attribute; Time the communication implies at the target's bandwidth.
         bound_by: attribute; Which resource set the bound.
     """
 
@@ -1114,14 +1107,16 @@ class RooflineMetadata(IRMetadata):
     memory_ns: int = 0
     ideal_ns: int = 0
     bound_by: str = "none"
+    communication_ns: int = 0
 ```
 
 | Field | How it is computed | Reads the target |
 |---|---|---|
 | `compute_ns` | For each recorded dtype with a published rate, round `flops * 1e9 / rate` up to ns and sum the dtype times. A Function uses its summed flops, not a sum of per-Call times. | `ThroughputFacts.peak_flops_per_second`, asked for the Function's active units |
 | `memory_ns` | Sum footprint `total` bytes at `bandwidth_level`, multiply by `1e9 / memory_bandwidth_bytes_per_second`, and round up to ns. The value is zero when no bandwidth is published or no bytes are counted. Reads and writes are one count. When the footprint is absent or counts another level, use traffic `total` reads plus writes at `bandwidth_level`. A Function uses its accumulated footprint or traffic, not a sum of per-Call times. | `ThroughputFacts.bandwidth_level` and `memory_bandwidth_bytes_per_second`, asked for the Function's active units |
-| `ideal_ns` | Maximum of `compute_ns` and `memory_ns`. One ns when the occurrence records nonzero flops or nonzero priced `bandwidth_level` bytes and neither published rate yields a bound. Otherwise zero. Bytes at any other level are stated. They earn no bound, because no rate is published for that level. | Through the two times |
-| `bound_by` | `none` for no bound. That includes an occurrence whose only movement is at a level with no published bandwidth. `balanced` for equal nonzero times. `memory` when memory is greater. `compute` when compute is greater. `unrated` for the one-ns bound owed by work that roofline prices and whose rate is missing. | Through the two times |
+| `communication_ns` | For each topology with a bandwidth, divide the communication `total` reads plus writes by it and round up to ns. Take the largest, or zero. | `ThroughputFacts.communication_bandwidth_bytes_per_second` |
+| `ideal_ns` | Maximum of `compute_ns`, `memory_ns` and `communication_ns`. One ns when the occurrence records nonzero flops or nonzero priced `bandwidth_level` bytes and no published rate yields a bound. Otherwise zero. Bytes at any other level are stated. They earn no bound, because no rate is published for that level. | Through the resource times |
+| `bound_by` | `none` for no bound. That includes an occurrence whose only movement is at a level with no published bandwidth. `compute`, `memory` or `communication` when that time is the largest. `balanced` for a nonzero tie at the largest. `unrated` for the one-ns bound owed by work that roofline prices and whose rate is missing. | Through the resource times |
 
 The family reads this target projection:
 
@@ -1133,11 +1128,13 @@ class ThroughputFacts:
         peak_flops_per_second: attribute; Published compute rates by dtype.
         memory_bandwidth_bytes_per_second: attribute; Published memory bandwidth.
         bandwidth_level: attribute; Memory level whose traffic the bandwidth measures.
+        communication_bandwidth_bytes_per_second: attribute; Both directions together, by topology.
     """
 
     peak_flops_per_second: tuple[tuple[DType, int], ...]
     memory_bandwidth_bytes_per_second: int | None
     bandwidth_level: str
+    communication_bandwidth_bytes_per_second: tuple[tuple[str, int], ...] = ()
 
     def peak_for(self, dtype: DType) -> int | None: ...
 ```
@@ -1181,13 +1178,13 @@ each name MUST state which published row the name derives from. A service is
 work the machine does, not movement it makes. A bandwidth prices bytes. Never
 use an instruction rate to price bytes.
 
-Requesting roofline adds this verdict. It also adds as `totals` the two
-quantities that the bound divides: the summed `flops` and the bandwidth-level
-bytes. Roofline promotes nothing else that its dependencies wrote. Asking for
+Requesting roofline adds this verdict. It also adds as `totals` the summed
+`flops`, `traffic` and `communication`. Roofline promotes nothing else that its dependencies wrote. Asking for
 `memory` states those ([§1.2.2](#122-memory)).
 
-Every measured Call receives this annotation. `compute_ns` and `memory_ns` are
-the two numbers behind the verdict. They are in JSON, not on the line:
+Every measured Call receives this annotation. `compute_ns`, `memory_ns` and
+`communication_ns` are the numbers behind the verdict. They are in JSON, not on
+the line:
 
 ```text
 roofline ideal-ns=<int> bound-by=<resource>
@@ -1198,7 +1195,7 @@ Reported Call and Function records use the same projection under their
 
 ```text
 {"compute_ns": <int>, "memory_ns": <int>, "ideal_ns": <int>,
- "bound_by": <resource>}
+ "bound_by": <resource>, "communication_ns": <int>}
 ```
 
 When a request names roofline but not its dependencies, `totals`
@@ -1243,7 +1240,7 @@ selects its full form, as that family's section defines.
     Reads and writes are one count. The units that the window holds are its
     executing units, capped at `active`. The roofline reads the same footprint.
     Without a footprint, the share is the `bandwidth_level` entry of
-    `MemoryMetadata.traffic.storage`. A window that every unit writes alike then
+    `MemoryMetadata.traffic`. A window that every unit writes alike then
     costs the window over the units. Disjoint shards cost each
     unit's own shard. Compute and movement overlap within one occurrence.
     Its duration is the greater of the two sides, not their sum.
@@ -1252,7 +1249,7 @@ selects its full form, as that family's section defines.
     that stands in for a bandwidth prices a move as arithmetic.
   - Moved bytes and timeable work are different questions. A quantity that has
     a rate decides the second: a nonzero share of `flops` or of `service`, or
-    nonzero `MemoryMetadata.traffic.storage` at `bandwidth_level`. An occurrence
+    nonzero `MemoryMetadata.traffic` at `bandwidth_level`. An occurrence
     with none of them MUST take zero time. Performance MUST NOT require such an
     occurrence to carry an execution mesh. It MUST still record its movement at
     any other level. It is untimed, not absent. Performance MUST refuse work of a
@@ -1341,7 +1338,7 @@ Function summary fields are:
 
 | Field | How it is computed | Reads the target |
 |---|---|---|
-| `timeline` | `[0, local makespan * waves)`. The local makespan is the end of the CTA-local timeline, or zero with no work. On the entry Function, roofline raises it to the roofline `ideal_ns` when roofline ran. `waves` is `ceil(N / P)`. `N` is the most units the Function's meshes run at the topology selected by `TopologyFacts.parallel_topology`. `P` is the `max_physical_units` of that topology. The duration of the interval is the prediction. `waves` is not a field. | `TopologyFacts` |
+| `timeline` | `[0, local makespan * waves)`. The local makespan is the end of the CTA-local timeline, or zero with no work. On the entry Function, roofline raises it to the roofline `ideal_ns` when roofline ran. `waves` is `ceil(N / P)`. `N` is the most units the Function's meshes run at the topology selected by `TopologyFacts.parallel_topology`. If the program omits that level or it lacks a physical count, use the selected topology. `P` is the `max_physical_units` of that topology. The duration of the interval is the prediction. `waves` is not a field. | `TopologyFacts` |
 
 Occurrence intervals remain CTA-local. They are not copied once per wave. The
 capacity `P` is the machine-side unit count. The mapping of one CTA to one
@@ -1395,7 +1392,7 @@ does not model.
   - A primitive Call reachable in the authored HIR is eligible. Its execution
     region is the enclosing `MeshRegion`, independent of the result layout. An
     occurrence is structural to this model when it has no nonzero share of
-    `flops`, none of `service` and no nonzero `MemoryMetadata.traffic.storage` at
+    `flops`, none of `service` and no nonzero `MemoryMetadata.traffic` at
     `bandwidth_level`. A structural occurrence MUST receive no record. An empty
     interval reads as a measurement, not as the absence of one. Movement at
     another level MUST NOT be dropped from `MemoryMetadata` because of this.

@@ -142,7 +142,8 @@ def rates(
     shared-memory rates are the deployment's in proportion to the units that
     run. Global memory is the HBM peak, but by Little's law one CTA keeping
     *inflight* bytes in flight moves no more than *inflight* over the device's
-    global-memory latency; a device stating no latency has no such cap.
+    global-memory latency; a device stating no latency has no such cap. ``gpu``
+    is every card's communication rate together, when there is more than one card.
     """
     architecture = tgt.architecture
     device = tgt.device
@@ -165,6 +166,8 @@ def rates(
             // share
         )
         bandwidth.append(("smem", smem))
+    if cards > 1 and device.communication_bandwidth_bytes_per_second is not None:
+        bandwidth.append(("gpu", device.communication_bandwidth_bytes_per_second * cards))
     return target.PerformanceServiceFacts(
         unit_flops=tuple(
             (dtype, peak * cards * active // share)
@@ -187,10 +190,12 @@ def throughput(tgt: "Target", query: object = None) -> target.ThroughputFacts:
     Asked about no topology, the whole deployment; the bound reads global traffic.
     """
     whole = rates(tgt, *asked(tgt, query))
+    communication = whole.bandwidth("gpu")
     return target.ThroughputFacts(
         peak_flops_per_second=whole.unit_flops,
         memory_bandwidth_bytes_per_second=whole.bandwidth("gmem"),
         bandwidth_level="gmem",
+        communication_bandwidth_bytes_per_second=() if communication is None else (("gpu", communication),),
     )
 
 

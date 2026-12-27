@@ -39,22 +39,6 @@ class ComputeCostMetadata(expr.IRMetadata):
 
 
 @dataclass(frozen=True)
-class Traffic:
-    """Movement by storage level and crossed communication boundary.
-
-    One movement is counted in both coordinates because it spends both.
-    A Call's ``logical`` is authored movement, ``per_unit`` is each unit's share,
-    and ``total`` multiplies the counted share by executing mesh units.
-    Storage counts the selected unit; communication counts the boundary's unit.
-    Function accumulation multiplies logical movement by varying-loop trips
-    and the other domains by all enclosing trips.
-    """
-
-    storage: Breakdown[cost.TrafficBytes] = Breakdown()
-    communication: Breakdown[cost.TrafficBytes] = Breakdown()
-
-
-@dataclass(frozen=True)
 class MemoryMetadata(expr.IRMetadata):
     """One Call's memory behavior for one occurrence.
 
@@ -67,7 +51,8 @@ class MemoryMetadata(expr.IRMetadata):
     family: ClassVar[str] = "memory"
 
     topologies: tuple[str, ...] = ()
-    traffic: Traffic = Traffic()
+    traffic: Breakdown[cost.TrafficBytes] = Breakdown()
+    communication: Breakdown[cost.TrafficBytes] = Breakdown()
     operands: tuple[cost.TrafficBytes, ...] = ()
     footprint: Footprint | None = None
     buffer_bytes: int | None = None
@@ -148,7 +133,8 @@ class RegionMemoryMetadata(expr.IRMetadata):
 
     solver_status: str
     topologies: tuple[str, ...] = ()
-    traffic: Traffic = Traffic()
+    traffic: Breakdown[cost.TrafficBytes] = Breakdown()
+    communication: Breakdown[cost.TrafficBytes] = Breakdown()
     footprint: Footprint | None = None
     reuse_windows: tuple[ReuseWindow, ...] = ()
     lifetimes: tuple[ValueLifetime, ...] = ()
@@ -166,13 +152,13 @@ class RooflineMetadata(expr.IRMetadata):
     """A lower bound on time, and which side of the machine sets it.
 
     ``bound_by`` names the resource the bound came from, so a caller reads a
-    conclusion rather than re-deriving which of two numbers was larger.
+    conclusion rather than re-deriving which number was larger.
 
     On a Call this is that call's bound. On a Function it is the whole
-    function's, which is not the sum of the calls' bounds: the compute and
-    memory times are summed across the function first and only then compared,
-    because a call bound by memory and a call bound by compute overlap rather
-    than each stalling the machine for its own bound.
+    function's, which is not the sum of the calls' bounds: each resource time is
+    summed across the function first and only then compared, because a call
+    bound by memory and a call bound by compute overlap rather than each
+    stalling the machine for its own bound.
     """
 
     family: ClassVar[str] = "roofline"
@@ -181,6 +167,7 @@ class RooflineMetadata(expr.IRMetadata):
     memory_ns: int = 0
     ideal_ns: int = 0
     bound_by: str = "none"
+    communication_ns: int = 0
 
 
 @dataclass(frozen=True)
@@ -248,7 +235,6 @@ __all__ = [
     "ReuseWindow",
     "RooflineMetadata",
     "TimelineMetadata",
-    "Traffic",
     "ValueLifetime",
     "shifted",
 ]

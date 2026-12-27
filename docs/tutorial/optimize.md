@@ -97,9 +97,9 @@ grep -E '^# (memory|roofline) ' Naive.txt
 ```
 
 ```text
-# memory traffic=gmem:r7.23MiB/w5.47MiB@logical,r9.02MiB/w5.47MiB@total,r70.00KiB/w42.44KiB@cta,r336B/w224B@thread;rmem:r74.24MiB/w59.74MiB@logical,r76.03MiB/w61.53MiB@total,r589.80KiB/w477.34KiB@cta,r2.60KiB/w2.09KiB@thread footprint=a:3.61MiB;gamma:14.00KiB;norm::v12:7.22MiB;v14:1.80MiB;v16:57.75KiB footprint-precision=exact peak=gmem:7.23MiB;rmem:112.01KiB persistent=gmem:3.62MiB
+# memory traffic=gmem:r7.23MiB/w5.47MiB@logical,r9.02MiB/w5.47MiB@total,r70.00KiB/w42.44KiB@cta,r336B/w224B@thread;rmem:r74.24MiB/w59.74MiB@logical,r76.03MiB/w61.53MiB@total,r589.80KiB/w477.34KiB@cta,r2.60KiB/w2.09KiB@thread communication=thread:r113.94KiB/w113.94KiB@logical,r3.80MiB/w3.80MiB@total,r884B/w884B@cta,r118B/w118B@thread footprint=a:3.61MiB;gamma:14.00KiB;norm::v12:7.22MiB;v14:1.80MiB;v16:57.75KiB footprint-precision=exact peak=gmem:7.23MiB;rmem:112.01KiB persistent=gmem:3.62MiB
 # roofline ideal-ns=8697 bound-by=memory
-# memory traffic=gmem:r3.62MiB/w3.61MiB@logical,r5.41MiB/w3.61MiB@total,r42.00KiB/w28.00KiB@cta,r224B/w112B@thread;rmem:r39.72MiB/w32.50MiB@logical,r41.51MiB/w34.29MiB@total,r322.04KiB/w266.03KiB@cta,r1.33KiB/w1.11KiB@thread footprint=a:3.61MiB;gamma:14.00KiB;v12:3.61MiB footprint-precision=exact
+# memory traffic=gmem:r3.62MiB/w3.61MiB@logical,r5.41MiB/w3.61MiB@total,r42.00KiB/w28.00KiB@cta,r224B/w112B@thread;rmem:r39.72MiB/w32.50MiB@logical,r41.51MiB/w34.29MiB@total,r322.04KiB/w266.03KiB@cta,r1.33KiB/w1.11KiB@thread communication=thread:r2.05KiB/w2.05KiB@logical,r264.00KiB/w264.00KiB@total,r16B/w16B@cta,r8B/w8B@thread footprint=a:3.61MiB;gamma:14.00KiB;v12:3.61MiB footprint-precision=exact
 # roofline ideal-ns=4952 bound-by=memory
 ```
 
@@ -145,7 +145,7 @@ grep -E '^# (memory|roofline) ' Fused.txt
 ```
 
 ```text
-# memory traffic=gmem:r3.62MiB/w1.86MiB@logical,r5.41MiB/w1.86MiB@total,r42.00KiB/w14.44KiB@cta,r224B/w112B@thread;rmem:r70.63MiB/w56.13MiB@logical,r72.42MiB/w57.92MiB@total,r561.80KiB/w449.34KiB@cta,r2.49KiB/w1.98KiB@thread footprint=a:3.61MiB;gamma:14.00KiB;v24:1.80MiB;v26:57.75KiB footprint-precision=exact peak=gmem:5.48MiB;rmem:112.01KiB persistent=gmem:3.62MiB
+# memory traffic=gmem:r3.62MiB/w1.86MiB@logical,r5.41MiB/w1.86MiB@total,r42.00KiB/w14.44KiB@cta,r224B/w112B@thread;rmem:r70.63MiB/w56.13MiB@logical,r72.42MiB/w57.92MiB@total,r561.80KiB/w449.34KiB@cta,r2.49KiB/w1.98KiB@thread communication=thread:r113.94KiB/w113.94KiB@logical,r3.80MiB/w3.80MiB@total,r884B/w884B@cta,r118B/w118B@thread footprint=a:3.61MiB;gamma:14.00KiB;v24:1.80MiB;v26:57.75KiB footprint-precision=exact peak=gmem:5.48MiB;rmem:112.01KiB persistent=gmem:3.62MiB
 # roofline ideal-ns=3755 bound-by=memory
 ```
 

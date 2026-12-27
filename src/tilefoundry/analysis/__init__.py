@@ -36,7 +36,6 @@ from .metadata import (
     ReuseWindow,
     RooflineMetadata,
     TimelineMetadata,
-    Traffic,
     ValueLifetime,
     shifted,
 )

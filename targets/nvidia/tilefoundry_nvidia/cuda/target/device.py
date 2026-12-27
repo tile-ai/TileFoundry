@@ -24,6 +24,7 @@ class Device(target.Device):
     hbm_capacity_bytes: int
     gmem_owner: str
     hbm_bandwidth_bytes_per_second: int
+    communication_bandwidth_bytes_per_second: int | None
 
     l2_capacity_bytes: int | None
     dense_flops: tuple[tuple[expr.DType, int], ...]
