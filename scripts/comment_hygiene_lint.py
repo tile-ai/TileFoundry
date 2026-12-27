@@ -360,6 +360,14 @@ def findings(path: Path) -> list[tuple[int, str]]:
         return []
     if path.suffix in C_SUFFIXES:
         return [] if is_exempt(path) else sorted(c_findings(text))
+    relative = path.resolve().relative_to(ROOT).as_posix() if path.resolve().is_relative_to(ROOT) else ""
+    if any(relative.startswith(prefix) for prefix in _RULES["program_test_prefixes"]):
+        lines = text.splitlines(keepends=True)
+        for token in comment_tokens(text):
+            if re.match(r"# (?:RUN|CHECK[A-Z0-9_-]*)(?:\{LITERAL\})?:", token.string):
+                row, column = token.start
+                lines[row - 1] = lines[row - 1][:column] + " " * len(token.string) + "\n"
+        text = "".join(lines)
     found = [] if path.resolve() == SELF else narration_findings(text)
     if not is_exempt(path) or path.resolve() == SELF:
         found.extend(placement_findings(text))

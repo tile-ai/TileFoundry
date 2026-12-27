@@ -105,15 +105,6 @@ def test_working_set_overflow_reported(
     assert memory["advisories"] == (diagnosis if category == "advisories" else [])
 
 
-def test_runtime_loop_start_names_value() -> None:
-    module = cli.load_authored_ir(
-        str(Path(__file__).parents[1] / "fixtures/diagnostics/analysis_runtime_start.py")
-    )
-    with pytest.raises(
-        tilefoundry_analysis.Error,
-        match=r"loop 'n' takes its start from 'start'.*analysis needs a literal start or a stated value range",
-    ):
-        _memory_record(module)
 
 
 def test_bound_symbolic_loop_start_typechecks() -> None:

@@ -80,18 +80,6 @@ def test_topology_tuple_inherits_or_replaces() -> None:
         replaces.resolve_topology("cta")
 
 
-@pytest.mark.parametrize(
-    "invalid",
-    [
-        pytest.param("dsl_module_topologies_list.py", id="invalid0"),
-        pytest.param("dsl_module_topologies_non_topology.py", id="invalid1"),
-    ],
-)
-def test_module_rejects_non_topology_tuple(invalid) -> None:
-    with pytest.raises(TypeError, match="topologies must be a tuple of Topology"):
-        cli.load_authored_ir(str(FIXTURES / "diagnostics" / invalid))
-
-
 def test_topology_resolution_names_levels() -> None:
     """An unresolved level lists the levels in scope.
 

@@ -1,0 +1,2 @@
+# RUN: lower %s | filecheck %s
+# CHECK-NXT: value

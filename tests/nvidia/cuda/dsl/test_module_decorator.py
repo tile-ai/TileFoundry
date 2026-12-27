@@ -173,33 +173,6 @@ class PrimFuncSiblingLaunch(ModuleDecoratorCase):
         assert state.lookup("host").target == cpu.Target()
 
 
-@pytest.mark.parametrize(
-    ("fixture", "refused"),
-    [
-        ("list_slot", "use ModuleList"),
-        ("tuple_slot", "use ModuleList"),
-        ("zero_count", "positive integer"),
-        ("fractional_count", "positive integer"),
-        ("empty_tuple", "non-empty tuple"),
-        ("non_module", "requires Modules"),
-        ("aliased_slot", "layers.*other"),
-        ("large_index", "layers.*N=3"),
-        ("negative_index", "layers.*N=3"),
-        ("fractional_index", "integer scalar"),
-        ("indexed_single_slot", "single slot.*cannot be indexed"),
-        ("unindexed_list", "must be indexed"),
-        ("mixed_definitions", "same definition"),
-        ("non_entry_call", "only calling an instance entry"),
-        ("extra_activation", "arity mismatch.*1 activation.*passed 2"),
-        ("missing_weight", "arity mismatch.*2 parameter.*passed 1"),
-        ("missing_entry", "declares no entry"),
-        ("unbound_slot", "instance calls must use a slot name"),
-    ],
-)
-def test_module_rejects_invalid_instances(fixture, refused):
-    source = Path(__file__).parents[1] / f"fixtures/diagnostics/parser_module_instance_{fixture}.py"
-    with pytest.raises((TypeError, ValueError, expr.VerifyError), match=refused):
-        cli.load_authored_ir(str(source))
 
 
 def test_entryless_module_occupies_slot():

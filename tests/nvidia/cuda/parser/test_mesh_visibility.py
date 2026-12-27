@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from tests.core._corpus import Case, case, check_case, special
-from tilefoundry import analysis, cli, parser
+from tilefoundry import cli
 from tilefoundry.interfaces import typeinfer
 from tilefoundry.ir import core, expr
 
@@ -41,28 +41,6 @@ class InnerLayoutCoveredByScope(MeshVisibilityCase):
         typeinfer.TypeInferVisitor().visit(body, typeinfer.TypeInferContext())
 
 
-@case
-class SiblingChainCapturesAtBoundary(MeshVisibilityCase):
-    """An accumulator crosses each sibling region through fresh parameters."""
-
-    path: Path = Path(__file__).parents[1] / "fixtures" / "parser" / "sibling_region_chain.py"
-
-    def guard(self, state, problems):
-        entry = state.entry_function()
-        analysis.check_program(state, entry)
-        regions = [node for node in core.collect_exprs(entry.body) if isinstance(node, core.MeshRegion)]
-        leaves = [region for region in regions if expr.binding_name(region.body) is not None]
-        assert all(
-            not any(isinstance(node, core.MeshRegion) for node in core.collect_exprs(region.body))
-            for region in leaves
-        )
-        final = next(
-            region for region in leaves if [param.name for param in region.params] == ["acc", "rhs"]
-        )
-        previous = final.args[0]
-        assert isinstance(previous, core.MeshRegion)
-        assert [param.name for param in previous.params] == ["acc", "lhs"]
-        assert isinstance(previous.args[0], core.MeshRegion)
 
 
 CASES = special(MeshVisibilityCase)
@@ -98,18 +76,3 @@ def test_region_boundary_captures_sibling_value() -> None:
     ]
     assert len(parents) == 2
     assert any(isinstance(parent, core.MeshRegion) and producer in parent.args for parent in parents)
-
-    core_diagnostics = Path(__file__).parents[3] / "core" / "fixtures" / "diagnostics"
-    cli.load_authored_ir(str(core_diagnostics / "region_rebind.py"))
-    cli.load_authored_ir(str(core_diagnostics / "region_tuple_rebind.py"))
-
-
-def test_unscoped_init_rejected_at_call() -> None:
-    path = Path(__file__).parents[1] / "fixtures" / "diagnostics" / "unscoped_call_loop.py"
-    source = path.read_text()
-    line = next(i for i, text in enumerate(source.splitlines(), 1) if "out = tf.zeros" in text)
-    with pytest.raises(parser.ParseError, match="runs outside every mesh scope") as raised:
-        cli.load_authored_ir(str(path))
-    assert f"unscoped_call_loop.py:{line}:" in str(raised.value)
-    assert "tf.zeros" in str(raised.value)
-    assert "inside with Mesh(...)" in str(raised.value)

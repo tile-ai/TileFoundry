@@ -1,0 +1,2 @@
+def run(tf, selector):
+    tf("check", f"tests/core/fixtures/placed/gqa_decode.py:{selector}")

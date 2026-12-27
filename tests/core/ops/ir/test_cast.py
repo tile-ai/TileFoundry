@@ -69,6 +69,6 @@ def test_cast_roundtrip_matches_torch(io_dtype, mid_dtype, io_torch, mid_torch, 
 
 
 def test_cast_f4e2m1_evaluation_refused():
-    fn = cli.load_authored_ir(str(FIXTURES / "diagnostics/evaluator_cast_f4e2m1.py")).entry_function()
+    fn = cli.load_authored_ir(str(Path(__file__).parents[2] / 'evaluator/cast_f4e2m1.py')).entry_function()
     with pytest.raises(evaluator.EvalError, match=r"unsupported dtype.*f4e2m1"):
         evaluator.evaluate(fn, torch.randn(4))

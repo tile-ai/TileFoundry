@@ -1,0 +1,2 @@
+from tilefoundry import cli
+cli.main(["analyze", "tests/core/fixtures/placed/gqa_decode.py:Forward"])

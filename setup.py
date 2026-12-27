@@ -29,6 +29,7 @@ setup(
             "pytest>=8",
             "pytest-xdist>=3",
             "pytest-cov>=7",
+            "filecheck==1.0.6",
         ],
         "dev": [
             "import-linter==2.16",

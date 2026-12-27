@@ -60,6 +60,7 @@ CI uses `/__w/tf-cache` as its cache root.
 Common inner loops:
 
 ```sh
+pytest tests/core/parser/signed_literals.py -q  # one program
 pytest tests/core/passes tests/core/ir tests/nvidia/cuda/ir -q  # IR / passes edits
 pytest tests/nvidia/cuda/codegen tests/nvidia/cuda/runtime -q  # codegen-text edits
 pytest tests/nvidia/cuda/integration -q  # runtime header / host wrapper edits
@@ -160,6 +161,18 @@ short bullet list — keep it that way.
 - Lock contracts, not implementation detail. Do not test source text, AST shape,
   private calls, object identity, counts, or names merely to prevent a future
   refactor.
+
+Write a test as a program. Follow LLVM's lit and FileCheck conventions: one file
+per test, `# RUN:` and `# CHECK:` in the file, helper files in `Inputs/`.
+
+Write a unit test only if no program can show the behaviour, and the function has
+a definition of its own to compare with: a mathematical rule, an external
+specification, or a file format. If it has neither, do not test it.
+
+Differences from lit:
+- pytest runs the files in process: `pytest tests/nvidia/cuda/schedule/foo.py`.
+- `RUN` can call a function of `tests/common.py`, for example `lower` or `execute`.
+- Compare data with `execute`. Use `CHECK` for what data cannot show.
 
 ### DSL / HIR authoring
 

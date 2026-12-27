@@ -17,7 +17,7 @@ import pytest
 import torch
 
 import tilefoundry
-from tests.nvidia.cuda.ops.tir.targets import CUDA_TARGETS, retarget
+from tests.nvidia.cuda.ops.tir._targets import CUDA_TARGETS, retarget
 from tilefoundry import cli, verifier
 from tilefoundry.ir import core, expr, tir, types
 from tilefoundry_nvidia import cuda

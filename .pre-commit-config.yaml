@@ -54,6 +54,12 @@ repos:
         entry: python scripts/forward_references_lint.py
         language: system
         types_or: [python]
+      - id: program-tests
+        name: program-tests
+        entry: python scripts/program_test_lint.py
+        language: system
+        require_serial: true
+        files: ^tests/.*\.py$
       - id: comment-hygiene
         name: comment-hygiene
         entry: python scripts/comment_hygiene_lint.py

@@ -306,11 +306,7 @@ def test_broadcast_index_binds_a_plain_parameter() -> None:
 @pytest.mark.parametrize(
     ("fixture", "module", "line", "match"),
     (
-        ("diagnostics/varying_into_broadcast.py", "CoordArgument", 28, "is Varying on mesh axis g; parameter i is Broadcast"),
-        ("diagnostics/varying_into_broadcast.py", "LoopCarry", 39, r"mesh axis \('gpu', 0\) enters B and leaves V"),
-        ("diagnostics/varying_into_broadcast.py", "ScheduleTarget", 52, "is Varying on mesh axis lane"),
         ("ops/varying_loops_and_fields.py", "OtherSlice", 73, None),
-        ("diagnostics/varying_bitcast_plain_end.py", "BitcastPlainEnd", 14, None),
     ),
 )
 def test_a_varying_value_where_the_type_says_broadcast_is_refused(fixture, module, line, match) -> None:

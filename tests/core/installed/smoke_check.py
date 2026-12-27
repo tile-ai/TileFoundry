@@ -31,7 +31,7 @@ def test_check_reports_grid_loop_errors(tf) -> None:
         ("single", "tf.tile(extent) is not supported; use range(extent)"),
         ("keyword", "positional-only at the IR level"),
     ):
-        source = Path(__file__).parents[1] / f"fixtures/diagnostics/parser_tile_{name}.py"
+        source = Path(__file__).parents[1] / f"parser/tile_{name}.py"
 
         done = tf("check", f"{source}:Bad", *_ARGS)
 

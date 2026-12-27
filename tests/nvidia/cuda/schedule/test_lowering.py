@@ -135,12 +135,6 @@ def test_finalize_rejects_missing_memory_analysis():
         finalize(result)
 
 
-def test_lowering_rejects_written_return_window():
-    module = cli.load_authored_ir(str(FIXTURES / "diagnostics" / "lowering_written_return_window.py"))
-    with pytest.raises(
-        transforms.LoweringError, match="requires a non-identity inverse relation"
-    ):
-        lower(module)
 
 
 class LoweringCase(Case):
@@ -699,20 +693,8 @@ def test_returned_view_passes_storage(storage, chain):
 
 
 @pytest.mark.parametrize("read_old", [False, True])
-@pytest.mark.parametrize("reshape", [False, True])
-def test_inplace_output_reuses_or_refuses(read_old, reshape):
-    source = {
-        (False, False): INPLACE,
-        (True, False): VARIANTS / "inplace_reads_old_output.py",
-        (False, True): FIXTURES / "diagnostics" / "lowering_reshaped_retained_update.py",
-        (True, True): FIXTURES / "diagnostics" / "lowering_reshaped_update_reads_old_output.py",
-    }[read_old, reshape]
-    if reshape:
-        with pytest.raises(
-            transforms.LoweringError, match="requires a non-identity inverse relation"
-        ):
-            lower(cli.load_authored_ir(str(source)))
-        return
+def test_inplace_output_reuses_storage(read_old):
+    source = VARIANTS / "inplace_reads_old_output.py" if read_old else INPLACE
     lowered = lower(cli.load_authored_ir(str(source)))
     verifier.verify_module(lowered)
     function = lowered.lookup("gemm")
@@ -975,9 +957,3 @@ def test_wgmma_lowering_checks_full_shared_window_start(offset):
             lower(module)
     else:
         verifier.verify_module(lower(module))
-
-
-def test_lowering_rejects_readwrite_input_window_seed_copy():
-    module = cli.load_authored_ir(str(FIXTURES / "diagnostics/lowering_readwrite_input_window.py"))
-    with pytest.raises(transforms.LoweringError, match="caller-owned read/write operand requires a whole compact global tensor copy before launch"):
-        lower(module)
