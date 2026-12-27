@@ -106,6 +106,16 @@ def check_subject(module: core.Module, function: core.Function) -> None:
         raise Error(f"analyze: {function.name!r} is not a function of module {module.name!r}")
 
 
+def default_topology(module: core.Module) -> str | None:
+    """Select the coarsest declared level with a physical unit count."""
+    topologies = module.effective_topologies()
+    if not topologies:
+        return None
+    facts = module.resolve_target().get_facts(target.TopologyFacts)
+    counted = {limits.name for limits in facts.topologies if limits.max_physical_units is not None}
+    return next((level.name for level in topologies if level.name in counted), topologies[0].name)
+
+
 def build_context(
     module: core.Module,
     function: core.Function,
@@ -115,9 +125,8 @@ def build_context(
 ) -> tuple[AnalyzeContext, ...]:
     """Build one local scope tree per definition in a previously checked program."""
     check_subject(module, function)
-    topologies = module.effective_topologies()
     if topology is None:
-        topology = topologies[0].name if topologies else None
+        topology = default_topology(module)
 
     contexts, definitions = [], {}
     definition_contexts = tuple(
@@ -156,7 +165,8 @@ def analyze(
 
     The caller supplies the program returned by ``check_program``. Analyses
     write records onto that same program; dimensions are bound by the caller.
-    The selected topology defaults to the module's coarsest topology.
+    By default, select the coarsest level with a physical unit count.
+    If none has one, retain the coarsest level for diagnostics.
     """
     check_subject(module, function)
     if expr.get_metadata(function, ExecutionMeshMetadata) is None:
@@ -165,8 +175,7 @@ def analyze(
     result_module = module
     closure = analyzer_closure(module.resolve_target(), roots)
     if topology is None:
-        topologies = module.effective_topologies()
-        topology = topologies[0].name if topologies else None
+        topology = default_topology(module)
     check_analyses(module, function, closure, topology=topology)
     contexts = build_context(
         module,

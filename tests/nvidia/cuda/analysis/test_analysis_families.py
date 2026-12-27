@@ -434,6 +434,22 @@ def test_capacity_overflow_reports_error() -> None:
     ]
 
 
+def test_performance_runs_without_the_target_parallel_level() -> None:
+    """A program that declares only cards counts its waves over the cards."""
+    _GpuOnlyGemm = cli.load_authored_ir(f"{ANALYSIS / 'gpu_only_gemm.py'}:_GpuOnlyGemm")
+    predicted = []
+    for chosen in ({}, {"topology": "gpu"}):
+        result = analysis.analyze(
+            *analysis.check_program(_GpuOnlyGemm, _GpuOnlyGemm.functions[0], **chosen),
+            analysis="performance",
+            **chosen,
+        )
+        summary = expr.get_metadata(result.function, analysis.PerformanceSummaryMetadata)
+        predicted.append((result.topology, summary.timeline))
+
+    assert predicted[0] == predicted[1]
+
+
 def test_local_duration_prices_stated_rates() -> None:
     """Compute holes fail while unstated memory levels remain unpriced.
 

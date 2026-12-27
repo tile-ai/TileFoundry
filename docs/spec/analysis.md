@@ -1333,7 +1333,7 @@ Function summary fields are:
 
 | Field | How it is computed | Reads the target |
 |---|---|---|
-| `timeline` | `[0, local makespan * waves)`. The local makespan is the end of the CTA-local timeline, or zero with no work. On the entry Function, roofline raises it to the roofline `ideal_ns` when roofline ran. `waves` is `ceil(N / P)`. `N` is the most units the Function's meshes run at the topology selected by `TopologyFacts.parallel_topology`. `P` is the `max_physical_units` of that topology. The duration of the interval is the prediction. `waves` is not a field. | `TopologyFacts` |
+| `timeline` | `[0, local makespan * waves)`. The local makespan is the end of the CTA-local timeline, or zero with no work. On the entry Function, roofline raises it to the roofline `ideal_ns` when roofline ran. `waves` is `ceil(N / P)`. `N` is the most units the Function's meshes run at the topology selected by `TopologyFacts.parallel_topology`. If the program omits that level or it lacks a physical count, use the selected topology. `P` is the `max_physical_units` of that topology. The duration of the interval is the prediction. `waves` is not a field. | `TopologyFacts` |
 
 Occurrence intervals remain CTA-local. They are not copied once per wave. The
 capacity `P` is the machine-side unit count. The mapping of one CTA to one
