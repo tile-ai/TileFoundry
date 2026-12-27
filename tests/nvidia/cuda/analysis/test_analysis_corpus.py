@@ -364,7 +364,7 @@ class DataStartProbe(AnalysisCase):
         precision = "upper_bound"
         memory = report["functions"][0]["function_records"]["memory"]
         window_bytes = W * D * 2
-        traffic = memory["traffic"]["storage"]["gmem"]
+        traffic = memory["traffic"]["gmem"]
         assert traffic["total"]["read"] == C * (start_bytes + 2 * window_bytes)
         assert traffic["per_unit"][0]["read"] == start_bytes + 2 * window_bytes
         assert _footprint_bytes(memory, "x") == (
@@ -389,7 +389,7 @@ class MeshStartProbe(AnalysisCase):
         precision = "exact"
         memory = report["functions"][0]["function_records"]["memory"]
         window_bytes = W * D * 2
-        traffic = memory["traffic"]["storage"]["gmem"]
+        traffic = memory["traffic"]["gmem"]
         assert traffic["total"]["read"] == C * (start_bytes + 2 * window_bytes)
         assert traffic["per_unit"][0]["read"] == start_bytes + 2 * window_bytes
         assert _footprint_bytes(memory, "x") == (
@@ -452,7 +452,7 @@ class GemmNN64W1x132(AnalysisCase):
             "gemm_schedules", "WAVE_BM", "WAVE_BN", "WAVE_BK", "WAVE_C"
         )
         memory = report["functions"][0]["function_records"]["memory"]
-        assert memory["traffic"]["storage"]["gmem"]["total"]["read"] == 428_212_224
+        assert memory["traffic"]["gmem"]["total"]["read"] == 428_212_224
         assert _working_set_bytes(memory) == (WAVE_BM + WAVE_C * WAVE_BN) * WAVE_BK * 2
 
 
@@ -510,7 +510,7 @@ class GemmNN64W11x12(AnalysisCase):
             "gemm_schedules", "WAVE_BM", "WAVE_BN", "WAVE_BK", "WAVE_G", "WAVE_OTHER"
         )
         memory = report["functions"][0]["function_records"]["memory"]
-        assert memory["traffic"]["storage"]["gmem"]["total"]["read"] == 428_212_224
+        assert memory["traffic"]["gmem"]["total"]["read"] == 428_212_224
         assert (
             _working_set_bytes(memory)
             == (WAVE_OTHER * WAVE_BM + WAVE_G * WAVE_BN) * WAVE_BK * 2
@@ -537,7 +537,7 @@ class GemmNN64W12x11(AnalysisCase):
             "gemm_schedules", "WAVE_BM", "WAVE_BN", "WAVE_BK", "WAVE_G", "WAVE_OTHER"
         )
         memory = report["functions"][0]["function_records"]["memory"]
-        assert memory["traffic"]["storage"]["gmem"]["total"]["read"] == 428_212_224
+        assert memory["traffic"]["gmem"]["total"]["read"] == 428_212_224
         assert (
             _working_set_bytes(memory)
             == (WAVE_G * WAVE_BM + WAVE_OTHER * WAVE_BN) * WAVE_BK * 2
@@ -560,7 +560,7 @@ class GemmNN128(AnalysisCase):
     def guard(self, state, problems):
         report = state.report
         memory = report["functions"][0]["function_records"]["memory"]
-        assert memory["traffic"]["storage"]["gmem"]["total"] == {"read": 262144, "write": 0}
+        assert memory["traffic"]["gmem"]["total"] == {"read": 262144, "write": 0}
         assert _working_set_bytes(memory) == 2 * 128 * 128 * 2
 
 
@@ -579,7 +579,7 @@ class GemmNN64(AnalysisCase):
     def guard(self, state, problems):
         report = state.report
         memory = report["functions"][0]["function_records"]["memory"]
-        assert memory["traffic"]["storage"]["gmem"]["total"] == {"read": 524288, "write": 0}
+        assert memory["traffic"]["gmem"]["total"] == {"read": 524288, "write": 0}
         assert _working_set_bytes(memory) == 2 * 64 * 64 * 2
 
 
@@ -613,7 +613,7 @@ class SharedWindow(AnalysisCase):
             for node in core.collect_exprs(result.function.body)
             if isinstance(node, expr.Call) and isinstance(node.target, tensor.InsertSlice)
         )
-        gmem = expr.get_metadata(insert, analysis.MemoryMetadata).traffic.storage.of("gmem")
+        gmem = expr.get_metadata(insert, analysis.MemoryMetadata).traffic.of("gmem")
         assert gmem.total.write == 4 * gmem.at(0).write == 4 * 256
         assert _first_duration(result, tensor.InsertSlice) == 3
 
@@ -632,7 +632,7 @@ class PlacedWindow(AnalysisCase):
             for node in core.collect_exprs(result.function.body)
             if isinstance(node, expr.Call) and isinstance(node.target, tensor.InsertSlice)
         )
-        gmem = expr.get_metadata(insert, analysis.MemoryMetadata).traffic.storage.of("gmem")
+        gmem = expr.get_metadata(insert, analysis.MemoryMetadata).traffic.of("gmem")
         assert gmem.total.write == 4 * gmem.at(0).write == 4 * 256
         assert _first_duration(result, tensor.InsertSlice) == 7
 
@@ -654,7 +654,7 @@ class InvariantReuse(AnalysisCase):
         result, report = state.result, state.report
         data = report
         memory = data["functions"][0]["function_records"]["memory"]
-        traffic = memory["traffic"]["storage"]["gmem"]
+        traffic = memory["traffic"]["gmem"]
         assert traffic["logical"] == {"read": 64, "write": 0}
         assert traffic["total"] == {"read": 768, "write": 0}
         assert traffic["per_unit"] == [{"read": 192, "write": 0}]
@@ -710,7 +710,7 @@ class WaveTruncation(AnalysisCase):
         resident_data = report
         resident = report["functions"][0]["function_records"]["memory"]
         assert _footprint_bytes(resident, "x") == 132 * 4 * 2
-        assert resident["traffic"]["storage"]["gmem"]["total"] == {"read": 2048, "write": 0}
+        assert resident["traffic"]["gmem"]["total"] == {"read": 2048, "write": 0}
         assert resident["footprint"]["buffers"]["x"]["gmem"]["total"] == 2112
         assert resident_data["functions"][0]["function_records"]["roofline"]["memory_ns"] == -(
             -(2112 * 1_000_000_000) // 4_800_000_000_000
@@ -752,7 +752,7 @@ class TruncatedWaveReuse(AnalysisCase):
         data = report
         memory = data["functions"][0]["function_records"]["memory"]
 
-        assert memory["traffic"]["storage"]["gmem"]["total"] == {"read": 8192, "write": 0}
+        assert memory["traffic"]["gmem"]["total"] == {"read": 8192, "write": 0}
         assert _working_set_bytes(memory) == 32
         assert (
             sum(levels["gmem"]["total"] for levels in memory["footprint"]["buffers"].values()) == 64
@@ -828,7 +828,7 @@ class StoreOnly(AnalysisCase):
     def guard(self, state, problems):
         report = state.report
         memory = report["functions"][0]["function_records"]["memory"]
-        traffic = memory["traffic"]["storage"]["gmem"]
+        traffic = memory["traffic"]["gmem"]
 
         assert _working_set_bytes(memory) == 8 * 2
         assert traffic["total"] == {"read": 0, "write": 16}
@@ -967,7 +967,7 @@ class LayerDecode(AnalysisCase):
 
     def decode_traffic(self, report):
         reported = report["functions"][0]["function_records"]["memory"]
-        gmem = reported["traffic"]["storage"]["gmem"]
+        gmem = reported["traffic"]["gmem"]
         assert gmem["logical"]["read"] + gmem["logical"]["write"] == 102_172_180
         assert gmem["total"]["read"] + gmem["total"]["write"] == 13_678_348_800
 
@@ -1064,7 +1064,7 @@ def _moved(report, value: str, family: str) -> dict:
     row = next(c for c in report["functions"][0]["calls"] if c["value"].split(":")[0] == value)
     return {
         name: (spread["per_unit"][0]["read"], spread["total"]["read"], spread["logical"]["read"])
-        for name, spread in row["memory"]["traffic"][family].items()
+        for name, spread in row["memory"][family].items()
     }
 
 
@@ -1083,7 +1083,7 @@ class PipelineStages(AnalysisCase):
     def guard(self, state, problems):
         report = state.report
         assert _moved(report, "moved", "communication") == {"gpu": (128, 128, 128)}
-        assert _moved(report, "moved", "storage") == {"gmem": (128, 128, 128)}
+        assert _moved(report, "moved", "traffic") == {"gmem": (128, 128, 128)}
         downstream = report["functions"][0]["calls"][-1]["memory"]["footprint"]["buffers"]
         assert "moved" in downstream
         memory = report["functions"][0]["function_records"]["memory"]
@@ -1298,7 +1298,7 @@ class PipelineOneLoop(AnalysisCase):
         assert _region_peaks(state.result) == [896, 640, 1_024]
         report = _report(state.result)
         assert _moved(report, "moved", "communication") == {"gpu": (128, 128, 128)}
-        assert _moved(report, "moved", "storage") == {"gmem": (128, 128, 128)}
+        assert _moved(report, "moved", "traffic") == {"gmem": (128, 128, 128)}
 
 
 @case
@@ -1428,7 +1428,7 @@ class ReshardUnitSets(AnalysisCase):
             report = _report(result)
             value = "moved" if module == "ScaledHandoff" else "v0"
             assert _moved(report, value, "communication") == communication, module
-            assert _moved(report, value, "storage") == storage, module
+            assert _moved(report, value, "traffic") == storage, module
 
 
 EXPECTED = {

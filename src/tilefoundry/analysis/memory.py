@@ -31,7 +31,7 @@ from .footprint import (
 )
 from .iteration_scope import IterationScope, Repeats
 from .liveness import analyze_liveness, result_copies
-from .metadata import MemoryLevelPeak, MemoryMetadata, RegionMemoryMetadata, Traffic, ValueLifetime
+from .metadata import MemoryLevelPeak, MemoryMetadata, RegionMemoryMetadata, ValueLifetime
 from .precision import Precision
 from .quantity import Breakdown, Spread
 from .reach import Footprint, footprint_of
@@ -126,7 +126,7 @@ def movement(
             f"the call has {len(operands)}"
         )
     traffic = cost_value.traffic
-    if isinstance(call.target, core.FunctionRef) or cost_value.sent:
+    if isinstance(call.target, core.FunctionRef) or cost_value.communication:
         charged = [
             ir_utils.bytes_by_storage(
                 type_,
@@ -228,7 +228,7 @@ def call_traffic(
                 storage_whole[memory_level] = moved
             else:
                 storage_per_unit.setdefault(memory_level, {})[topology] = moved
-        for boundary, moved in cost_value.sent:
+        for boundary, moved in cost_value.communication:
             if topology is not None and finer_than(topology, boundary, locals_by_unit):
                 continue
             if topology is None:
@@ -246,13 +246,11 @@ def call_traffic(
     counted = counted or next(iter(locals_by_unit))
     return MemoryMetadata(
         topologies=tuple(locals_by_unit),
-        traffic=Traffic(
-            storage=occurrence_shares(
-                storage_whole, storage_per_unit, tuple(locals_by_unit), counted, units
-            ),
-            communication=occurrence_shares(
-                crossing_whole, crossing_per_unit, tuple(locals_by_unit), None, units
-            ),
+        traffic=occurrence_shares(
+            storage_whole, storage_per_unit, tuple(locals_by_unit), counted, units
+        ),
+        communication=occurrence_shares(
+            crossing_whole, crossing_per_unit, tuple(locals_by_unit), None, units
         ),
         operands=operands,
     )
@@ -361,8 +359,8 @@ def add_traffic(
 ) -> None:
     """Add one occurrence to each independent Function counting domain."""
     for into, stated in (
-        (storage, record.traffic.storage),
-        (communication, record.traffic.communication),
+        (storage, record.traffic),
+        (communication, record.communication),
     ):
         for name, spread in stated.kinds:
             accumulate_logical(into.groups, name, spread, ctx)
@@ -485,16 +483,18 @@ class MemoryVisitor(valuation.Visitor[None]):
 
             moved = replace(
                 moved,
-                traffic=Traffic(
-                    with_dependencies(moved.traffic.storage, dependencies),
-                    with_dependencies(moved.traffic.communication, dependencies),
-                ),
+                traffic=with_dependencies(moved.traffic, dependencies),
+                communication=with_dependencies(moved.communication, dependencies),
             )
         else:
             summary = expr.get_metadata(callee, RegionMemoryMetadata, ctx=ctx)
             if summary is None:
                 raise Error(f"memory: missing summary for {callee.name!r}")
-            moved = MemoryMetadata(topologies=summary.topologies, traffic=summary.traffic)
+            moved = MemoryMetadata(
+                topologies=summary.topologies,
+                traffic=summary.traffic,
+                communication=summary.communication,
+            )
         node.attach_metadata(moved)
         repeats = ctx.scope.repeats_of(node, ctx.topology)
         add_traffic(
@@ -611,10 +611,8 @@ def analyze_memory(function: core.Function, context: AnalyzeContext) -> None:
     function.attach_metadata(
         RegionMemoryMetadata(
             topologies=memory_context.topology_names,
-            traffic=Traffic(
-                storage=account_shares(memory_context.storage, memory_context.topology_names),
-                communication=account_shares(memory_context.communication, memory_context.topology_names),
-            ),
+            traffic=account_shares(memory_context.storage, memory_context.topology_names),
+            communication=account_shares(memory_context.communication, memory_context.topology_names),
             footprint=footprint,
             peaks=peaks,
             lifetimes=lifetimes,

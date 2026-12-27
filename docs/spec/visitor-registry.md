@@ -778,7 +778,7 @@ class Cost:
             result last.
         service: attribute; results asked for that are not floating point,
             grouped by the kind of service the machine provides.
-        sent: attribute; bytes that left the unit they were on, by the
+        communication: attribute; bytes that left the unit they were on, by the
             boundary they crossed.
         bytes: attribute; derived read-only traffic over every operand.
     """
@@ -786,7 +786,7 @@ class Cost:
     flops: Mapping[DType, int]
     traffic: tuple[TrafficBytes, ...]
     service: Mapping[str, int] = {}
-    sent: tuple[tuple[str, TrafficBytes], ...] = ()
+    communication: tuple[tuple[str, TrafficBytes], ...] = ()
 
     @property
     def bytes(self) -> int: ...

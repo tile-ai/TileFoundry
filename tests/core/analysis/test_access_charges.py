@@ -293,8 +293,8 @@ def test_reached_leaf_charged_own_level() -> None:
     both = measured()
     assert both.operands == (cost.TrafficBytes(), cost.TrafficBytes(read=12), cost.TrafficBytes())
     assert (
-        both.traffic.storage.of("gmem").total,
-        both.traffic.storage.of("rmem").total,
+        both.traffic.of("gmem").total,
+        both.traffic.of("rmem").total,
     ) == (
         cost.TrafficBytes(read=4),
         cost.TrafficBytes(read=8),
@@ -310,11 +310,11 @@ def test_reached_leaf_charged_own_level() -> None:
     assert one.operands == (cost.TrafficBytes(), cost.TrafficBytes(read=8), cost.TrafficBytes()), (
         "the second number is eight bytes wide"
     )
-    assert one.traffic.storage.of("rmem").total == cost.TrafficBytes(read=8), (
+    assert one.traffic.of("rmem").total == cost.TrafficBytes(read=8), (
         "and it lives at rmem, so gmem was not touched at all"
     )
-    assert one.traffic.storage.of("gmem") is None, "gmem was not touched at all"
-    assert one.traffic.storage.of("rmem").per_unit == (cost.TrafficBytes(read=8),), (
+    assert one.traffic.of("gmem") is None, "gmem was not touched at all"
+    assert one.traffic.of("rmem").per_unit == (cost.TrafficBytes(read=8),), (
         "one CTA is the only unit, so its share is the whole"
     )
 

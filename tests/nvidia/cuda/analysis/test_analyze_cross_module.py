@@ -73,7 +73,7 @@ def _traffic(records) -> dict[str, int]:
     total: dict[str, int] = {}
     for _record, moved in records:
         assert moved is not None, "traffic was asked of a run that did not measure it"
-        for name, spread in moved.traffic.storage.kinds:
+        for name, spread in moved.traffic.kinds:
             total[name] = total.get(name, 0) + spread.total.total_bytes
     return total
 
@@ -228,7 +228,7 @@ class FusedReference(ReferenceProgram):
 def _gmem(result):
     """The entry's gmem traffic, peak and persistent bytes."""
     region = expr.get_metadata(result.function, analysis.RegionMemoryMetadata)
-    moved = region.traffic.storage.of("gmem").total
+    moved = region.traffic.of("gmem").total
     peak = region.peak_for("gmem")
     return moved.read, moved.write, peak.peak_bytes, peak.persistent_bytes
 
@@ -396,7 +396,7 @@ def test_retained_calls_match_acceptance_values(
     moved = expr.get_metadata(result.function, analysis.RegionMemoryMetadata)
     region = moved.peak_for("gmem")
     assert cost.flops.of("f32").total == flops
-    assert moved.traffic.storage.of("gmem").total.total_bytes == traffic
+    assert moved.traffic.of("gmem").total.total_bytes == traffic
     assert (region.peak_bytes, region.persistent_bytes) == (peak, persistent)
     assert len(result.functions) == 2
     contexts = tuple(valuation.definitions(valuation.Context(result.module, result.function)))

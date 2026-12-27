@@ -340,7 +340,7 @@ def reshard_cost(call: expr.Call, ctx: cost.Context) -> cost.Cost:
         return cost.Cost({}, cost.idle(call))
     source = cost.input_types(call, ctx)[0]
     destination = cost.output_type(call, ctx)
-    sent = sent_traffic(
+    communication = sent_traffic(
         source, destination,
         logical_source=ctx.type_of(call.args[0]), logical_destination=ctx.type_of(call),
         whole=ctx.topology is None,
@@ -349,7 +349,7 @@ def reshard_cost(call: expr.Call, ctx: cost.Context) -> cost.Cost:
     return cost.Cost({}, (
         cost.TrafficBytes(read=utils.tensor_bytes(source)),
         cost.TrafficBytes(write=utils.tensor_bytes(destination)),
-    ), sent=sent)
+    ), communication=communication)
 
 
 @autodiff.register(Reshard)

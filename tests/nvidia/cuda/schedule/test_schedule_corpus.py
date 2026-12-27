@@ -207,8 +207,8 @@ def _region_records(records, placement):
         assert record.topologies == placement.topologies
         assert record.peaks
         assert all(peak.memory_level in ("gmem", "rmem", "smem") for peak in record.peaks)
-        assert not record.traffic.storage.kinds
-        assert not record.traffic.communication.kinds
+        assert not record.traffic.kinds
+        assert not record.communication.kinds
         assert record.footprint is None
         assert not record.reuse_windows
         assert not record.lifetimes

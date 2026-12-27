@@ -205,8 +205,12 @@ class PythonPrinter(core.PrinterBase, expr.Functor[str], types.TypeFunctor[str])
         )
 
     def print_MemoryMetadata(self, record, *, opt_in=frozenset()):
-        traffic = self.breakdown(record.traffic.storage, record.topologies)
-        values = [("traffic", traffic), ("footprint", self.footprint(record.footprint))]
+        traffic = self.breakdown(record.traffic, record.topologies)
+        values = [
+            ("traffic", traffic),
+            ("communication", self.breakdown(record.communication, record.topologies)),
+            ("footprint", self.footprint(record.footprint)),
+        ]
         if record.footprint is not None:
             values.append(("footprint_precision", record.footprint.precision))
         if "operands" in opt_in:
@@ -222,7 +226,8 @@ class PythonPrinter(core.PrinterBase, expr.Functor[str], types.TypeFunctor[str])
         return self.record(
             "memory",
             (
-                ("traffic", self.breakdown(record.traffic.storage, record.topologies)),
+                ("traffic", self.breakdown(record.traffic, record.topologies)),
+                ("communication", self.breakdown(record.communication, record.topologies)),
                 ("footprint", self.footprint(record.footprint)),
                 (
                     "footprint_precision",

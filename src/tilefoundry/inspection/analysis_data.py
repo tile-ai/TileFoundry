@@ -264,8 +264,8 @@ def work_totals(function: core.Function) -> dict[str, object]:
     moved = expr.get_metadata(function, analysis.RegionMemoryMetadata)
     return {
         "flops": totals_of(None if record is None else record.flops),
-        "traffic": totals_of(None if moved is None else moved.traffic.storage),
-        "communication": totals_of(None if moved is None else moved.traffic.communication),
+        "traffic": totals_of(None if moved is None else moved.traffic),
+        "communication": totals_of(None if moved is None else moved.communication),
     }
 
 
