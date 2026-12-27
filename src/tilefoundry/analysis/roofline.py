@@ -62,10 +62,16 @@ def memory_time_ns(crossed: int, facts: target.ThroughputFacts) -> int:
 
 
 def bound_of(
-    compute_ns: int, memory_ns: int, link_ns: int = 0, *, has_work: bool
+    compute_ns: int, memory_ns: int, communication_ns: int = 0, *, has_work: bool
 ) -> RooflineMetadata:
-    """Name the slowest resource, preserving the one-nanosecond floor for unrated work."""
-    times = {"compute": compute_ns, "memory": memory_ns, "communication": link_ns}
+    """Combine the resource times into one bound and name the one that set it.
+
+    A nanosecond is owed by what this could have priced: work of a rated kind
+    whose own rate is missing reports at least one, because reporting zero for
+    it would read as free. Bytes at a level with no published bandwidth owe
+    nothing -- no rate was ever stated for them, so no floor follows.
+    """
+    times = {"compute": compute_ns, "memory": memory_ns, "communication": communication_ns}
     ideal = max(times.values())
     if ideal:
         winners = [name for name, time in times.items() if time == ideal]
@@ -76,7 +82,7 @@ def bound_of(
     return RooflineMetadata(
         compute_ns=compute_ns,
         memory_ns=memory_ns,
-        link_ns=link_ns,
+        communication_ns=communication_ns,
         ideal_ns=ideal,
         bound_by=bound_by,
     )
@@ -87,15 +93,24 @@ def cost_bound(
     moved: MemoryMetadata | RegionMemoryMetadata,
     facts: target.ThroughputFacts,
 ) -> RooflineMetadata:
-    """Price footprint bytes and directional link traffic at their aggregate rates."""
-    link_ns = 0
-    for name, rate in facts.link_bandwidth_bytes_per_second:
-        traffic = moved.communication.of(name)
-        if traffic is None:
+    """Bound one occurrence from the work it does and the bytes it moves.
+
+    Whole-program work against the rates of the units the program runs: the
+    flops the target publishes a peak for, and the footprint's bytes at the
+    level it publishes a bandwidth for, reads and writes as one count. Typed
+    service has no whole-device rate to divide by and so does not enter a bound,
+    and neither do bytes at a level with no published bandwidth: what asks for a
+    nanosecond is what this could have priced, so a dtype whose rate is missing
+    still owes one and a level nobody rated does not.
+    """
+    communication_ns = 0
+    for topology, rate in facts.communication_bandwidth_bytes_per_second:
+        exchanged = moved.communication.of(topology)
+        if exchanged is None:
             continue
         if rate <= 0:
-            raise Error(f"roofline: nonpositive link bandwidth for {name!r}")
-        link_ns = max(link_ns, -(-(traffic.total.total_bytes * 1_000_000_000) // rate))
+            raise Error(f"roofline: nonpositive communication bandwidth for {topology!r}")
+        communication_ns = max(communication_ns, -(-(exchanged.total.total_bytes * 1_000_000_000) // rate))
     reached = moved.traffic.of(facts.bandwidth_level)
     crossed = 0 if reached is None else reached.total.total_bytes
     unique = None if moved.footprint is None else moved.footprint.bytes_at(facts.bandwidth_level)
@@ -103,7 +118,7 @@ def cost_bound(
     return bound_of(
         compute_time_ns(totals_of(cost.flops), facts),
         memory_time_ns(crossed, facts),
-        link_ns,
+        communication_ns,
         has_work=bool(any(value for _, value in totals_of(cost.flops)) or crossed),
     )
 

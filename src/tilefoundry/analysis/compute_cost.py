@@ -121,7 +121,7 @@ def local_duration_ns(
         duration = -(-(crossed * 1_000_000_000) // throughput)
         memory_ns = max(memory_ns, duration)
 
-    sent = (
+    exchanged = (
         traffic_bytes(
             moved.communication,
             moved.topologies,
@@ -132,12 +132,12 @@ def local_duration_ns(
         if moved is not None
         else 0
     )
-    link_ns = 0
-    if sent:
+    communication_ns = 0
+    if exchanged:
         rate = services.bandwidth(topology)
         if rate:
-            link_ns = -(-(sent * 1_000_000_000) // rate)
-    return max(compute_ns, memory_ns, link_ns)
+            communication_ns = -(-(exchanged * 1_000_000_000) // rate)
+    return max(compute_ns, memory_ns, communication_ns)
 
 
 def inflight_bytes(call: expr.Call, scope, tgt, level: str) -> int | None:

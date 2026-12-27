@@ -97,8 +97,6 @@ class Target(target.Target):
     keeps in flight for the access being priced. `ThroughputFacts` is `rates`
     itself. It covers the whole deployment when asked about no topology.
     `PerformanceServiceFacts` is `rates` divided by `active`, rounding down.
-    When the deployment publishes a per-GPU link rate, `ThroughputFacts`
-    scales it by the number of cards for aggregate communication traffic.
     CUDA MUST name its default unit `cta`. `TopologyLimits.max_physical_units`
     MUST NOT enter this derivation.
   - `rates` MUST scale each deployment dense-FLOP rate by `active` over the
@@ -106,7 +104,8 @@ class Target(target.Target):
     factor. A service rate is `unit_ops` from the device document, per SM. It
     MUST scale the shared-memory bandwidth by the same factor. That bandwidth is
     the architecture's byte/clock/SM rate times the device's typed SM clock.
-    Global-memory bandwidth MUST be the HBM peak. At `cta` on a device stating
+    Global-memory bandwidth MUST be the HBM peak, and `gpu` bandwidth, only with
+    more than one card, the communication bandwidth of all cards. At `cta` on a device stating
     `gmem_latency_ns`, it MUST also be no more than
     `active * inflight / gmem_latency_ns`. By Little's law, one CTA with
     `inflight` bytes outstanding moves at most that many bytes per latency. One
@@ -318,6 +317,7 @@ class Device(target.Device):
     hbm_capacity_bytes: int
     gmem_owner: str
     hbm_bandwidth_bytes_per_second: int
+    communication_bandwidth_bytes_per_second: int | None
     l2_capacity_bytes: int | None
     dense_flops: tuple[tuple[DType, int], ...]
     service_ops: tuple[tuple[str, int], ...]

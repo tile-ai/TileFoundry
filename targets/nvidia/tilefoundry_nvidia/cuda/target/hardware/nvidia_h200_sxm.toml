@@ -55,6 +55,13 @@ origin = "reference"
 source = "https://arxiv.org/abs/2608.15764"
 conditions = "pointer-chase plateau of H100 SXM5 HBM3 global-memory loads; H200 is the same GH100 die. Cross-checks in cycles: arXiv 2607.19922 reports 554 and 728, arXiv 2507.10789 reports 659"
 
+[facts.communication.gpu.bandwidth]
+value = 900000000000
+unit = "byte/s"
+origin = "vendor"
+source = "https://www.nvidia.com/en-us/data-center/h200/"
+conditions = "NVLink 900 GB/s per GPU, both directions together, decimal"
+
 [facts.memory.l2.capacity]
 value = 50000000
 unit = "byte"

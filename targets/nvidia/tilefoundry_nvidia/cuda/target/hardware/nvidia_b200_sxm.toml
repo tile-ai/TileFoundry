@@ -52,6 +52,13 @@ conditions = "peak: the queried 7680-bit HBM3e bus at its queried 3996 MHz clock
 status = "unavailable"
 conditions = "No cited global-memory load latency is recorded for this product, so no per-CTA in-flight bandwidth cap applies."
 
+[facts.communication.gpu.bandwidth]
+value = 1800000000000
+unit = "byte/s"
+origin = "vendor"
+source = "https://www.nvidia.com/en-us/data-center/nvlink/"
+conditions = "fifth-generation NVLink, 18 links, 1,800 GB/s per GPU, both directions together, decimal"
+
 [facts.memory.l2.capacity]
 value = 132644864
 unit = "byte"
