@@ -300,8 +300,9 @@ def test_stmt_walk_stays_in_the_stmt_tree_and_shares_unchanged_siblings() -> Non
 
     out = ReplaceCopy().visit(s)
     assert out is not s
-    assert out.body.body[0] is not s.body.body[0]
-    assert out.body.body[1] is s.body.body[1]
+    changed, unchanged = out.body
+    assert changed is not s.body[0]
+    assert unchanged is s.body[1]
 
 
 def test_stmt_expr_visitor_reads_control_fields_before_bodies_and_keeps_each_use() -> None:

@@ -1,4 +1,4 @@
-"""The viewer builds its DOT graph for the placed rmsnorm programs, without a server."""
+"""The viewer builds its DOT graph and detail index without a server."""
 
 from __future__ import annotations
 
@@ -56,3 +56,21 @@ def test_labels_write_each_dimension_by_its_own_name():
     source = viewer.Builder(root, collapsed=set()).build().source
 
     assert re.findall(r"\bN(?:_\d+)*\b", source) == ["N", "N", "N_2"]
+
+
+
+def test_output_region_has_an_opaque_node_and_output_marker():
+    tensor = types.TensorType((4,), expr.DType.f32, None, expr.StorageKind.GMEM)
+    x = expr.Var("x", type=tensor)
+    mesh = types.Mesh((types.Topology("thread", 1),), types.Layout((1,), (1,)))
+    region = core.MeshRegion(mesh, x, type=tensor)
+    main = core.Function.from_parts(name="run", params=(x,), body=region, return_type=tensor)
+    root = core.Module("Root", (main,), "run")
+
+    builder = viewer.Builder(root, collapsed=set())
+    source = builder.build().source
+    (ident,) = (key for key, ref in builder.index.entries.items() if ref.hir_expr is region)
+    assert builder.index.get(ident).kind == "MeshRegion"
+    (node,) = (line for line in source.splitlines() if line.lstrip().startswith(f"{ident} [label="))
+    assert ">MeshRegion<" in node
+    assert "out0" in node

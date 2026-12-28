@@ -15,6 +15,7 @@ from tests.nvidia.cuda.analysis._contracts import (
 from tilefoundry import analysis as tilefoundry_analysis
 from tilefoundry import cli, inspection
 from tilefoundry.analysis import allocation, reach
+from tilefoundry.interfaces import valuation
 from tilefoundry_nvidia import cuda
 
 PLACED = Path(__file__).parents[1] / "analysis"
@@ -157,3 +158,12 @@ def test_persistent_tiled_unseeded(monkeypatch: pytest.MonkeyPatch) -> None:
     operands = (BM * BK * 2, BK * BN * 2)
     peaks = {peak["memory_level"]: peak["peak_bytes"] for peak in memory["peaks"]}
     assert peaks["smem"] >= sum(operands)
+
+
+
+def test_check_program_rejects_unbound_loop_start():
+    source = Path(__file__).with_name("Inputs") / "symbolic_loop_start.py"
+    module = cli.load_authored_ir(f"{source}:SymbolicStart")
+
+    with pytest.raises(valuation.SpecializationError, match=r"still states \['chunks'\] as ranges"):
+        tilefoundry_analysis.check_program(module, module.entry_function())
