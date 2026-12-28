@@ -2,7 +2,7 @@
 
 import copyreg
 from dataclasses import dataclass
-from types import MappingProxyType
+from types import MappingProxyType, SimpleNamespace
 
 import isl
 import pytest
@@ -88,3 +88,21 @@ def test_program_admits_only_repeated_work(runs, expected):
         _program_cache.reuse(lambda: "work", compute)
         _program_cache.reuse(lambda: "work", compute)
     assert len(calls) == expected
+
+
+def test_analysis_keeps_dimensions_even_when_renderings_match(monkeypatch):
+    subject = SimpleNamespace(entry="run")
+    calls = []
+
+    def analyze(module, _function, **_options):
+        calls.append(True)
+        return SimpleNamespace(module=module, ordinal=len(calls))
+
+    monkeypatch.setattr(common.inspection, "as_script", lambda _: "identical rendering")
+    monkeypatch.setattr(common.analysis, "analyze", analyze)
+    with _program_cache.scope():
+        first = common._analyzed((subject, None), ("memory",), dims={"n": 4})
+        other = common._analyzed((subject, None), ("memory",), dims={"n": 8})
+        repeated = common._analyzed((subject, None), ("memory",), dims={"n": 4})
+    assert (first.ordinal, other.ordinal, repeated.ordinal) == (1, 2, 1)
+    assert len(calls) == 2
