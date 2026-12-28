@@ -421,7 +421,7 @@ def tir_function_source(fn: core.PrimFunction, dims: DimNames) -> str:
 def single_module_to_python(mod: core.Module, module_name: str, names, dims: DimNames) -> str:
     name = module_name or mod.name
     lines: list[str] = []
-    ctx = TirPrintContext()
+    ctx = TirPrintContext(dims=dims)
     kwargs = []
     if mod.entry is not None:
         kwargs.append(f'entry="{identifier(mod.entry)}"')
@@ -430,7 +430,10 @@ def single_module_to_python(mod: core.Module, module_name: str, names, dims: Dim
         ctx.imports.update(target.imports)
         kwargs.append(f"target={target.text}")
     if mod.topologies is not None:
-        rendered = ", ".join(f'Topology("{t.name}", {t.size!r})' for t in mod.topologies)
+        printer = TirPrinter(context=ctx)
+        rendered = ", ".join(
+            f'Topology("{t.name}", {printer.dim_entry(t.size, ctx)})' for t in mod.topologies
+        )
         kwargs.append(f"topologies=({rendered},)" if rendered else "topologies=()")
     decorator = f"@module({', '.join(kwargs)})"
     if len(decorator) > LINE_LENGTH:
