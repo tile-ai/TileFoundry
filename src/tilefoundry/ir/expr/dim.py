@@ -27,6 +27,7 @@ __all__ = [
     "DimMul",
     "DimSub",
     "DimVar",
+    "DimensionOperators",
     "dim_variables",
     "exact_quotient",
     "is_dim_op_call",
@@ -77,39 +78,13 @@ def checked_bounds(name, lo, hi) -> tuple[str, int, int]:
     return name, lo, hi
 
 
-class DimVar(Op):
-    """A named dimension over the closed envelope ``[lo, hi]``.
+class DimensionOperators:
+    """The Python operators that build dimension arithmetic over this value.
 
-    One ``(name, lo, hi)`` is one instance: building it twice returns the same object.
+    ``DimVar`` and ``ShapeOf`` share them, so ``x + 1`` builds the same dimension-operator
+    ``Call`` over either. Each goes through ``simplify_dim``, which raises ``TypeError`` for a
+    bool operand and gives ``NotImplemented`` for one outside ``int | DimVar | Expr``.
     """
-
-    name = ParamDef(kind="attribute", annotation=str)
-    lo = ParamDef(kind="attribute", annotation=int)
-    hi = ParamDef(kind="attribute", annotation=int)
-
-    def __new__(cls, name=None, lo=None, hi=None, **attrs):
-        """The interned variable for ``(name, lo, hi)``, or a fresh one."""
-        name, lo, hi = checked_bounds(name, lo, hi)
-        held = variables.get((cls, name, lo, hi))
-        if held is not None:
-            return held
-        return super().__new__(cls, name=name, lo=lo, hi=hi, **attrs)
-
-    def __init__(self, name=None, lo=None, hi=None, **attrs) -> None:
-        """Set the attributes of a fresh variable and intern it; an interned one is kept."""
-        key = (type(self), name, lo, hi)
-        if variables.get(key) is self:
-            return
-        super().__init__(name=name, lo=lo, hi=hi, **attrs)
-        variables.add(key, self)
-
-    def __reduce__(self):
-        """Copy and pickle through the interning constructor."""
-        return (type(self), (self.name, self.lo, self.hi))
-
-    def __deepcopy__(self, memo):
-        """Itself: one ``(name, lo, hi)`` is one instance, and copying keeps that."""
-        return self
 
     def __add__(self, other):
         """Dimension sum."""
@@ -150,6 +125,41 @@ class DimVar(Op):
     def __rmod__(self, other):
         """Dimension remainder with *other* on the left."""
         return services.simplify_dim("mod", (other, self))
+
+
+class DimVar(DimensionOperators, Op):
+    """A named dimension over the closed envelope ``[lo, hi]``.
+
+    One ``(name, lo, hi)`` is one instance: building it twice returns the same object.
+    """
+
+    name = ParamDef(kind="attribute", annotation=str)
+    lo = ParamDef(kind="attribute", annotation=int)
+    hi = ParamDef(kind="attribute", annotation=int)
+
+    def __new__(cls, name=None, lo=None, hi=None, **attrs):
+        """The interned variable for ``(name, lo, hi)``, or a fresh one."""
+        name, lo, hi = checked_bounds(name, lo, hi)
+        held = variables.get((cls, name, lo, hi))
+        if held is not None:
+            return held
+        return super().__new__(cls, name=name, lo=lo, hi=hi, **attrs)
+
+    def __init__(self, name=None, lo=None, hi=None, **attrs) -> None:
+        """Set the attributes of a fresh variable and intern it; an interned one is kept."""
+        key = (type(self), name, lo, hi)
+        if variables.get(key) is self:
+            return
+        super().__init__(name=name, lo=lo, hi=hi, **attrs)
+        variables.add(key, self)
+
+    def __reduce__(self):
+        """Copy and pickle through the interning constructor."""
+        return (type(self), (self.name, self.lo, self.hi))
+
+    def __deepcopy__(self, memo):
+        """Itself: one ``(name, lo, hi)`` is one instance, and copying keeps that."""
+        return self
 
 
 class DimAdd(Op):

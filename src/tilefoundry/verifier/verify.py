@@ -633,6 +633,7 @@ class LaunchExtentVisitor(core.ExprVisitor[None]):
             )
 
     def visit_ShapeOf(self, extent: core.ShapeOf, ctx=None) -> None:
+        verify_shape_of(extent)
         param = self.extent_params.get(id(extent.param))
         if param is None:
             raise expr.VerifyError(

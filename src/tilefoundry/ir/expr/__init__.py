@@ -11,6 +11,7 @@ from .dim import (
     DIM_OP_TYPES,
     DimAdd,
     DimConst,
+    DimensionOperators,
     DimFloorDiv,
     DimMax,
     DimMin,

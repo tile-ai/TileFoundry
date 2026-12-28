@@ -45,7 +45,10 @@ DIM_OPS = (
 
 
 class LaunchExtentMutator(core.ExprCloner):
-    """Rewrite a launch extent so each bare ``DimVar`` reads a forwarded tensor axis."""
+    """Rewrite a launch extent so each bare ``DimVar`` reads a forwarded tensor axis.
+
+    A ``ShapeOf`` already names its tensor and axis, as the TIR printer writes it, and is kept.
+    """
 
     def __init__(self, dimvar_src, dim_ops, i32, shape_of) -> None:
         super().__init__()
@@ -55,6 +58,9 @@ class LaunchExtentMutator(core.ExprCloner):
         self.shape_of = shape_of
 
     def visit_Constant(self, dim, ctx=None):
+        return dim
+
+    def visit_ShapeOf(self, dim, ctx=None):
         return dim
 
     def visit_DimVar(self, dim, ctx=None):
@@ -98,6 +104,7 @@ def launch_call(
     Launch extents canonicalize to scalar expressions. Bare ``DimVar`` values
     become ``ShapeOf`` calls only when exactly one forwarded tensor axis
     provides their identity; missing or ambiguous runtime sources are rejected.
+    A ``ShapeOf`` is kept as written.
 
     See [tir §2.3](docs/spec/tir.md#23-tir-ops).
     """
@@ -128,7 +135,7 @@ def launch_call(
             raise ValueError(f"launch_call: bool is not a launch extent: {dim!r}")
         if isinstance(dim, int):
             return expr.Constant(type=i64, value=dim)
-        if isinstance(dim, (expr.Constant, expr.DimVar, expr.Call)):
+        if isinstance(dim, (expr.Constant, expr.DimVar, core.ShapeOf, expr.Call)):
             mutator = LaunchExtentMutator(dimvar_src, DIM_OPS, i32, core.ShapeOf)
             return mutator.visit(dim)
         raise ValueError(f"launch_call: unsupported launch extent {type(dim).__name__}")
