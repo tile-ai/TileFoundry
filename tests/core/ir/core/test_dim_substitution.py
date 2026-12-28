@@ -5,9 +5,8 @@ from __future__ import annotations
 import pytest
 
 from tilefoundry import services
-from tilefoundry.interfaces import access, typeinfer
-from tilefoundry.ir import core, dim, expr, types
-from tilefoundry.ir.hir import tensor
+from tilefoundry.interfaces import access
+from tilefoundry.ir import dim, expr, types
 
 CTX = expr.DimVar("ctx_len", 1, 262144)
 
@@ -53,6 +52,7 @@ def test_arithmetic_over_a_bound_dimension_folds_to_its_value() -> None:
 def test_arithmetic_over_an_unbound_dimension_is_left_alone() -> None:
     expression = CTX // 8
     assert dim.substitute_shape_entry(expression, {"seq_len": 1}) is expression
+    assert dim.has_symbolic_dims(64 * CTX)
 
 
 def test_a_tuple_substitutes_every_leaf() -> None:
@@ -155,8 +155,6 @@ def test_a_topology_layout_or_mesh_is_bound_and_normalized_directly() -> None:
     assert dim.substitute_dims(_MESH, {"seq_len": 2}).layout == types.Layout(((2,), (128,)), ((128,), (1,)))
     written = types.Topology("thread", services.simplify_dim("mul", (32, 4)))
     assert dim.canonicalize_dims(written) == types.Topology("thread", 128)
-    module = core.Module("m", (), topologies=(written,))
-    assert module.topologies == (types.Topology("thread", 128),)
 
 
 def test_an_offset_over_a_scalar_is_normalized_without_a_dimvar() -> None:
@@ -393,52 +391,3 @@ def test_a_logical_axis_over_one_runtime_value_is_named_as_over_twice_that_value
     twice = _held((2, _TWICE), None)
     names = ("d0", "j1")
     assert access.logical_term(names, held, held, 1) == access.logical_term(names, twice, twice, 1) == "j1"
-
-
-def _transposed(x: expr.Var) -> tuple[tuple[expr.Var, ...], expr.Call]:
-    swapped = types.TensorType((x.type.shape[1], 2), expr.DType.f32, None, expr.StorageKind.GMEM)
-    return (x,), expr.Call(tensor.Transpose(perm=(1, 0)), (x,), type=swapped)
-
-
-def _inserted(x: expr.Var) -> tuple[tuple[expr.Var, ...], expr.Call]:
-    whole = types.TensorType((2, 64), expr.DType.f32, types.Layout((2, 64), (64, 1)), expr.StorageKind.GMEM)
-    dst = expr.Var("dst", type=whole)
-    starts = (dim.i64_const(0), dim.i64_const(0))
-    offsets = expr.Tuple(starts, type=types.TupleType(tuple(start.type for start in starts)))
-    return (dst, x), expr.Call(tensor.InsertSlice(), (dst, x, offsets), type=whole)
-
-
-def _inserted_into(x: expr.Var) -> tuple[tuple[expr.Var, ...], expr.Call]:
-    part = types.TensorType((2, 4), expr.DType.f32, types.Layout((2, 4), (4, 1)), expr.StorageKind.GMEM)
-    update = expr.Var("update", type=part)
-    starts = (dim.i64_const(0), dim.i64_const(0))
-    offsets = expr.Tuple(starts, type=types.TupleType(tuple(start.type for start in starts)))
-    return (update, x), expr.Call(tensor.InsertSlice(), (x, update, offsets), type=x.type)
-
-
-@pytest.mark.parametrize(
-    "op", [_transposed, _inserted, _inserted_into], ids=["transpose", "insert-slice", "insert-into"]
-)
-@pytest.mark.parametrize(
-    "extent",
-    [_alone(_ROWS), services.simplify_dim("add", (_ROWS, 0))],
-    ids=["one-times-rows", "rows-plus-zero"],
-)
-def test_an_op_over_a_parameter_stored_as_one_runtime_value_walks_that_value(op, extent) -> None:
-    """A parameter ``(2, 1 * rows)`` is stored as ``(2, rows)``; inference walks ``rows`` itself.
-
-    Every parameter the Op's relations name is that ``rows``, whether it sizes the value the Op
-    walks (Transpose, InsertSlice into it) or the window it reads (InsertSlice of it).
-    """
-    held = types.TensorType((2, extent), expr.DType.f32, types.Layout((2, extent), (extent, 1)), expr.StorageKind.GMEM)
-    params, body = op(expr.Var("x", type=held))
-    function = core.Function.from_parts(name="f", params=params, body=body, return_type=body.type)
-    assert function.params[-1].type.shape[1] is _ROWS
-    inferred = typeinfer.infer_function(function, typeinfer.TypeInferContext())
-    assert [services.normalize_dim(extent) for extent in inferred.body.type.shape] == [
-        services.normalize_dim(extent) for extent in body.type.shape
-    ]
-    ctx = typeinfer.TypeInferContext()
-    typeinfer.inference_type(inferred.body, ctx)
-    walked = [value for relation in access.relations_of(inferred.body, ctx) for value in relation.values.values()]
-    assert walked and all(value is _ROWS for value in walked)

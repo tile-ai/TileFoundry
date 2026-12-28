@@ -10,7 +10,7 @@ from tilefoundry.dsl import *
 
 def test_dot_keeps_loop_regions_opaque() -> None:
     """The public DOT form keeps structured regions as white leaf boxes."""
-    gqa_static = Path(__file__).parents[1] / "fixtures/logical/gqa_static.py"
+    gqa_static = Path(__file__).parents[1] / "ir/core/gqa_static.py"
     static_online_attend = cli.load_authored_ir(f"{gqa_static}:static_online_attend")
     dot = inspection.hir_function_to_dot(static_online_attend.entry_function())
 

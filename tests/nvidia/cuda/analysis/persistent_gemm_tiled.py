@@ -1,4 +1,7 @@
 # RUN: analyze %s:PersistentGemmTiled.gemm --units 0,0:1,0 | filecheck %s --check-prefix=CASE0 --match-full-lines
+# RUN: as_script %s:PersistentGemmTiled | filecheck %s --check-prefix=START
+
+# START: for mi in tf.tile({{[0-9]+}} * cta.x,
 
 # CASE0: allocation_over_bound = []
 # CASE0: details["PersistentGemmTiled.gemm"].loops.ki.trips = 128

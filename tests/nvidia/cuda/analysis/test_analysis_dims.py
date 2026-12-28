@@ -24,7 +24,7 @@ FAMILIES = ("compute-cost", "memory", "roofline", "performance")
 
 def _aimed():
     """The decode example, aimed at one machine."""
-    gqa_decode = Path(__file__).parents[3] / "core/fixtures/placed/gqa_decode.py"
+    gqa_decode = Path(__file__).parents[3] / "core/ir/core/gqa_decode.py"
     GqaOnline = cli.load_authored_ir(f"{gqa_decode}:GqaOnline")
     return replace(
         GqaOnline, target=cuda.Target("nvidia.h200_sxm"), topologies=(types.Topology("cta", 8),)

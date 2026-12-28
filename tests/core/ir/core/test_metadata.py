@@ -31,7 +31,7 @@ def test_source_labels_do_not_change_expr_identity() -> None:
         name="x",
         metadata=(
             expr.BindingMetadata("x"),
-            expr.SourceSpanMetadata("model.py", 7, 3, 7, 9),
+            expr.SourceSpanMetadata("metadata_origin.py", 7, 3, 7, 9),
         ),
     )
 
@@ -54,12 +54,12 @@ def test_expr_rejects_malformed_metadata() -> None:
             type=_type(),
             name="x",
             metadata=(
-                expr.SourceSpanMetadata("model.py", 7, 3),
+                expr.SourceSpanMetadata("metadata_origin.py", 7, 3),
                 _Label("first"),
                 _Label("second"),
             ),
         )
-    assert "at model.py:7:3" in str(exc_info.value)
+    assert "at metadata_origin.py:7:3" in str(exc_info.value)
 
     with pytest.raises(expr.VerifyError, match="must be IRMetadata, got object"):
         expr.Var(type=_type(), name="x", metadata=(object(),))

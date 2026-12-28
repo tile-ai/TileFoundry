@@ -1,2 +1,2 @@
 def run(tf):
-    tf("check", "tests/core/fixtures/placed/gqa_decode.py")
+    tf("check", "tests/core/ir/core/gqa_decode.py")

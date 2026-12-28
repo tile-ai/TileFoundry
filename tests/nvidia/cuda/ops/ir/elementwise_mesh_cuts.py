@@ -1,4 +1,5 @@
 # RUN: roundtrip %s:Elementwise --prepare lower
+# RUN: execute %s:Elementwise %s:Reference --writes out,out_sub,out_scalar,level_out,axis_out
 
 """``ops::elementwise`` over the three ways a mesh can name what holds a tile.
 
@@ -115,7 +116,6 @@ class Elementwise:
         out_scalar: Tensor[(32,), "f32"],
         level_a: Tensor[(_ROWS,), "f32"],
         level_out: Tensor[(_ROWS,), "f32"],
-        axis_a: Tensor[(_ROWS,), "f32"],
         axis_out: Tensor[(_ROWS,), "f32"],
     ):
         launch(
@@ -137,8 +137,21 @@ class Elementwise:
         )
         launch(
             two_axes.two_axes_device,
-            axis_a,
+            level_a,
             axis_out,
             grid=(1, 1, 1),
             block=(_ROWS, 1, 1),
         )
+
+
+@module(entry="run", target=cpu.Target())
+class Reference:
+    @func
+    def run(
+        a: Tensor[(32,), "f32"],
+        r: Tensor[(4,), "f32"],
+        level_a: Tensor[(_ROWS,), "f32"],
+    ):
+        scales = tf.repeat_interleave(r, repeats=_THREADS, axis=0)
+        squared = level_a * level_a
+        return a * scales, scales - a, a + 0.5, squared, squared

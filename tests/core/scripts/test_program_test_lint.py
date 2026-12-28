@@ -15,6 +15,8 @@ INPUTS = Path(__file__).parent / "Inputs"
         ("check_misspelled.txt", False, 2, "unrecognized FileCheck directive"),
         ("check_next_misspelled.txt", False, 2, "unrecognized FileCheck directive"),
         ("check_missing.txt", False, 1, "RUN must check output"),
+        ("unit_infer_call.txt", True, 2, "Can a DSL program show this behavior?"),
+        ("unit_make_call.txt", True, 2, "Can a DSL program show this behavior?"),
         ("unit_ir.txt", True, 2, "Can a DSL program show this behavior?"),
         ("unit_tf.txt", True, 2, "Can a DSL program show this behavior?"),
         ("unit_cli.txt", True, 2, "Can a DSL program show this behavior?"),

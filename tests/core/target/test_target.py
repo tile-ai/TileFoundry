@@ -12,7 +12,7 @@ from tilefoundry import cli, codegen, target
 from tilefoundry.dsl import *
 from tilefoundry.ir import core
 
-UNREGISTERED = Path(__file__).parents[1] / "fixtures" / "target" / "unregistered_target.py"
+UNREGISTERED = Path(__file__).with_name("unregistered_target.py")
 
 
 def test_target_service_annotations_resolve() -> None:

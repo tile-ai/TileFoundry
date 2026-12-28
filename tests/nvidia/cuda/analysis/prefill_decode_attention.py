@@ -1,3 +1,7 @@
+# RUN: evaluate %s:FractionalAttention.prefill %s:Reference.prefill --dim seq=128 --dim ctx=1 --rtol 0.02 --atol 0.02
+# RUN: evaluate %s:FractionalAttention.prefill %s:Reference.prefill --dim seq=130 --dim ctx=1 --rtol 0.02 --atol 0.02
+# RUN: evaluate %s:FractionalAttention.decode %s:Reference.decode --dim seq=1 --dim ctx=128 --rtol 0.02 --atol 0.02
+# RUN: evaluate %s:FractionalAttention.decode %s:Reference.decode --dim seq=1 --dim ctx=130 --rtol 0.02 --atol 0.02
 # RUN: as_script %s:PrefillDecodeAttention | filecheck %s --check-prefix=ATTENTION
 
 # ATTENTION-LABEL: @attend.specialize(
@@ -32,6 +36,7 @@ from __future__ import annotations
 import math
 
 from tilefoundry.dsl import *
+from tilefoundry.target import cpu
 from tilefoundry_nvidia import cuda
 
 SEQ = DimVar("seq", 1, 4096)
@@ -242,6 +247,68 @@ class PrefillDecodeAttention:
                 sizes=(1, SEQ, HEADS, HEAD_DIM),
                 strides=(1, 1, 1, 1),
             )
+
+
+@module(entry="prefill", target=cuda.Target("nvidia.h200_sxm"), topologies=(Topology("cta", HEADS),))
+class FractionalAttention:
+    attention = PrefillDecodeAttention
+
+    @func
+    def prefill(
+        q: Tensor[(1, SEQ, HEADS, HEAD_DIM), "bf16"],
+        dummy_k: Tensor[(1, CTX, HEADS, HEAD_DIM), "bf16"],
+        dummy_v: Tensor[(1, CTX, HEADS, HEAD_DIM), "bf16"],
+    ):
+        query = tf.cast(tf.cast(q, "f32") * 0.125, "bf16")
+        dummy = tf.zeros(Tensor[(1, CTX, HEADS, HEAD_DIM), "bf16"])
+        return attention(query, dummy, dummy)
+
+    @func
+    def decode(
+        q: Tensor[(1, SEQ, HEADS, HEAD_DIM), "bf16"],
+        k: Tensor[(1, CTX, HEADS, HEAD_DIM), "bf16"],
+        v: Tensor[(1, CTX, HEADS, HEAD_DIM), "bf16"],
+    ):
+        query = tf.cast(tf.cast(q, "f32") * 0.125, "bf16")
+        key = tf.cast(tf.cast(k, "f32") * 0.125, "bf16")
+        value = tf.cast(tf.cast(v, "f32") * 0.125, "bf16")
+        return attention(query, key, value)
+
+
+@module(entry="prefill", target=cpu.Target())
+class Reference:
+    @func
+    def prefill(
+        q: Tensor[(1, SEQ, HEADS, HEAD_DIM), "bf16"],
+        dummy_k: Tensor[(1, CTX, HEADS, HEAD_DIM), "bf16"],
+        dummy_v: Tensor[(1, CTX, HEADS, HEAD_DIM), "bf16"],
+    ):
+        query = tf.cast(tf.cast(q, "f32") * 0.125, "bf16")
+        heads = tf.transpose(tf.cast(query, "f32"), perm=(0, 2, 1, 3))
+        scores = tf.matmul(heads, tf.transpose(heads, perm=(0, 1, 3, 2))) * SCALE
+        positions = tf.arange(Tensor[(SEQ,), "i64"])
+        rows = tf.reshape(positions, new_shape=(SEQ, 1))
+        cols = tf.reshape(positions, new_shape=(1, SEQ))
+        future = tf.cast(cols > rows, "f32")
+        masked = scores - future * 1e30
+        weighted = tf.matmul(tf.softmax(masked, axis=-1), heads)
+        return tf.cast(tf.transpose(weighted, perm=(0, 2, 1, 3)), "bf16")
+
+    @func
+    def decode(
+        q: Tensor[(1, SEQ, HEADS, HEAD_DIM), "bf16"],
+        k: Tensor[(1, CTX, HEADS, HEAD_DIM), "bf16"],
+        v: Tensor[(1, CTX, HEADS, HEAD_DIM), "bf16"],
+    ):
+        query = tf.cast(tf.cast(q, "f32") * 0.125, "bf16")
+        key = tf.cast(tf.cast(k, "f32") * 0.125, "bf16")
+        value = tf.cast(tf.cast(v, "f32") * 0.125, "bf16")
+        queries = tf.transpose(tf.cast(query, "f32"), perm=(0, 2, 1, 3))
+        keys = tf.transpose(tf.cast(key, "f32"), perm=(0, 2, 3, 1))
+        values = tf.transpose(tf.cast(value, "f32"), perm=(0, 2, 1, 3))
+        scores = tf.matmul(queries, keys) * SCALE
+        weighted = tf.matmul(tf.softmax(scores, axis=-1), values)
+        return tf.cast(tf.transpose(weighted, perm=(0, 2, 1, 3)), "bf16")
 
 
 attend = PrefillDecodeAttention.entry_function()
