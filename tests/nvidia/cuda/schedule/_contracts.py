@@ -271,7 +271,7 @@ def analyzed(module, checked):
         ("roofline", analysis.RooflineMetadata),
         ("performance", analysis.PerformanceSummaryMetadata),
     )
-    result = analysis.analyze(*checked, analysis=tuple(name for name, _ in families))
+    result = common._analyzed(checked, tuple(name for name, _ in families))
     for name, metadata_type in families:
         _analysis_metadata(result, name, metadata_type)
     for function in result.functions[1:]:
