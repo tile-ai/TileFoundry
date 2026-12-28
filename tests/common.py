@@ -61,13 +61,13 @@ def _checked(module, dims=None, topology=None):
     )
 
 
-def _analyzed(checked, families, topology=None):
+def _analyzed(checked, families, topology=None, *, dims=None):
     def compute():
         result = analysis.analyze(*checked, analysis=families, topology=topology)
         assert result.module is checked[0]
         return result
 
-    return _program_cache.reuse(lambda: _work_key("analyze", checked[0], None, families, topology), compute)
+    return _program_cache.reuse(lambda: _work_key("analyze", checked[0], dims, families, topology), compute)
 
 
 def as_script(module: core.Module, *others: core.Module, **options) -> str:
@@ -95,12 +95,12 @@ def lower(
     if contracts:
         from tests.nvidia.cuda.schedule import _contracts
 
-        result = _contracts.analyzed(module, checked)
+        result = _contracts.analyzed(module, checked, dims)
     lowering = module.resolve_target().resolve(transforms.ConvertHIRToTIR, passes.Options())
-    analyzed = _analyzed(checked, lowering.analyses)
+    analyzed = _analyzed(checked, lowering.analyses, dims=dims)
     lowered = (
         finalize(analyzed) if query is not None else _program_cache.reuse(
-            lambda: _work_key("lower", analyzed.module, None, analyzed.analyses, analyzed.topology),
+            lambda: _work_key("lower", analyzed.module, dims, analyzed.analyses, analyzed.topology),
             lambda: finalize(analyzed),
         )
     )
@@ -1019,7 +1019,7 @@ def analyze(
     })
     families = ("compute-cost", "memory", "roofline", "performance")
     checked = _checked(module, dims, topology)
-    result = _analyzed(checked, families, topology)
+    result = _analyzed(checked, families, topology, dims=dims)
     rendered = inspection.render_analysis(result)
     report = json.loads(inspection.render_json(rendered.data))
     assert set(report["executed"]) == set(families)

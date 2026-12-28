@@ -262,7 +262,7 @@ def _host_launch(lowered, function, smem_peak):
         assert lowered.entry == function.name
 
 
-def analyzed(module, checked):
+def analyzed(module, checked, dims=None):
     """Check metadata, allocation and candidate invariants before finalization."""
     _structural_layouts(module)
     families = (
@@ -271,7 +271,7 @@ def analyzed(module, checked):
         ("roofline", analysis.RooflineMetadata),
         ("performance", analysis.PerformanceSummaryMetadata),
     )
-    result = common._analyzed(checked, tuple(name for name, _ in families))
+    result = common._analyzed(checked, tuple(name for name, _ in families), dims=dims)
     for name, metadata_type in families:
         _analysis_metadata(result, name, metadata_type)
     for function in result.functions[1:]:
