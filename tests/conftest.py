@@ -244,7 +244,7 @@ class Program(pytest.Item):
     """Execute a program's RUN pipeline inside its pytest worker."""
 
     def runtest(self):
-        from tests import _program_cache
+        from tests import common
         from tilefoundry import dump
 
         worker = os.environ.get("PYTEST_XDIST_WORKER", "master")
@@ -252,7 +252,7 @@ class Program(pytest.Item):
         with (
             tempfile.TemporaryDirectory() as directory,
             _preserve_targets(),
-            _program_cache.scope(),
+            common._program_scope(self.parent.runs),
             dump.Scope(dumper=dumper, flags=dump.Flags.ALL),
         ):
             temporary = Path(directory) / "tmp"

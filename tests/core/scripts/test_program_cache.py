@@ -7,7 +7,7 @@ from types import MappingProxyType
 import isl
 import pytest
 
-from tests import _program_cache
+from tests import _program_cache, common
 from tilefoundry.ir import expr
 
 
@@ -69,3 +69,22 @@ def test_reuse_does_not_make_keys_outside_a_program():
 
     values = []
     assert _program_cache.reuse(key, lambda: values) is values
+
+
+@pytest.mark.parametrize(("runs", "expected"), [
+    (("analyze %s:Root --dim n=1", "analyze %s:Root --dim n=2"), 2),
+    (("analyze %s:Root", "analyze %s:Other"), 2),
+    (("lower %s:Root --contracts", "execute %s:Root %s:Reference"), 1),
+    (("tilefoundry analyze %s:Root", "tilefoundry analyze %s:Root"), 2),
+])
+def test_program_admits_only_repeated_work(runs, expected):
+    calls = []
+
+    def compute():
+        calls.append(True)
+        return []
+
+    with common._program_scope(runs):
+        _program_cache.reuse(lambda: "work", compute)
+        _program_cache.reuse(lambda: "work", compute)
+    assert len(calls) == expected

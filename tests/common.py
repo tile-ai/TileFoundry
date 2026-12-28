@@ -3,8 +3,10 @@
 import ast
 import json
 import re
+import shlex
+from collections import Counter
 from collections.abc import Mapping
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import nullcontext, redirect_stderr, redirect_stdout
 from dataclasses import fields, is_dataclass
 from io import StringIO
 from pathlib import Path
@@ -25,6 +27,26 @@ from tilefoundry.schedule import finalize
 from tilefoundry.target import cpu
 
 verify = verifier.verify_module
+
+
+def _program_scope(runs):
+    """Snapshot work only when a Program can reuse a source with the same bindings."""
+    requests = Counter()
+    for run in runs:
+        for command in run.split("|"):
+            words = shlex.split(command)
+            if words[0] == "not":
+                words = words[1:]
+            if words[0] not in ("analyze", "lower", "build", "emit", "execute") and not (
+                words[0] == "roundtrip" and "--prepare" in words
+            ):
+                continue
+            options = tuple(sorted(
+                (word, words[index + 1]) for index, word in enumerate(words[:-1])
+                if word in ("--dim", "--topology")
+            ))
+            requests[words[1], options] += 1
+    return _program_cache.scope() if any(count > 1 for count in requests.values()) else nullcontext()
 
 
 def _work_key(operation, module, dims=None, *options):
