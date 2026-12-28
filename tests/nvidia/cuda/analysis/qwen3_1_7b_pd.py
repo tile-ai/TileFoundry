@@ -1,17 +1,9 @@
 # RUN: analyze %s:PrefillLayer.layer_decode --dim ctx_len=128 --dim seq=128 --details scopes | filecheck %s --check-prefix=CASE0 --match-full-lines
 # RUN: analyze %s:PrefillLayer.layer_prefill --dim ctx_len=128 --dim seq=128 --details scopes | filecheck %s --check-prefix=CASE1 --match-full-lines
 # RUN: analyze %s:PrefillLayer.model --dim ctx_len=0 --dim seq=512 --cli-source %s:PrefillLayer.model | filecheck %s --check-prefix=CASE2 --match-full-lines
-# RUN: analyze %s:PrefillLayer.model --dim ctx_len=4608 --dim seq=1 --cli-source %s:PrefillLayer.model | filecheck %s --check-prefix=CASE3 --match-full-lines
-# RUN: analyze %s:PrefillLayer.model --dim ctx_len=512 --dim seq=1 --cli-source %s:PrefillLayer.model | filecheck %s --check-prefix=CASE4 --match-full-lines
-# RUN: analyze %s:PrefillLayer.model --dim ctx_len=512 --dim seq=512 --cli-source %s:PrefillLayer.model | filecheck %s --check-prefix=CASE5 --match-full-lines
-
-# RUN: tilefoundry analyze %s:PrefillLayer --performance --topology cta --dim ctx_len=512 --dim seq=1 | filecheck %s --check-prefix=SMALLER1
-
-# RUN: tilefoundry analyze %s:PrefillLayer --performance --topology cta --dim ctx_len=0 --dim seq=512 | filecheck %s --check-prefix=SMALLER2
-
-# SMALLER2: predicted-ns=393748640{{\b}}
-
-# SMALLER1: predicted-ns=32171835{{\b}}
+# RUN: analyze %s:PrefillLayer.model --dim ctx_len=4608 --dim seq=1 | filecheck %s --check-prefix=CASE3 --match-full-lines
+# RUN: analyze %s:PrefillLayer.model --dim ctx_len=512 --dim seq=1 | filecheck %s --check-prefix=CASE4 --match-full-lines
+# RUN: analyze %s:PrefillLayer.model --dim ctx_len=512 --dim seq=512 | filecheck %s --check-prefix=CASE5 --match-full-lines
 
 # CASE0: allocation_over_bound = []
 # CASE0: details["PrefillLayer.layer_decode"].scopes_by_op.RMSNorm.count = 4
@@ -58,6 +50,7 @@
 # CASE2: functions[0].function_records.memory.peaks[1].peak_bytes = 198656
 # CASE2: functions[0].function_records.memory.peaks[2].memory_level = "smem"
 # CASE2: functions[0].function_records.memory.peaks[2].peak_bytes = 98304
+# CASE2: functions[0].function_records.performance.timeline.end_ns = 393748640
 
 # CASE3: allocation_over_bound = []
 # CASE3: functions[0].function_records.memory.peaks length = 3
@@ -80,6 +73,7 @@
 # CASE4: functions[0].function_records.memory.peaks[1].peak_bytes = 1552
 # CASE4: functions[0].function_records.memory.peaks[2].memory_level = "smem"
 # CASE4: functions[0].function_records.memory.peaks[2].peak_bytes = 65792
+# CASE4: functions[0].function_records.performance.timeline.end_ns = 32171835
 
 # CASE5: allocation_over_bound = []
 # CASE5: functions[0].function_records.memory.peaks length = 3

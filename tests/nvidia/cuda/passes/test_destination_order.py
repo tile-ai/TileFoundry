@@ -14,7 +14,7 @@ from tilefoundry import analysis, cli, schedule
 from tilefoundry.ir import expr
 from tilefoundry.ir.tir import memory
 
-FIXTURE = Path(__file__).parents[1] / "fixtures/passes/destination_order.py"
+FIXTURE = Path(__file__).parents[1] / "passes/destination_order.py"
 
 
 def _analyzed(name: str):

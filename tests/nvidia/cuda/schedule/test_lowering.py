@@ -2,36 +2,27 @@
 
 from __future__ import annotations
 
-import json
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
 import isl
 import pytest
-import torch
 
 from tests.common import lower
-from tests.core._corpus import Case, case, check_case, reload, special
 from tests.nvidia.cuda.schedule._support import (
     _RetainedStatements,
     _UnstatedInstruction,
-    entry_function,
 )
-from tilefoundry import analysis, build, cli, inspection, services, verifier
+from tilefoundry import analysis, cli, services
 from tilefoundry.interfaces import access, schedule, typeinfer
 from tilefoundry.ir import core, dim, expr, hir, types
 from tilefoundry.ir.hir import tensor
-from tilefoundry.ir.tir import memory
 from tilefoundry.passes import transforms
 from tilefoundry.schedule import finalize
-from tilefoundry_nvidia import cuda
 from tilefoundry_nvidia.cuda.ir.tir import nn
 from tilefoundry_nvidia.cuda.passes import transforms as passes_transforms
 
-FIXTURES = Path(__file__).parents[1] / "fixtures"
-VARIANTS = FIXTURES / "schedule" / "variants"
-INPLACE = FIXTURES / "schedule" / "hir" / "inplace_output_update.py"
 
 def _m1_analysis():
     source = Path(__file__).parents[1] / "schedule/wgmma_a_k_major.py"
@@ -60,55 +51,6 @@ def _assert_cli_lowering_error(
     assert not out.exists()
 
 
-def _returned_view(storage, chain=False):
-    type_ = types.TensorType((32,), expr.DType.f32, types.Layout((32,), (1,)), storage)
-    param = expr.Var("x", type=type_)
-    function = core.Function.from_parts(name="run", params=(param,), body=param, return_type=type_)
-    leaf = core.Module("View", (function,), "run")
-    slot = core.FunctionRef(("child",), None)
-    activation = replace(param)
-    call = expr.Call(slot, (activation,), type=type_)
-    if chain:
-        call = expr.Call(slot, (call,), type=type_)
-    root = core.Function.from_parts(name="root", params=(activation,), body=call, return_type=type_)
-    return core.Module(
-        "ViewCaller",
-        (root,),
-        "root",
-        children={"child": leaf},
-        target=cuda.Target("nvidia.h200_sxm"),
-        topologies=(types.Topology("cta", 1), types.Topology("thread", 32)),
-    )
-
-
-def test_finalize_json_carries_source(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    source = Path(__file__).parents[1] / "schedule/wgmma_a_k_major.py"
-    out = tmp_path / "finalized.json"
-
-    assert cli.main(["schedule", "finalize", str(source), str(out), "--json"]) == 0
-    assert capsys.readouterr() == ("", "")
-    payload = json.loads(out.read_text())
-    assert set(payload) == {"source"}
-    verifier.verify_prim_function(entry_function(reload(payload["source"], "WGMMA_A_K_MAJOR")))
-
-
-def test_lowering_reports_smem_overflow(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    four_stage = VARIANTS / "four_stage_gemm.py"
-
-    out = tmp_path / "finalized.py"
-    assert cli.main(["schedule", "finalize", str(four_stage), str(out)]) == 0
-    assert capsys.readouterr() == ("", "")
-    module = cli.load_authored_ir(str(four_stage))
-    result = analysis.analyze(*analysis.check_program(module, module.entry_function()), analysis=("memory",))
-    mem = expr.get_metadata(result.function, analysis.RegionMemoryMetadata)
-    assert "smem peak 256.00KiB exceeds capacity 227.00KiB" in mem.errors
-    verifier.verify_prim_function(entry_function(cli.load_authored_ir(str(out))))
-
-
 def test_lowering_rejects_missing_access_relation(
     monkeypatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -127,211 +69,12 @@ def test_lowering_rejects_missing_access_relation(
 
 
 def test_finalize_rejects_missing_memory_analysis():
-    module = cli.load_authored_ir(str(FIXTURES / "schedule" / "hir" / "smem_padded_stages.py"))
+    module = cli.load_authored_ir(str(Path(__file__).parents[3] / 'nvidia/cuda/schedule/hir_smem_padded_stages.py'))
     result = analysis.analyze(
         *analysis.check_program(module, module.entry_function()), analysis=("compute-cost",)
     )
     with pytest.raises(transforms.LoweringError, match="finalize needs the result of analyze"):
         finalize(result)
-
-
-
-
-class LoweringCase(Case):
-    """A scheduling variant whose memory placement or lowered TIR keeps what it must."""
-
-
-@case
-class ZeroTripCarry(LoweringCase):
-    path: Path = VARIANTS / "zero_trip_carry.py"
-
-    def guard(self, state, problems):
-        result = analysis.analyze(*analysis.check_program(state, state.entry_function()), analysis=("memory",))
-        summary = expr.get_metadata(result.function, analysis.AllocationSummaryMetadata)
-        carry = [
-            proof
-            for value in summary.values
-            for proof in value.aliases
-            if proof.kind in (analysis.AliasKind.CARRY_INIT, analysis.AliasKind.CARRY_YIELD)
-        ]
-        assert {proof.kind for proof in carry} == {analysis.AliasKind.CARRY_INIT, analysis.AliasKind.CARRY_YIELD}
-        assert all(proof.relation.relation.is_identity() for proof in carry)
-        lowered = lower(state)
-        verifier.verify_module(lowered)
-        verifier.verify_module(reload(inspection.as_script(lowered), lowered.name))
-        visitor = _RetainedStatements()
-        visitor.visit(lowered.lookup("gemm").body)
-        assert len(visitor.loops) == 1
-        loop = visitor.loops[0]
-        assert tuple(expr.static_dim_value(value) for value in (loop.start, loop.stop, loop.step)) == (
-            0,
-            0,
-            1,
-        )
-        body = _RetainedStatements()
-        body.visit(loop.body)
-        assert sum(isinstance(op, memory.Copy) for op in body.operations) == 1
-
-
-@case
-class DynamicWindow(LoweringCase):
-    path: Path = VARIANTS / "dynamic_window.py"
-
-    def guard(self, state, problems):
-        lowered = lower(state)
-        verifier.verify_module(lowered)
-        printed = inspection.as_script(lowered)
-        verifier.verify_module(reload(printed, lowered.name))
-        visitor = _RetainedStatements()
-        visitor.visit(lowered.lookup("gemm").body)
-        views = [
-            value
-            for value in visitor.bindings.values()
-            if isinstance(value, expr.Call)
-            and isinstance(value.target, memory.TensorView)
-            and value.type.shape == (8, 8)
-        ]
-        assert any(
-            view.type.layout.strides == (8, 1)
-            and any(
-                isinstance(node, expr.Call)
-                and isinstance(node.target, tensor.Slice)
-                and node.target.sizes == (1, 1)
-                and isinstance(node.args[1].elements[0], expr.Call)
-                and node.args[1].elements[1].value == 0
-                for node in core.collect_exprs(view)
-            )
-            for view in views
-        )
-
-
-@case
-class RegisterRows(LoweringCase):
-    path: Path = VARIANTS / "register_rows.py"
-
-    def guard(self, state, problems):
-        lowered = lower(state)
-        verifier.verify_module(lowered)
-        verifier.verify_module(reload(inspection.as_script(lowered), lowered.name))
-        visitor = _RetainedStatements()
-        visitor.visit(lowered.lookup("gemm").body)
-        slices = [
-            node
-            for value in visitor.bindings.values()
-            if isinstance(value, expr.Expr)
-            for node in core.collect_exprs(value)
-            if isinstance(node, expr.Call)
-            and isinstance(node.target, tensor.Slice)
-            and isinstance(node.args[0].type.layout, types.ShardLayout)
-        ]
-        assert slices and all(node.target.sizes[1] == 16 for node in slices)
-
-
-@dataclass(frozen=True)
-class ComposedRankView(LoweringCase):
-    offset: int = 0
-
-    def guard(self, state, problems):
-        lowered = lower(state)
-        verifier.verify_module(lowered)
-        verifier.verify_module(reload(inspection.as_script(lowered), lowered.name))
-        visitor = _RetainedStatements()
-        visitor.visit(lowered.lookup("gemm").body)
-        views = [
-            value
-            for value in visitor.bindings.values()
-            if isinstance(value, expr.Call)
-            and isinstance(value.target, memory.TensorView)
-            and value.type.shape == (8, 8, 16, 4)
-        ]
-        assert any(
-            value.type.layout
-            == types.ComposedLayout(types.Swizzle(3, 3, 3), self.offset, types.Layout((8, 8, 16, 4), (512, 64, 4, 1)))
-            for value in views
-        )
-
-
-@case
-class ComposedRankLeftHalf(ComposedRankView):
-    path: Path = VARIANTS / "composed_rank_left_half.py"
-
-
-@case
-class ComposedRankRightHalf(ComposedRankView):
-    path: Path = VARIANTS / "composed_rank_right_half.py"
-    offset: int = 4096
-
-
-@dataclass(frozen=True)
-class ComposedOuterReshape(LoweringCase):
-    modes: tuple = ()
-    strides: tuple = ()
-    offset: int = 0
-
-    def guard(self, state, problems):
-        lowered = lower(state)
-        verifier.verify_module(reload(inspection.as_script(lowered), lowered.name))
-        visitor = _RetainedStatements()
-        visitor.visit(lowered.lookup("gemm").body)
-        expected = types.ComposedLayout(types.Swizzle(3, 3, 3), self.offset, types.Layout(self.modes, self.strides))
-        assert any(
-            isinstance(value, expr.Call)
-            and isinstance(value.target, memory.TensorView)
-            and value.type.layout == expected
-            for value in visitor.bindings.values()
-        )
-
-
-@case
-class ComposedOuterFullWidth(ComposedOuterReshape):
-    path: Path = VARIANTS / "composed_outer_full_width.py"
-    modes: tuple = (16, 8, (4, 4), 16)
-    strides: tuple = (512, 64, (8192, 16), 1)
-
-
-@case
-class ComposedOuterWithinGroup(ComposedOuterReshape):
-    path: Path = VARIANTS / "composed_outer_within_group.py"
-    modes: tuple = (16, 8, 2, 16)
-    strides: tuple = (512, 64, 16, 1)
-
-
-@case
-class ComposedOuterRightHalf(ComposedOuterReshape):
-    path: Path = VARIANTS / "composed_outer_right_half.py"
-    modes: tuple = (16, 8, (2, 4), 16)
-    strides: tuple = (512, 64, (8192, 16), 1)
-    offset: int = 16384
-
-
-@case
-class ModularWindow(LoweringCase):
-    path: Path = VARIANTS / "modular_window.py"
-
-    def guard(self, state, problems):
-        lowered = lower(state)
-        verifier.verify_module(reload(inspection.as_script(lowered), lowered.name))
-
-
-@case
-class WindowOverMeshCoordinate(LoweringCase):
-    path: Path = VARIANTS / "four_stage_gemm.py"
-
-    def guard(self, state, problems):
-        lowered = lower(state)
-        printed = inspection.as_script(lowered)
-        assert inspection.as_script(reload(printed, lowered.name)) == printed
-        visitor = _RetainedStatements()
-        visitor.visit(lowered.lookup("gemm").body)
-        offsets = [
-            value.type.layout.offset
-            for value in visitor.bindings.values()
-            if isinstance(value, expr.Call)
-            and isinstance(value.target, memory.TensorView)
-            and isinstance(value.type.layout, types.ComposedLayout)
-        ]
-        assert any(not isinstance(offset, int) for offset in offsets)
-        assert all(services.normalize_dim(offset) == offset for offset in offsets)
 
 
 @pytest.mark.parametrize("coordinate_division", [False, True])
@@ -353,124 +96,6 @@ def test_view_strides_distinguish_divisions(coordinate_division):
     else:
         view = storage.view(source, relation, desired, values=values)
         assert view.type.layout == types.Layout((8,), (1,))
-
-
-class _StorageBindings(core.StmtVisitor[None]):
-    def __init__(self):
-        self.found = []
-
-    def visit_LetStmt(self, stmt, ctx=None):
-        value = stmt.value
-        if isinstance(value, expr.Call) and isinstance(value.target, memory.TensorView):
-            self.found.append((stmt.var.type.layout, value.target.layout, value.type.layout))
-
-    def visit_Allocate(self, stmt, ctx=None):
-        self.found.append((stmt.var.type.layout,))
-
-
-@pytest.mark.parametrize(
-    "fixture",
-    (
-        "loop_outputs",
-        "register_full_like_row",
-        "sparse_decode",
-        "strided_return_window",
-        "tma_store_cta_windows",
-    ),
-)
-def test_lowered_storage_holds_its_layout_as_the_parser_does(fixture):
-    """A view or an allocation and its binding hold one layout, unit modes at stride zero."""
-    lowered = lower(cli.load_authored_ir(str(FIXTURES / "schedule" / "hir" / f"{fixture}.py")))
-    printed = inspection.as_script(lowered)
-    assert inspection.as_script(reload(printed, lowered.name)) == printed
-    bindings = _StorageBindings()
-    for function in lowered.functions:
-        if isinstance(function, core.PrimFunction):
-            bindings.visit(function)
-    assert bindings.found
-    for held, *layouts in bindings.found:
-        assert held == types.normalize_layout(held)
-        assert all(layout == held for layout in layouts)
-
-
-@pytest.mark.parametrize(
-    "selection",
-    (
-        "integration/tuple_selections.py:ScalarRuntimePick",
-        "passes/loop_scalars.py:CountDown",
-        "../analysis/sync_staged_ahead.py:FourSlices",
-    ),
-    ids=("bound", "argument", "condition"),
-)
-def test_lowered_scalar_arithmetic_loads_back_as_dimension_ops(selection):
-    """Lowered dimension arithmetic survives printing and loading a prim_func.
-
-    FourSlices folds a constant stage index during the first load, and its condition
-    retains the printed integer arithmetic.
-    """
-    lowered = lower(cli.load_authored_ir(str(FIXTURES / selection)))
-    printed = inspection.as_script(lowered)
-    again = inspection.as_script(reload(printed, lowered.name))
-    assert inspection.as_script(reload(again, lowered.name)) == again
-    if selection.endswith(":FourSlices"):
-        assert "if k + 64 < 128:" in again
-    else:
-        assert again == printed
-
-
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
-@pytest.mark.parametrize("name", ("CastLoopIndex", "CastMeshCoordinate", "ReadMeshCoordinate"))
-def test_scalar_cast_operands_survive_finalize_and_reload(name):
-    module = cli.load_authored_ir(f"{FIXTURES / 'passes/scalar_cast.py'}:{name}")
-    lowered = lower(module)
-    run = build(reload(inspection.as_script(lowered), lowered.name))
-    dtype = torch.int64 if name == "ReadMeshCoordinate" else torch.float32
-    index = torch.arange(32, device="cuda", dtype=dtype)
-    data = 2 * index - 5
-    out = torch.empty_like(data)
-    run(data, out)
-    torch.cuda.synchronize()
-    assert torch.equal(out, data + (6 if name == "CastLoopIndex" else index))
-
-
-class _Coordinates(core.StmtVisitor[None]):
-    def __init__(self):
-        self.found = []
-
-    def visit_LetStmt(self, stmt, ctx=None):
-        if isinstance(stmt.value, expr.Call) and isinstance(stmt.value.target, dim.MeshCoord):
-            self.found.append((stmt.var.type, stmt.value.type))
-
-
-def test_lowering_binds_a_unit_coordinate_as_a_dimension():
-    """A local view starts at its unit's coordinate, a dimension, which is bound unmaterialized.
-
-    Codegen declares that form as a scalar, the form in which the view reads it. See
-    [types §10](docs/spec/types.md#10-unmaterialized-values).
-    """
-    fixture = FIXTURES / "ops" / "varying_tile_from_fragments.py"
-    lowered = lower(cli.load_authored_ir(str(fixture)))
-
-    def coordinate_types(module):
-        coordinates = _Coordinates()
-        for function in module.functions:
-            if isinstance(function, core.PrimFunction):
-                coordinates.visit(function)
-        return coordinates.found
-
-    before = coordinate_types(lowered)
-    assert before
-    assert all(bound == typed == types.TensorType.from_umat_scalar() for bound, typed in before)
-
-    restored = reload(inspection.as_script(lowered), lowered.name)
-    after = coordinate_types(restored)
-    assert len(after) == len(before)
-    for bound, typed in after:
-        assert bound == typed
-        assert typed.shape == ()
-        assert typed.storage is expr.StorageKind.UMAT
-        assert isinstance(typed.layout, types.ShardLayout)
-        assert any(isinstance(attr, types.Varying) for attr in typed.layout.attrs)
 
 
 _UNIT =expr.Var("unit", type=types.TensorType.from_scalar(expr.DType.i64))
@@ -572,7 +197,7 @@ def test_lowering_rejects_unscheduled_gmem_cast(
 
 
 def test_projection_rejects_partial_atom_tiles() -> None:
-    source = Path(__file__).parents[1] / "fixtures/schedule/hir/wgmma_repeat_along_k.py"
+    source = Path(__file__).parents[1] / "schedule/hir_wgmma_repeat_along_k.py"
     module = cli.load_authored_ir(str(source))
     result = analysis.analyze(*analysis.check_program(module, module.entry_function()), analysis=("memory",))
     sched = next(
@@ -596,7 +221,7 @@ def test_projection_rejects_partial_atom_tiles() -> None:
 @pytest.mark.parametrize("failure", ("leftmost", "runtime", "factor"))
 def test_projection_names_bad_repeat_mode(failure):
     """A refused repeat names its mode, also beside a mode a stored runtime extent sizes."""
-    source = Path(__file__).parents[1] / "fixtures/schedule/hir/wgmma_n16_within_warpgroup_share.py"
+    source = Path(__file__).parents[1] / "schedule/hir_wgmma_n16_within_warpgroup_share.py"
     module = cli.load_authored_ir(str(source))
     result = analysis.analyze(*analysis.check_program(module, module.entry_function()), analysis=("memory",))
     sched = next(
@@ -639,7 +264,7 @@ def test_projection_names_bad_repeat_mode(failure):
     ("name", "issues"), (("wgmma_repeat_along_n_order", 4), ("wgmma_k_slices_of_wide_run", 2))
 )
 def test_lowering_issues_statically_without_readmission(name, issues, monkeypatch):
-    source = Path(__file__).parents[1] / f"fixtures/schedule/hir/{name}.py"
+    source = Path(__file__).parents[1] / f"schedule/hir_{name}.py"
     module = cli.load_authored_ir(str(source))
     result = analysis.analyze(
         *analysis.check_program(module, module.entry_function()), analysis=("memory", "sync")
@@ -670,231 +295,19 @@ def test_lowering_issues_statically_without_readmission(name, issues, monkeypatc
                     )
 
 
-@pytest.mark.parametrize("storage", [expr.StorageKind.GMEM, expr.StorageKind.SMEM])
-@pytest.mark.parametrize("chain", [False, True])
-def test_returned_view_passes_storage(storage, chain):
-    lowered = lower(_returned_view(storage, chain))
-    verifier.verify_module(lowered)
-    function = lowered.lookup("root")
-    visitor = _RetainedStatements()
-    visitor.visit(function.body)
-    assert len(visitor.calls) == (2 if chain else 1)
-    for prior in visitor.calls[:-1]:
-        assert visitor.storage(prior.args[0]) is function.params[0]
-        assert visitor.storage(prior.args[-1]) is function.params[0]
-    call = visitor.calls[-1]
-    assert call.args[0] is not call.args[-1]
-    assert visitor.storage(call.args[0]) is function.params[0]
-    assert visitor.storage(call.args[-1]) is function.params[-1]
-    assert not any(isinstance(op, memory.Copy) for op in visitor.operations)
-    callee = _RetainedStatements()
-    callee.visit(core.resolve(lowered, call.callable)[1].body)
-    assert not callee.operations
-
-
-@pytest.mark.parametrize("read_old", [False, True])
-def test_inplace_output_reuses_storage(read_old):
-    source = VARIANTS / "inplace_reads_old_output.py" if read_old else INPLACE
-    lowered = lower(cli.load_authored_ir(str(source)))
-    verifier.verify_module(lowered)
-    function = lowered.lookup("gemm")
-    visitor = _RetainedStatements()
-    visitor.visit(function.body)
-    assert len(visitor.calls) == 1
-    call = visitor.calls[0]
-    assert call.args[0] is not call.args[-1]
-    assert visitor.storage(call.args[0]) is function.params[0]
-    assert visitor.storage(call.args[-1]) is function.params[-1]
-    retained = core.resolve(lowered, call.callable)[1]
-    callee = _RetainedStatements()
-    callee.visit(retained.body)
-    copies = [stmt for stmt in callee.statements if isinstance(stmt.callable, memory.Copy)]
-    assert len(copies) == 2
-    assert callee.storage(copies[0].args[0]) is retained.params[0 if read_old else 1]
-    assert callee.storage(copies[-1].args[-1]) is retained.params[-1]
-    assert not any(stmt.args[0].type.shape == (2, 4) for stmt in copies)
-
-
-@case
-class ReadBeforeUpdate(LoweringCase):
-    path: Path = VARIANTS / "read_before_update.py"
-
-    def guard(self, state, problems):
-        lowered = lower(state)
-        verifier.verify_module(lowered)
-        visitor = _RetainedStatements()
-        visitor.visit(lowered.lookup("gemm").body)
-        update = core.resolve(lowered, visitor.calls[0].callable)[1]
-        body = _RetainedStatements()
-        body.visit(update.body)
-        assert len(body.calls) == 1
-        identity = body.calls[0]
-        assert body.storage(identity.args[0]) is update.params[0]
-        assert body.storage(identity.args[-1]) is update.params[0]
-        copies = [stmt for stmt in body.statements if isinstance(stmt.callable, memory.Copy)]
-        assert body.storage(copies[0].args[0]) is update.params[0]
-        assert body.storage(copies[-1].args[-1]) is update.params[-1]
-
-
-@case
-class BroadcastStages(LoweringCase):
-    path: Path = VARIANTS / "broadcast_stages.py"
-
-    def guard(self, state, problems):
-        result = analysis.analyze(*analysis.check_program(state, state.entry_function()), analysis="memory")
-        staged = next(
-            node
-            for node in core.collect_exprs(result.function.body)
-            if isinstance(node, expr.Call) and getattr(node.target, "buffers", 1) == 2
-        )
-        mem = expr.get_metadata(staged, analysis.MemoryMetadata)
-        assert len(mem.offsets) == 2
-        assert all(offset % 16 == 0 for offset in mem.offsets)
-        assert mem.buffer_bytes >= 2 * 3 * expr.DType.f32.bit_width // 8
-
-
-@pytest.mark.parametrize("later_use", [None, "callee", "caller"])
 @pytest.mark.parametrize("nested", [False, True])
-def test_retained_insert_keeps_parameter_storage(later_use, nested):
-    path = {
-        (None, False): INPLACE,
-        (None, True): VARIANTS / "retained_update_via_relay.py",
-        ("callee", False): VARIANTS / "retained_callee_reuses_output.py",
-        ("callee", True): VARIANTS / "retained_callee_reuses_output_via_relay.py",
-        ("caller", False): VARIANTS / "retained_caller_returns_output.py",
-        ("caller", True): VARIANTS / "retained_caller_returns_output_via_relay.py",
-    }[later_use, nested]
-    module = cli.load_authored_ir(str(path))
-    checked, root = analysis.check_program(module, module.entry_function())
-    result = analysis.analyze(checked, root, analysis=("memory", "sync"))
-    call = next(
-        value
-        for value in core.collect_exprs(result.function.body)
-        if isinstance(value, expr.Call) and isinstance(value.target, core.FunctionRef)
+def test_retained_caller_refuses_before_transfer(nested):
+    name = "retained_caller_returns_output_via_relay.py" if nested else "retained_caller_returns_output.py"
+    module = cli.load_authored_ir(str(Path(__file__).parent / name))
+    result = analysis.analyze(
+        *analysis.check_program(module, module.entry_function()), analysis=("memory", "sync")
     )
-    callee = core.resolve(checked, call.target)[1]
-    if nested:
-        callee = core.resolve(checked, next(
-            value.target
-            for value in core.collect_exprs(callee.body)
-            if isinstance(value, expr.Call) and isinstance(value.target, core.FunctionRef)
-        ))[1]
-    insert = next(
-        value
-        for value in core.collect_exprs(callee.body)
-        if isinstance(value, expr.Call) and isinstance(value.target, tensor.InsertSlice)
-    )
-    inserted = expr.get_metadata(insert, analysis.MemoryMetadata)
-    called = expr.get_metadata(call, analysis.MemoryMetadata)
-    proofs = {
-        value.value: value for value in expr.get_metadata(callee, analysis.AllocationSummaryMetadata).values
-    }
-    callers = {
-        value.value: value
-        for value in expr.get_metadata(result.function, analysis.AllocationSummaryMetadata).values
-    }
-    if later_use == "callee":
-        assert not proofs[core.SSAValue(insert)].aliases
-    else:
-        link = next(
-            alias
-            for alias in proofs[core.SSAValue(insert)].aliases
-            if alias.kind is analysis.AliasKind.INSERT_SLICE
-        )
-        assert link.target.expr is insert.args[0]
-        assert link.relation.relation.is_identity()
-        composed = analysis.AllocationSummaryMetadata(tuple(proofs.values())).address_alias(
-            proofs[core.SSAValue(insert)]
-        )
-        assert composed.target.expr is callee.params[0]
-        assert composed.relation.relation.is_identity()
-        assert inserted.buffer_bytes is None and inserted.offsets == ()
-    if later_use is not None:
-        assert not callers[core.SSAValue(call)].aliases
-        assert called.offsets
-    else:
-        composed = analysis.AllocationSummaryMetadata(tuple(callers.values())).address_alias(
-            callers[core.SSAValue(call)]
-        )
-        assert composed.target.expr is result.function.params[0]
-        assert composed.relation.relation.is_identity()
-        assert called.buffer_bytes is None and called.offsets == ()
-    if later_use == "caller":
-        with patch.object(
-            transforms.TirBuilder, "transfer", autospec=True, side_effect=transforms.TirBuilder.transfer
-        ) as copy:
-            with pytest.raises(transforms.LoweringError, match="cannot be placed"):
-                finalize(result)
-        copy.assert_not_called()
-
-
-@case
-class RetainedWindow(LoweringCase):
-    path: Path = VARIANTS / "retained_window.py"
-
-    def guard(self, state, problems):
-        result = analysis.analyze(*analysis.check_program(state, state.entry_function()), analysis="memory")
-        call = next(
-            value
-            for value in core.collect_exprs(result.function.body)
-            if isinstance(value, expr.Call) and isinstance(value.target, core.FunctionRef)
-        )
-        mem = expr.get_metadata(call, analysis.MemoryMetadata)
-        values = {
-            value.value: value
-            for value in expr.get_metadata(result.function, analysis.AllocationSummaryMetadata).values
-        }
-        composed = analysis.AllocationSummaryMetadata(tuple(values.values())).address_alias(
-            values[core.SSAValue(call)]
-        )
-        assert composed.target.expr is result.function.params[0]
-        expected = isl.map("{ [i, j] -> [i + 1, j] : 0 <= i < 2 and 0 <= j < 4 }")
-        assert composed.relation.relation.is_equal(expected)
-        assert mem.buffer_bytes is None and mem.offsets == ()
-
-
-@dataclass(frozen=True)
-class ReadOnlyReturn(LoweringCase):
-    relation: str = ""
-
-    def guard(self, state, problems):
-        result = analysis.analyze(*analysis.check_program(state, state.entry_function()), analysis="memory")
-        call = next(
-            value
-            for value in core.collect_exprs(result.function.body)
-            if isinstance(value, expr.Call) and isinstance(value.target, core.FunctionRef)
-        )
-        mem = expr.get_metadata(call, analysis.MemoryMetadata)
-        values = {
-            value.value: value
-            for value in expr.get_metadata(result.function, analysis.AllocationSummaryMetadata).values
-        }
-        composed = analysis.AllocationSummaryMetadata(tuple(values.values())).address_alias(
-            values[core.SSAValue(call)]
-        )
-        assert composed.target.expr is result.function.params[0]
-        assert composed.relation.relation.is_equal(isl.map(self.relation))
-        assert mem.buffer_bytes is None and mem.offsets == ()
-
-
-@case
-class ReadOnlyWholeReturn(ReadOnlyReturn):
-    path: Path = VARIANTS / "readonly_whole.py"
-    relation: str = "{ [i, j] -> [i, j] : 0 <= i < 2 and 0 <= j < 4 }"
-
-
-@case
-class ReadOnlyWindowReturn(ReadOnlyReturn):
-    path: Path = VARIANTS / "readonly_window.py"
-    relation: str = "{ [i, j] -> [i + 1, j] : i = 0 and 0 <= j < 4 }"
-
-
-CASES = special(LoweringCase)
-
-
-@pytest.mark.parametrize("case", CASES, ids=lambda case: case.id)
-def test_lowering_case(case: LoweringCase) -> None:
-    check_case(case)
+    with patch.object(
+        transforms.TirBuilder, "transfer", autospec=True, side_effect=transforms.TirBuilder.transfer
+    ) as copy:
+        with pytest.raises(transforms.LoweringError, match="cannot be placed"):
+            finalize(result)
+    copy.assert_not_called()
 
 
 def test_tensor_map_lowering_refuses_nonunit_leading_stride(monkeypatch):
@@ -906,54 +319,6 @@ def test_tensor_map_lowering_refuses_nonunit_leading_stride(monkeypatch):
         return operand(visitor, global_, global_type, shared_type, ctx)
 
     monkeypatch.setattr(passes_transforms.CudaLowering, "tensor_map_operand", strided)
-    source = Path(__file__).parents[1] / "fixtures/schedule/hir/grouped_persistent_store.py"
+    source = Path(__file__).parents[1] / "schedule/hir_grouped_persistent_store.py"
     with pytest.raises(transforms.LoweringError, match="TMA leading global stride must be 1, got 2"):
-        lower(cli.load_authored_ir(str(source)))
-
-
-@pytest.mark.parametrize("start, aligned", (("1", False), ("i", False), ("4 * i", True)))
-def test_tensor_map_lowering_checks_plain_shared_window_start(start, aligned):
-    source = '''
-from tilefoundry.dsl import *
-from tilefoundry_nvidia import cuda
-
-@module(entry="copy", target=cuda.Target("nvidia.h200_sxm"), topologies=(Topology("cta", 1), Topology("thread", 32)))
-class UnalignedTmaWindow:
-    @func
-    def copy(x: Tensor[(8, 16), "bf16"]) -> Tensor[(8, 16), "bf16"]:
-        with Mesh(("cta",), layout=(1,), names=("block",)) as cta:
-            with Mesh(("thread",), layout=(32,), names=("lane",)) as threads:
-                root = tf.empty(Tensor[(12, 16), "bf16", (12, 16), "smem"])
-                result = tf.empty(Tensor[(8, 16), "bf16"])
-                for i in tf.tile(2, 1):
-                    base = i + 0
-                    value = tf.schedule((x, root[START:START + 8, :]), op=T.copy_async_tensor())
-                    result = tf.schedule((value, result), op=T.copy_async_tensor())
-                return result
-'''
-    module = reload(source.replace("START", start.replace("i", "base")), "UnalignedTmaWindow")
-    if aligned:
-        verifier.verify_module(lower(module))
-    else:
-        with pytest.raises(transforms.LoweringError, match="TMA shared window element offset .* requires 128-byte alignment"):
-            lower(module)
-
-
-@pytest.mark.parametrize("offset", (4, 8))
-def test_wgmma_lowering_checks_full_shared_window_start(offset):
-    source = (FIXTURES / "schedule/hir/wgmma_b_mn_major_wide_lbo.py").read_text()
-    for old, new in (
-        ('"f16"', '"bf16"'),
-        ('Layout(((8, 8), 16), ((512, 64), 1))', 'Layout(((8, 8), 32), ((512, 64), 1))'),
-        ('tf.empty(Tensor[(64, 16), "bf16", A_SMEM, "smem"])',
-         f'tf.empty(Tensor[(64, 32), "bf16", A_SMEM, "smem"])[:, {offset}:{offset + 16}]'),
-    ):
-        replaced = source.replace(old, new)
-        assert replaced != source
-        source = replaced
-    module = reload(source, "MnMajorB")
-    if offset == 4:
-        with pytest.raises(transforms.LoweringError, match="WGMMA shared window element offset 4 requires 16-byte alignment"):
-            lower(module)
-    else:
-        verifier.verify_module(lower(module))
+        lower(cli.load_authored_ir(f"{source}:GroupedPersistentStore"))

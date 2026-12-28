@@ -1,4 +1,15 @@
-# RUN: lower %s:StagedNested | filecheck %s --check-prefix=SYNC0 --strict-whitespace --match-full-lines
+# RUN: analyze %s:StagedNested --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
+# RUN: lower %s:StagedNested --contracts > %t.lowered.py
+
+# SCHEDULE: details.candidates_available = false
+# SCHEDULE: details.candidates_refusal = "source has no unscheduled candidate site"
+# SCHEDULE: details.loop_reads_outside = true
+# SCHEDULE: details.rmem_peaks keys = ["cta@0:1#0", "thread@0:32#0"]
+# SCHEDULE: details.rmem_peaks["cta@0:1#0"] = 96
+# SCHEDULE: details.rmem_peaks["thread@0:32#0"] = 96
+# SCHEDULE: details.smem_peak = 32
+
+# RUN: filecheck %s --input-file %t.lowered.py --check-prefix=SYNC0 --strict-whitespace --match-full-lines
 
 # SYNC0:    def gemm({{.*}}
 # SYNC0:        with Mesh((Topology("cta", 1),), layout=(1,), names=("block",)) as cta:

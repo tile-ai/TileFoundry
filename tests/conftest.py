@@ -19,6 +19,7 @@ import tempfile
 import time
 from contextlib import chdir, contextmanager, redirect_stderr, redirect_stdout
 from fnmatch import fnmatch
+from inspect import signature
 from io import StringIO
 from pathlib import Path
 
@@ -243,11 +244,17 @@ class Program(pytest.Item):
     """Execute a program's RUN pipeline inside its pytest worker."""
 
     def runtest(self):
+        from tests import common
         from tilefoundry import dump
 
         worker = os.environ.get("PYTEST_XDIST_WORKER", "master")
         dumper = dump.FileDumper(_RESULTS_ROOT / _dump_relpath(self.nodeid, worker))
-        with tempfile.TemporaryDirectory() as directory, _preserve_targets(), dump.Scope(dumper=dumper, flags=dump.Flags.ALL):
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            _preserve_targets(),
+            common._program_scope(self.parent.runs),
+            dump.Scope(dumper=dumper, flags=dump.Flags.ALL),
+        ):
             temporary = Path(directory) / "tmp"
             for run in self.parent.runs:
                 text = ""
@@ -299,18 +306,27 @@ class Program(pytest.Item):
                     if name not in functions:
                         raise ValueError(f"unknown function {name!r}; available: {', '.join(sorted(functions))}")
                     positional, keywords, dims = [], {}, []
+                    call_signature = signature(functions[name])
+                    parameters = tuple(call_signature.parameters.values())
                     index = 0
                     while index < len(arguments):
                         argument = arguments[index]
                         if argument.startswith("--"):
+                            key = argument[2:].replace("-", "_")
+                            parameter = call_signature.parameters.get(key)
+                            if parameter is not None and parameter.annotation is bool:
+                                keywords[key] = True
+                                index += 1
+                                continue
                             value = arguments[index + 1]
                             if argument == "--dim":
                                 dims.append(value)
                             else:
-                                keywords[argument[2:].replace("-", "_")] = value
+                                keywords[key] = value
                             index += 2
                         else:
-                            positional.append(cli.load_authored_ir(argument))
+                            parameter = parameters[min(len(positional), len(parameters) - 1)]
+                            positional.append(argument if parameter.annotation is str else cli.load_authored_ir(argument))
                             index += 1
                     if dims:
                         keywords["dims"] = source.bind_dims(dims)
@@ -341,7 +357,11 @@ class ProgramFile(pytest.File):
         self.runs = program_test_lint.RUN.findall(text)
         if not self.runs:
             raise self.CollectError(f"{self.path}: program has no RUN directive")
-        yield Program.from_parent(self, name=self.path.stem)
+        item = Program.from_parent(self, name=self.path.stem)
+        for requirements in re.findall(r"^\s*# REQUIRES:\s*(.*)$", text, re.MULTILINE):
+            for marker in re.split(r"[\s,]+", requirements.strip()):
+                item.add_marker(marker)
+        yield item
 
 
 def pytest_collect_file(file_path: Path, parent):

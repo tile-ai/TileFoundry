@@ -1,3 +1,5 @@
+# REQUIRES: sm89
+# RUN: execute %s:Sm89OneThreadCpAsync %s:ReferenceOneThreadCpAsync
 # RUN: lower %s:OneThreadCpAsync | filecheck %s --check-prefix=SYNC0 --strict-whitespace --match-full-lines
 
 # SYNC0-NOT:{{.*}}T.sync({{.*}}
@@ -33,6 +35,8 @@ the group: a cp.async write is visible to the issuing thread only once the wait
 returns.
 """
 
+from dataclasses import replace as _replace_target
+
 from tilefoundry.dsl import *
 from tilefoundry_nvidia import cuda
 
@@ -51,3 +55,12 @@ class OneThreadCpAsync:
                     stage = tf.empty(Tensor[(8,), "f32", (8,), "smem"])
                     landed = tf.schedule((x, stage), op=T.copy_async())
                     return tf.schedule((landed, tf.empty(Tensor[(8,), "f32"])), op=T.copy())
+
+
+Sm89OneThreadCpAsync = _replace_target(OneThreadCpAsync, target=cuda.Target("nvidia.rtx_6000_ada"))
+
+@module(entry="run", target=cuda.Target("nvidia.rtx_6000_ada"))
+class ReferenceOneThreadCpAsync:
+    @func
+    def run(x: Tensor[(8,), "f32"]):
+        return x

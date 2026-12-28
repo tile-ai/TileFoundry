@@ -5,7 +5,6 @@ from __future__ import annotations
 from dataclasses import replace
 from itertools import combinations
 from math import prod
-from pathlib import Path
 
 import torch
 
@@ -53,7 +52,7 @@ def _direct_operand_matches(function: core.PrimFunction) -> list[tuple[object, s
     return visitor.matches
 
 
-def _assert_live_smem_views_do_not_overlap(function: core.PrimFunction, source: Path) -> None:
+def _assert_live_smem_views_do_not_overlap(function: core.PrimFunction) -> None:
     """Check literal views in lowered TIR, including uses across loop backedges."""
     views: list[tuple[expr.Var, int, int]] = []
     defined: dict[int, int] = {}
@@ -139,7 +138,7 @@ def _assert_live_smem_views_do_not_overlap(function: core.PrimFunction, source: 
         live = max(defined[id(left)], defined[id(right)]) <= min(last[id(left)], last[id(right)])
         overlap = max(start, other_start) < min(start + size, other_start + other_size)
         assert not (live and overlap), (
-            f"{source.name}: live smem views overlap: "
+            "live smem views overlap: "
             f"{left.name}@{start}+{size}, {right.name}@{other_start}+{other_size}"
         )
 

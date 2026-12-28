@@ -72,7 +72,7 @@ _REFUSED = [
         id="copy_async_bulk",
     ),
     pytest.param(
-        f"{FIXTURES / 'schedule' / 'tir' / 'wgmma_b_nk.py'}:WgmmaBNk",
+        f"{FIXTURES.parent / 'schedule/tir_wgmma_b_nk.py'}:WgmmaBNk",
         "wgmma.mma_async",
         id="wgmma_atom",
     ),

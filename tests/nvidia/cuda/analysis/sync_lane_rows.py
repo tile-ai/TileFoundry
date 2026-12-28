@@ -1,3 +1,5 @@
+# REQUIRES: sm89
+# RUN: execute %s:Sm89LaneRows %s:ReferenceLaneRows
 # RUN: lower %s:LaneRows | filecheck %s --check-prefix=SYNC0 --strict-whitespace --match-full-lines
 
 # SYNC0-NOT:{{.*}}T.sync({{.*}}
@@ -17,6 +19,8 @@ A lane reads back only the bytes it wrote, so it needs no barrier; none could
 sit in that loop. ``staged_dynamic_inner`` is the same loop with every lane on
 one row, which is refused.
 """
+
+from dataclasses import replace as _replace_target
 
 from tilefoundry.dsl import *
 from tilefoundry_nvidia import cuda
@@ -58,3 +62,12 @@ class LaneRows:
                         )
                 output = tf.zeros(Tensor[(32, 8), "bf16"])
                 return tf.insert_slice(output, held, (0, 0))
+
+
+Sm89LaneRows = _replace_target(LaneRows, target=cuda.Target("nvidia.rtx_6000_ada"))
+
+@module(entry="run", target=cuda.Target("nvidia.rtx_6000_ada"))
+class ReferenceLaneRows:
+    @func
+    def run(x: Tensor[(32, 8), "bf16"]):
+        return x

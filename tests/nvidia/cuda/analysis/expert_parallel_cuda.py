@@ -2,7 +2,7 @@
 # RUN: analyze %t.py:ExpertParallelBackward --dim n=4 --cli-source %t.py:ExpertParallelBackward | filecheck %s --check-prefix=CASE0 --match-full-lines
 # RUN: analyze %t.py:ExpertParallelForward --dim n=4 --cli-source %t.py:ExpertParallelForward | filecheck %s --check-prefix=CASE1 --match-full-lines
 # RUN: analyze %s:ExpertParallel --dim n=4 --cli-source %s:ExpertParallel | filecheck %s --check-prefix=CASE2 --match-full-lines
-# RUN: analyze %s:ExpertParallel --dim n=8 --cli-source %s:ExpertParallel | filecheck %s --check-prefix=CASE3 --match-full-lines
+# RUN: analyze %s:ExpertParallel --dim n=8 | filecheck %s --check-prefix=CASE3 --match-full-lines
 
 # CASE0: allocation_over_bound = []
 # CASE0: functions[0].calls[5].memory.communication.gpu.logical.read = 256
@@ -104,7 +104,7 @@
 
 from dataclasses import replace
 
-from tests.core.fixtures.autodiff.expert_parallel import ExpertParallel
+from tests.core.autodiff.expert_parallel import ExpertParallel
 from tilefoundry.dsl import Topology
 from tilefoundry_nvidia import cuda
 

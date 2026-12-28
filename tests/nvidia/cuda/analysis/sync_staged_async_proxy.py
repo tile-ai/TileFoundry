@@ -54,8 +54,9 @@
 
 ``WgmmaReadsRings`` is ``wgmma_cp_async_loads.py`` on one warpgroup, its A and B copies each
 alone in a region and the WGMMA reading the three-slot rings in the loop body itself.
-``TensorMapWrittenAfterCopy`` is ``sync_staged_kept.py:WrittenAfterCopy`` on warp 0 of four, its
-row written over by a tensor map load, which one warp issues. In both, each copy stays in place.
+``TensorMapWrittenAfterCopy`` is ``sync_staged_written_after_copy.py:WrittenAfterCopy`` on warp 0
+of four, its row written over by a tensor map load, which one warp issues. In both, each copy
+stays in place.
 """
 
 from tilefoundry.dsl import *

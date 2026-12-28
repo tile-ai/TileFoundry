@@ -1,4 +1,36 @@
-# RUN: lower %s:CapturedInsertUpdate | filecheck %s --check-prefix=SYNC0 --strict-whitespace --match-full-lines
+# RUN: analyze %s:CapturedInsertUpdate --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
+# RUN: lower %s:CapturedInsertUpdate --contracts > %t.lowered.py
+# RUN: filecheck %s --input-file %t.lowered.py --check-prefix=CARRY --strict-whitespace --match-full-lines
+# CARRY:        x: Tensor[{{.*}}], idx: Tensor[{{.*}}], [[CARRY:[a-z_][a-z0-9_]*]]: Tensor[(2, 4), "bf16", "smem"]
+# CARRY-NOT:{{ *}}T.copy{{(_async)?}}({{.*}}
+# CARRY:                    T.fill([[CARRY]], 0.0)
+# CARRY-NOT:{{ *}}T.copy{{(_async)?}}({{.*}}
+# CARRY:                for [[ROW:[a-z_][a-z0-9_]*]] in range(0, 2, 1):
+# CARRY-NOT:{{ *}}T.copy{{(_async)?}}({{.*}}
+# CARRY:                        [[UPDATE:[a-z_][a-z0-9_]*]] = T.tensor_view(
+# CARRY-NEXT:                            [[OFFSET:[0-9]+]], dtype="bf16", storage="smem", layout=(1, 4), shape=(1, 4)
+# CARRY-NEXT:                        )
+# CARRY-NOT:{{ *}}T.copy{{(_async)?}}({{.*}}
+# CARRY:                        T.copy_async(x, [[UPDATE]], {{.*}})
+# CARRY-NOT:{{ *}}T.copy{{(_async)?}}({{.*}}
+# CARRY:                            [[READ:[a-z_][a-z0-9_]*]] = T.tensor_view(
+# CARRY-NEXT:                                [[OFFSET]], dtype="bf16", storage="smem", layout=(1, 4), shape=(1, 4)
+# CARRY-NEXT:                            )
+# CARRY:                            [[WINDOW:[a-z_][a-z0-9_]*]] = T.tensor_view(
+# CARRY-NEXT:                                T.ptr_of([[CARRY]]{{\[}}[[ROW]]:[[ROW]] + 1, 0:0 + 4]), layout=(1, 4), shape=(1, 4)
+# CARRY-NEXT:                            )
+# CARRY-NOT:{{ *}}T.copy{{(_async)?}}({{.*}}
+# CARRY:                            T.copy([[READ]], [[WINDOW]])
+# CARRY-NOT:{{ *}}T.copy{{(_async)?}}({{.*}}
+
+# SCHEDULE: details.candidates_available = false
+# SCHEDULE: details.candidates_refusal = "source has no unscheduled candidate site"
+# SCHEDULE: details.loop_reads_outside = true
+# SCHEDULE: details.rmem_peaks = {}
+# SCHEDULE: details.smem_peak = 24
+# SCHEDULE: details.smem_peaks["thread@0:32#0"] = 24
+
+# RUN: filecheck %s --input-file %t.lowered.py --check-prefix=SYNC0 --strict-whitespace --match-full-lines
 
 # SYNC0:    def gemm({{.*}}
 # SYNC0:        with Mesh((Topology("cta", 1),), layout=(1,), names=("block",)) as cta:

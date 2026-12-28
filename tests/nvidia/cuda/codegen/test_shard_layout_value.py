@@ -6,18 +6,15 @@ See [runtime §2.3.2](targets/nvidia/tilefoundry_nvidia/cuda/docs/spec/runtime.m
 from __future__ import annotations
 
 import re
-from pathlib import Path
 
 import pytest
 
-from tilefoundry import cli, codegen, passes, verifier
+from tilefoundry import verifier
 from tilefoundry.ir import core, expr, types
 from tilefoundry_nvidia import cuda
 from tilefoundry_nvidia.cuda import codegen as cuda_codegen
 from tilefoundry_nvidia.cuda.codegen.tir import memory, stmts
 from tilefoundry_nvidia.cuda.codegen.tir.memory import tensor_view
-
-_SLICES = Path(__file__).parents[1] / "fixtures" / "codegen" / "mesh_slices.py"
 
 _THREADS = (types.Topology("thread", 128),)
 _BLOCK = types.Mesh(_THREADS, types.Layout(shape=(4, 32), strides=(32, 1)), ("w", "t"))
@@ -259,37 +256,6 @@ def test_the_scope_and_the_value_refuse_the_same_meshes(mesh, error, match) -> N
         _scope_line(mesh)
     with pytest.raises(error, match=match):
         _mesh_layout_line(mesh)
-
-
-def _device_source(selection: str) -> str:
-    """The CUDA source of a program in the slices fixture, through the default pipeline."""
-    module = cli.load_authored_ir(f"{_SLICES}:{selection}")
-    module = passes.default_pipeline(module).run(module)
-    return codegen.build_module(module)[0].source
-
-
-@pytest.mark.parametrize(
-    ("selection", "match"),
-    [
-        ("Backward", "steps back by 1"),
-        ("BackwardInCta1", "steps back by 1"),
-        ("AcrossCtas", "thread ids of this mesh run from 96 to 159, outside its units 0 to 127"),
-        ("BelowCta0", "cta ids of this mesh run from -1 to -1, outside its units 0 to 1"),
-    ],
-)
-def test_a_program_on_a_mesh_the_runtime_misreads_stops_at_the_refusal(selection, match) -> None:
-    """Through the default pipeline, as compile runs it, the device source is refused by name."""
-    with pytest.raises(NotImplementedError, match=match):
-        _device_source(selection)
-
-
-@pytest.mark.parametrize(
-    ("selection", "first"),
-    [("StridedInner", 32), ("OneCtaThreads", 160), ("WholeCtas", 128), ("OneUnitAxisBack", 32)],
-)
-def test_a_program_on_a_slice_starts_its_mesh_at_its_first_unit(selection, first) -> None:
-    """Through the default pipeline, the scope's mesh starts at ``layout(0)``."""
-    assert f"cute::ComposedLayout<cute::identity, cute::Int<{first}>, " in _device_source(selection)
 
 
 def test_a_mesh_of_two_topologies_states_the_index_over_both() -> None:

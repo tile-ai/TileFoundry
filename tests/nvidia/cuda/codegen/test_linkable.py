@@ -2,14 +2,7 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
-import pytest
-
-from tests.core._corpus import Case, case, check_case, special
 from tilefoundry import codegen
-
-SQUARE = Path(__file__).parents[1] / "inspection" / "square.py"
 
 
 def _linkable_function(name: str) -> codegen.LinkableFunction:
@@ -18,17 +11,6 @@ def _linkable_function(name: str) -> codegen.LinkableFunction:
         declaration=f"void {name}(int);",
         definition=f"void {name}(int x) {{ {name}_body(x); }}",
     )
-
-
-def _param_types(parameter_list: str) -> list[str]:
-    """The C++ types of a parameter list, with any parameter names dropped."""
-    inner = parameter_list[parameter_list.index("(") + 1 : parameter_list.rindex(")")]
-    return [part.strip().rsplit(" ", 1)[0].strip() for part in inner.split(",")]
-
-
-def _host_unit(square) -> codegen.LinkableModule:
-    """The host translation unit of a module whose entry launches a shape-dispatched kernel."""
-    return codegen.build_module(square)[-1]
 
 
 def test_unit_orders_declarations_before_definitions() -> None:
@@ -49,39 +31,3 @@ def test_unit_orders_declarations_before_definitions() -> None:
         )
     ]
     assert written == sorted(written)
-
-
-class LinkableCase(Case):
-    """The host translation unit emitted for one program."""
-
-
-@case
-class SquareHostUnit(LinkableCase):
-    path: Path = SQUARE
-
-    def guard(self, state, problems):
-        unit = _host_unit(state)
-        problems.run("declaration matches definition", self.declaration_matches_definition, unit)
-        problems.run(
-            "entry declared before defined", self.entry_declared_before_defined, unit, state
-        )
-
-    @staticmethod
-    def declaration_matches_definition(unit):
-        entry = unit.functions[0]
-        assert _param_types(entry.declaration) == _param_types(entry.definition.split("{")[0])
-
-    @staticmethod
-    def entry_declared_before_defined(unit, program):
-        entry = unit.functions[0]
-        assert entry.name == f"{program.name}.{program.entry}"
-        assert unit.source.index(entry.declaration) < unit.source.index(entry.definition)
-        assert entry.declaration not in unit.preamble
-
-
-CASES = special(LinkableCase)
-
-
-@pytest.mark.parametrize("case", CASES, ids=lambda case: case.id)
-def test_linkable_case(case: LinkableCase) -> None:
-    check_case(case)

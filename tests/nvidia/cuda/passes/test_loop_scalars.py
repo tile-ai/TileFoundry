@@ -15,7 +15,7 @@ from tests.common import lower
 from tilefoundry import cli
 from tilefoundry.passes import transforms
 
-FIXTURE = Path(__file__).parents[1] / "fixtures/passes/loop_scalars.py"
+FIXTURE = Path(__file__).parents[1] / "passes/loop_scalars.py"
 
 
 def _finalized(name: str):

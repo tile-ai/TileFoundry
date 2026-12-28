@@ -1,0 +1,152 @@
+# REQUIRES: sm89
+# RUN: execute %s:OneSlice %s:ReferenceOneSlice
+# RUN: lower %s:OneSlice | filecheck %s --check-prefix=SYNC3 --strict-whitespace --match-full-lines
+
+# SYNC3:    def gemm({{.*}}
+# SYNC3:        with Mesh((Topology("cta", 1),), layout=(1,), names=("block",)) as cta:
+# SYNC3:            with Mesh(
+# SYNC3:                (Topology("thread", 32),), layout=((4, 8), (1, 4)), names=("warp", "lane")
+# SYNC3:            ) as [[MESH0:[a-zA-Z_][a-zA-Z0-9_]*]]:
+# SYNC3:                with Mesh((Topology("thread", 32),), layout=(32,), names=("thread",)) as [[MESH1:[a-zA-Z_][a-zA-Z0-9_]*]]:
+# SYNC3:                    with [[MESH1]][:16] as scope_2_2:
+# SYNC3:                        T.copy_async({{.*}}
+# SYNC3-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC3:                with Mesh((Topology("thread", 32),), layout=(32,), names=("thread",)) as [[MESH2:[a-zA-Z_][a-zA-Z0-9_]*]]:
+# SYNC3-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC3:                    with [[MESH2]][:8] as scope_4_2:
+# SYNC3-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC3:                        T.copy_async({{.*}}
+# SYNC3-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC3:                T.cp_async_commit()
+# SYNC3-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC3:                T.cp_async_commit()
+# SYNC3-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC3:                for k in range(0, 32, 32):
+# SYNC3-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC3:                    T.cp_async_wait(n=1)
+# SYNC3-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC3:                    T.sync([[MESH0]])
+# SYNC3-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC3:                    T.copy({{.*}}
+# SYNC3-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC3:                    T.copy({{.*}}
+# SYNC3-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC3:                    if k + 64 < 32:
+# SYNC3-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC3:                        with Mesh(
+# SYNC3-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC3:                            (Topology("thread", 32),), layout=(32,), names=("thread",)
+# SYNC3-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC3:                        ) as [[MESH3:[a-zA-Z_][a-zA-Z0-9_]*]]:
+# SYNC3-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC3:                            with [[MESH3]][:16] as scope_2_1:
+# SYNC3-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC3:                                T.copy_async({{.*}}
+# SYNC3-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC3:                        with Mesh(
+# SYNC3-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC3:                            (Topology("thread", 32),), layout=(32,), names=("thread",)
+# SYNC3-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC3:                        ) as [[MESH4:[a-zA-Z_][a-zA-Z0-9_]*]]:
+# SYNC3-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC3:                            with [[MESH4]][:8] as scope_4_1:
+# SYNC3-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC3:                                T.copy_async({{.*}}
+# SYNC3-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC3:                    T.cp_async_commit()
+# SYNC3-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
+# SYNC3:                    T.tiled_mma({{.*}}
+
+"""OneSlice staged-ring synchronization and execution contracts."""
+
+from tilefoundry.dsl import *
+from tilefoundry_nvidia import cuda
+
+M = 16
+N = 8
+BK = 32
+
+
+def _staged(K):
+    @module(
+        entry="gemm",
+        target=cuda.Target("nvidia.rtx_6000_ada"),
+        topologies=(Topology("cta", 1), Topology("thread", 32)),
+    )
+    class StagedGemm:
+        @func
+        def gemm(
+            a: Tensor[(M, K), "fp8e4m3"],
+            b: Tensor[(K, N), "fp8e4m3", ((K, N), (1, K))],
+        ) -> Tensor[(M, N), "f32", "umat"]:
+            with Mesh(("cta",), layout=(1,), names=("block",)) as _cta:
+                with Mesh(("thread",), layout=((4, 8), (1, 4)), names=("warp", "lane")) as threads:
+                    atom = T.cuda.sm89.Mma()
+                    acc = tf.zeros(Tensor[
+                        (M, N), "f32",
+                        ((2, 8 @ threads.lane, 4 @ threads.warp, 2), (64, 8, 2, 1)), "rmem",
+                    ])
+                    for k in tf.tile(K, BK):
+                        with Mesh(("thread",), layout=(32,), names=("thread",)) as flat:
+                            with flat[0:M] as rows:
+                                lhs_runs = tf.reshard(
+                                    a[:, k],
+                                    ShardLayout(layout=Layout((M, BK), (K, 1)), attrs=(S(0),), mesh=rows),
+                                )
+                                lhs_stage = tf.empty(
+                                    Tensor[
+                                        (M, BK), "fp8e4m3",
+                                        ShardLayout(layout=Layout((M, BK), (BK, 1)), attrs=(S(0),), mesh=rows),
+                                        "smem",
+                                    ],
+                                    buffers=3,
+                                )
+                                lhs = tf.schedule((lhs_runs, lhs_stage), op=T.copy_async())
+                        lhs = tf.reshard(lhs, (M, BK))
+                        lhs_frag_dst = tf.empty(
+                            Tensor[
+                                (M, BK), "fp8e4m3",
+                                ((2, 8 @ threads.lane, 2, 4 @ threads.warp, 4), (256, 32, 16, 4, 1)),
+                                "rmem",
+                            ]
+                        )
+                        lhs_frag = tf.schedule((lhs, lhs_frag_dst), op=T.copy())
+                        with Mesh(("thread",), layout=(32,), names=("thread",)) as flat:
+                            with flat[0:N] as columns:
+                                rhs_runs = tf.reshard(
+                                    b[k, :],
+                                    ShardLayout(layout=Layout((BK, N), (1, K)), attrs=(S(1),), mesh=columns),
+                                )
+                                rhs_stage = tf.empty(
+                                    Tensor[
+                                        (BK, N), "fp8e4m3",
+                                        ShardLayout(layout=Layout((BK, N), (1, BK)), attrs=(S(1),), mesh=columns),
+                                        "smem",
+                                    ],
+                                    buffers=3,
+                                )
+                                rhs = tf.schedule((rhs_runs, rhs_stage), op=T.copy_async())
+                        rhs = tf.reshard(rhs, ((BK, N), (1, BK)))
+                        rhs_frag_dst = tf.empty(
+                            Tensor[
+                                (BK, N), "fp8e4m3",
+                                ((2, 4 @ threads.warp, 4, 8 @ threads.lane), (128, 32, 8, 1)),
+                                "rmem",
+                            ]
+                        )
+                        rhs_frag = tf.schedule((rhs, rhs_frag_dst), op=T.copy())
+                        acc = tf.schedule((acc, lhs_frag, rhs_frag), op=T.tiled_mma(atom=atom))
+                    output = tf.zeros(Tensor[(M, N), "f32"])
+                    return tf.insert_slice(output, acc, (0, 0))
+
+    return StagedGemm
+
+
+OneSlice = _staged(32)
+
+
+@module(entry="run", target=cuda.Target("nvidia.rtx_6000_ada"))
+class ReferenceOneSlice:
+    @func
+    def run(a: Tensor[(16, 32), "fp8e4m3"], b: Tensor[(32, 8), "fp8e4m3"]):
+        return tf.matmul(tf.cast(a, dtype="f32"), tf.cast(b, dtype="f32"))

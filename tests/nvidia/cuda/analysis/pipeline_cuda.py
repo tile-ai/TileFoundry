@@ -89,7 +89,7 @@
 
 from dataclasses import replace
 
-from tests.core.fixtures.autodiff.pipeline import Pipeline
+from tests.core.autodiff.pipeline import Pipeline
 from tilefoundry.dsl import Topology
 from tilefoundry_nvidia import cuda
 

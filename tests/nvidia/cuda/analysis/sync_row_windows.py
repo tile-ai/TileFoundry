@@ -1,3 +1,5 @@
+# REQUIRES: sm89
+# RUN: execute %s:Sm89RowWindows %s:ReferenceRowWindows
 # RUN: lower %s:RowWindows | filecheck %s --check-prefix=SYNC0 --strict-whitespace --match-full-lines
 
 # SYNC0:    def gemm({{.*}}
@@ -24,6 +26,8 @@
 Thread r copies row r only, so no two threads write the same bytes; reading column r
 crosses threads, so it needs the wait and the barrier the sync plan adds.
 """
+
+from dataclasses import replace as _replace_target
 
 from tilefoundry.dsl import *
 from tilefoundry_nvidia import cuda
@@ -54,3 +58,12 @@ class RowWindows:
                     )
                     out = tf.insert_slice(out, half, (h * 4, r))
                 return out
+
+
+Sm89RowWindows = _replace_target(RowWindows, target=cuda.Target("nvidia.rtx_6000_ada"))
+
+@module(entry="run", target=cuda.Target("nvidia.rtx_6000_ada"))
+class ReferenceRowWindows:
+    @func
+    def run(x: Tensor[(8, 8), "f32"]):
+        return x

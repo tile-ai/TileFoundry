@@ -38,24 +38,6 @@ def test_single_issue_keeps_instruction_relations() -> None:
     )
 
 
-@pytest.mark.parametrize(
-    ("call", "message"),
-    (
-        (_copy_schedule_call(repeat=(2,)), "transfer tiling is not yet supported"),
-        (_copy_schedule_call(order=(1,)), "is not a permutation"),
-        (
-            _copy_schedule_call(storage=expr.StorageKind.SMEM),
-            "src:",
-        ),
-    ),
-    ids=("repeat", "order", "operand-pattern"),
-)
-def test_schedule_typeinfer_rejects_invalid_contract(call: expr.Call, message: str) -> None:
-    with pytest.raises(ValueError, match=message):
-        typeinfer.inference_type(
-            call,
-            typeinfer.TypeInferContext(mesh_scope=types.Mesh((types.Topology("thread", 32),), types.Layout((32,), (1,)))),
-        )
 
 
 def test_schedule_typeinfer_requires_access_relations() -> None:

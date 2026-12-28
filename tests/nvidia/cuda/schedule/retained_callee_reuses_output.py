@@ -1,0 +1,30 @@
+# RUN: analyze %s --details allocations | filecheck %s --check-prefix=ALIASES --match-full-lines
+
+# ALIASES: details["InplaceOutputUpdate.gemm"].result.aliases = {}
+# ALIASES: details["InplaceOutputUpdate.update"].updated.aliases = {}
+# ALIASES: functions[0].calls[0].memory.offsets[0] = {{[0-9]+}}
+
+"""Use the output parameter again in the callee after its update."""
+
+from tilefoundry.dsl import *
+from tilefoundry_nvidia import cuda
+
+
+@module(
+    entry="gemm", target=cuda.Target("nvidia.h200_sxm"),
+    topologies=(Topology("cta", 1), Topology("thread", 32)),
+)
+class InplaceOutputUpdate:
+    @func
+    def update(out: Tensor[(2, 4), "f32"], x: Tensor[(1, 4), "f32"]):
+        with Mesh(("cta",), layout=(1,), names=("block",)) as _cta:
+            with Mesh(("thread",), layout=(32,), names=("lane",)) as _threads:
+                row = tf.schedule((x, tf.empty(Tensor[(1, 4), "f32", (1, 4), "rmem"])), op=T.copy())
+                updated = tf.insert_slice(out, row, (1, 0))
+                return updated + out
+
+    @func
+    def gemm(out: Tensor[(2, 4), "f32"], x: Tensor[(1, 4), "f32"]):
+        with Mesh(("cta",), layout=(1,), names=("block",)) as _cta:
+            result = update(out, x)
+            return result

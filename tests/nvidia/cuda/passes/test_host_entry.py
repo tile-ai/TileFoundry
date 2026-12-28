@@ -17,20 +17,10 @@ class HostEntryCase(Case):
 
 
 @case
-class ExistingHostEntry(HostEntryCase):
-    """A module that already has a host entry is left alone."""
-
-    path: Path = Path(__file__).parents[1] / "inspection/square.py"
-
-    def guard(self, state, problems):
-        assert passes_transforms.insert_default_host_entry(state) is state
-
-
-@case
 class MissingHostEntry(HostEntryCase):
     """A hand-authored TIR module must supply its own CPU entry."""
 
-    path: Path = Path(__file__).parents[1] / "fixtures/schedule/tir/loop_outputs.py"
+    path: Path = Path(__file__).parents[1] / "schedule/tir_loop_outputs.py"
 
     def guard(self, state, problems):
         assert passes_transforms.insert_default_host_entry(state) is state

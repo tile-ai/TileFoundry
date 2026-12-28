@@ -78,7 +78,6 @@ extend-exclude = [
     "targets/*/tilefoundry_*/*/models",
     "src/tilefoundry/orchestrator",
     "tests/parser/golden",
-    "tests/*/*/fixtures/schedule/tir",
 ]
 force-exclude = true
 line-length = 100
@@ -121,6 +120,7 @@ extend-immutable-calls = [
 "typing_extensions.TYPE_CHECKING".msg = "Use quoted forward references; TYPE_CHECKING shims are not used in TileFoundry."
 
 [tool.ruff.lint.per-file-ignores]
+"tests/common.py" = ["PLC0415"]
 # DSL tests use `from tilefoundry.dsl import *` as part of the
 # authoring-surface ergonomics. Internal implementation code in
 # `src/` uses explicit imports except for the curated DSL re-exports.
@@ -260,8 +260,6 @@ legacy = [
     "tests/apple/metal/schedule/test_schedule_corpus.py",
     "tests/core/analysis/test_access_charges.py",
     "tests/core/analysis/test_isl_utility.py",
-    "tests/core/autodiff/test_differentiate.py",
-    "tests/core/cli/test_autodiff.py",
     "tests/core/cli/test_cli.py",
     "tests/core/cli/test_cli_check.py",
     "tests/core/dsl/test_dsl_namespace.py",
@@ -315,16 +313,9 @@ legacy = [
     "tests/nvidia/cuda/analysis/test_sync.py",
     "tests/nvidia/cuda/cli/test_cli.py",
     "tests/nvidia/cuda/cli/test_cli_check.py",
-    "tests/nvidia/cuda/codegen/test_device_dispatch.py",
     "tests/nvidia/cuda/codegen/test_host_multi_launch.py",
-    "tests/nvidia/cuda/codegen/test_linkable.py",
-    "tests/nvidia/cuda/codegen/test_relabelled_selection.py",
     "tests/nvidia/cuda/codegen/test_shard_layout_value.py",
-    "tests/nvidia/cuda/codegen/test_shared_memory_base.py",
-    "tests/nvidia/cuda/codegen/test_staged_ring.py",
-    "tests/nvidia/cuda/codegen/test_submodule_topology.py",
     "tests/nvidia/cuda/codegen/test_tir_statements.py",
-    "tests/nvidia/cuda/codegen/test_wgmma_sync.py",
     "tests/nvidia/cuda/dsl/test_module_context.py",
     "tests/nvidia/cuda/dsl/test_module_decorator.py",
     "tests/nvidia/cuda/evaluator/test_child_evaluation.py",
@@ -332,14 +323,9 @@ legacy = [
     "tests/nvidia/cuda/inspection/test_function_dot.py",
     "tests/nvidia/cuda/inspection/test_viewer.py",
     "tests/nvidia/cuda/integration/models/deepseek_v4_flash/test_causal_lm_e2e.py",
-    "tests/nvidia/cuda/integration/test_atom_windows.py",
     "tests/nvidia/cuda/integration/test_dynamic_cta_kernel.py",
     "tests/nvidia/cuda/integration/test_dynamic_shape_dispatch.py",
     "tests/nvidia/cuda/integration/test_host_launch.py",
-    "tests/nvidia/cuda/integration/test_second_warp_mma.py",
-    "tests/nvidia/cuda/integration/test_sync_on_device.py",
-    "tests/nvidia/cuda/integration/test_tir_control_flow.py",
-    "tests/nvidia/cuda/integration/test_tuple_selections.py",
     "tests/nvidia/cuda/ir/core/test_dim_substitution.py",
     "tests/nvidia/cuda/ir/core/test_gqa_online.py",
     "tests/nvidia/cuda/ir/core/test_specialize.py",
@@ -376,7 +362,6 @@ legacy = [
     "tests/nvidia/cuda/schedule/test_lowering.py",
     "tests/nvidia/cuda/schedule/test_operand_refusal.py",
     "tests/nvidia/cuda/schedule/test_schedule_cli.py",
-    "tests/nvidia/cuda/schedule/test_schedule_corpus.py",
     "tests/nvidia/cuda/schedule/test_schedule_typeinfer.py",
     "tests/nvidia/cuda/schedule/test_storage_context.py",
     "tests/nvidia/cuda/schedule/test_tir_verifier.py",

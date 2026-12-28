@@ -1,4 +1,8 @@
+# RUN: emit %s | filecheck %s --check-prefix=GUARD
 # RUN: roundtrip %s --prepare lower
+
+# GUARD-COUNT-1: if (tilefoundry::contains(
+# GUARD-NOT: if (tilefoundry::contains(
 
 """The first 16 of 32 threads, selected and given a layout of their own, copy x."""
 

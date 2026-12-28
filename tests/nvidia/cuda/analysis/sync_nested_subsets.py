@@ -1,3 +1,5 @@
+# REQUIRES: sm89
+# RUN: execute %s:Sm89NestedSubsets
 # RUN: lower %s:NestedSubsets | filecheck %s --check-prefix=SYNC0 --strict-whitespace --match-full-lines
 
 # SYNC0-NOT:{{.*T\.(sync|cp_async_commit|cp_async_wait|wgmma_fence|wgmma_commit_group|wgmma_wait_group|fence_proxy_async)\(.*}}
@@ -33,6 +35,8 @@ In the first half, one thread writes ``shared`` and another moves its head into
 run over it alone. Only the 64 thread mesh holds the mover and the readers, so
 the barrier between the halves runs there.
 """
+from dataclasses import replace as _replace_target
+
 from tilefoundry.dsl import *
 from tilefoundry_nvidia import cuda
 
@@ -57,3 +61,6 @@ class NestedSubsets:
                     for _row in range(2):
                         out = tf.schedule((tile, out), op=T.copy())
                     return out
+
+
+Sm89NestedSubsets = _replace_target(NestedSubsets, target=cuda.Target("nvidia.rtx_6000_ada"))
