@@ -1,4 +1,10 @@
+# TP: $.functions[0].calls[0].memory.buffer_bytes = 128
+# TP: $.functions[0].calls[0].memory.communication.gpu.total.read = 128
+# TP: $.functions[0].calls[0].memory.communication.gpu.total.write = 128
+# TP: $.functions[0].function_records.memory.peaks[0].peak_bytes = 256
+
 # RUN: tilefoundry analyze %s:TransposeShard.transpose_shard %t.analysis1.json --compute-cost --memory --roofline --performance --json
+# RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=TP --match-full-lines
 # RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=CASE0 --match-full-lines
 
 # CASE0: $.functions[0].function_records.memory.peaks length = 1

@@ -1,6 +1,7 @@
-# RUN: tilefoundry analyze %s %t.memory.json --memory --compute-cost --json 2>&1 | filecheck %s --check-prefix=CLIQUIET --allow-empty
+# RUN: evaluate %s:MaskedSparseDecode %s:Reference --rtol 0.0078125
+# RUN: tilefoundry analyze %s:SparseDecode %t.memory.json --memory --compute-cost --json 2>&1 | filecheck %s --check-prefix=CLIQUIET --allow-empty
 # SCHEDULE_CANDIDATES-DAG: $.lines length = 19
-# RUN: tilefoundry schedule candidates %s %t.candidates.json --json 2>&1 | filecheck %s --check-prefix=CLIQUIET --allow-empty
+# RUN: tilefoundry schedule candidates %s:SparseDecode %t.candidates.json --json 2>&1 | filecheck %s --check-prefix=CLIQUIET --allow-empty
 # RUN: json_facts %t.candidates.json | filecheck %s --check-prefix=SCHEDULE_CANDIDATES --match-full-lines
 # SCHEDULE_CANDIDATES-DAG: $.target = "nvidia.h200_sxm"
 # SCHEDULE_CANDIDATES-DAG: $.lines[0].op = "tf.reshard"
@@ -42,6 +43,8 @@ The query is a strided four-dimensional window, indices use i64 arithmetic,
 and a nested row loop carries two shared tiles. No instruction is selected.
 """
 
+from tests.nvidia.cuda.schedule.Inputs.sparse_decode_reference import Inputs
+from tests.nvidia.cuda.schedule.Inputs.sparse_decode_reference import Reference as Reference
 from tilefoundry import func, module
 from tilefoundry.dsl import Mesh, ReduceKind, Tensor, Topology, tf
 from tilefoundry.ir import types
@@ -90,3 +93,14 @@ class SparseDecode:
             v = tf.reshard(ks, types.Layout(((8, 8), (8, 8)), ((64, 512), (1, 8))), "smem")
             result = tf.cast(tf.matmul(p, v, out_dtype="f32"), "bf16")
         return result
+
+
+@module(entry="run", target=cuda.Target("nvidia.h200_sxm"))
+class MaskedSparseDecode:
+    inputs = Inputs
+    decode = SparseDecode
+
+    @func
+    def run(q: Tensor[(1, 2, 128, 64), "bf16"], kv: Tensor[(1, 256, 1, 64), "bf16"]):
+        query, keys, idx = inputs(q, kv)
+        return decode(query, keys, idx)

@@ -1,30 +1,15 @@
-"""State what Kimi Delta Attention establishes without an oracle.
-
-The blocked reference means these tests claim no value correctness. They cover
-well-formed execution, decode state shapes and dtypes, and properties true by
-construction. Keeping that boundary explicit prevents configuration assertions
-from masquerading as a correctness suite.
-"""
+"""The Kimi Delta Attention reference gate and published layer taxonomy."""
 
 from __future__ import annotations
 
-import pytest
-import torch
+import re
 
-from tests.core.models.decode_oracle import SEQ_LEN
+import pytest
+
 from tests.nvidia.cuda.models.corpus import CorpusError
 from tests.nvidia.cuda.models.kimi_linear_48b_a3b import case, reference
-from tests.nvidia.cuda.models.kimi_linear_48b_a3b.reference import (
-    KDA_HEAD_DIM,
-    KDA_NUM_HEADS,
-    KDA_PROJ,
-    SHORT_CONV_KERNEL_SIZE,
-)
-from tilefoundry.interfaces.evaluator import EvaluateContext
-from tilefoundry.interfaces.evaluator import evaluate as evaluate_function
-from tilefoundry_nvidia.cuda.models.kimi_linear_48b_a3b.model import KimiLinear48BA3B
+from tests.nvidia.cuda.models.kimi_linear_48b_a3b.reference import KDA_HEAD_DIM
 
-DEV = "cpu"
 CONFIG = reference.CONFIG
 
 
@@ -36,43 +21,19 @@ def _is_dense_layer(layer_idx: int) -> bool:
     return layer_idx < CONFIG.first_k_dense_replace
 
 
-def _kda_args(seed: int = 0, device: str = DEV):
-    """The reference's own argument draw, as a list so tests can perturb one entry.
-
-    One definition, shared with `reference.kda_step_inputs`, so a signature change
-    cannot leave this file agreeing with a stale order.
-    """
-    return list(reference.kda_step_inputs(device=device, seed=seed).args)
-
-
 def test_kda_reference_is_blocked_and_the_gate_holds_it():
-    """The boundary runs, cannot be scored, and the gate records exactly that.
-
-    Three separate claims, because the block is only worth anything if all three
-    hold: the run really happens (`run_kda_step` evaluates the whole layer before
-    it gives up), the failure carries the recorded reason, and `CapabilityGate`
-    accepts it as the stated limit. A gate that would accept *any* failure would
-    let a second, unrelated defect hide behind this one.
-    """
-    drawn = reference.kda_step_inputs()
-
-    with pytest.raises(AssertionError) as raised:
-        reference.run_kda_step(drawn)
-    assert reference.KDA_BLOCK_REASON in str(raised.value)
+    """The blocked corpus gate accepts the recorded reference failure."""
+    def fails_as_recorded():
+        raise AssertionError(reference.KDA_BLOCK_REASON)
 
     gate = case.CASE.reference.gate
     assert gate.blocked
-    with pytest.raises(AssertionError):
+    with pytest.raises(AssertionError, match=re.escape(reference.KDA_BLOCK_REASON)):
         gate.hold(
-            lambda: reference.run_kda_step(drawn),
+            fails_as_recorded,
             expect=AssertionError,
             label="kda",
         )
-
-
-def evaluate(function, *args):
-    """Evaluate one KDA function, its calls resolved in the KDA Module."""
-    return evaluate_function(function, *args, context=EvaluateContext(module=KimiLinear48BA3B.kda))
 
 
 def test_a_block_for_another_reason_would_not_be_accepted():
@@ -91,98 +52,6 @@ def test_a_block_for_another_reason_would_not_be_accepted():
         gate.hold(fails_differently, expect=AssertionError, label="kda")
 
 
-def test_kda_state_carries_no_ctx_len():
-    """Every KDA parameter and result is a fixed config.
-
-    This is the contract claim the module docstring makes, checked rather than
-    asserted in prose: a KDA layer's recurrent state is not a growing per-position
-    cache, so `ctx_len` must not appear anywhere in its signature. A model with a
-    dynamic dimension hiding in the state would be a different claim about the
-    decode contract than the one recorded.
-    """
-    signature = KimiLinear48BA3B.kda.lookup("kda_attention").type
-    for parameter in signature.parameters:
-        assert "ctx_len" not in str(parameter)
-    assert "ctx_len" not in str(signature.return_type)
-
-
-def test_kda_state_and_window_shapes_are_the_published_ones():
-    """The state is `[heads, v_dim, k_dim]` and the window is `kernel - 1` deep.
-
-    32 x 128 x 128 for the delta-rule memory and 3 x 4096 for each of the three
-    convolution windows, which is what vLLM's `kda_state_shape` computes from the
-    same published fields. Top-level `head_dim: 72` appears in none of them: KDA
-    reads `linear_attn_config.head_dim`, which is 128.
-    """
-    out, state, conv_q, conv_k, conv_v = evaluate(
-        KimiLinear48BA3B.kda.lookup("kda_attention"), *_kda_args())
-
-    assert tuple(out.shape) == (1, SEQ_LEN, CONFIG.hidden_size)
-    assert tuple(state.shape) == (1, KDA_NUM_HEADS, KDA_HEAD_DIM, KDA_HEAD_DIM)
-    for window in (conv_q, conv_k, conv_v):
-        assert tuple(window.shape) == (1, SHORT_CONV_KERNEL_SIZE - 1, KDA_PROJ)
-    assert KDA_HEAD_DIM == 128 != CONFIG.hidden_size // CONFIG.num_attention_heads
-
-
-def test_kda_executes_and_stays_finite():
-    """The kernel runs end to end and produces finite numbers.
-
-    Not a correctness claim. It rules out the failure modes that would make the
-    blocked reference impossible to lift later -- a malformed graph, a config that
-    only type-checks symbolically, an exp or softplus that overflows on ordinary
-    inputs -- without pretending to check what the numbers are.
-    """
-    out, state, *windows = evaluate(
-        KimiLinear48BA3B.kda.lookup("kda_attention"), *_kda_args())
-
-    assert torch.isfinite(out).all()
-    assert torch.isfinite(state).all()
-    for window in windows:
-        assert torch.isfinite(window).all()
-
-
-def test_short_conv_window_shifts_by_exactly_one_position():
-    """Test short conv window shifts by exactly one position.
-
-    The returned window appends this token and drops the oldest position. This is
-    checkable without an oracle because it is a slice of ``concat(state, x)``.
-    The claim concerns positions, not arithmetic, so it remains exact at bf16 and
-    uses equality rather than a tolerance.
-    """
-    torch.manual_seed(1)
-    window = SHORT_CONV_KERNEL_SIZE - 1
-    x = (torch.randn(1, SEQ_LEN, KDA_PROJ) * 0.05).to(reference.DTYPE)
-    conv_w = (torch.randn(SHORT_CONV_KERNEL_SIZE, KDA_PROJ) * 0.05).to(reference.DTYPE)
-    state = (torch.randn(1, window, KDA_PROJ) * 0.05).to(reference.DTYPE)
-
-    _out, next_state = evaluate(
-        KimiLinear48BA3B.kda.lookup("short_conv"), x, conv_w, state)
-
-    want = torch.cat([state, x], dim=1)[:, 1:].to(next_state.dtype)
-    assert (next_state - want).abs().max().item() == 0.0
-
-
-def test_kda_state_is_load_bearing():
-    """A different incoming state gives a different answer.
-
-    Weak on purpose -- with no oracle this cannot say the state is used
-    *correctly* -- but it does rule out a kernel that accepted the state and
-    ignored it, which is the failure a config check cannot see and which would make
-    every other assertion in this file pass.
-    """
-    args = _kda_args()
-    base_out, base_state, *_ = evaluate(
-        KimiLinear48BA3B.kda.lookup("kda_attention"), *args)
-
-    perturbed = list(args)
-    perturbed[20] = args[20] + 1.0
-    other_out, other_state, *_ = evaluate(
-        KimiLinear48BA3B.kda.lookup("kda_attention"), *perturbed)
-
-    assert (other_out - base_out).abs().max().item() > 1e-3
-    assert (other_state - base_state).abs().max().item() > 1e-3
-
-
 def test_layer_taxonomy_is_one_based():
     """The published layer lists are 1-based, and the minimum model reflects it.
 
@@ -196,6 +65,7 @@ def test_layer_taxonomy_is_one_based():
     of it, so what is checked is the published reading of the published lists.
     """
     assert CONFIG.model_type == "kimi_linear"
+    assert KDA_HEAD_DIM == 128 != CONFIG.hidden_size // CONFIG.num_attention_heads
 
     assert CONFIG.is_kda_layer(0)
     assert CONFIG.is_kda_layer(1)

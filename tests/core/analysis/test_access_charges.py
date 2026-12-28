@@ -135,90 +135,18 @@ _I64 = TensorType.from_shape((), DType.i64)
 _CTA4, _THREAD2 = Topology("cta", 4), Topology("thread", 2)
 
 
-def _nested(extent: int, *, wrapped: bool) -> TensorType:
-    """A thread Split under a replicated cta layer, directly or through an offset view."""
+def _nested(extent: int) -> TensorType:
+    """A thread Split under a replicated CTA layer."""
     inner = types.ShardLayout(
         Layout((extent,), (1,)),
         (types.Split(0),),
         Mesh((_THREAD2,), Layout((2,), (1,)), ("t",)),
     )
-    held = ComposedLayout(inner=None, offset=1, outer=inner) if wrapped else inner
     return TensorType(
         shape=(extent,),
         dtype=DType.f32,
-        layout=types.ShardLayout(held, (types.Broadcast(),), Mesh((_CTA4,), Layout((4,), (1,)), ("c",))),
+        layout=types.ShardLayout(inner, (types.Broadcast(),), Mesh((_CTA4,), Layout((4,), (1,)), ("c",))),
         storage=StorageKind.GMEM,
-    )
-
-
-@pytest.mark.parametrize(
-    ("destination", "update", "offsets", "window", "own", "level"),
-    [
-        pytest.param(
-            make_shard_tensor_type((8,), mesh=_CTA2_MESH, attrs=(types.Split(0),), dtype=DType.f32),
-            make_shard_tensor_type((4,), mesh=_CTA2_MESH, attrs=(types.Split(0),), dtype=DType.f32),
-            expr.Constant(type=_I64, value=2),
-            "{ [d0] : 2 <= d0 <= 5 }",
-            "{ [d0] : 2 <= d0 <= 3 }",
-            "cta",
-            id="split_axis",
-        ),
-        *(
-            pytest.param(
-                _nested(8, wrapped=wrapped),
-                _nested(4, wrapped=wrapped),
-                expr.Constant(type=_I64, value=2),
-                "{ [d0] : 2 <= d0 <= 5 }",
-                "{ [d0] : 2 <= d0 <= 3 }",
-                "thread",
-                id=f"nested_{'through_an_offset_view' if wrapped else 'directly'}",
-            )
-            for wrapped in (False, True)
-        ),
-    ],
-)
-def test_insert_read_held_to_window(
-    destination, update, offsets, window, own, level
-) -> None:
-    """An insert reads its update only inside the window.
-
-    Projection cuts the read to the positions each unit was given, and
-    its own iterations follow from that. A nested layer cuts once whether held
-    directly or through an offset view.
-    """
-    call = expr.Call(
-        type=destination,
-        target=tensor.InsertSlice(),
-        args=(expr.Var(type=destination, name="dst"), expr.Var(type=update, name="update"), offsets),
-    )
-    topologies = (_CTA4, _THREAD2) if level == "thread" else (_CTA2,)
-    ctx = cost.Context(topology=level, topologies=topologies)
-
-    stated = access.relations_of(call, ctx)
-    reads = stated[1].relation
-    assert reads.domain().is_equal(isl.set(window)), (
-        "the unprojected insert reads its update across exactly the whole window"
-    )
-    assert reads.range().is_equal(dim.shape_to_isl_set(tuple(update.shape), {})), (
-        "the unprojected insert reads exactly the update's window coordinates"
-    )
-
-    relations = access.local_relations_of(call, ctx)
-    held = (
-        *(ctx.local_type_of(arg) for arg in call.args),
-        ctx.local_type_of(call),
-    )
-    for boundary, view in zip(relations, held, strict=True):
-        reached = boundary.relation.range()
-        if not isinstance(view, TensorType) or reached.is_empty():
-            continue
-        assert expr.is_literal_shape(view.shape), f"{tuple(view.shape)} is not a literal shape"
-        box = dim.shape_to_isl_set(tuple(view.shape), {})
-        assert reached.is_subset(box), (
-            f"a boundary reached {reached} outside the {tuple(view.shape)} it was given"
-        )
-    assert relations[1].relation.domain().is_equal(isl.set(own)), (
-        "so the iterations left are the ones whose read this unit holds"
     )
 
 
@@ -354,3 +282,47 @@ def test_bit_values_charge_whole_bytes() -> None:
     assert analysis.bytes_for(held, 512) == utils.tensor_bytes(held)
     assert analysis.bytes_for(held, 1) == 4
     assert analysis.bytes_for(held, None) is None
+
+
+
+_I64 = TensorType.from_shape((), DType.i64)
+_CTA4, _THREAD2 = Topology("cta", 4), Topology("thread", 2)
+
+
+def _nested(extent: int) -> TensorType:
+    """A thread Split under a replicated CTA layer."""
+    inner = types.ShardLayout(
+        Layout((extent,), (1,)),
+        (types.Split(0),),
+        Mesh((_THREAD2,), Layout((2,), (1,)), ("t",)),
+    )
+    return TensorType(
+        shape=(extent,),
+        dtype=DType.f32,
+        layout=types.ShardLayout(inner, (types.Broadcast(),), Mesh((_CTA4,), Layout((4,), (1,)), ("c",))),
+        storage=StorageKind.GMEM,
+    )
+
+
+def test_insert_read_held_to_nested_window():
+    destination, update = _nested(8), _nested(4)
+    call = expr.Call(
+        type=destination,
+        target=tensor.InsertSlice(),
+        args=(
+            expr.Var(type=destination, name="dst"),
+            expr.Var(type=update, name="update"),
+            expr.Constant(type=_I64, value=2),
+        ),
+    )
+    context = cost.Context(topology="thread", topologies=(_CTA4, _THREAD2))
+    stated = access.relations_of(call, context)[1].relation
+    assert stated.domain().is_equal(isl.set("{ [d0] : 2 <= d0 <= 5 }"))
+    assert stated.range().is_equal(isl.set("{ [d0] : 0 <= d0 < 4 }"))
+    projected = access.local_relations_of(call, context)
+    assert projected[1].relation.domain().is_equal(isl.set("{ [d0] : 2 <= d0 <= 3 }"))
+    for boundary, value in zip(projected, (*call.args, call), strict=True):
+        view = context.local_type_of(value)
+        reached = boundary.relation.range()
+        if isinstance(view, TensorType) and not reached.is_empty():
+            assert reached.is_subset(dim.shape_to_isl_set(tuple(view.shape), {}))

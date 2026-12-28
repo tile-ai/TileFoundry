@@ -45,6 +45,11 @@
 # CASE1: $.functions[0].function_records.memory.traffic.gmem.total.read = 262144
 # CASE1: $.functions[0].function_records.memory.traffic.gmem.total.write = 0
 
+
+# CASE2: $.functions[0].function_records.memory.advisories = []
+# CASE2: $.functions[0].function_records.memory.errors length = 2
+# CASE2: $.functions[0].function_records.memory.errors[0] = "l2 reuse window mi holds 176.00MiB at a 132-unit wave, exceeding capacity 47.68MiB"
+# CASE2: $.functions[0].function_records.memory.errors[1] = "l2 reuse window ni holds 92.00MiB at a 132-unit wave, exceeding capacity 47.68MiB"
 # CASE2: $.functions[0].function_records.memory.peaks length = 3
 # CASE2: $.functions[0].function_records.memory.peaks[0].memory_level = "gmem"
 # CASE2: $.functions[0].function_records.memory.peaks[0].peak_bytes = 268435456
@@ -53,6 +58,22 @@
 # CASE2: $.functions[0].function_records.memory.peaks[2].memory_level = "smem"
 # CASE2: $.functions[0].function_records.memory.peaks[2].peak_bytes = 32768
 
+
+# CASE2: $.functions[0].function_records.memory.reuse_windows length = 2
+# CASE2: $.functions[0].function_records.memory.reuse_windows[0].buffer = "b"
+# CASE2: $.functions[0].function_records.memory.reuse_windows[0].fits = false
+# CASE2: $.functions[0].function_records.memory.reuse_windows[0].holds_bytes = 184549376
+# CASE2: $.functions[0].function_records.memory.reuse_windows[0].precision = "exact"
+# CASE2: $.functions[0].function_records.memory.reuse_windows[0].reuse_bytes = 4697620480
+# CASE2: $.functions[0].function_records.memory.reuse_windows[0].space = "cta.x"
+# CASE2: $.functions[0].function_records.memory.reuse_windows[0].time = "mi"
+# CASE2: $.functions[0].function_records.memory.reuse_windows[1].buffer = "a"
+# CASE2: $.functions[0].function_records.memory.reuse_windows[1].fits = false
+# CASE2: $.functions[0].function_records.memory.reuse_windows[1].holds_bytes = 96468992
+# CASE2: $.functions[0].function_records.memory.reuse_windows[1].precision = "exact"
+# CASE2: $.functions[0].function_records.memory.reuse_windows[1].reuse_bytes = 1610612736
+# CASE2: $.functions[0].function_records.memory.reuse_windows[1].space = "cta.y"
+# CASE2: $.functions[0].function_records.memory.reuse_windows[1].time = "ni"
 # CASE3: $.functions[0].function_records.memory.footprint.buffers keys = ["a", "b"]
 # CASE3: $.functions[0].function_records.memory.footprint.buffers.a.gmem.logical = 196608
 # CASE3: $.functions[0].function_records.memory.footprint.buffers.a.gmem.total = 113246208

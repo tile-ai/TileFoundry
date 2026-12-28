@@ -1,4 +1,5 @@
-# RUN: tilefoundry schedule finalize %s %t.case0.py
+# RUN: evaluate %s:Program %s:Reference
+# RUN: tilefoundry schedule finalize %s:Program %t.case0.py
 # RUN: as_script %t.case0.py > %t.case0.printed.py
 # RUN: diff %t.case0.py %t.case0.printed.py
 # RUN: image_sha256 %t.case0.py | filecheck %s --check-prefix=CASE0_IMAGE
@@ -26,3 +27,17 @@
 # CASE0_TIR-NOT: T.ane.{{[a-z_]+}}(
 
 from tests.apple.ane.schedule.Inputs.reduce_variants import Program as Program
+from tilefoundry.dsl import *
+from tilefoundry.target import cpu
+
+
+@module(entry="run", target=cpu.Target())
+class Reference:
+    @func
+    def run(x: Tensor[(1, 32, 16, 16), "f16"]):
+        x = tf.cast(x, "f32")
+        total = tf.reduce(x, axes=(2, 3), keepdim=True, kind=ReduceKind.SUM)
+        mean = tf.cast(total / 256.0, "f16")
+        shifted = tf.cast((tf.cast(mean, "f32") + 1.0) * 2.0, "f32")
+        squares = tf.reduce(x * x, axes=(2, 3), keepdim=True, kind=ReduceKind.SUM)
+        return tf.cast(tf.concat((total, shifted, squares), axis=1), "f16")

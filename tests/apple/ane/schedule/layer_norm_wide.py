@@ -1,4 +1,5 @@
-# RUN: tilefoundry schedule finalize %s %t.case0.py
+# RUN: evaluate %s:Centered %s:Reference --rtol 0.00390625 --atol 0.00390625
+# RUN: tilefoundry schedule finalize %s:Program %t.case0.py
 # RUN: as_script %t.case0.py > %t.case0.printed.py
 # RUN: diff %t.case0.py %t.case0.printed.py
 # RUN: image_sha256 %t.case0.py | filecheck %s --check-prefix=CASE0_IMAGE
@@ -26,3 +27,42 @@
 # CASE0_TIR-NOT: T.ane.{{[a-z_]+}}(
 
 from tests.apple.ane.schedule.Inputs.layer_norm_wide import Program as Program
+from tilefoundry.dsl import *
+from tilefoundry.target import cpu
+from tilefoundry_apple import ane
+
+
+@module(entry="input", target=cpu.Target())
+class Samples:
+    @func
+    def input():
+        count_by_token = tf.stack((15, 20, 25, 40, 60, 70, 80, 105, 130, 160, 225, 320, 445, 510), axis=0)
+        tokens = tf.arange(Tensor[(64,), "i64"])
+        channels = tf.reshape(tf.arange(Tensor[(1280,), "i64"]), (1280, 1))
+        counts = tf.index_select(count_by_token, tokens % 14, dim=0)
+        position = (channels - tokens + 1280) % 1280
+        deviation = tf.where(position < counts, 1, tf.where(position < 2 * counts, -1, 0))
+        data = tf.cast(deviation + (tokens % 3 - 1), "f16")
+        return tf.reshard(tf.reshape(data, (1, 1280, 1, 64)), (1, 1280, 1, 64), "gmem")
+
+@module(entry="run", target=ane.Target("apple.m2_pro.ane"), topologies=(Topology("engine", 1),))
+class Centered:
+    norm = Program
+    samples = Samples
+
+    @func
+    def run():
+        return norm(samples())
+
+
+@module(entry="run", target=cpu.Target())
+class Reference:
+    samples = Samples
+
+    @func
+    def run():
+        x = tf.cast(samples(), "f32")
+        mean = tf.reduce(x, axes=(1,), keepdim=True, kind=ReduceKind.MEAN)
+        centered = x - mean
+        variance = tf.reduce(centered * centered, axes=(1,), keepdim=True, kind=ReduceKind.MEAN)
+        return tf.cast(centered * tf.rsqrt(variance + 1e-5), "f16")

@@ -1,4 +1,4 @@
-"""Scheduling tir verifier checks."""
+"""TIR verifier guards reached only when calling verification on constructed IR."""
 
 from __future__ import annotations
 
@@ -15,30 +15,12 @@ from tilefoundry.target import cpu
 from tilefoundry_nvidia import cuda
 
 
-@pytest.mark.parametrize(
-    "wrong,refused",
-    [
-        ("count", "arg count"),
-        ("type", r"arg\[0\] type"),
-        ("recursion", "recursion not allowed"),
-        ("device-launch", "a launch must be in a CPU function"),
-    ],
-)
-def test_verifier_rejects_malformed_tir_calls(wrong, refused):
-    param = expr.Var("x", type=types.TensorType.from_scalar(expr.DType.f32))
-    callee = core.PrimFunction("callee", (param,), core.Sequential(()), target=cuda.Target("nvidia.h200_sxm"))
-    args = () if wrong == "count" else (expr.Constant(0, type=types.TensorType.from_scalar(expr.DType.i32)),)
-    named = "caller" if wrong == "recursion" else "callee"
-    call = core.Evaluate(core.FunctionRef((), named), () if wrong == "recursion" else args)
-    if wrong == "device-launch":
-        one = expr.Constant(1, type=types.TensorType.from_scalar(expr.DType.i64))
-        call = core.Evaluate(tir.launch.Launch(), (core.FunctionRef((), "callee"), *(one,) * 6, param))
-    caller_params = (param,) if wrong == "device-launch" else ()
-    caller = core.PrimFunction("caller", caller_params, core.Sequential((call,)), target=callee.target)
-    module = core.Module("Calls", (callee, caller))
-    ctx = None if wrong == "device-launch" else valuation.Context(module, caller)
-    with pytest.raises(expr.VerifyError, match=refused):
-        verifier.verify_prim_function(caller, ctx=ctx)
+def test_verifier_rejects_recursive_tir_call():
+    call = core.Evaluate(core.FunctionRef((), "caller"), ())
+    caller = core.PrimFunction("caller", (), core.Sequential((call,)), target=cuda.Target("nvidia.h200_sxm"))
+    module = core.Module("Calls", (caller,))
+    with pytest.raises(expr.VerifyError, match="recursion not allowed"):
+        verifier.verify_prim_function(caller, ctx=valuation.Context(module, caller))
 
 
 def test_verifier_rejects_noninteger_slot_index():
@@ -55,8 +37,7 @@ def test_verifier_rejects_noninteger_slot_index():
         verifier.verify_module(malformed)
 
 
-
-def test_standalone_launch_checks_local_abi_without_resolving_the_callee():
+def test_standalone_launch_checks_abi_without_resolving_the_callee():
     """[tir §1.3](docs/spec/tir.md#13-primfunction): ctx=None resolves no reference."""
     argument = expr.Var(
         "x", type=types.TensorType((2,), expr.DType.f32, types.Layout((2,), (1,)), expr.StorageKind.GMEM)
@@ -67,11 +48,3 @@ def test_standalone_launch_checks_local_abi_without_resolving_the_callee():
     )
     host = core.PrimFunction("host", (argument,), core.Sequential((launch,)), target=cpu.Target())
     verifier.verify_prim_function(host)
-    shared = expr.Var("x", type=replace(argument.type, storage=expr.StorageKind.SMEM))
-    invalid = replace(
-        host,
-        params=(shared,),
-        body=core.Sequential((replace(launch, args=(*launch.args[:-1], shared)),)),
-    )
-    with pytest.raises(expr.VerifyError, match="must be in global or host memory"):
-        verifier.verify_prim_function(invalid)

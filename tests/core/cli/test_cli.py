@@ -1,4 +1,4 @@
-"""CLI target listing reconstructs each advertised target value."""
+"""Command-line parsing, help, and usage errors."""
 
 from __future__ import annotations
 
@@ -7,8 +7,6 @@ from pathlib import Path
 import pytest
 
 from tilefoundry import cli, target
-
-FIXTURES = Path(__file__).parents[1] / "Inputs"
 
 
 def test_parse_dims_reads_extents() -> None:
@@ -60,6 +58,7 @@ def test_analyze_help_explains_traffic_assumptions(capsys) -> None:
     help_text = capsys.readouterr().out
     for family in ("compute-cost", "memory", "roofline", "performance"):
         assert family in help_text
+    assert "child_module" not in help_text
     assert "logical" in help_text and "per-unit share" in help_text
     assert "traffic" in help_text
     assert "logical traffic omits loop replication" in help_text
@@ -129,35 +128,18 @@ def test_analyze_json_requires_analysis_flag(capsys, tmp_path) -> None:
     assert "source file not found" not in refused.err
 
 
-def test_reload_keeps_one_target_registration() -> None:
-    source = FIXTURES.parent / "cli/Inputs/reload_target/model.py"
 
-    first = cli.load_authored_ir(f"{source}:Model")
-    second = cli.load_authored_ir(f"{source}:Model")
-
-    assert type(first.target) is not type(second.target)
-    assert target.registered()["tests.cli.reload_target"] is type(first.target)
-
-
-def test_provider_registers_decorated_targets(
-    tmp_path, monkeypatch, capsys
-) -> None:
-    provider_name = "decorated_target_provider"
-    monkeypatch.syspath_prepend(str(FIXTURES.parent / "target" / "Inputs"))
+def test_named_provider_replays_cached_registration(tmp_path, monkeypatch, capsys):
+    monkeypatch.syspath_prepend(str(Path(__file__).parent))
     registry = tmp_path / "registry.toml"
     prefix = ["--registry", str(registry), "target"]
 
-    assert cli.main([*prefix, "add", provider_name]) == 0
-    assert "VendorOne()" in capsys.readouterr().out
-    assert "tests.cli.vendor_one" in target.registered()
-    assert all(
-        target_type.__name__ != "_VendorBase" for target_type in target.registered().values()
-    )
-
-    assert cli.main([*prefix, "remove", provider_name]) == 0
+    assert cli.main([*prefix, "add", "decorated_provider"]) == 0
+    registered = target.registered()["tests.cli.vendor_one"]
+    assert cli.main([*prefix, "remove", "decorated_provider"]) == 0
     assert "tests.cli.vendor_one" not in target.registered()
     capsys.readouterr()
 
-    assert cli.main([*prefix, "add", provider_name]) == 0
+    assert cli.main([*prefix, "add", "decorated_provider"]) == 0
     assert "VendorOne()" in capsys.readouterr().out
-    assert "tests.cli.vendor_one" in target.registered()
+    assert target.registered()["tests.cli.vendor_one"] is registered

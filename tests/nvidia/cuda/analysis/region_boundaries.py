@@ -1,8 +1,31 @@
-# RUN: roundtrip %s:RegionBoundaries
+# REGION: $.functions[0].calls[1]["compute-cost"].flops.f32.total = 8
+# REGION: $.functions[0].calls[3]["compute-cost"].flops.f32.total = 16
+# REGION: $.functions[0].calls[8]["compute-cost"].flops.f32.total = 16
+# REGION: $.functions[0].function_records["compute-cost"].flops.f32.per_unit[1] = 6
+# REGION: $.functions[0].function_records["compute-cost"].flops.f32.total = 40
+# REGION: $.functions[0].function_records.memory.traffic.gmem.total.read = 224
+# REGION: $.functions[0].function_records.memory.traffic.gmem.total.write = 160
+# REGION: $.functions[0].function_records.memory.traffic.rmem.total.read = 400
+# REGION: $.functions[0].function_records.memory.traffic.rmem.total.write = 320
+# REGION: $.functions[0].function_records.memory.traffic.smem.total.read = 0
+# REGION: $.functions[0].function_records.memory.traffic.smem.total.write = 64
+
+# RUN: roundtrip %s:RegionBoundaries | filecheck %s
+
+# CHECK-LABEL: def run(
+# CHECK: v2 = tf.reshard(
+# CHECK: with Mesh(("cta",), layout=(2,), names=("c",))
+# CHECK-NEXT: a = helper(x)
+# CHECK-NEXT: b = tf.reshard(v2, layout=(8,), storage="smem")
+# CHECK: with Mesh(("cta",), layout=(2,), names=("c2",))
+# CHECK-NEXT: with Mesh(("thread",), layout=(4,), names=("t2",))
+# CHECK-NEXT: held = tf.reshard(v2,
 
 # RUN: tilefoundry analyze %s:RegionBoundaries.helper %t.analysis1.json --compute-cost --memory --roofline --performance --json
 # RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=CASE0 --match-full-lines
 # RUN: tilefoundry analyze %s:RegionBoundaries.run %t.analysis2.json --compute-cost --memory --roofline --performance --json
+# RUN: tilefoundry analyze %s:RegionBoundaries.run %t.thread.json --compute-cost --memory --topology thread --json
+# RUN: json_facts %t.thread.json | filecheck %s --check-prefix=REGION --match-full-lines
 # RUN: json_facts %t.analysis2.json | filecheck %s --check-prefix=CASE1 --match-full-lines
 
 # CASE0: $.functions[0].function_records.memory.peaks length = 2

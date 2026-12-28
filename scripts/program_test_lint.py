@@ -21,6 +21,29 @@ GUIDANCE = (
     "Write a unit test only then."
 )
 
+IR_BUILDERS = {
+    "Call", "Evaluate", "For", "Function", "If", "LetStmt", "LoopRegion",
+    "MeshRegion", "Module", "PrimFunction", "Return", "ShapeOf", "While",
+    "TypeInferVisitor", "Yield", "infer_call", "make_call",
+}
+PROGRAM_LOADS = {"load_authored_ir", "load_namespace", "reload"}
+IR_TEST_HELPERS = {
+    "_assert_reshard_typeinfer_ok", "_evaluate_call", "cases", "check_case",
+    "check_parser_case", "listed_identities",
+}
+IR_OPERATIONS = {
+    "analysis": {"analyze", "build_scopes", "check_program", "footprint_of", "merged"},
+    "cli": {"load_authored_ir", "load_namespace", "main"},
+    "evaluator": {"evaluate"},
+    "inspection": {"as_script", "hir_function_to_dot", "to_python"},
+    "schedule": {"check_call", "finalize"},
+    "tensor": {"eval_bitcast"},
+    "transforms": {"transfer_meshes"},
+    "typeinfer": {"derive_output_shard_layout", "inference_type"},
+    "utils": {"check_multilinear_partials"},
+    "verifier": {"verify_function", "verify_module", "verify_shape_of"},
+}
+
 
 def is_program(path: Path) -> bool:
     """Recognize a program by its location and filename, never by its directives."""
@@ -51,6 +74,15 @@ def ir_lines(text: str) -> list[int]:
         tree = ast.parse(text)
     except SyntaxError:
         return []
+    imports = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for name in node.names:
+                if name.asname:
+                    imports[name.asname] = name.name
+        if isinstance(node, ast.ImportFrom) and node.module:
+            for name in node.names:
+                imports[name.asname or name.name] = f"{node.module}.{name.name}"
     found = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
@@ -60,8 +92,7 @@ def ir_lines(text: str) -> list[int]:
             if source is not None and source[1] in program_names():
                 found.add(node.lineno)
         if isinstance(node, ast.Call):
-            name = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
-            if name in {"load_authored_ir", "load_namespace", "check_case", "check_parser_case", "cases", "reload", "Module", "Function", "PrimFunction", "Call", "infer_call", "make_call"}:
+            if ir_call(node.func, imports):
                 found.add(node.lineno)
         if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
             for decorator in node.decorator_list:
@@ -70,6 +101,33 @@ def ir_lines(text: str) -> list[int]:
                 if name in {"module", "func", "prim_func", "case"}:
                     found.add(decorator.lineno)
     return sorted(found)
+
+
+def ir_call(function: ast.expr, imports: dict[str, str]) -> bool:
+    """Recognize IR constructors, program operations, and the CLI test fixture."""
+    if not isinstance(function, (ast.Name, ast.Attribute)):
+        return False
+    members = ast.unparse(function).split(".")
+    qualified = [*imports.get(members[0], members[0]).split("."), *members[1:]]
+    name = qualified[-1]
+    if name in PROGRAM_LOADS or name in IR_TEST_HELPERS:
+        return True
+    product = qualified[0] in {"tilefoundry", "tilefoundry_nvidia", "tilefoundry_apple"}
+    if name in IR_BUILDERS and (product or qualified[0] != "ast"):
+        return True
+    if len(qualified) > 1 and qualified[-2] in IR_BUILDERS and name in {"from_parts", "new"}:
+        return True
+    if name == "tf" and len(qualified) == 1:
+        return True
+    if "models" in qualified and (
+        name in {"build", "entry_function", "run_kda_step"} or name.startswith("build_")
+    ):
+        return True
+    if not product:
+        return False
+    if name in {"CudaEmitter", "TirBuilder", "eval_bitcast", "render_attr"}:
+        return True
+    return any(name in names and family in qualified[:-1] for family, names in IR_OPERATIONS.items())
 
 
 def program_findings(text: str) -> list[tuple[int, str]]:

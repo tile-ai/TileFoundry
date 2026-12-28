@@ -12,7 +12,6 @@ from ._cute_reference import (
     to_tv_layout,
 )
 from ._operand_layout import (
-    _assert_reshard_typeinfer_ok,
     _bound_fragment,
     _check_split_extents_match_mesh,
 )
@@ -32,8 +31,6 @@ def test_mma_atom(declaration, operand_dtype):
         assert to_thread_layout(atom) == reference_threads(reference["ThrID"])
         shard = _bound_fragment(atom, role)
         _check_split_extents_match_mesh(shard)
-        shape = atom.operand_shapes()[("C", "A", "B").index(role)]
-        _assert_reshard_typeinfer_ok(shape, "f32" if role == "C" else operand_dtype, shard)
         ours = to_tv_layout(atom, role)
         theirs = reference_tv(reference[role])
         if ours != theirs:

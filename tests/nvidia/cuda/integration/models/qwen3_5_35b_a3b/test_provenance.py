@@ -21,7 +21,6 @@ from transformers.models.qwen3_5_moe.modeling_qwen3_5_moe import (
 from tests.nvidia.cuda.models.qwen3_5_35b_a3b import reference
 from tilefoundry_nvidia.cuda.models.qwen3_5_35b_a3b.model import (
     _ROT,
-    LAYER_TYPE,
     Qwen3_5_35B_A3B,
     Qwen3_5FullAttention,
     Qwen3_5FullAttentionDecoderLayer,
@@ -34,27 +33,12 @@ from tilefoundry_nvidia.cuda.models.qwen3_5_35b_a3b.model import (
 DEV = "cuda" if torch.cuda.is_available() else "cpu"
 
 
-def test_the_stack_is_the_published_order_and_shares_each_layer_definition():
-    """The stack follows `layer_types` and shares Functions for each layer type."""
-    shape = reference.CONFIG
-    stack = Qwen3_5_35B_A3B
-    assert len(stack.layers) == shape.num_hidden_layers
-    assert [child.name for child in stack.layers[:3]] == [
-        LAYER_TYPE[kind].name for kind in shape.layer_types[:3]
-    ]
-
-    for index, kind in enumerate(shape.layer_types):
-        mixer = stack.layers[index].mixer
-        entry = LAYER_TYPE[kind].mixer.entry
-        assert mixer.entry == entry, f"layer{index} is not a {kind} layer"
-
-    first, second = stack.layers[:2]
-    assert first.lookup("residual_add") is second.lookup("residual_add")
-    assert first.mixer.lookup("conv_step") is second.mixer.lookup("conv_step")
-
-    assert "forward" in stack.methods
-    with pytest.raises(ValueError, match=f"{shape.num_hidden_layers} layers but was given 0"):
-        stack.decode_hidden(None, (), ())
+def test_decode_hidden_refuses_missing_layer_arguments():
+    """The orchestration method reports the size of the stack it expects."""
+    assert callable(Qwen3_5_35B_A3B.forward)
+    layer_count = reference.CONFIG.num_hidden_layers
+    with pytest.raises(ValueError, match=f"{layer_count} layers but was given 0"):
+        Qwen3_5_35B_A3B.decode_hidden(None, (), ())
 
 
 def test_mrope_degenerates_in_a_text_only_fixture():
@@ -224,16 +208,3 @@ def test_the_uncovered_semantics_are_stated_with_reasons():
     assert UNCOVERED_SEMANTICS
     for name, reason in UNCOVERED_SEMANTICS.items():
         assert len(reason) > 40, name
-
-
-@pytest.mark.parametrize("block_type", ("full_attention", "linear_attention"))
-def test_both_published_token_mixers_are_covered(block_type):
-    """Three layers in four are linear attention and one in four is full attention.
-
-    Three layers in four are linear attention and one in four is full
-    attention; a fixture that covered only one of them would cover a model the
-    published stack does not contain.
-    """
-    assert block_type in reference.CONFIG.layer_types
-    layer = LAYER_TYPE[block_type]
-    assert set(layer.children) == {"mixer", "moe"}

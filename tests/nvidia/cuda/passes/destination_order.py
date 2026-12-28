@@ -1,6 +1,97 @@
 # REQUIRES: sm89
 # RUN: execute %s:Sm89Sibling
 # RUN: execute %s:Sm89KeptAcross
+# RUN: tilefoundry schedule finalize %s:MaybeTrip %t.MaybeTrip.py
+# RUN: filecheck %s --input-file %t.MaybeTrip.py --check-prefix=MAYBE
+# RUN: tilefoundry schedule finalize %s:CaptureHandoff %t.CaptureHandoff.py
+# RUN: filecheck %s --input-file %t.CaptureHandoff.py --check-prefix=CAPTURE
+# RUN: tilefoundry schedule finalize %s:CrossHalves %t.CrossHalves.py
+# RUN: filecheck %s --input-file %t.CrossHalves.py --check-prefix=HALVES
+# RUN: tilefoundry schedule finalize %s:OneTrip %t.OneTrip.py
+# RUN: filecheck %s --input-file %t.OneTrip.py --check-prefix=ONE
+# RUN: tilefoundry schedule finalize %s:DisjointHandoff %t.DisjointHandoff.py
+# RUN: filecheck %s --input-file %t.DisjointHandoff.py --check-prefix=DISJOINT
+# RUN: tilefoundry schedule finalize %s:WriteKept %t.WriteKept.py
+# RUN: filecheck %s --input-file %t.WriteKept.py --check-prefix=WRITEKEPT
+# RUN: tilefoundry schedule finalize %s:CarryBeforeLoad %t.CarryBeforeLoad.py
+# RUN: filecheck %s --input-file %t.CarryBeforeLoad.py --check-prefix=CARRY
+# RUN: tilefoundry schedule finalize %s:CarryOtherHalf %t.CarryOtherHalf.py
+# RUN: filecheck %s --input-file %t.CarryOtherHalf.py --check-prefix=OTHER
+# RUN: not tilefoundry analyze %s:YieldOld %t.json --memory --json 2>&1 | filecheck %s --check-prefix=REFUSED
+# RUN: not tilefoundry analyze %s:PartialReload %t.json --memory --json 2>&1 | filecheck %s --check-prefix=REFUSED
+# RUN: not tilefoundry analyze %s:ReturnOld %t.json --memory --json 2>&1 | filecheck %s --check-prefix=REFUSED
+# REFUSED: cannot order every use
+
+# MAYBE: for i in range(0, 2, 1):
+# MAYBE: T.copy(
+# MAYBE: for _j in range(0, i, 1):
+# MAYBE: T.ptr_of(a[1:1 + 1, 0:0 + 1])
+# MAYBE: T.copy(
+# MAYBE: T.ptr_of(out_1[i:i + 1, 0:0 + 32])
+# MAYBE: T.copy(
+# MAYBE: T.ptr_of(a[1:1 + 1, 0:0 + 1])
+# MAYBE: T.copy(
+# MAYBE: T.copy({{\w+}}, out)
+# MAYBE-NOT: T.copy(
+
+# CAPTURE: for k in range(0, 2, 1):
+# CAPTURE: T.ptr_of(out_1[k:k + 1, 0:0 + 32])
+# CAPTURE: T.copy(
+# CAPTURE: names=("writer",)
+# CAPTURE: T.copy(
+# CAPTURE: T.ptr_of(a[2:2 + 1, 0:0 + 1])
+# CAPTURE: T.copy(
+# CAPTURE: T.copy({{\w+}}, out)
+# CAPTURE-NOT: T.copy(
+
+# HALVES: T.ptr_of(a[1:1 + 1, 0:0 + 1])
+# HALVES: T.ptr_of({{\w+}}[32:32 + 1])
+# HALVES: T.copy(
+# HALVES: T.ptr_of(out_1[0:0 + 1, 0:0 + 32])
+# HALVES: T.copy(
+# HALVES: T.ptr_of(out_1[1:1 + 1, 0:0 + 32])
+# HALVES: T.copy(
+# HALVES: T.ptr_of(a), layout=(1, 32)
+# HALVES: T.copy(
+# HALVES: T.copy({{\w+}}, out)
+# HALVES-NOT: T.copy(
+
+# ONE: T.copy(value_2, value)
+# ONE: T.copy(value_4, value_9)
+# ONE: T.copy(value_5, out)
+# ONE: T.copy(value_7, value_11)
+# ONE: T.copy(value_8, out_1)
+# ONE-NOT: T.copy(
+
+# DISJOINT: T.copy(value_2, value)
+# DISJOINT: T.copy(value_3, kept)
+# DISJOINT: T.copy(value_5, value_6)
+# DISJOINT: T.copy(value_8, window)
+# DISJOINT: T.copy(value_9, window_1)
+# DISJOINT: T.copy(value_12, kept_3)
+# DISJOINT-NOT: T.copy(
+
+# WRITEKEPT: T.copy(value_2, value)
+# WRITEKEPT: T.copy(value_8, kept)
+# WRITEKEPT: T.copy(value_3, window)
+# WRITEKEPT: T.copy(value_5, kept_3)
+# WRITEKEPT: T.copy(value_6, window_1)
+# WRITEKEPT: T.copy(value_7, window_2)
+# WRITEKEPT-NOT: T.copy(
+
+# CARRY: T.copy(value_2, value)
+# CARRY: T.copy(value_7, kept)
+# CARRY: T.copy(value_4, value_8)
+# CARRY: T.copy(value_5, window)
+# CARRY: T.copy(value_6, window_1)
+# CARRY-NOT: T.copy(
+
+# OTHER: T.copy(a, value)
+# OTHER: T.copy(value_1, kept)
+# OTHER: T.copy(value_3, window)
+# OTHER: T.copy(value_4, window_1)
+# OTHER-NOT: T.copy(
+
 """Schedules that overwrite data in place while another region or the result still needs it.
 
 One thread of the first warp loads each tile, since every thread that runs a plain copy

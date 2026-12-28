@@ -37,6 +37,8 @@ def checked_program(
     bound = bind_dims(dims)
     module = load_authored_ir(source)
     authored = module.entry_function()
+    if not isinstance(authored, core.Function):
+        raise ValueError(f"{command} requires an authored HIR entry, got {type(authored).__name__}")
     require_bound_dims(module, authored, bound, command=command)
     try:
         checked, entry = analysis.check_program(module, authored, topology=topology, dims=bound)

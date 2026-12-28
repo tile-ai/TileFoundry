@@ -1,4 +1,5 @@
-# RUN: tilefoundry schedule finalize %s %t.case0.py
+# RUN: evaluate %s:Program %s:Reference --rtol 0.00390625 --atol 0.00390625
+# RUN: tilefoundry schedule finalize %s:Program %t.case0.py
 # RUN: as_script %t.case0.py > %t.case0.printed.py
 # RUN: diff %t.case0.py %t.case0.printed.py
 # RUN: image_sha256 %t.case0.py | filecheck %s --check-prefix=CASE0_IMAGE
@@ -26,3 +27,16 @@
 # CASE0_TIR-NOT: T.ane.{{[a-z_]+}}(
 
 from tests.apple.ane.schedule.Inputs.layer_norm import Program as Program
+from tilefoundry.dsl import *
+from tilefoundry.target import cpu
+
+
+@module(entry="run", target=cpu.Target())
+class Reference:
+    @func
+    def run(x: Tensor[(1, 32, 1, 64), "f16"]):
+        x = tf.cast(x, "f32")
+        mean = tf.reduce(x, axes=(1,), keepdim=True, kind=ReduceKind.MEAN)
+        centered = x - mean
+        variance = tf.reduce(centered * centered, axes=(1,), keepdim=True, kind=ReduceKind.MEAN)
+        return tf.cast(centered * tf.rsqrt(variance + 1e-5), "f16")

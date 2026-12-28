@@ -1049,15 +1049,21 @@ def module_to_python(fn: core.Function, module_name: str = "M") -> str:
 def emission_order(mod: core.Module) -> tuple:
     """A Module's functions in the order the printed class body binds them.
 
-    The entry goes last: a body calling a sibling names the attribute the class
-    body already bound, so every callee must be written before it. Mesh
-    traversal reads the same order, so output does not depend on the order the
-    authored source happened to use.
+    Prefer the entry last. Keep the declaration order when a sibling calls
+    the entry, since its class attribute must already be bound by that point.
     """
     functions = mod.functions
     entry = mod.entry_function() if functions and mod.entry is not None else None
     ordered = tuple(fn for fn in functions if fn is not entry)
-    return ordered + (entry,) if entry is not None else ordered
+    if entry is None or functions[-1] is entry:
+        return functions
+    for fn in ordered:
+        if isinstance(fn, core.Function) and any(
+            isinstance(node, expr.Call) and node.target == core.FunctionRef((), entry.name)
+            for definition in (fn, *fn.variants) for node in iter_exprs(definition.body)
+        ):
+            return functions
+    return (*ordered, entry)
 
 
 def module_decorator_line(mod: core.Module, entry_name: str | None, ctx: HirPrintContext) -> str:

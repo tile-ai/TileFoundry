@@ -16,6 +16,15 @@
 
 # RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=SCHEDULE --match-full-lines
 # RUN: tilefoundry schedule finalize %s:WGMMA_K_SLICES_OF_WIDE_RUN %t.lowered.py
+# RUN: filecheck %s --input-file %t.lowered.py --check-prefix=ISSUES
+# ISSUES-COUNT-2: T.tiled_mma(
+# ISSUES-NOT: T.tiled_mma(
+# RUN: filecheck %s --input-file %t.lowered.py --check-prefix=STATIC --allow-empty
+# STATIC-NOT: for o_
+# STATIC: T.ptr_of(tile[0:0 + 64, 0:0 + 16])
+# STATIC-NOT: for o_
+# STATIC: T.ptr_of(tile[0:0 + 64, 16:16 + 16])
+# STATIC-NOT: for o_
 # RUN: verify %t.lowered.py
 # RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
 # RUN: execute %s:WGMMA_K_SLICES_OF_WIDE_RUN --reload

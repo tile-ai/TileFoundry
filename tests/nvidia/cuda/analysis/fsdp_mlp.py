@@ -1,3 +1,5 @@
+# RUN: evaluate %s:Training %s:Reference --rtol 0.00001 --atol 0.000001
+# RUN: evaluate %s:Training.retain_step %s:Reference --rtol 0.00001 --atol 0.000001
 # RUN: tilefoundry analyze %s:Training.release_step %t.analysis1.json --compute-cost --memory --roofline --performance --json
 # RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=CASE0 --match-full-lines
 # RUN: tilefoundry analyze %s:Training.retain_step %t.analysis2.json --compute-cost --memory --roofline --performance --json
@@ -151,3 +153,33 @@ class Training:
             dh, g2 = backward2(h, dy, full2)
             dx, g1 = backward1(x, h, dh, full1)
             return finish(y, target_value, dx, g1, g2, w1, w2, v1, v2)
+
+
+_SCALE = float(participants)
+
+
+@module(entry="step", target=cuda.Target("nvidia.h200_sxm"))
+class Reference:
+    @func
+    def step(
+        x: Tensor[(8, 8), "f32"],
+        target_value: Tensor[(8, 4), "f32"],
+        w1: Tensor[(8, 8), "f32"],
+        w2: Tensor[(8, 4), "f32"],
+        v1: Tensor[(8, 8), "f32"],
+        v2: Tensor[(8, 4), "f32"],
+    ):
+        z = tf.matmul(x, w1)
+        h = tf.relu(z)
+        y = tf.matmul(h, w2)
+        error = y - target_value
+        loss = tf.reduce(error * error, axes=(0, 1), kind=ReduceKind.SUM, keepdim=False) / 32.0
+        dy = error * (2.0 / 32.0)
+        g2 = tf.matmul(h, dy, a_layout="KM")
+        dh = tf.matmul(dy, w2, b_layout="NK")
+        dz = tf.where(z > 0.0, dh, 0.0)
+        g1 = tf.matmul(x, dz, a_layout="KM")
+        dx = tf.matmul(dz, w1, b_layout="NK") * _SCALE
+        next_v1 = 0.9 * v1 + g1
+        next_v2 = 0.9 * v2 + g2
+        return y, loss, dx, g1, g2, w1 - 0.01 * next_v1, w2 - 0.01 * next_v2, next_v1, next_v2

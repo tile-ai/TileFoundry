@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from tilefoundry import target
 from tilefoundry_apple import amx
 
@@ -20,6 +22,9 @@ def test_topology_limits_are_target_facts_and_base_validation_is_inherited() -> 
     amx_levels = amx_value.get_facts(target.TopologyFacts)
     assert amx_levels.topologies == (target.TopologyLimits("thread", 12, 12),)
     assert amx_levels.parallel() == amx_levels.topology("thread")
+    assert amx_value.get_facts(target.TopologyLimits, "thread") == target.TopologyLimits("thread", 12, 12)
+    with pytest.raises(target.UnsupportedCapabilityError, match="no Facts projection"):
+        amx_value.get_facts(target.TopologyLimits, "cta")
     services = amx_value.get_facts(target.PerformanceServiceFacts, "thread")
     assert services.topology == "thread"
     assert services.unit_flops == services.unit_ops == services.unit_bandwidth == ()

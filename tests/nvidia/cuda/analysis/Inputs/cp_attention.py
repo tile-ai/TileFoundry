@@ -7,8 +7,8 @@ from __future__ import annotations
 
 import dataclasses
 
-from examples.qwen3_training import model
-from examples.qwen3_training.configs import CONFIGS, FULL
+from tests.nvidia.cuda.analysis.Inputs.qwen3_training import model
+from tests.nvidia.cuda.analysis.Inputs.qwen3_training.configs import CONFIGS, FULL
 from tilefoundry.dsl import *
 
 SIZE = dataclasses.replace(

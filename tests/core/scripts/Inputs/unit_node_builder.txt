@@ -1,0 +1,4 @@
+from tilefoundry.ir.core import LoopRegion as Region
+
+def test_region():
+    Region(start, extent, step)
