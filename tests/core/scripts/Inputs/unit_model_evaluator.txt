@@ -1,0 +1,4 @@
+from tests.nvidia.cuda.models.kimi_linear_48b_a3b import reference
+
+def test_decode():
+    reference.run_kda_step(drawn)

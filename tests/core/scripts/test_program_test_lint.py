@@ -23,7 +23,8 @@ INPUTS = Path(__file__).parent / "Inputs"
         ("unit_cli_no_program_path.txt", True, 2, "Can a DSL program show this behavior?"),
         ("unit_analysis_alias.txt", True, 4, "Can a DSL program show this behavior?"),
         ("unit_node_builder.txt", True, 4, "Can a DSL program show this behavior?"),
-        ("unit_model_graph.txt", True, 1, "Can a DSL program show this behavior?"),
+        ("unit_model_graph.txt", True, 4, "Can a DSL program show this behavior?"),
+        ("unit_model_evaluator.txt", True, 4, "Can a DSL program show this behavior?"),
         ("unit_fstring.txt", True, 2, "Can a DSL program show this behavior?"),
         ("unit_case.txt", True, 1, "Can a DSL program show this behavior?"),
         ("unit_cases.txt", True, 1, "Can a DSL program show this behavior?"),
@@ -35,7 +36,10 @@ def test_invalid_test_reports_its_line(fixture, unit, line, message):
     assert (line, message) in [(row, detail[:len(message)]) for row, detail in found]
 
 
-@pytest.mark.parametrize("fixture,unit", [("valid_program.txt", False), ("valid_unit.txt", True)])
+@pytest.mark.parametrize(
+    "fixture,unit",
+    [("valid_program.txt", False), ("valid_unit.txt", True), ("valid_target_and_model_unit.txt", True)],
+)
 def test_valid_test_has_no_findings(fixture, unit):
     path = program_test_lint.ROOT / "tests/core/parser" / ("test_lint_case.py" if unit else "lint_case.py")
     assert program_test_lint.findings(path, (INPUTS / fixture).read_text(), set()) == []

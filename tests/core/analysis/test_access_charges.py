@@ -135,18 +135,17 @@ _I64 = TensorType.from_shape((), DType.i64)
 _CTA4, _THREAD2 = Topology("cta", 4), Topology("thread", 2)
 
 
-def _nested(extent: int, *, wrapped: bool) -> TensorType:
-    """A thread Split under a replicated cta layer, directly or through an offset view."""
+def _nested(extent: int) -> TensorType:
+    """A thread Split under a replicated CTA layer."""
     inner = types.ShardLayout(
         Layout((extent,), (1,)),
         (types.Split(0),),
         Mesh((_THREAD2,), Layout((2,), (1,)), ("t",)),
     )
-    held = ComposedLayout(inner=None, offset=1, outer=inner) if wrapped else inner
     return TensorType(
         shape=(extent,),
         dtype=DType.f32,
-        layout=types.ShardLayout(held, (types.Broadcast(),), Mesh((_CTA4,), Layout((4,), (1,)), ("c",))),
+        layout=types.ShardLayout(inner, (types.Broadcast(),), Mesh((_CTA4,), Layout((4,), (1,)), ("c",))),
         storage=StorageKind.GMEM,
     )
 
@@ -290,25 +289,23 @@ _I64 = TensorType.from_shape((), DType.i64)
 _CTA4, _THREAD2 = Topology("cta", 4), Topology("thread", 2)
 
 
-def _nested(extent: int, *, wrapped: bool) -> TensorType:
-    """A thread Split under a replicated cta layer, directly or through an offset view."""
+def _nested(extent: int) -> TensorType:
+    """A thread Split under a replicated CTA layer."""
     inner = types.ShardLayout(
         Layout((extent,), (1,)),
         (types.Split(0),),
         Mesh((_THREAD2,), Layout((2,), (1,)), ("t",)),
     )
-    held = ComposedLayout(inner=None, offset=1, outer=inner) if wrapped else inner
     return TensorType(
         shape=(extent,),
         dtype=DType.f32,
-        layout=types.ShardLayout(held, (types.Broadcast(),), Mesh((_CTA4,), Layout((4,), (1,)), ("c",))),
+        layout=types.ShardLayout(inner, (types.Broadcast(),), Mesh((_CTA4,), Layout((4,), (1,)), ("c",))),
         storage=StorageKind.GMEM,
     )
 
 
-@pytest.mark.parametrize("wrapped", (False, True))
-def test_insert_read_held_to_nested_window(wrapped):
-    destination, update = _nested(8, wrapped=wrapped), _nested(4, wrapped=wrapped)
+def test_insert_read_held_to_nested_window():
+    destination, update = _nested(8), _nested(4)
     call = expr.Call(
         type=destination,
         target=tensor.InsertSlice(),

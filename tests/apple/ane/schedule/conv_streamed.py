@@ -3,6 +3,6 @@
 # RUN: as_script %t.case0.py > %t.case0.printed.py
 # RUN: diff %t.case0.py %t.case0.printed.py
 
-# COEFFICIENTS: b884712d94c3996cb6abe955404a30ffd6f0591510c30c90eadc003928ea9cd8
+# COEFFICIENTS: 7de196e81e8fedf2bf0fd0beac0a25cd1eb3e993da080f3a8fce5e51597a650b
 
 from tests.apple.ane.schedule.Inputs.conv_streamed import Program as Program

@@ -132,7 +132,7 @@ def image_sha256(module: core.Module) -> str:
     if not isinstance(module.entry_function(), core.PrimFunction):
         module = _lower_for_build(module)
     entry = module.entry_function()
-    generator = torch.Generator(device="cpu").manual_seed(0)
+    generator = _const_generator("cpu", seed=0)
     coefficients = {
         param.name: _draw_value(param.type, generator, "cpu").reshape(-1).view(torch.uint8).numpy().tobytes()
         for param in entry.params if param.is_const
@@ -208,6 +208,12 @@ def _draw_parameter(declared, generator, device):
     return values
 
 
+def _const_generator(device, seed):
+    """Use an independent stream for entry weights and reserve seed 1 for children."""
+    weight_seed = (seed + 2) % (1 << 64)
+    return torch.Generator(device=device).manual_seed(0 if weight_seed == 1 else weight_seed)
+
+
 def draw_inputs(
     module: core.Module,
     seed: int = 0,
@@ -219,7 +225,7 @@ def draw_inputs(
     if isinstance(function, core.Function):
         valuation.residual_dims(function, valuation.Context(module, function))
     generator = torch.Generator(device=device).manual_seed(seed)
-    weight_generator = torch.Generator(device=device).manual_seed(seed)
+    weight_generator = _const_generator(device, seed)
     return tuple(
         _draw_parameter(dim.substitute_dims(param.type, dims or {}),
                         weight_generator if param.is_const else generator, device)

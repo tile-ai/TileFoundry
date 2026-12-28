@@ -1,0 +1,8 @@
+from tilefoundry import analysis
+from tilefoundry_nvidia.cuda.models.kimi_linear_48b_a3b.model import KimiLinearConfig
+
+def test_data():
+    assert KimiLinearConfig().model_type == "kimi_linear"
+    assert target.to_python().text
+    assert analysis.storage_bytes(layout) == 16
+    assert analysis.covers_result(shape, written)

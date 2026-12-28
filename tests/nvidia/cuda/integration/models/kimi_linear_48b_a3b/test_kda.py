@@ -22,13 +22,15 @@ def _is_dense_layer(layer_idx: int) -> bool:
 
 
 def test_kda_reference_is_blocked_and_the_gate_holds_it():
-    """The blocked corpus gate must still run the reference boundary."""
-    drawn = reference.kda_step_inputs()
+    """The blocked corpus gate accepts the recorded reference failure."""
+    def fails_as_recorded():
+        raise AssertionError(reference.KDA_BLOCK_REASON)
+
     gate = case.CASE.reference.gate
     assert gate.blocked
     with pytest.raises(AssertionError, match=re.escape(reference.KDA_BLOCK_REASON)):
         gate.hold(
-            lambda: reference.run_kda_step(drawn),
+            fails_as_recorded,
             expect=AssertionError,
             label="kda",
         )

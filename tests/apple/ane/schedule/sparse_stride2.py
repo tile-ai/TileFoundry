@@ -19,11 +19,11 @@
 # RUN: as_script %t.case4.py > %t.case4.printed.py
 # RUN: diff %t.case4.py %t.case4.printed.py
 
-# PALETTE_GELU: fd65daf72bb9db2be28bc20538565179cfadd9aafb3d4323d55aca2a8cc887bb
-# PALETTE_BIAS: 9bec1291e444f71eb0e30e2a51ea6deeed29c0b64905482aacdfe9a38d762b56
-# PALETTE_PADDED: f5bad09feffb26574bc064b9701a53dc06ffc01d9023c11281428103202edcc5
-# FP16_PADDED: fd17554a7e886fc85cf23a7c89a6046f4439de0971497950f1d07628d7f6088e
-# FP16_STRIDE: 2070decc6be33c5bfdee4c6eb0927ace9c201c25f6509d2d2f81e8bd7509c846
+# PALETTE_GELU: ca27fc0d53c3dad681669a28b23e8dd0fe05b8b02592000cc7d52b4914c7af82
+# PALETTE_BIAS: 02686e5fe2331a50392a32c230504dc8c6ceaea9cdaa835ac223bffa54425f5a
+# PALETTE_PADDED: 59f8ab0ef23522fa7a1f30cc1d7fbc82bf3e5327075b7e861ee1b46ec33acc63
+# FP16_PADDED: d9fa796c35456d6de3091e61c60f6a04999996526fe60988a694239452eef0e2
+# FP16_STRIDE: 43265321e876cdf67094be2c40f0c367e3b3a33bd014a09cdefd0b09d547cb0d
 
 from tests.apple.ane.schedule.Inputs.sparse_stride2 import Fp16Padded as Fp16Padded
 from tests.apple.ane.schedule.Inputs.sparse_stride2 import Fp16Stride as Fp16Stride

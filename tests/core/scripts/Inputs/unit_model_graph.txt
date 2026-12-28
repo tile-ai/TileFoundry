@@ -1,1 +1,4 @@
 from tilefoundry_nvidia.cuda.models.qwen3_1_7b.model import Qwen3_1_7B
+
+def test_entry():
+    Qwen3_1_7B.entry_function()

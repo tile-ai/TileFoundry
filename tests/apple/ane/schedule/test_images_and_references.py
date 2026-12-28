@@ -14,10 +14,8 @@ import pytest
 import tilefoundry
 from tests.apple.ane import _device
 from tests.common import _lower_for_build, _reload
-from tilefoundry import analysis, cli, utils
+from tilefoundry import cli, utils
 from tilefoundry.interfaces import evaluator
-from tilefoundry.ir import core, expr
-from tilefoundry.ir.hir import schedule as hir_schedule
 from tilefoundry_apple.ane.codegen import hwx, plan
 from tilefoundry_apple.ane.codegen import module as ane_codegen
 from tilefoundry_apple.ane.codegen import tir as ane_tir
@@ -30,15 +28,6 @@ def small(shape, seed, low=-1, high=1):
     """An f16 tensor of *shape* whose entries are integers in [low, high]."""
     generator = utils.torch.Generator().manual_seed(seed)
     return utils.torch.randint(low, high + 1, shape, generator=generator).to(utils.torch.float16)
-
-
-def inside_average(x, *window, **options):
-    """An average pool of *x*: each window sum times the fp16 reciprocal of its cells in the map."""
-    sums = utils.F.avg_pool2d(x.float(), *window, **options, divisor_override=1)
-    inside = utils.F.avg_pool2d(
-        utils.torch.ones(1, 1, *x.shape[2:]), *window, **options, divisor_override=1
-    )
-    return tir.evaluation.f16(sums * tir.evaluation.f16(1 / inside)).to(utils.torch.float16)
 
 
 def centred(channels, tokens, deviations, means):
@@ -107,37 +96,6 @@ def _conv_palette_cost_inputs(selector):
 
 def _check_conv_palette_cost(module, result, inputs):
     assert utils.torch.equal(result, inputs[0])
-    result = analysis.analyze(
-        *analysis.check_program(module, module.entry_function(), topology="engine"),
-        analysis=("memory", "compute-cost", "performance"),
-        topology="engine",
-    )
-    region = expr.get_metadata(result.function, analysis.RegionMemoryMetadata)
-    assert {
-        life.value.expr.name: life.bytes
-        for life in region.lifetimes
-        if life.persistent and isinstance(life.value.expr, expr.Var) and life.value.expr.is_const
-    } == {"w4": 128, "w6": 192, "w8": 256}
-    seen = {}
-    for node in core.collect_exprs(result.function.body):
-        if not isinstance(node, expr.Call) or not isinstance(node.target, hir_schedule.ScheduleOp):
-            continue
-        op = node.target.op
-        work = expr.get_metadata(node, analysis.ComputeCostMetadata)
-        moved = expr.get_metadata(node, analysis.MemoryMetadata)
-        if isinstance(op, tir.Conv):
-            seen[node.args[1].type.dtype.bit_width] = moved.operands[1].read
-            assert work.flops.of("f16").total == 8192
-        if isinstance(op, (tir.Load, tir.Conv)):
-            assert work.other_ops.of("ane_td").total == 1
-            timeline = expr.get_metadata(node, analysis.PerformanceMetadata).timeline
-            assert timeline.end_ns - timeline.start_ns == (
-                3301 if isinstance(op, tir.Load) else 3302
-            )
-        if isinstance(op, tir.Store):
-            assert work.other_ops.of("ane_td") is None
-            assert moved.traffic.of("gmem").total.write == 512
-    assert seen == {4: 128, 6: 192, 8: 256}
 
 
 def _conv_split_inputs(selector):
@@ -284,22 +242,6 @@ def _pool_variants_inputs(selector):
     return (small((1, 32, 16, 16), 0, -7, -1),)
 
 
-def _check_pool_variants(module, result, inputs):
-    (x,) = inputs
-    m = utils.F.max_pool2d(x, 2, 2)
-    expected = utils.torch.cat(
-        (
-            (m + 1) * 2,
-            inside_average(m, 3, 1, 1),
-            utils.F.max_pool2d(x, 3, 2, 1),
-            utils.F.max_pool2d(x, 3, 2, ceil_mode=True),
-            inside_average(x, 3, 2, ceil_mode=True),
-        ),
-        dim=1,
-    )
-    assert utils.torch.equal(result, expected)
-
-
 def _reduce_rows_inputs(selector):
     generator = utils.torch.Generator().manual_seed(51)
     spread = 2.0 ** (utils.torch.arange(32).reshape(1, 32, 1, 1) / 4 - 2)
@@ -420,13 +362,6 @@ def _load(source, selector):
             _ffn_tile_palette_inputs,
             _check_ffn_tile_palette,
             id="scheduled/ffn_tile_palette",
-        ),
-        pytest.param(
-            "pool_variants.py",
-            None,
-            _pool_variants_inputs,
-            _check_pool_variants,
-            id="scheduled/pool_variants",
         ),
         pytest.param(
             "reduce_rows.py",

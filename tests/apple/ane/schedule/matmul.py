@@ -6,7 +6,7 @@
 # RUN: emit %t.case0.py | filecheck %s --check-prefix=CASE0_EMIT
 # RUN: filecheck %s --input-file %t.case0.py --check-prefix=CASE0_TIR
 
-# CASE0_IMAGE: 46b5f35d80aceff001d4504d3e5b28279185037a0958a721f1c7168f09133edf
+# CASE0_IMAGE: 6cc20e4bdc98e2980bac9713fdb9973cadccc1ab8221ac445c5aa5def1c469e4
 # CASE0_EMIT: #include "tilefoundry/runtime/ane/launcher.h"
 # CASE0_TIR-NOT: T.ane.{{[a-z_]+}}(
 # CASE0_TIR: T.ane.load({{\s*}}a,{{\s*}}[[T0:[a-zA-Z_][a-zA-Z_0-9]*]]

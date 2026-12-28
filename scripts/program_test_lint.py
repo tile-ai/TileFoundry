@@ -32,7 +32,7 @@ IR_TEST_HELPERS = {
     "check_parser_case", "listed_identities",
 }
 IR_OPERATIONS = {
-    "analysis": {"analyze", "build_scopes", "check_program", "covers_result", "footprint_of", "merged", "storage_bytes"},
+    "analysis": {"analyze", "build_scopes", "check_program", "footprint_of", "merged"},
     "cli": {"load_authored_ir", "load_namespace", "main"},
     "evaluator": {"evaluate"},
     "inspection": {"as_script", "hir_function_to_dot", "to_python"},
@@ -94,9 +94,6 @@ def ir_lines(text: str) -> list[int]:
         if isinstance(node, ast.Call):
             if ir_call(node.func, imports):
                 found.add(node.lineno)
-        if isinstance(node, ast.ImportFrom) and node.module:
-            if node.module.startswith(("tilefoundry.", "tilefoundry_nvidia.", "tilefoundry_apple.")) and ".models." in node.module:
-                found.add(node.lineno)
         if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
             for decorator in node.decorator_list:
                 held = decorator.func if isinstance(decorator, ast.Call) else decorator
@@ -113,7 +110,7 @@ def ir_call(function: ast.expr, imports: dict[str, str]) -> bool:
     members = ast.unparse(function).split(".")
     qualified = [*imports.get(members[0], members[0]).split("."), *members[1:]]
     name = qualified[-1]
-    if name in PROGRAM_LOADS or name in IR_TEST_HELPERS or name == "to_python":
+    if name in PROGRAM_LOADS or name in IR_TEST_HELPERS:
         return True
     product = qualified[0] in {"tilefoundry", "tilefoundry_nvidia", "tilefoundry_apple"}
     if name in IR_BUILDERS and (product or qualified[0] != "ast"):
@@ -122,11 +119,13 @@ def ir_call(function: ast.expr, imports: dict[str, str]) -> bool:
         return True
     if name == "tf" and len(qualified) == 1:
         return True
-    if "models" in qualified and name == "build":
+    if "models" in qualified and (
+        name in {"build", "entry_function", "run_kda_step"} or name.startswith("build_")
+    ):
         return True
     if not product:
         return False
-    if name in {"CudaEmitter", "eval_bitcast", "render_attr"}:
+    if name in {"CudaEmitter", "TirBuilder", "eval_bitcast", "render_attr"}:
         return True
     return any(name in names and family in qualified[:-1] for family, names in IR_OPERATIONS.items())
 

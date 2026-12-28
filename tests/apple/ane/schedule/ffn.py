@@ -5,7 +5,7 @@
 # RUN: image_sha256 %t.case0.py | filecheck %s --check-prefix=CASE0_IMAGE
 # RUN: emit %t.case0.py | filecheck %s --check-prefix=CASE0_EMIT
 
-# CASE0_IMAGE: 41ca8f13c5018ba7f783045afb5f6e42e0722c542f2cf13503d0a0855d81c2f2
+# CASE0_IMAGE: 5f2cb97e4d1e39e58257ea6dfe577b17b04afa509ea4908eb759da76b95e4944
 # CASE0_EMIT: #include "tilefoundry/runtime/ane/launcher.h"
 
 from tests.apple.ane.schedule.Inputs.ffn import Program as Program

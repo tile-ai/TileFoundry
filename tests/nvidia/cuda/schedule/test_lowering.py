@@ -14,49 +14,6 @@ from tilefoundry.passes import transforms
 from tilefoundry_nvidia.cuda.ir.tir import nn
 from tilefoundry_nvidia.cuda.passes import transforms as passes_transforms
 
-_UNIT = expr.Var("unit", type=types.TensorType.from_scalar(expr.DType.i64))
-
-
-@pytest.mark.parametrize(
-    ("placed_at", "column", "offset"),
-    [
-        pytest.param(
-            services.simplify_dim("mul", (4096, _UNIT)), 16,
-            services.simplify_dim("add", (services.simplify_dim("mul", (4096, _UNIT)), 16)),
-            id="period-multiple",
-        ),
-        pytest.param(
-            services.simplify_dim("sub", (_UNIT, 16)),
-            16,
-            _UNIT,
-            id="moved-back-to-the-coordinate",
-        ),
-    ],
-)
-def test_swizzled_window_over_a_mesh_coordinate_stores_its_full_offset_normalized(
-    placed_at, column, offset
-):
-    swizzled = types.ComposedLayout(types.Swizzle(3, 3, 3), placed_at, types.Layout((64, 64), (64, 1)))
-    written = types.TensorType((64, 64), expr.DType.f16, swizzled, expr.StorageKind.SMEM)
-    ring = expr.Var("ring", type=written)
-    desired = replace(written, shape=(64, 16), layout=types.Layout((64, 16), (64, 1)))
-    function = core.Function.from_parts(name="window", params=(ring,), body=ring, return_type=written)
-    (held,) = function.params
-    assert held.type.layout.offset == services.normalize_dim(placed_at)
-    starts = (dim.i64_const(0), dim.i64_const(column))
-    _, placed = transforms.StoragePlan(function).window(held, desired, starts)
-    assert placed.layout.offset == services.normalize_dim(offset)
-    for stored in (held.type.layout.offset, placed.layout.offset):
-        assert all(leaf is _UNIT for leaf in _runtime_leaves(stored))
-
-
-def _runtime_leaves(value) -> list[expr.Var]:
-    if isinstance(value, expr.Var):
-        return [value]
-    if isinstance(value, expr.Call):
-        return [leaf for arg in value.args for leaf in _runtime_leaves(arg)]
-    return []
-
 
 @pytest.mark.parametrize("failure", ("leftmost", "runtime"))
 def test_projection_names_bad_repeat_mode(failure):

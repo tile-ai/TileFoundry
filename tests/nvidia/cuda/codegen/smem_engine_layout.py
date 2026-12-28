@@ -6,6 +6,7 @@
 # CHECK: __shared__ __align__(128) float thread_split_{{[0-9]+}}_buf[512];
 # CHECK: __shared__ __align__(128) float cta_thread_split_{{[0-9]+}}_buf[512];
 # CHECK: __shared__ __align__(128) float cta_split_{{[0-9]+}}_buf[512];
+# CHECK: __shared__ __align__(128) float shared_mode_{{[0-9]+}}_buf[512];
 # CHECK: __shared__ __align__(128) float cta_only_{{[0-9]+}}_buf[16];
 # CHECK: __shared__ __align__(128) float thread_only_{{[0-9]+}}_buf[512];
 # CHECK: __shared__ __align__(256) float swizzled_{{[0-9]+}}_buf[512];
@@ -43,6 +44,9 @@ class Engines:
             )
             cta_split = T.alloc_tensor(
                 tensor_type=Tensor[(4, 32, 16), "f32", ShardLayout(Layout((4, 32, 16)), (S(0), B()), units), "smem"]
+            )
+            shared_mode = T.alloc_tensor(
+                tensor_type=Tensor[(128, 16), "f32", ShardLayout(Layout((128, 16), (16, 1)), (S(0), S(0)), units), "smem"]
             )
             cta_only = T.alloc_tensor(
                 tensor_type=Tensor[(4, 16), "f32", ShardLayout(Layout((4, 16)), (S(0),), blocks), "smem"]

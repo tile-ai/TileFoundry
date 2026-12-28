@@ -62,29 +62,40 @@
 # TWICE: $.functions[0].function_records["compute-cost"].flops.f32.total = 1056
 # TWICE: $.functions[0].function_records.memory.peaks[0].peak_bytes = 640
 # TWICE: $.functions[0].function_records.memory.peaks[0].persistent_bytes = 384
+# TWICE: $.functions[0].function_records.memory.traffic.gmem.total.read = 1024
+# TWICE: $.functions[0].function_records.memory.traffic.gmem.total.write = 384
 
 # LOOPED: $.functions length = 2
 # LOOPED: $.functions[0].calls length = 1
 # LOOPED: $.functions[0].calls[0]["compute-cost"].flops.f32.total = 512
 # LOOPED: $.functions[0].function_records["compute-cost"].flops.f32.total = 1536
 # LOOPED: $.functions[0].function_records.memory.peaks[0].peak_bytes = 640
+# LOOPED: $.functions[0].function_records.memory.peaks[0].persistent_bytes = 384
+# LOOPED: $.functions[0].function_records.memory.traffic.gmem.total.read = 1152
+# LOOPED: $.functions[0].function_records.memory.traffic.gmem.total.write = 384
 
 # ONE: $.functions length = 2
 # ONE: $.functions[0].function_records["compute-cost"].flops.f32.total = 4
 # ONE: $.functions[0].function_records.memory.peaks[0].peak_bytes = 48
 # ONE: $.functions[0].function_records.memory.peaks[0].persistent_bytes = 32
+# ONE: $.functions[0].function_records.memory.traffic.gmem.total.read = 32
+# ONE: $.functions[0].function_records.memory.traffic.gmem.total.write = 16
 
 # UNROLLED: $.functions length = 2
 # UNROLLED: $.functions[0].calls length = 3
 # UNROLLED: $.functions[0].function_records["compute-cost"].flops.f32.total = 12
 # UNROLLED: $.functions[0].function_records.memory.peaks[0].peak_bytes = 80
 # UNROLLED: $.functions[0].function_records.memory.peaks[0].persistent_bytes = 64
+# UNROLLED: $.functions[0].function_records.memory.traffic.gmem.total.read = 96
+# UNROLLED: $.functions[0].function_records.memory.traffic.gmem.total.write = 48
 
 # STACKED: $.functions length = 2
 # STACKED: $.functions[0].calls length = 1
 # STACKED: $.functions[0].function_records["compute-cost"].flops.f32.total = 12
 # STACKED: $.functions[0].function_records.memory.peaks[0].peak_bytes = 80
 # STACKED: $.functions[0].function_records.memory.peaks[0].persistent_bytes = 64
+# STACKED: $.functions[0].function_records.memory.traffic.gmem.total.read = 96
+# STACKED: $.functions[0].function_records.memory.traffic.gmem.total.write = 48
 
 # STACK28: $.functions length = 2
 # STACK28: $.functions[0].calls length = 1

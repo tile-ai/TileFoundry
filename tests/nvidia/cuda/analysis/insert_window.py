@@ -24,7 +24,7 @@ class SplitAxis:
         with Mesh(("cta",), (2,), ("c",)) as cta:
             d = tf.reshard(dst, (8 @ cta.c,), "gmem")
             u = tf.reshard(update, (4 @ cta.c,), "gmem")
-            return tf.insert_slice(d, u, (2,))
+            return tf.insert_slice(d, u, 2)
 
 
 @module(entry="f", target=_H200, topologies=(Topology("cta", 4), Topology("thread", 2)))
@@ -35,4 +35,4 @@ class NestedThreads:
             with Mesh(("thread",), (2,), ("t",)) as thread:
                 d = tf.reshard(dst, (8 @ thread.t,), "gmem")
                 u = tf.reshard(update, (4 @ thread.t,), "gmem")
-                return tf.insert_slice(d, u, (2,))
+                return tf.insert_slice(d, u, 2)

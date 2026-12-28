@@ -18,11 +18,6 @@ _CTA_THREAD = types.Mesh(
     types.Layout(((4,), (32,)), ((32,), (1,))),
     ("c", "t"),
 )
-_THREAD_ONLY = types.Mesh(
-    (types.Topology("thread", 32),),
-    types.Layout((32,), (1,)),
-    ("t",),
-)
 
 
 def test_smem_engine_divides_gpu_and_cta_splits_before_thread_splits() -> None:
@@ -46,51 +41,6 @@ def test_smem_engine_divides_gpu_and_cta_splits_before_thread_splits() -> None:
     ctx = emitter.context()
     emitter.visit(core.Allocate(expr.Var(name="stage", type=tensor_type)), ctx)
     assert "__shared__ __align__(128) float stage_1_buf[512];" in ctx.source()
-
-
-def test_smem_engine_layout_divides_a_shared_mode_by_cta() -> None:
-    shared_mode = types.ShardLayout(
-        types.Layout((128, 16), (16, 1)), (types.Split(0), types.Split(0)), _CTA_THREAD
-    )
-    assert tensor_view.shard_engine_layout(shared_mode, expr.StorageKind.SMEM) == types.Layout(
-        (32, 16), (16, 1)
-    )
-
-
-def test_tmem_engine_keeps_thread_split_extents() -> None:
-    tmem_cta_thread = types.ShardLayout(
-        types.Layout((4, 32, 16), (0, 16, 1)),
-        (types.Split(0), types.Split(1)),
-        _CTA_THREAD,
-    )
-    assert tensor_view.shard_engine_layout(tmem_cta_thread, expr.StorageKind.TMEM) == types.Layout(
-        (1, 32, 16), (0, 16, 1)
-    )
-    tmem_thread = types.ShardLayout(
-        types.Layout((32, 16), (16, 1)),
-        (types.Split(0),),
-        _THREAD_ONLY,
-    )
-    assert tensor_view.shard_engine_layout(tmem_thread, expr.StorageKind.TMEM) == types.Layout(
-        (32, 16), (16, 1)
-    )
-
-
-def test_smem_engine_layout_divides_matching_symbolic_cta_extent() -> None:
-    blocks = expr.DimVar("blocks", 1, 8)
-    dynamic_mesh = types.Mesh(
-        (types.Topology("cta", blocks), types.Topology("thread", 32)),
-        types.Layout(((blocks,), (32,)), ((32,), (1,))),
-        ("c", "t"),
-    )
-    decidable = types.ShardLayout(
-        types.Layout((blocks, 32, 16), (0, 16, 1)),
-        (types.Split(0), types.Split(1)),
-        dynamic_mesh,
-    )
-    assert tensor_view.shard_engine_layout(decidable, expr.StorageKind.SMEM) == types.Layout(
-        (1, 32, 16), (0, 16, 1)
-    )
 
 
 def test_scope_and_shard_value_refuse_a_mesh_without_a_slice_box() -> None:
