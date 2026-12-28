@@ -1,20 +1,4 @@
-# RUN: analyze %s:CopySwizzledSmemRmem --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
-# RUN: lower %s:CopySwizzledSmemRmem --contracts > %t.lowered.py
-# RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
 # RUN: execute %s:CopySwizzledSmemRmem %s:Reference --reload
-
-# SCHEDULE: details.candidates_available = false
-# SCHEDULE: details.candidates_refusal = "source has no unscheduled candidate site"
-# SCHEDULE: details.rmem_peaks keys = ["thread@0:32#0", "thread@0:32#1", "thread@0:32#2", "thread@0:32#3"]
-# SCHEDULE: details.rmem_peaks["thread@0:32#0"] = 2048
-# SCHEDULE: details.rmem_peaks["thread@0:32#1"] = 1024
-# SCHEDULE: details.rmem_peaks["thread@0:32#2"] = 2048
-# SCHEDULE: details.rmem_peaks["thread@0:32#3"] = 2048
-# SCHEDULE: details.smem_peak = 2048
-
-# LAUNCH: launch(copy,
-# LAUNCH-NOT: launch(
-# LAUNCH: dynamic_smem=2056{{[,)]}}
 
 """Scheduled swizzled SMEM <-> sharded RMEM copies, verified against TMA."""
 

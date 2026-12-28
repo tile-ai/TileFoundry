@@ -191,6 +191,25 @@ CUTE_HOST_DEVICE constexpr bool contains(Mesh<L, Topos...> const &mesh,
     return (detail::covers<Topos>(mesh, coord) && ...);
 }
 
+namespace detail {
+/// Store valid nonnegative mesh indices in the caller's index type before
+/// extracting the hierarchical coordinates.
+template <class Index, class L, TopologyLevel... Topos, class Coord>
+CUTE_HOST_DEVICE constexpr auto mesh_coords_as(Mesh<L, Topos...> const &mesh,
+                                               Coord const &coord) {
+    one_id_per_topology<Coord>();
+    if constexpr (cute::is_composed_layout<cute::remove_cvref_t<L>>::value)
+        assert(contains(mesh, coord));
+    if constexpr (sizeof...(Topos) > 1)
+        return cute::make_tuple(topology_mode<Topos>(mesh).get_hier_coord(
+            Index(id_index<Topos>(mesh, coord)))...);
+    else
+        return plain_layout(mesh.layout)
+            .get_hier_coord(Index(
+                id_index<Mesh<L, Topos...>::first_topology>(mesh, coord)));
+}
+}
+
 /// Which unit ``coord`` acts as, in the mesh's own coordinates.
 ///
 /// One ``idx2crd`` per topology through that topology's mode, grouped the way
@@ -203,17 +222,7 @@ CUTE_HOST_DEVICE constexpr bool contains(Mesh<L, Topos...> const &mesh,
 template <class L, TopologyLevel... Topos, class Coord>
 CUTE_HOST_DEVICE constexpr auto mesh_coords(Mesh<L, Topos...> const &mesh,
                                             Coord const &coord) {
-    detail::one_id_per_topology<Coord>();
-    if constexpr (cute::is_composed_layout<cute::remove_cvref_t<L>>::value)
-        assert(contains(mesh, coord));
-    if constexpr (sizeof...(Topos) > 1)
-        return cute::make_tuple(
-            detail::topology_mode<Topos>(mesh).get_hier_coord(
-                detail::id_index<Topos>(mesh, coord))...);
-    else
-        return detail::plain_layout(mesh.layout)
-            .get_hier_coord(detail::id_index<Mesh<L, Topos...>::first_topology>(
-                mesh, coord));
+    return detail::mesh_coords_as<int>(mesh, coord);
 }
 
 /// Whether the mesh's ids say where the warps are.

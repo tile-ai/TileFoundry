@@ -20,11 +20,13 @@ CUTE_HOST_DEVICE auto local_as(T &&t,
         cute::make_layout(cute::shape(sl.layout_value), cute::GenRowMajor{});
     tilefoundry::ShardLayout<decltype(logical), A, M> as_logical{logical,
                                                                  sl.mesh_value};
-    auto const [window, origin] = tilefoundry::detail::local_layout_and_offset(
-        as_logical,
-        tilefoundry::mesh_coords(sl.mesh_value, tilefoundry::unit_ids()));
     auto const plain = reverse(cute::flatten(t.layout()));
     using Plain = cute::remove_cvref_t<decltype(plain)>;
+    using Index = std::conditional_t<cute::is_composed_layout<Plain>::value,
+                                     unsigned, int>;
+    auto const [window, origin] = tilefoundry::detail::local_layout_and_offset(
+        as_logical, tilefoundry::detail::mesh_coords_as<Index>(
+                        sl.mesh_value, tilefoundry::unit_ids()));
     if constexpr (cute::is_composed_layout<Plain>::value) {
         auto const &affine = plain.layout_b();
         return cute::make_tensor(
@@ -42,17 +44,32 @@ CUTE_HOST_DEVICE auto local_as(T &&t,
 /// stands, so each stride must be a multiple or a divisor of the width. The
 /// run and alignments that offer ``V`` read the layout coalesced: rows of 3
 /// floats laid end to end offer 2 floats, which no mode holds.
-template <int V, class Layout> CUTE_HOST_DEVICE constexpr int split_width() {
-    auto strides = cute::flatten(cute::make_tuple(
-        cute::stride(tilefoundry::detail::plain_layout(Layout{}))));
+/// Exact requires whole words in one unit-stride mode and preserves every
+/// other mode.
+template <int V, class Layout, bool Exact = false>
+CUTE_HOST_DEVICE constexpr int split_width() {
+    auto plain = tilefoundry::detail::plain_layout(Layout{});
+    auto strides = cute::flatten(cute::make_tuple(cute::stride(plain)));
+    auto shapes = cute::flatten(cute::make_tuple(cute::shape(plain)));
     return [&]<size_t... I>(std::index_sequence<I...>) {
         int w = V;
-        auto fit = [&](int s) {
+        [[maybe_unused]] int contiguous_modes = 0;
+        auto fit = [&](int s, int extent) {
+            if constexpr (Exact) {
+                if (s < 0 || (s == 1 && extent > 1 && ++contiguous_modes > 1)) {
+                    w = 1;
+                    return;
+                }
+                while (extent > 1 && s > 1 && w > s)
+                    w /= 2;
+            }
             s = s < 0 ? -s : s;
-            while (s != 0 && w > 1 && s % w != 0 && w % s != 0)
+            while (s != 0 && w > 1 &&
+                   ((s % w != 0 && w % s != 0) ||
+                    (Exact && s < w && extent % (w / s) != 0)))
                 w /= 2;
         };
-        (fit(int(cute::get<I>(strides))), ...);
+        (fit(int(cute::get<I>(strides)), int(cute::get<I>(shapes))), ...);
         return w;
     }(std::make_index_sequence<cute::tuple_size<decltype(strides)>::value>{});
 }
@@ -193,22 +210,114 @@ __device__ void move_vectors(SBase const &sb, DBase const &db, SView const &s,
     cute::copy(cute::AutoVectorizingCopyWithAssumedAlignment<8>{}, s, d);
 }
 
-/// ``cute::copy`` that moves wide only where the slices' starts allow it,
-/// with the broadcast filtering CuTe applies to static views first. For
-/// static layouts CuTe assumes 16-byte pointers, which a padded shared tile,
-/// a view into a tile or a parameter at a storage offset breaks. Composed
-/// views copy elementwise: CuTe's slice decay assumes the offset carries no
-/// active swizzle bits, and its alignment queries reject runtime offsets and
-/// ``cute::identity``.
+/// CuTe's slice decay assumes the offset is clear in both swizzle bands.
+template <class L> CUTE_HOST_DEVICE constexpr bool needs_block_copy() {
+    if constexpr (!cute::is_composed_layout<L>::value) {
+        return false;
+    } else {
+        using A = cute::remove_cvref_t<decltype(L{}.layout_a())>;
+        using O = cute::remove_cvref_t<decltype(L{}.offset())>;
+        if constexpr (requires { A::swizzle_code; } &&
+                      cute::is_static<O>::value)
+            return (int(O{}) & A::swizzle_code) != 0;
+        else
+            return true;
+    }
+}
+
+/// A swizzle preserves its low bits. A whole aligned block within those
+/// bits maps to one contiguous block, even when its higher bits move.
+template <class L> CUTE_HOST_DEVICE constexpr int block_limit() {
+    if constexpr (!cute::is_composed_layout<L>::value) {
+        return 128;
+    } else {
+        using A = cute::remove_cvref_t<decltype(L{}.layout_a())>;
+        using O = cute::remove_cvref_t<decltype(L{}.offset())>;
+        if constexpr (requires { A::num_base; }) {
+            constexpr int low = 1 << cute::min(A::num_base, 7);
+            if constexpr (cute::is_static<O>::value)
+                return int(cute::gcd(low, int(O{})));
+            else
+                return low;
+        } else {
+            return 1;
+        }
+    }
+}
+
+template <int Width, int Step, class Base, class View>
+__device__ bool block_aligned(Base const &base, View const &view) {
+    using L = typename View::layout_type;
+    if constexpr (cute::is_composed_layout<L>::value)
+        return int(view.layout().offset()) % Width == 0 &&
+               starts_aligned<Width>(view);
+    else
+        return slice_aligned<Width, Step>(base, view);
+}
+
+/// Scale the affine layout and swizzle to units of one aligned word.
+template <int Width, class Word, class View>
+CUTE_HOST_DEVICE auto block_view(View const &view) {
+    using L = typename View::layout_type;
+    if constexpr (cute::is_composed_layout<L>::value) {
+        auto const &l = view.layout();
+        using Element = cute::copy_cv_t<typename View::element_type, Word>;
+        return cute::make_tensor(
+            cute::recast_ptr<Element>(view.data()),
+            cute::make_composed_layout(cute::upcast<Width>(l.layout_a()),
+                                       int(l.offset()) / Width,
+                                       cute::upcast<Width>(l.layout_b())));
+    } else {
+        return cute::recast<Word>(view);
+    }
+}
+
+template <int SrcStep, int DstStep, class SBase, class DBase, class SView,
+          class DView>
+__device__ void move_blocks(SBase const &sb, DBase const &db, SView const &s,
+                            DView &d) {
+    using SL = typename SView::layout_type;
+    using DL = typename DView::layout_type;
+    using SA = decltype(tilefoundry::detail::plain_layout(SL{}));
+    using DA = decltype(tilefoundry::detail::plain_layout(DL{}));
+    using Value = typename DView::value_type;
+    constexpr int bits = int(cute::sizeof_bits_v<Value>);
+    if constexpr (cute::is_same_v<typename SView::value_type, Value> &&
+                  cute::is_static<SA>::value && cute::is_static<DA>::value &&
+                  bits >= 8 && bits < 128 && block_limit<SL>() > 1 &&
+                  block_limit<DL>() > 1) {
+        constexpr int run =
+            int(decltype(cute::max_common_vector(SA{}, DA{}))::value);
+        constexpr int limit = int(
+            cute::gcd(run, 128 / bits, block_limit<SL>(), block_limit<DL>()));
+        constexpr int width = stepped_width<
+            split_width<split_width<limit, SA, true>(), DA, true>(), SrcStep,
+            DstStep>();
+        if constexpr (width > 1) {
+            if (block_aligned<width, SrcStep>(sb, s) &&
+                block_aligned<width, DstStep>(db, d)) {
+                using Word = cute::uint_bit_t<width * bits>;
+                auto source = block_view<width, Word>(s);
+                auto destination = block_view<width, Word>(d);
+                cute::copy_if(cute::constant_fn<cute::true_type>{}, source,
+                              destination);
+                return;
+            }
+        }
+    }
+    cute::copy_if(cute::constant_fn<cute::true_type>{}, s, d);
+}
+
+/// Copy only as wide as the slice layout and its pointer alignment permit.
 template <int SrcStep, int DstStep, class SBase, class DBase, class SView,
           class DView>
 __device__ void move_slice(SBase const &sb, DBase const &db, SView const &s,
                            DView &d) {
     using S = cute::remove_cvref_t<SView>;
     using D = cute::remove_cvref_t<DView>;
-    if constexpr (cute::is_composed_layout<typename S::layout_type>::value ||
-                  cute::is_composed_layout<typename D::layout_type>::value) {
-        cute::copy_if(cute::constant_fn<cute::true_type>{}, s, d);
+    if constexpr (needs_block_copy<typename S::layout_type>() ||
+                  needs_block_copy<typename D::layout_type>()) {
+        move_blocks<SrcStep, DstStep>(sb, db, s, d);
     } else if constexpr (!cute::is_static<typename S::layout_type>::value ||
                          !cute::is_static<typename D::layout_type>::value ||
                          cute::sizeof_bits_v<typename D::value_type> < 8) {
