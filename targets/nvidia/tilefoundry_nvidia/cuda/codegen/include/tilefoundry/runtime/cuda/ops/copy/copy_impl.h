@@ -4,6 +4,12 @@
 
 namespace copy_impl {
 
+/// The widest single CUDA copy word.
+inline constexpr int max_copy_bits = 128;
+
+/// The narrowest element supported by the block copy path.
+inline constexpr int min_block_element_bits = 8;
+
 /// The slice of a plain operand that pairs with one shard operand.
 ///
 /// An operand with no shard layout of its own is not therefore whole for
@@ -44,33 +50,46 @@ CUTE_HOST_DEVICE auto local_as(T &&t,
 /// stands, so each stride must be a multiple or a divisor of the width. The
 /// run and alignments that offer ``V`` read the layout coalesced: rows of 3
 /// floats laid end to end offer 2 floats, which no mode holds.
-/// Exact requires whole words in one unit-stride mode and preserves every
-/// other mode.
-template <int V, class Layout, bool Exact = false>
-CUTE_HOST_DEVICE constexpr int split_width() {
-    auto plain = tilefoundry::detail::plain_layout(Layout{});
-    auto strides = cute::flatten(cute::make_tuple(cute::stride(plain)));
-    auto shapes = cute::flatten(cute::make_tuple(cute::shape(plain)));
+template <int V, class Layout> CUTE_HOST_DEVICE constexpr int split_width() {
+    auto strides = cute::flatten(cute::make_tuple(
+        cute::stride(tilefoundry::detail::plain_layout(Layout{}))));
     return [&]<size_t... I>(std::index_sequence<I...>) {
         int w = V;
-        [[maybe_unused]] int contiguous_modes = 0;
-        auto fit = [&](int s, int extent) {
-            if constexpr (Exact) {
-                if (s < 0 || (s == 1 && extent > 1 && ++contiguous_modes > 1)) {
-                    w = 1;
-                    return;
-                }
-                while (extent > 1 && s > 1 && w > s)
-                    w /= 2;
-            }
+        auto fit = [&](int s) {
             s = s < 0 ? -s : s;
-            while (s != 0 && w > 1 &&
-                   ((s % w != 0 && w % s != 0) ||
-                    (Exact && s < w && extent % (w / s) != 0)))
+            while (s != 0 && w > 1 && s % w != 0 && w % s != 0)
                 w /= 2;
         };
-        (fit(int(cute::get<I>(strides)), int(cute::get<I>(shapes))), ...);
+        (fit(int(cute::get<I>(strides))), ...);
         return w;
+    }(std::make_index_sequence<cute::tuple_size<decltype(strides)>::value>{});
+}
+
+/// Cover one unit-stride mode with whole words. Every other mode keeps its
+/// extent and starts at a word boundary.
+template <int V, class Layout>
+CUTE_HOST_DEVICE constexpr int exact_split_width() {
+    auto strides = cute::flatten(cute::make_tuple(cute::stride(Layout{})));
+    auto shapes = cute::flatten(cute::make_tuple(cute::shape(Layout{})));
+    return [&]<size_t... I>(std::index_sequence<I...>) {
+        int width = V;
+        int contiguous_modes = 0;
+        auto fit = [&](int stride, int extent) {
+            if (stride < 0 ||
+                (stride == 1 && extent > 1 && ++contiguous_modes > 1)) {
+                width = 1;
+                return;
+            }
+            for (; stride > 0 && width > 1; width /= 2) {
+                if (stride % width == 0)
+                    break;
+                if (width % stride == 0 && (stride == 1 || extent <= 1) &&
+                    extent % (width / stride) == 0)
+                    break;
+            }
+        };
+        (fit(int(cute::get<I>(strides)), int(cute::get<I>(shapes))), ...);
+        return width;
     }(std::make_index_sequence<cute::tuple_size<decltype(strides)>::value>{});
 }
 
@@ -90,7 +109,7 @@ template <class SView, class DView> CUTE_HOST_DEVICE constexpr int move_bits() {
             decltype(cute::gcd(cute::Int<run * element>{},
                                cute::max_alignment(std::declval<S const &>()),
                                cute::max_alignment(std::declval<D const &>()),
-                               cute::Int<128>{}))::value);
+                               cute::Int<max_copy_bits>{}))::value);
         return element *
                split_width<
                    split_width<bits / element, typename S::layout_type>(),
@@ -227,14 +246,18 @@ template <class L> CUTE_HOST_DEVICE constexpr bool needs_block_copy() {
 
 /// A swizzle preserves its low bits. A whole aligned block within those
 /// bits maps to one contiguous block, even when its higher bits move.
+/// The word's bit count bounds its element count even for one-bit elements.
 template <class L> CUTE_HOST_DEVICE constexpr int block_limit() {
+    constexpr int max_copy_elements = max_copy_bits;
     if constexpr (!cute::is_composed_layout<L>::value) {
-        return 128;
+        return max_copy_elements;
     } else {
         using A = cute::remove_cvref_t<decltype(L{}.layout_a())>;
         using O = cute::remove_cvref_t<decltype(L{}.offset())>;
         if constexpr (requires { A::num_base; }) {
-            constexpr int low = 1 << cute::min(A::num_base, 7);
+            constexpr int max_low_bits =
+                cute::bit_width(unsigned(max_copy_elements)) - 1;
+            constexpr int low = 1 << cute::min(A::num_base, max_low_bits);
             if constexpr (cute::is_static<O>::value)
                 return int(cute::gcd(low, int(O{})));
             else
@@ -245,6 +268,7 @@ template <class L> CUTE_HOST_DEVICE constexpr int block_limit() {
     }
 }
 
+/// Word-scaled swizzles require alignment of both the base and the offset.
 template <int Width, int Step, class Base, class View>
 __device__ bool block_aligned(Base const &base, View const &view) {
     using L = typename View::layout_type;
@@ -272,6 +296,8 @@ CUTE_HOST_DEVICE auto block_view(View const &view) {
     }
 }
 
+/// Copy whole aligned words through the scaled layouts, or individual
+/// elements when a common word cannot be formed.
 template <int SrcStep, int DstStep, class SBase, class DBase, class SView,
           class DView>
 __device__ void move_blocks(SBase const &sb, DBase const &db, SView const &s,
@@ -284,14 +310,14 @@ __device__ void move_blocks(SBase const &sb, DBase const &db, SView const &s,
     constexpr int bits = int(cute::sizeof_bits_v<Value>);
     if constexpr (cute::is_same_v<typename SView::value_type, Value> &&
                   cute::is_static<SA>::value && cute::is_static<DA>::value &&
-                  bits >= 8 && bits < 128 && block_limit<SL>() > 1 &&
-                  block_limit<DL>() > 1) {
+                  bits >= min_block_element_bits && bits < max_copy_bits &&
+                  block_limit<SL>() > 1 && block_limit<DL>() > 1) {
         constexpr int run =
             int(decltype(cute::max_common_vector(SA{}, DA{}))::value);
-        constexpr int limit = int(
-            cute::gcd(run, 128 / bits, block_limit<SL>(), block_limit<DL>()));
+        constexpr int limit = int(cute::gcd(
+            run, max_copy_bits / bits, block_limit<SL>(), block_limit<DL>()));
         constexpr int width = stepped_width<
-            split_width<split_width<limit, SA, true>(), DA, true>(), SrcStep,
+            exact_split_width<exact_split_width<limit, SA>(), DA>(), SrcStep,
             DstStep>();
         if constexpr (width > 1) {
             if (block_aligned<width, SrcStep>(sb, s) &&
