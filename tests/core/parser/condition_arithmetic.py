@@ -58,6 +58,24 @@ class PlainNestedComparison:
 
 
 @module(entry="run", target=cpu.Target(), topologies=(Topology("thread", 32),))
+class ElementOfComparison:
+    @prim_func(target=cpu.Target())
+    def run(a: Tensor[(1,), "f32"]):
+        with Mesh((Topology("thread", 32),), Layout((32,), (1,))) as thread:
+            if (a < 1.0)[0]:
+                T.abort(message="stop")
+
+
+@module(entry="run", target=cpu.Target(), topologies=(Topology("thread", 32),))
+class ElementOfNestedComparison:
+    @prim_func(target=cpu.Target())
+    def run(a: Tensor[(1,), "f32"]):
+        with Mesh((Topology("thread", 32),), Layout((32,), (1,))) as thread:
+            if ((a < 1.0) == (a < 2.0))[0]:
+                T.abort(message="stop")
+
+
+@module(entry="run", target=cpu.Target(), topologies=(Topology("thread", 32),))
 class LiteralArithmetic:
     @prim_func(target=cpu.Target())
     def run(a: Tensor[(1,), "f32"]):
@@ -99,6 +117,8 @@ class NestedConjunction:
 # RUN: roundtrip %s:ArithmeticInNestedComparison
 # RUN: roundtrip %s:NestedComparisonInWhile
 # RUN: roundtrip %s:PlainNestedComparison
+# RUN: roundtrip %s:ElementOfComparison
+# RUN: roundtrip %s:ElementOfNestedComparison
 # RUN: roundtrip %s:Conjunction
 # RUN: roundtrip %s:ConjunctionInComparison
 # RUN: roundtrip %s:NestedConjunction

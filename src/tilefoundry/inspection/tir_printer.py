@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from types import MappingProxyType
+
 from tilefoundry import dispatch, services
 from tilefoundry.interfaces import valuation
 from tilefoundry.ir import core, expr, tir, types
@@ -13,6 +15,25 @@ from .print_context import DimNames, TirPrintContext, identifier, with_dim_names
 from .printer_base import PythonPrinter, call_head
 
 LINE_LENGTH = 100
+SCALAR_BINARY = MappingProxyType({
+    expr.BinaryKind.EQ: "==",
+    expr.BinaryKind.NE: "!=",
+    expr.BinaryKind.LT: "<",
+    expr.BinaryKind.LE: "<=",
+    expr.BinaryKind.GT: ">",
+    expr.BinaryKind.GE: ">=",
+    expr.BinaryKind.AND: "and",
+})
+
+
+def infix_kind(node: expr.Expr) -> expr.BinaryKind | None:
+    """The kind of a bool binary call written as an infix operator, else None."""
+    if not isinstance(node, expr.Call) or len(node.args) != 2:
+        return None
+    if getattr(node.type, "dtype", None) is not expr.DType.bool:
+        return None
+    kind = getattr(node.target, "kind", None)
+    return kind if kind in SCALAR_BINARY else None
 
 
 def split_top_level(text: str) -> list[str]:
@@ -101,32 +122,18 @@ class TirPrinter(PythonPrinter, core.StmtVisitor[list[str]], core.ExprVisitor[st
         target = node.target
         if isinstance(target, tensor.Slice):
             return self.window_subscript(node, ctx)
-        scalar_binary = {
-            expr.BinaryKind.EQ: "==",
-            expr.BinaryKind.NE: "!=",
-            expr.BinaryKind.LT: "<",
-            expr.BinaryKind.LE: "<=",
-            expr.BinaryKind.GT: ">",
-            expr.BinaryKind.GE: ">=",
-            expr.BinaryKind.AND: "and",
-        }
-        kind = getattr(target, "kind", None)
-        if kind in scalar_binary and len(node.args) == 2 and node.type.dtype is expr.DType.bool:
+        kind = infix_kind(node)
+        if kind is not None:
             args = []
             for arg in node.args:
                 text = self.visit(arg)
-                if (
-                    isinstance(arg, expr.Call)
-                    and len(arg.args) == 2
-                    and getattr(arg.type, "dtype", None) is expr.DType.bool
+                arg_kind = infix_kind(arg)
+                if arg_kind is not None and (
+                    kind is not expr.BinaryKind.AND or arg_kind is expr.BinaryKind.AND
                 ):
-                    arg_kind = getattr(arg.target, "kind", None)
-                    if arg_kind in scalar_binary and (
-                        kind is not expr.BinaryKind.AND or arg_kind is expr.BinaryKind.AND
-                    ):
-                        text = f"({text})"
+                    text = f"({text})"
                 args.append(text)
-            return f" {scalar_binary[kind]} ".join(args)
+            return f" {SCALAR_BINARY[kind]} ".join(args)
         name = expr.get_registered_name(target)
         dialect, *path, leaf = name.split(".")
         selected = op_registry.lookup(dialect, tuple(path), leaf)
@@ -151,7 +158,8 @@ class TirPrinter(PythonPrinter, core.StmtVisitor[list[str]], core.ExprVisitor[st
 
         The generic call form names an Op the parser does not bind, so a window
         is written as the slice it is: each axis runs from its start to that
-        start plus what the window reaches, with a step where it has one.
+        start plus what the window reaches, with a step where it has one. A
+        comparison it windows is parenthesized, since a subscript binds tighter.
         """
         spans = []
         starts = node.args[1].elements
@@ -159,7 +167,10 @@ class TirPrinter(PythonPrinter, core.StmtVisitor[list[str]], core.ExprVisitor[st
             low = self.dim_entry(start, ctx) if expr.is_dim_op_call(start) else self.visit(start, ctx)
             high = f"{low} + {size * stride}"
             spans.append(f"{low}:{high}" if stride == 1 else f"{low}:{high}:{stride}")
-        return f"{self.visit(node.args[0], ctx)}[{', '.join(spans)}]"
+        base = self.visit(node.args[0], ctx)
+        if infix_kind(node.args[0]) is not None:
+            base = f"({base})"
+        return f"{base}[{', '.join(spans)}]"
 
     def visit_Sequential(self, stmt, ctx=None):
         return [line for child in stmt.body for line in self.visit(child)]
