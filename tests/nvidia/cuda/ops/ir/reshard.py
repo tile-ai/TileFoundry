@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 from tilefoundry.dsl import *
+from tilefoundry.dsl import storage
 from tilefoundry_nvidia import cuda
 
 _N = DimVar("seq_len", 1, 3)
@@ -40,5 +41,5 @@ class HighToLowSugarMaterializesPerInstance:
     @func
     def run(x0: Tensor[(2, 4, 128), "f32"]):
         with Mesh((Topology("thread", 4),), layout=(4,), names=("t",)) as m:
-            result = tf.reshard(x0, (2, 4 @ m.t, 128), "rmem")
+            result = tf.reshard(x0, (2, 4 @ m.t, 128), storage.rmem)
             return result

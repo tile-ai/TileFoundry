@@ -1,6 +1,6 @@
 # RUN: not as_script %s:NestedAllocation 2>&1 | filecheck %s --check-prefix=PLACEMENT
 # RUN: not as_script %s:AllocationArgument 2>&1 | filecheck %s --check-prefix=PLACEMENT
-# RUN: not as_script %s:BareAllocation 2>&1 | filecheck %s --check-prefix=PLACEMENT
+# RUN: not as_script %s:bare_allocation 2>&1 | filecheck %s --check-prefix=PLACEMENT
 # RUN: not as_script %s:ExtraAllocationArgument 2>&1 | filecheck %s --check-prefix=ARITY
 # RUN: not as_script %s:WrongAllocationKeyword 2>&1 | filecheck %s --check-prefix=ARITY
 # RUN: not as_script %s:MissingAllocationArgument 2>&1 | filecheck %s --check-prefix=ARITY
@@ -37,11 +37,9 @@ class AllocationArgument:
         T.fill(T.alloc_tensor(Tensor[(), "f32", "rmem"]), 0.0)
 
 
-@module(entry="run", target=cpu.Target())
-class BareAllocation:
-    @prim_func
-    def run():
-        T.alloc_tensor(Tensor[(), "f32", "rmem"])
+@prim_func(output_count=0)
+def bare_allocation():
+    T.alloc_tensor(Tensor[(), "f32", "rmem"])
 
 
 @module(entry="run", target=cpu.Target())

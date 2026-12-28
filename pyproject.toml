@@ -315,6 +315,7 @@ legacy = [
     "tests/nvidia/cuda/integration/test_host_launch.py",
     "tests/nvidia/cuda/ir/core/test_specialize.py",
     "tests/nvidia/cuda/ir/test_reduce_store.py",
+    "tests/nvidia/cuda/ops/tir/test_launch.py",
     "tests/nvidia/cuda/ops/tir/test_reduce.py",
     "tests/nvidia/cuda/parser/test_functions.py",
     "tests/nvidia/cuda/parser/test_mesh_visibility.py",
