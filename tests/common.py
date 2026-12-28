@@ -8,7 +8,6 @@ from collections import Counter
 from collections.abc import Mapping
 from contextlib import nullcontext, redirect_stderr, redirect_stdout
 from dataclasses import fields, is_dataclass
-from inspect import signature
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -33,31 +32,11 @@ verify = verifier.verify_module
 def _program_scope(runs):
     """Snapshot work only when a Program can reuse a source with the same bindings."""
     requests = Counter()
-    loads = Counter()
     for run in runs:
         for command in run.split("|"):
             words = shlex.split(command)
             if words[0] == "not":
                 words = words[1:]
-            if words[0] in __all__:
-                call = signature(globals()[words[0]])
-                parameters = tuple(call.parameters.values())
-                index, position = 1, 0
-                while index < len(words):
-                    word = words[index]
-                    if word == ">":
-                        break
-                    if word == "2>&1":
-                        index += 1
-                    elif word.startswith("--"):
-                        parameter = call.parameters.get(word[2:].replace("-", "_"))
-                        index += 1 if parameter is not None and parameter.annotation is bool else 2
-                    else:
-                        parameter = parameters[min(position, len(parameters) - 1)]
-                        if parameter.annotation is not str:
-                            loads[word] += 1
-                        position += 1
-                        index += 1
             if words[0] not in ("analyze", "lower", "build", "emit", "execute") and not (
                 words[0] == "roundtrip" and "--prepare" in words
             ):
@@ -67,12 +46,7 @@ def _program_scope(runs):
                 if word in ("--dim", "--topology")
             ))
             requests[words[1], options] += 1
-    repeated_work = any(count > 1 for count in requests.values())
-    repeated_load = any(count > 1 for count in loads.values())
-    return (
-        _program_cache.scope(load_only=not repeated_work)
-        if repeated_work or repeated_load else nullcontext()
-    )
+    return _program_cache.scope() if any(count > 1 for count in requests.values()) else nullcontext()
 
 
 def _work_key(operation, module, dims=None, *options):
