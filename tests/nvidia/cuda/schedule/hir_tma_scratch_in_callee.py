@@ -1,14 +1,17 @@
-# RUN: analyze %s:TmaScratchInCallee --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
-# RUN: not lower %s:TmaScratchInCallee --contracts 2>&1 | filecheck %s --check-prefix=REFUSAL
+# RUN: tilefoundry analyze %s:TmaScratchInCallee %t.analysis1.json --memory --json
+# RUN: not tilefoundry schedule candidates %s:TmaScratchInCallee %t.candidates1.json --json 2>&1 | filecheck %s --check-prefix=SCHEDULE_CANDIDATES
+# SCHEDULE_CANDIDATES: source has no unscheduled candidate site
+# SCHEDULE-DAG: $.functions[0].meshes[1].memory.peaks[1].memory_level = "rmem"
+# SCHEDULE-DAG: $.functions[0].meshes[1].memory.peaks[1].peak_bytes = 512
+# SCHEDULE-DAG: $.functions[0].meshes[0].memory.peaks[1].memory_level = "rmem"
+# SCHEDULE-DAG: $.functions[0].meshes[0].memory.peaks[1].peak_bytes = 512
+# SCHEDULE-DAG: $.functions[0].function_records.memory.peaks[2].memory_level = "smem"
+# SCHEDULE-DAG: $.functions[0].function_records.memory.peaks[2].peak_bytes = 512
 
-# SCHEDULE: details.candidates_available = false
-# SCHEDULE: details.candidates_refusal = "source has no unscheduled candidate site"
-# SCHEDULE: details.rmem_peaks keys = ["cta@0:4#0", "thread@0:32#0"]
-# SCHEDULE: details.rmem_peaks["cta@0:4#0"] = 512
-# SCHEDULE: details.rmem_peaks["thread@0:32#0"] = 512
-# SCHEDULE: details.smem_peak = 512
+# RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=SCHEDULE --match-full-lines
+# RUN: not tilefoundry schedule finalize %s:TmaScratchInCallee %t.finalized1.py 2>&1 | filecheck %s --check-prefix=REFUSAL
 
-# REFUSAL: {{^}}Error: {{.*}}the call to 'round_trip' and the call to 'round_trip' may reach one global
+# REFUSAL: {{^}}tilefoundry: error: {{.*}}the call to 'round_trip' and the call to 'round_trip' may reach one global
 
 """Four CTAs call a retained callee that round-trips a tile through its own global scratch.
 

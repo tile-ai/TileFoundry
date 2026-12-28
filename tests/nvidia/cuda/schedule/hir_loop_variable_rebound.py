@@ -1,13 +1,16 @@
-# RUN: analyze %s:LoopVariableRebound --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
-# RUN: lower %s:LoopVariableRebound --contracts > %t.lowered.py
+# RUN: tilefoundry analyze %s:LoopVariableRebound %t.analysis1.json --memory --json
+# RUN: not tilefoundry schedule candidates %s:LoopVariableRebound %t.candidates1.json --json 2>&1 | filecheck %s --check-prefix=SCHEDULE_CANDIDATES
+# SCHEDULE_CANDIDATES: source has no unscheduled candidate site
+# SCHEDULE-NOT: $.functions[0].function_records.memory.peaks[{{[0-9]+}}].memory_level = "smem"
+# SCHEDULE-DAG: $.functions[0].meshes[1].memory.peaks[1].memory_level = "rmem"
+# SCHEDULE-DAG: $.functions[0].meshes[1].memory.peaks[1].peak_bytes = 64
+# SCHEDULE-DAG: $.functions[0].meshes[0].memory.peaks[1].memory_level = "rmem"
+# SCHEDULE-DAG: $.functions[0].meshes[0].memory.peaks[1].peak_bytes = 64
+# SCHEDULE-NOT: $.functions[0].function_records.memory.peaks[{{[0-9]+}}].memory_level = "smem"
 
-# SCHEDULE: details.candidates_available = false
-# SCHEDULE: details.candidates_refusal = "source has no unscheduled candidate site"
-# SCHEDULE: details.loop_reads_outside = true
-# SCHEDULE: details.rmem_peaks keys = ["cta@0:1#0", "thread@0:1#0"]
-# SCHEDULE: details.rmem_peaks["cta@0:1#0"] = 64
-# SCHEDULE: details.rmem_peaks["thread@0:1#0"] = 64
-# SCHEDULE: details.smem_peak = null
+# RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=SCHEDULE --match-full-lines
+# RUN: tilefoundry schedule finalize %s:LoopVariableRebound %t.lowered.py
+# RUN: verify %t.lowered.py
 
 """Keep a tensor alive across a loop which reuses its authored name."""
 from tilefoundry.dsl import *

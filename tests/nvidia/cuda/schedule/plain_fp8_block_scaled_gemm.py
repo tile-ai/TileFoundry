@@ -1,17 +1,20 @@
-# RUN: analyze %s:FP8_BLOCK_SCALED_GEMM --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
 # RUN: as_script %s:FP8_BLOCK_SCALED_GEMM > %t.printed.py
-# RUN: verify %t.printed.py:FP8_BLOCK_SCALED_GEMM
+# SCHEDULE_CANDIDATES-DAG: $.lines length = 10
+# RUN: tilefoundry schedule candidates %s:FP8_BLOCK_SCALED_GEMM %t.schedule.candidates.json --json
+# RUN: json_facts %t.schedule.candidates.json | filecheck %s --check-prefix=SCHEDULE_CANDIDATES --match-full-lines
+# SCHEDULE_CANDIDATES-DAG: $.target = "nvidia.h200_sxm"
+# SCHEDULE_CANDIDATES-DAG: $.lines[0].op = "tf.reshard"
+# SCHEDULE_CANDIDATES-DAG: $.lines[1].op = "tf.reshard"
+# SCHEDULE_CANDIDATES-DAG: $.lines[2].op = "tf.matmul"
+# SCHEDULE_CANDIDATES-DAG: $.lines[2].candidates = []
+# SCHEDULE_CANDIDATES-DAG: $.lines[2].refused[1].id = "T.cuda.sm80.Mma"
+# SCHEDULE_CANDIDATES-DAG: $.lines[2].refused[2].id = "T.cuda.sm89.Mma"
+# SCHEDULE_CANDIDATES-DAG: $.lines[2].refused[0].id = "T.cuda.sm90.Wgmma"
+# SCHEDULE_CANDIDATES-DAG: $.lines[3].op = "tf.reshard"
+# SCHEDULE_CANDIDATES-DAG: $.lines[5].op = "tf.reshard"
+# SCHEDULE_CANDIDATES-DAG: $.lines[9].op = "tf.reshard"
 
-# SCHEDULE: details.candidates_available = true
-# SCHEDULE: details.sites.accepted_matmuls = 0
-# SCHEDULE: details.sites.matmul_refusals length = 1
-# SCHEDULE: details.sites.matmul_refusals[0] length = 3
-# SCHEDULE: details.sites.matmul_refusals[0][0] = "T.cuda.sm80.Mma"
-# SCHEDULE: details.sites.matmul_refusals[0][1] = "T.cuda.sm89.Mma"
-# SCHEDULE: details.sites.matmul_refusals[0][2] = "T.cuda.sm90.Wgmma"
-# SCHEDULE: details.sites.matmuls = 1
-# SCHEDULE: details.sites.reshards = 5
-# SCHEDULE: details.sites.target = "nvidia.h200_sxm"
+# RUN: verify %t.printed.py:FP8_BLOCK_SCALED_GEMM
 
 """A DeepSeek-V3 style block-scaled FP8 GEMM as plain HIR.
 

@@ -1,15 +1,15 @@
-# RUN: analyze %s:IndexAddColumns.forward --cli-source %s:IndexAddColumns.forward | filecheck %s --check-prefix=CASE0 --match-full-lines
-# RUN: analyze %s:IndexCopyColumns.forward --cli-source %s:IndexCopyColumns.forward | filecheck %s --check-prefix=CASE1 --match-full-lines
+# RUN: tilefoundry analyze %s:IndexAddColumns.forward %t.analysis1.json --compute-cost --memory --roofline --performance --json
+# RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=CASE0 --match-full-lines
+# RUN: tilefoundry analyze %s:IndexCopyColumns.forward %t.analysis2.json --compute-cost --memory --roofline --performance --json
+# RUN: json_facts %t.analysis2.json | filecheck %s --check-prefix=CASE1 --match-full-lines
 
-# CASE0: allocation_over_bound = []
-# CASE0: functions[0].function_records.memory.peaks length = 1
-# CASE0: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE0: functions[0].function_records.memory.peaks[0].peak_bytes = 204
+# CASE0: $.functions[0].function_records.memory.peaks length = 1
+# CASE0: $.functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE0: $.functions[0].function_records.memory.peaks[0].peak_bytes = 204
 
-# CASE1: allocation_over_bound = []
-# CASE1: functions[0].function_records.memory.peaks length = 1
-# CASE1: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE1: functions[0].function_records.memory.peaks[0].peak_bytes = 204
+# CASE1: $.functions[0].function_records.memory.peaks length = 1
+# CASE1: $.functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE1: $.functions[0].function_records.memory.peaks[0].peak_bytes = 204
 
 """IndexAdd and IndexCopy into a table split on the axis the index does not address."""
 

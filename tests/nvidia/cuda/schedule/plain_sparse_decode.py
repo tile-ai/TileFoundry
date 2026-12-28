@@ -1,7 +1,19 @@
 # RUN: tilefoundry analyze %s %t.memory.json --memory --compute-cost --json 2>&1 | filecheck %s --check-prefix=CLIQUIET --allow-empty
+# SCHEDULE_CANDIDATES-DAG: $.lines length = 19
+# RUN: tilefoundry schedule candidates %s %t.candidates.json --json 2>&1 | filecheck %s --check-prefix=CLIQUIET --allow-empty
+# RUN: json_facts %t.candidates.json | filecheck %s --check-prefix=SCHEDULE_CANDIDATES --match-full-lines
+# SCHEDULE_CANDIDATES-DAG: $.target = "nvidia.h200_sxm"
+# SCHEDULE_CANDIDATES-DAG: $.lines[0].op = "tf.reshard"
+# SCHEDULE_CANDIDATES-DAG: $.lines[6].op = "tf.reshard"
+# SCHEDULE_CANDIDATES-DAG: $.lines[7].op = "tf.reshard"
+# SCHEDULE_CANDIDATES-DAG: $.lines[8].op = "tf.matmul"
+# SCHEDULE_CANDIDATES-DAG: $.lines[8].candidates = []
+# SCHEDULE_CANDIDATES-DAG: $.lines[16].op = "tf.reshard"
+# SCHEDULE_CANDIDATES-DAG: $.lines[17].op = "tf.matmul"
+# SCHEDULE_CANDIDATES-DAG: $.lines[17].candidates = []
+
 # RUN: json_facts %t.memory.json | filecheck %s --check-prefix=CLIMEM --match-full-lines
 # RUN: json_facts %t.memory.json | filecheck %s --check-prefix=CLICOST --match-full-lines
-# RUN: tilefoundry schedule candidates %s %t.candidates.json --json 2>&1 | filecheck %s --check-prefix=CLIQUIET --allow-empty
 # RUN: json_facts %t.candidates.json | filecheck %s --check-prefix=CLIGATHER --match-full-lines
 # CLIQUIET-NOT: {{.+}}
 # CLIMEM: $.functions[0].calls[11].memory.operands[0].read = 8192
@@ -22,14 +34,7 @@
 # CLIGATHER: $.lines[5].refused[0].id = "T.copy_async"
 # CLIGATHER: $.lines[5].refused[0].reason = "mesh:{{.*}}Topology(\"cta\"{{.*}}
 
-# RUN: analyze %s:SparseDecode --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
 # RUN: roundtrip %s:SparseDecode
-
-# SCHEDULE: details.candidates_available = true
-# SCHEDULE: details.sites.accepted_matmuls = 0
-# SCHEDULE: details.sites.matmuls = 2
-# SCHEDULE: details.sites.reshards = 4
-# SCHEDULE: details.sites.target = "nvidia.h200_sxm"
 
 """A reduced sparse decode: gather, masked softmax(Q K^T), then P V.
 

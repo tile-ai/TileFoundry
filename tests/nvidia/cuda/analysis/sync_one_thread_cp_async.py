@@ -1,6 +1,7 @@
 # REQUIRES: sm89
 # RUN: execute %s:Sm89OneThreadCpAsync %s:ReferenceOneThreadCpAsync
-# RUN: lower %s:OneThreadCpAsync | filecheck %s --check-prefix=SYNC0 --strict-whitespace --match-full-lines
+# RUN: tilefoundry schedule finalize %s:OneThreadCpAsync %t.finalized1.py
+# RUN: filecheck %s --check-prefix=SYNC0 --strict-whitespace --match-full-lines --input-file %t.finalized1.py
 
 # SYNC0-NOT:{{.*}}T.sync({{.*}}
 # SYNC0-NOT:{{.*T\.sync\(.*}}

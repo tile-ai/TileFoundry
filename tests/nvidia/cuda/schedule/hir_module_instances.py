@@ -1,5 +1,14 @@
-# RUN: analyze %s:ModuleInstances --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
-# RUN: lower %s:ModuleInstances --contracts > %t.lowered.py
+# RUN: tilefoundry analyze %s:ModuleInstances %t.analysis1.json --memory --json
+# RUN: not tilefoundry schedule candidates %s:ModuleInstances %t.candidates1.json --json 2>&1 | filecheck %s --check-prefix=SCHEDULE_CANDIDATES
+# SCHEDULE_CANDIDATES: source has no unscheduled candidate site
+# SCHEDULE-NOT: $.functions[0].function_records.memory.peaks[{{[0-9]+}}].memory_level = "smem"
+# SCHEDULE-DAG: $.functions[0].meshes[2].memory.peaks[1].memory_level = "rmem"
+# SCHEDULE-DAG: $.functions[0].meshes[2].memory.peaks[1].peak_bytes = 384
+# SCHEDULE-NOT: $.functions[0].function_records.memory.peaks[{{[0-9]+}}].memory_level = "smem"
+
+# RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=SCHEDULE --match-full-lines
+# RUN: tilefoundry schedule finalize %s:ModuleInstances %t.lowered.py
+# RUN: verify %t.lowered.py
 # RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
 # RUN: filecheck %s --input-file %t.lowered.py --check-prefix=GUARD --match-full-lines --strict-whitespace
 # RUN: filecheck %s --input-file %t.lowered.py --check-prefix=FUNCTIONS --match-full-lines --strict-whitespace
@@ -15,7 +24,6 @@
 # FUNCTIONS-NOT:{{.*}}@{{(prim_func|func)}}({{.*}}
 # FUNCTIONS:    @prim_func({{.*}})
 # FUNCTIONS-NOT:{{.*}}@{{(prim_func|func)}}({{.*}}
-
 
 # GUARD:    layers = ModuleList([[CHILD:[a-zA-Z_0-9]+]], 3)
 # GUARD-NEXT:    mm = [[CHILD]]
@@ -37,12 +45,6 @@
 # CALLCOUNT-COUNT-5:{{ *}}{{(?!T\.)[a-zA-Z_][a-zA-Z_0-9.]*(\[.*\])?}}({{.*}}
 # CALLCOUNT-NOT:{{ *}}{{(?!T\.)[a-zA-Z_][a-zA-Z_0-9.]*(\[.*\])?}}({{.*}}
 # CALLCOUNT:    @prim_func(target=cpu.Target())
-
-# SCHEDULE: details.candidates_available = false
-# SCHEDULE: details.candidates_refusal = "source has no unscheduled candidate site"
-# SCHEDULE: details.rmem_peaks keys = ["cta@0:1#0"]
-# SCHEDULE: details.rmem_peaks["cta@0:1#0"] = 384
-# SCHEDULE: details.smem_peak = null
 
 """Retain indexed, repeated, constant-index, and local calls to scheduled definitions."""
 

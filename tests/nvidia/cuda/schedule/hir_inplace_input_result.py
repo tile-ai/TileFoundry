@@ -1,12 +1,14 @@
-# RUN: analyze %s:InplaceInputResult --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
-# RUN: lower %s:InplaceInputResult --contracts > %t.lowered.py
+# RUN: tilefoundry analyze %s:InplaceInputResult %t.analysis1.json --memory --json
+# RUN: not tilefoundry schedule candidates %s:InplaceInputResult %t.candidates1.json --json 2>&1 | filecheck %s --check-prefix=SCHEDULE_CANDIDATES
+# SCHEDULE_CANDIDATES: source has no unscheduled candidate site
+# SCHEDULE-DAG: $.functions[0].function_records.memory.peaks[1].memory_level = "smem"
+# SCHEDULE-DAG: $.functions[0].function_records.memory.peaks[1].peak_bytes = 128
+
+# RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=SCHEDULE --match-full-lines
+# RUN: tilefoundry schedule finalize %s:InplaceInputResult %t.lowered.py
+# RUN: verify %t.lowered.py
 # RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
 # RUN: execute %s:InplaceInputResult --reload
-
-# SCHEDULE: details.candidates_available = false
-# SCHEDULE: details.candidates_refusal = "source has no unscheduled candidate site"
-# SCHEDULE: details.rmem_peaks = {}
-# SCHEDULE: details.smem_peak = 128
 
 """Return an input updated in place by one CTA; the caller's input stays unchanged."""
 

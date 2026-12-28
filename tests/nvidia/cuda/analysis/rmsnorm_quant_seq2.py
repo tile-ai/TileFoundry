@@ -1,17 +1,20 @@
-# RUN: analyze %s:RmsnormQuantSeq2Module.rmsnorm_quant_seq_2 --details scopes | filecheck %s --check-prefix=CASE0 --match-full-lines
+# RUN: tilefoundry analyze %s:RmsnormQuantSeq2Module.rmsnorm_quant_seq_2 %t.analysis1.json --compute-cost --memory --roofline --performance --json
+# RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=CASE0 --match-full-lines
+# RUN: json_facts %t.analysis1.json --key /source | filecheck %s --check-prefix=CASE0_SOURCE
+# CASE0_SOURCE: a_reshaped = tf.reshape(
+# CASE0_SOURCE: tf.reduce(a_reshaped, axes=(-1,), kind=ReduceKind.ABS_MAX)
+# CASE0_SOURCE: tf.div(a_reshaped, a_scale)
 
-# CASE0: allocation_over_bound = []
-# CASE0: details["RmsnormQuantSeq2Module.rmsnorm_quant_seq_2"].last_used_at.a_reshaped = 21
-# CASE0: functions[0].calls[0].memory.buffer_bytes = null
-# CASE0: functions[0].calls[0].memory.offsets = []
-# CASE0: functions[0].calls[10].memory.buffer_bytes = null
-# CASE0: functions[0].calls[10].memory.offsets = []
-# CASE0: functions[0].calls[10].value = "a_reshaped:{{[0-9]+}}"
-# CASE0: functions[0].function_records.memory.peaks length = 2
-# CASE0: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE0: functions[0].function_records.memory.peaks[0].peak_bytes = 9312
-# CASE0: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
-# CASE0: functions[0].function_records.memory.peaks[1].peak_bytes = 24584
+# CASE0: $.functions[0].calls[0].memory.buffer_bytes = null
+# CASE0: $.functions[0].calls[0].memory.offsets = []
+# CASE0: $.functions[0].calls[10].memory.buffer_bytes = null
+# CASE0: $.functions[0].calls[10].memory.offsets = []
+# CASE0: $.functions[0].calls[10].value = "a_reshaped:{{[0-9]+}}"
+# CASE0: $.functions[0].function_records.memory.peaks length = 2
+# CASE0: $.functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE0: $.functions[0].function_records.memory.peaks[0].peak_bytes = 9312
+# CASE0: $.functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE0: $.functions[0].function_records.memory.peaks[1].peak_bytes = 24584
 
 """A CTA-scoped two-row RMS norm followed by blockwise FP8 quantization."""
 

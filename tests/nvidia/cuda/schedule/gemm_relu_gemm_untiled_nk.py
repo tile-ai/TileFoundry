@@ -1,23 +1,22 @@
 # RUN: tilefoundry schedule candidates %s %t.json --json 2>&1 | filecheck %s --check-prefix=QUIET --allow-empty
+# SITES_CANDIDATES-DAG: $.lines length = 3
+# RUN: json_facts %t.json | filecheck %s --check-prefix=SITES_CANDIDATES --match-full-lines
+# SITES_CANDIDATES-DAG: $.target = "nvidia.h200_sxm"
+# SITES_CANDIDATES-DAG: $.lines[0].op = "tf.matmul"
+# SITES_CANDIDATES-DAG: $.lines[0].candidates = []
+# SITES_CANDIDATES-DAG: $.lines[0].refused[1].id = "T.cuda.sm80.Mma"
+# SITES_CANDIDATES-DAG: $.lines[0].refused[2].id = "T.cuda.sm89.Mma"
+# SITES_CANDIDATES-DAG: $.lines[0].refused[0].id = "T.cuda.sm90.Wgmma"
+# SITES_CANDIDATES-DAG: $.lines[2].op = "tf.matmul"
+# SITES_CANDIDATES-DAG: $.lines[2].candidates = []
+# SITES_CANDIDATES-DAG: $.lines[2].refused[1].id = "T.cuda.sm80.Mma"
+# SITES_CANDIDATES-DAG: $.lines[2].refused[2].id = "T.cuda.sm89.Mma"
+# SITES_CANDIDATES-DAG: $.lines[2].refused[0].id = "T.cuda.sm90.Wgmma"
+
 # RUN: json_facts %t.json --key /source | filecheck %s --check-prefix=SOURCE --match-full-lines -DSOURCE=%s
-# RUN: analyze %s --details schedule | filecheck %s --check-prefix=SITES --match-full-lines
 
 # QUIET-NOT: {{.+}}
 # SOURCE: [[SOURCE]]
-
-# SITES: details.sites.accepted_matmuls = 0
-# SITES: details.sites.matmul_refusals length = 2
-# SITES: details.sites.matmul_refusals[0] length = 3
-# SITES: details.sites.matmul_refusals[0][0] = "T.cuda.sm80.Mma"
-# SITES: details.sites.matmul_refusals[0][1] = "T.cuda.sm89.Mma"
-# SITES: details.sites.matmul_refusals[0][2] = "T.cuda.sm90.Wgmma"
-# SITES: details.sites.matmul_refusals[1] length = 3
-# SITES: details.sites.matmul_refusals[1][0] = "T.cuda.sm80.Mma"
-# SITES: details.sites.matmul_refusals[1][1] = "T.cuda.sm89.Mma"
-# SITES: details.sites.matmul_refusals[1][2] = "T.cuda.sm90.Wgmma"
-# SITES: details.sites.matmuls = 2
-# SITES: details.sites.reshards = 0
-# SITES: details.sites.target = "nvidia.h200_sxm"
 
 """The untiled baseline with both right-hand operands in NK layout."""
 from tilefoundry.dsl import *

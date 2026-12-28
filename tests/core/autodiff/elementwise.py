@@ -2,9 +2,9 @@
 
 # PRINTPAIR-DAG: class ElementwiseForward:
 # PRINTPAIR-DAG: class ElementwiseBackward:
-# RUN: not differentiate %s:ElementwiseBackward --wrt dy 2>&1 | filecheck %s --check-prefix=SECOND
+# RUN: not tilefoundry autodiff %s:ElementwiseBackward --wrt dy 2>&1 | filecheck %s --check-prefix=SECOND
 
-# SECOND: {{^}}ValueError: {{.*}}second derivative is not supported
+# SECOND: {{^}}tilefoundry: error: {{.*}}second derivative is not supported
 
 # RUN: gradients %s:Elementwise --wrt x,w,b
 # RUN: tilefoundry autodiff %s:Elementwise %t.case11.py --wrt x,w,b
@@ -12,12 +12,12 @@
 # RUN: roundtrip %t.case11.py:ElementwiseBackward
 # RUN: as_script %t.case11.py:ElementwiseForward %t.case11.py:ElementwiseBackward > %t.printed
 # RUN: diff %t.case11.py %t.printed
-# RUN: not differentiate %s:Elementwise --wrt '' 2>&1 | filecheck %s --check-prefix=REFUSED0
-# RUN: not differentiate %s:Elementwise --wrt q 2>&1 | filecheck %s --check-prefix=REFUSED1
+# RUN: not tilefoundry autodiff %s:Elementwise --wrt '' 2>&1 | filecheck %s --check-prefix=REFUSED0
+# RUN: not tilefoundry autodiff %s:Elementwise --wrt q 2>&1 | filecheck %s --check-prefix=REFUSED1
 
-# REFUSED0: {{^}}ValueError: {{.*}}wrt names no parameter
+# REFUSED0: {{^}}tilefoundry: error: {{.*}}wrt names no parameter
 
-# REFUSED1: {{^}}ValueError: {{.*}}wrt 'q' is not a parameter
+# REFUSED1: {{^}}tilefoundry: error: {{.*}}wrt 'q' is not a parameter
 """Pointwise ops with broadcast inputs: each Binary and Unary kind that has a rule."""
 
 from tilefoundry.dsl import *

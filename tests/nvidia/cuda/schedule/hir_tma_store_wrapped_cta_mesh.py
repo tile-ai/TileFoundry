@@ -1,13 +1,13 @@
-# RUN: analyze %s:TmaStoreWrappedCtaMesh --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
-# RUN: not lower %s:TmaStoreWrappedCtaMesh --contracts 2>&1 | filecheck %s --check-prefix=REFUSAL
+# RUN: tilefoundry analyze %s:TmaStoreWrappedCtaMesh %t.analysis1.json --memory --json
+# RUN: not tilefoundry schedule candidates %s:TmaStoreWrappedCtaMesh %t.candidates1.json --json 2>&1 | filecheck %s --check-prefix=SCHEDULE_CANDIDATES
+# SCHEDULE_CANDIDATES: source has no unscheduled candidate site
+# SCHEDULE-DAG: $.functions[0].function_records.memory.peaks[2].memory_level = "smem"
+# SCHEDULE-DAG: $.functions[0].function_records.memory.peaks[2].peak_bytes = 16384
 
-# SCHEDULE: details.candidates_available = false
-# SCHEDULE: details.candidates_refusal = "source has no unscheduled candidate site"
-# SCHEDULE: details.loop_reads_outside = true
-# SCHEDULE: details.rmem_peaks = {}
-# SCHEDULE: details.smem_peak = 16384
+# RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=SCHEDULE --match-full-lines
+# RUN: not tilefoundry schedule finalize %s:TmaStoreWrappedCtaMesh %t.finalized1.py 2>&1 | filecheck %s --check-prefix=REFUSAL
 
-# REFUSAL: {{^}}Error: {{.*}}CopyAsyncTensor dst and CopyAsyncTensor dst reach one global element
+# REFUSAL: {{^}}tilefoundry: error: {{.*}}CopyAsyncTensor dst and CopyAsyncTensor dst reach one global element
 
 """Four CTAs run a two-CTA mesh, so CTAs 0 and 2, and 1 and 3, store the same row window.
 

@@ -1,12 +1,15 @@
-# RUN: analyze %s:SM89_E4M3_GEMM --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
 # RUN: as_script %s:SM89_E4M3_GEMM > %t.printed.py
-# RUN: verify %t.printed.py:SM89_E4M3_GEMM
+# SCHEDULE_CANDIDATES-DAG: $.lines length = 5
+# RUN: tilefoundry schedule candidates %s:SM89_E4M3_GEMM %t.schedule.candidates.json --json
+# RUN: json_facts %t.schedule.candidates.json | filecheck %s --check-prefix=SCHEDULE_CANDIDATES --match-full-lines
+# SCHEDULE_CANDIDATES-DAG: $.target = "nvidia.rtx_6000_ada"
+# SCHEDULE_CANDIDATES-DAG: $.lines[0].op = "tf.reshard"
+# SCHEDULE_CANDIDATES-DAG: $.lines[1].op = "tf.reshard"
+# SCHEDULE_CANDIDATES-DAG: $.lines[2].op = "tf.matmul"
+# SCHEDULE_CANDIDATES-DAG: $.lines[2].candidates = []
+# SCHEDULE_CANDIDATES-DAG: $.lines[4].op = "tf.reshard"
 
-# SCHEDULE: details.candidates_available = true
-# SCHEDULE: details.sites.accepted_matmuls = 0
-# SCHEDULE: details.sites.matmuls = 1
-# SCHEDULE: details.sites.reshards = 3
-# SCHEDULE: details.sites.target = "nvidia.rtx_6000_ada"
+# RUN: verify %t.printed.py:SM89_E4M3_GEMM
 
 """An E4M3 GEMM for one sm_89 warp as plain HIR.
 

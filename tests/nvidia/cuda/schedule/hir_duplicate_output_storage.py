@@ -1,13 +1,13 @@
-# RUN: analyze %s:LoopOutputs --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
-# RUN: not lower %s:LoopOutputs --contracts 2>&1 | filecheck %s --check-prefix=REFUSAL
+# RUN: tilefoundry analyze %s:LoopOutputs %t.analysis1.json --memory --json
+# RUN: not tilefoundry schedule candidates %s:LoopOutputs %t.candidates1.json --json 2>&1 | filecheck %s --check-prefix=SCHEDULE_CANDIDATES
+# SCHEDULE_CANDIDATES: source has no unscheduled candidate site
+# SCHEDULE-DAG: $.functions[0].function_records.memory.peaks[2].memory_level = "smem"
+# SCHEDULE-DAG: $.functions[0].function_records.memory.peaks[2].peak_bytes = 8
 
-# SCHEDULE: details.candidates_available = false
-# SCHEDULE: details.candidates_refusal = "source has no unscheduled candidate site"
-# SCHEDULE: details.loop_reads_outside = true
-# SCHEDULE: details.rmem_peaks = {}
-# SCHEDULE: details.smem_peak = 8
+# RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=SCHEDULE --match-full-lines
+# RUN: not tilefoundry schedule finalize %s:LoopOutputs %t.finalized1.py 2>&1 | filecheck %s --check-prefix=REFUSAL
 
-# REFUSAL: {{^}}LoweringError: {{.*}}return leaf (2,) shares storage with another output
+# REFUSAL: {{^}}tilefoundry: error: {{.*}}return leaf (2,) shares storage with another output
 
 """Repeat an output leaf and reuse an induction name in a second loop."""
 

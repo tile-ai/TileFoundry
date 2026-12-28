@@ -1,8 +1,8 @@
-# RUN: not lower %s:UnalignedConstant 2>&1 | filecheck %s --check-prefix=ALIGNMENT
-# RUN: not lower %s:UnalignedRuntime 2>&1 | filecheck %s --check-prefix=ALIGNMENT
-# RUN: lower %s:AlignedRuntime > %t.aligned.py
+# RUN: not tilefoundry schedule finalize %s:UnalignedConstant %t.finalized1.py 2>&1 | filecheck %s --check-prefix=ALIGNMENT
+# RUN: not tilefoundry schedule finalize %s:UnalignedRuntime %t.finalized2.py 2>&1 | filecheck %s --check-prefix=ALIGNMENT
+# RUN: tilefoundry schedule finalize %s:AlignedRuntime %t.aligned.py
 # RUN: verify %t.aligned.py
-# ALIGNMENT: {{^}}LoweringError: {{.*}}TMA shared window element offset {{.*}} requires 128-byte alignment
+# ALIGNMENT: {{^}}tilefoundry: error: {{.*}}TMA shared window element offset {{.*}} requires 128-byte alignment
 
 from tilefoundry.dsl import *
 from tilefoundry_nvidia import cuda

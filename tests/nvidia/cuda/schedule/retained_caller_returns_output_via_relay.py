@@ -1,13 +1,11 @@
-# RUN: analyze %s --details allocations | filecheck %s --check-prefix=ALIASES --match-full-lines
+# RUN: tilefoundry analyze %s %t.analysis1.json --memory --json
+# RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=ALIASES --match-full-lines
 
-# ALIASES: details["InplaceOutputUpdate.gemm"].result.aliases = {}
-# ALIASES: details["InplaceOutputUpdate.update"].updated.address_alias.is_identity = true
-# ALIASES: details["InplaceOutputUpdate.update"].updated.address_alias.target = "out"
-# ALIASES: details["InplaceOutputUpdate.update"].updated.aliases.INSERT_SLICE[0].is_identity = true
-# ALIASES: details["InplaceOutputUpdate.update"].updated.aliases.INSERT_SLICE[0].target = "out_3"
-# ALIASES: functions[0].calls[0].memory.offsets[0] = {{[0-9]+}}
-# ALIASES: functions[2].calls[2].memory.buffer_bytes = null
-# ALIASES: functions[2].calls[2].memory.offsets = []
+# ALIASES-DAG: $.functions[0].calls[0].memory.offsets[0] = {{[0-9]+}}
+# ALIASES-DAG: $.functions[2].calls[2].memory.buffer_bytes = null
+# ALIASES-DAG: $.functions[2].calls[2].memory.offsets = []
+# ALIASES-DAG: $.functions[2].calls[2].memory.operands[0].name = "out"
+# ALIASES-DAG: $.functions[2].calls[2].memory.operands[3].write = 16
 
 """Return the output beside the callee update, reached through a relay."""
 

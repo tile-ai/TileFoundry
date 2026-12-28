@@ -1,25 +1,27 @@
-# RUN: analyze %s:FsdpGqaLoop | filecheck %s --check-prefix=CASE0 --match-full-lines
+# RUN: tilefoundry analyze %s:FsdpGqaLoop %t.analysis1.json --compute-cost --memory --roofline --performance --json
+# RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=CASE0 --match-full-lines
 # RUN: tilefoundry autodiff %s:FsdpGqaLoop %t.py --wrt x,wq,wk,wv,wo
 # RUN: as_script %t.py:FsdpGqaLoopForward %t.py:FsdpGqaLoopBackward > %t.reprinted.py
 # RUN: diff %t.py %t.reprinted.py
 # RUN: gradients %s:FsdpGqaLoop %t.py:FsdpGqaLoopForward %t.py:FsdpGqaLoopBackward --wrt x,wq,wk,wv,wo --rtol 0.0001 --atol 0.00001
 # RUN: roundtrip %t.py:FsdpGqaLoopForward
-# RUN: analyze %t.py:FsdpGqaLoopForward | filecheck %s --check-prefix=CASE0FORWARD --match-full-lines
+# RUN: tilefoundry analyze %t.py:FsdpGqaLoopForward %t.analysis2.json --compute-cost --memory --roofline --performance --json
+# RUN: json_facts %t.analysis2.json | filecheck %s --check-prefix=CASE0FORWARD --match-full-lines
 # RUN: roundtrip %t.py:FsdpGqaLoopBackward
-# RUN: analyze %t.py:FsdpGqaLoopBackward | filecheck %s --check-prefix=CASE0BACKWARD --match-full-lines
+# RUN: tilefoundry analyze %t.py:FsdpGqaLoopBackward %t.analysis3.json --compute-cost --memory --roofline --performance --json
+# RUN: json_facts %t.analysis3.json | filecheck %s --check-prefix=CASE0BACKWARD --match-full-lines
 
-# CASE0: allocation_over_bound = []
-# CASE0: functions[0].function_records.memory.peaks length = 2
-# CASE0: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE0: functions[0].function_records.memory.peaks[0].peak_bytes = 7296
-# CASE0: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
-# CASE0: functions[0].function_records.memory.peaks[1].peak_bytes = 0
+# CASE0: $.functions[0].function_records.memory.peaks length = 2
+# CASE0: $.functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE0: $.functions[0].function_records.memory.peaks[0].peak_bytes = 7296
+# CASE0: $.functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE0: $.functions[0].function_records.memory.peaks[1].peak_bytes = 0
 
-# CASE0FORWARD: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE0FORWARD: functions[0].function_records.memory.peaks[0].peak_bytes = 12928
+# CASE0FORWARD: $.functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE0FORWARD: $.functions[0].function_records.memory.peaks[0].peak_bytes = 12928
 
-# CASE0BACKWARD: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE0BACKWARD: functions[0].function_records.memory.peaks[0].peak_bytes = 15120
+# CASE0BACKWARD: $.functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE0BACKWARD: $.functions[0].function_records.memory.peaks[0].peak_bytes = 15120
 
 """Two FSDP attention layers in a loop on two H200s; repeat_interleave expands each K/V head.
 

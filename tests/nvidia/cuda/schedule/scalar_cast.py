@@ -1,8 +1,8 @@
-# RUN: lower %s:CastLoopIndex > %t.CastLoopIndex.py
+# RUN: tilefoundry schedule finalize %s:CastLoopIndex %t.CastLoopIndex.py
 # RUN: execute %t.CastLoopIndex.py:CastLoopIndex %s:ReferenceLoop --writes out
-# RUN: lower %s:CastMeshCoordinate > %t.CastMeshCoordinate.py
+# RUN: tilefoundry schedule finalize %s:CastMeshCoordinate %t.CastMeshCoordinate.py
 # RUN: execute %t.CastMeshCoordinate.py:CastMeshCoordinate %s:ReferenceCoordinate --writes out
-# RUN: lower %s:ReadMeshCoordinate > %t.ReadMeshCoordinate.py
+# RUN: tilefoundry schedule finalize %s:ReadMeshCoordinate %t.ReadMeshCoordinate.py
 # RUN: execute %t.ReadMeshCoordinate.py:ReadMeshCoordinate %s:ReferenceIntegerCoordinate --writes out
 
 """Use scalar casts of a loop index and a mesh coordinate as tensor operands."""

@@ -1,4 +1,4 @@
-# RUN: not lower %s:WgmmaDivergent 2>&1 | filecheck %s --check-prefix=SYNC0
+# RUN: not tilefoundry schedule finalize %s:WgmmaDivergent %t.finalized1.py 2>&1 | filecheck %s --check-prefix=SYNC0
 
 # SYNC0: collective step is needed inside loop '_j'
 """A chained WGMMA inside a loop whose trip count is the issuing warp.

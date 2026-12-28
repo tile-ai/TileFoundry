@@ -1,16 +1,23 @@
-# RUN: analyze %s:PersistentTileUnionCount --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
-# RUN: not lower %s:PersistentTileUnionCount --contracts 2>&1 | filecheck %s --check-prefix=REFUSAL
+# RUN: tilefoundry analyze %s:PersistentTileUnionCount %t.analysis1.json --memory --json
+# SCHEDULE_CANDIDATES-DAG: $.lines length = 1
+# RUN: tilefoundry schedule candidates %s:PersistentTileUnionCount %t.schedule.candidates.json --json
+# RUN: json_facts %t.schedule.candidates.json | filecheck %s --check-prefix=SCHEDULE_CANDIDATES --match-full-lines
+# SCHEDULE_CANDIDATES-DAG: $.target = "nvidia.h200_sxm"
+# SCHEDULE-DAG: $.functions[0].meshes[5].memory.peaks[1].memory_level = "rmem"
+# SCHEDULE-DAG: $.functions[0].meshes[5].memory.peaks[1].peak_bytes = 131072
+# SCHEDULE-DAG: $.functions[0].meshes[0].memory.peaks[0].memory_level = "rmem"
+# SCHEDULE-DAG: $.functions[0].meshes[0].memory.peaks[0].peak_bytes = 131072
+# SCHEDULE-DAG: $.functions[0].meshes[2].memory.peaks[0].memory_level = "rmem"
+# SCHEDULE-DAG: $.functions[0].meshes[2].memory.peaks[0].peak_bytes = 131072
+# SCHEDULE-DAG: $.functions[0].meshes[3].memory.peaks[0].memory_level = "rmem"
+# SCHEDULE-DAG: $.functions[0].meshes[3].memory.peaks[0].peak_bytes = 131072
+# SCHEDULE-DAG: $.functions[0].function_records.memory.peaks[2].memory_level = "smem"
+# SCHEDULE-DAG: $.functions[0].function_records.memory.peaks[2].peak_bytes = 163840
 
-# SCHEDULE: details.candidates_available = true
-# SCHEDULE: details.loop_reads_outside = true
-# SCHEDULE: details.rmem_peaks keys = ["thread@0:384#0", "thread@128:256#0", "thread@128:256#1", "thread@128:256#2"]
-# SCHEDULE: details.rmem_peaks["thread@0:384#0"] = 131072
-# SCHEDULE: details.rmem_peaks["thread@128:256#0"] = 131072
-# SCHEDULE: details.rmem_peaks["thread@128:256#1"] = 131072
-# SCHEDULE: details.rmem_peaks["thread@128:256#2"] = 131072
-# SCHEDULE: details.smem_peak = 163840
+# RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=SCHEDULE --match-full-lines
+# RUN: not tilefoundry schedule finalize %s:PersistentTileUnionCount %t.finalized1.py 2>&1 | filecheck %s --check-prefix=REFUSAL
 
-# REFUSAL: {{^}}Error: {{.*}}CopyAsyncTensor dst and CopyAsyncTensor dst reach one global element
+# REFUSAL: {{^}}tilefoundry: error: {{.*}}CopyAsyncTensor dst and CopyAsyncTensor dst reach one global element
 
 """Persistent split-K work rasterized in groups of 33 across 128 CTAs.
 

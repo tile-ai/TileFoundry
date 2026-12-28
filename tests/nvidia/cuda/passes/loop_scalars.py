@@ -1,4 +1,4 @@
-# RUN: lower %s:CountDown > %t.first.py
+# RUN: tilefoundry schedule finalize %s:CountDown %t.first.py
 # RUN: verify %t.first.py
 # RUN: as_script %t.first.py:CountDown > %t.second.py
 # RUN: as_script %t.second.py:CountDown > %t.third.py

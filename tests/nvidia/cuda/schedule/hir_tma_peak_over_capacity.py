@@ -1,14 +1,16 @@
-# RUN: analyze %s:TmaPeakOverCapacity --details schedule-sync | filecheck %s --check-prefix=SCHEDULE --match-full-lines
-# RUN: lower %s:TmaPeakOverCapacity --contracts > %t.lowered.py
+# RUN: tilefoundry analyze %s:TmaPeakOverCapacity %t.analysis1.json --memory --json
+# RUN: not tilefoundry schedule candidates %s:TmaPeakOverCapacity %t.candidates1.json --json 2>&1 | filecheck %s --check-prefix=SCHEDULE_CANDIDATES
+# SCHEDULE_CANDIDATES: source has no unscheduled candidate site
+# SCHEDULE-DAG: $.functions[0].function_records.memory.peaks[1].memory_level = "smem"
+# SCHEDULE-DAG: $.functions[0].function_records.memory.peaks[1].peak_bytes = 233472
+
+# RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=SCHEDULE --match-full-lines
+# RUN: tilefoundry schedule finalize %s:TmaPeakOverCapacity %t.lowered.py
+# RUN: verify %t.lowered.py
 # RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
 
-# SCHEDULE: details.candidates_available = false
-# SCHEDULE: details.candidates_refusal = "source has no unscheduled candidate site"
-# SCHEDULE: details.rmem_peaks = {}
-# SCHEDULE: details.smem_peak = 233472
-# SCHEDULE: details.sync_errors = []
-# SCHEDULE: functions[0].function_records.memory.errors length = 1
-# SCHEDULE: functions[0].function_records.memory.errors[0] = "smem peak 228.00KiB exceeds capacity 227.00KiB"
+# SCHEDULE-DAG: $.functions[0].function_records.memory.errors length = 1
+# SCHEDULE-DAG: $.functions[0].function_records.memory.errors[0] = "smem peak 228.00KiB exceeds capacity 227.00KiB"
 
 # LAUNCH: launch(round_trip,
 # LAUNCH-NOT: launch(

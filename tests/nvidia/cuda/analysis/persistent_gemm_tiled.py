@@ -1,41 +1,41 @@
-# RUN: analyze %s:PersistentGemmTiled.gemm --units 0,0:1,0 | filecheck %s --check-prefix=CASE0 --match-full-lines
+# RUN: tilefoundry analyze %s:PersistentGemmTiled.gemm %t.analysis1.json --compute-cost --memory --roofline --performance --json
+# RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=CASE0 --match-full-lines
+# RUN: json_facts %t.analysis1.json --key /source | filecheck %s --check-prefix=CASE0_SOURCE
+# CASE0_SOURCE: for mi in tf.tile(320 * cta.x, (320 * cta.x) + 320, 64):
+# CASE0_SOURCE: for ni in tf.tile(384 * cta.y, (384 * cta.y) + 384, 64):
+# CASE0_SOURCE: for ki in tf.tile(4096, 32):
+# CASE0_SOURCE: tf.insert_slice(out, {{[a-z_][a-z0-9_]*}}, (mi, ni))
 # RUN: as_script %s:PersistentGemmTiled | filecheck %s --check-prefix=START
 
 # START: for mi in tf.tile({{[0-9]+}} * cta.x,
 
-# CASE0: allocation_over_bound = []
-# CASE0: details["PersistentGemmTiled.gemm"].loops.ki.trips = 128
-# CASE0: details["PersistentGemmTiled.gemm"].loops.mi.trips = 5
-# CASE0: details["PersistentGemmTiled.gemm"].loops.ni.trips = 6
-# CASE0: details["PersistentGemmTiled.gemm"].writes.ni.out[0].disjoint = true
-# CASE0: details["PersistentGemmTiled.gemm"].writes.ni.out[0].precision = "exact"
-# CASE0: functions[0].calls[6]["compute-cost"].flops.bf16.per_unit[0] = 262144
-# CASE0: functions[0].calls[6].memory.operands[0].arg = 0
-# CASE0: functions[0].calls[6].memory.operands[0].name = "lhs"
-# CASE0: functions[0].calls[6].memory.operands[0].read = 4096
-# CASE0: functions[0].calls[6].memory.operands[0].type = "bf16[64,32] smem"
-# CASE0: functions[0].calls[6].memory.operands[0].write = 0
-# CASE0: functions[0].calls[6].memory.operands[1].arg = 1
-# CASE0: functions[0].calls[6].memory.operands[1].name = "rhs"
-# CASE0: functions[0].calls[6].memory.operands[1].read = 4096
-# CASE0: functions[0].calls[6].memory.operands[1].type = "bf16[32,64] smem"
-# CASE0: functions[0].calls[6].memory.operands[1].write = 0
-# CASE0: functions[0].calls[6].memory.operands[2].arg = "result"
-# CASE0: functions[0].calls[6].memory.operands[2].name = "product"
-# CASE0: functions[0].calls[6].memory.operands[2].read = 0
-# CASE0: functions[0].calls[6].memory.operands[2].type = "f32[64,64] rmem"
-# CASE0: functions[0].calls[6].memory.operands[2].write = 16384
-# CASE0: functions[0].calls[6].value = "product:{{[0-9]+}}"
-# CASE0: functions[0].function_records.memory.footprint.buffers.a.gmem.logical = 49152
-# CASE0: functions[0].function_records.memory.footprint.buffers.b.gmem.logical = 45056
-# CASE0: functions[0].function_records.memory.footprint.precision = "exact"
-# CASE0: functions[0].function_records.memory.peaks length = 3
-# CASE0: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE0: functions[0].function_records.memory.peaks[0].peak_bytes = 130940928
-# CASE0: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
-# CASE0: functions[0].function_records.memory.peaks[1].peak_bytes = 32768
-# CASE0: functions[0].function_records.memory.peaks[2].memory_level = "smem"
-# CASE0: functions[0].function_records.memory.peaks[2].peak_bytes = 8192
+# CASE0: $.functions[0].calls[6]["compute-cost"].flops.bf16.per_unit[0] = 262144
+# CASE0: $.functions[0].calls[6].memory.operands[0].arg = 0
+# CASE0: $.functions[0].calls[6].memory.operands[0].name = "lhs"
+# CASE0: $.functions[0].calls[6].memory.operands[0].read = 4096
+# CASE0: $.functions[0].calls[6].memory.operands[0].type = "bf16[64,32] smem"
+# CASE0: $.functions[0].calls[6].memory.operands[0].write = 0
+# CASE0: $.functions[0].calls[6].memory.operands[1].arg = 1
+# CASE0: $.functions[0].calls[6].memory.operands[1].name = "rhs"
+# CASE0: $.functions[0].calls[6].memory.operands[1].read = 4096
+# CASE0: $.functions[0].calls[6].memory.operands[1].type = "bf16[32,64] smem"
+# CASE0: $.functions[0].calls[6].memory.operands[1].write = 0
+# CASE0: $.functions[0].calls[6].memory.operands[2].arg = "result"
+# CASE0: $.functions[0].calls[6].memory.operands[2].name = "product"
+# CASE0: $.functions[0].calls[6].memory.operands[2].read = 0
+# CASE0: $.functions[0].calls[6].memory.operands[2].type = "f32[64,64] rmem"
+# CASE0: $.functions[0].calls[6].memory.operands[2].write = 16384
+# CASE0: $.functions[0].calls[6].value = "product:{{[0-9]+}}"
+# CASE0: $.functions[0].function_records.memory.footprint.buffers.a.gmem.logical = 49152
+# CASE0: $.functions[0].function_records.memory.footprint.buffers.b.gmem.logical = 45056
+# CASE0: $.functions[0].function_records.memory.footprint.precision = "exact"
+# CASE0: $.functions[0].function_records.memory.peaks length = 3
+# CASE0: $.functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE0: $.functions[0].function_records.memory.peaks[0].peak_bytes = 130940928
+# CASE0: $.functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE0: $.functions[0].function_records.memory.peaks[1].peak_bytes = 32768
+# CASE0: $.functions[0].function_records.memory.peaks[2].memory_level = "smem"
+# CASE0: $.functions[0].function_records.memory.peaks[2].peak_bytes = 8192
 
 """Persistent GEMM with a two-dimensional rectangular CTA schedule."""
 

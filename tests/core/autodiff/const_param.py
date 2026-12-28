@@ -1,6 +1,6 @@
-# RUN: not differentiate %s --wrt w 2>&1 | filecheck %s --check-prefix=REFUSED3
+# RUN: not tilefoundry autodiff %s --wrt w 2>&1 | filecheck %s --check-prefix=REFUSED3
 
-# REFUSED3: {{^}}ValueError: {{.*}}wrt 'w' is a ConstTensor
+# REFUSED3: {{^}}tilefoundry: error: {{.*}}wrt 'w' is a ConstTensor
 """A ConstTensor weight: a constant, so it has no gradient."""
 
 from tilefoundry.dsl import *

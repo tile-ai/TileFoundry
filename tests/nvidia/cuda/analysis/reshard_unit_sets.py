@@ -1,81 +1,88 @@
-# RUN: analyze %s:OneToAll --cli-source %s:OneToAll | filecheck %s --check-prefix=CASE0 --match-full-lines
+# RUN: tilefoundry analyze %s:OneToAll %t.analysis1.json --compute-cost --memory --roofline --performance --json
+# RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=CASE0 --match-full-lines
 
-# RUN: analyze %s:SameUnits | filecheck %s --check-prefix=ROUTE0 --match-full-lines
+# RUN: tilefoundry analyze %s:SameUnits %t.analysis2.json --compute-cost --memory --roofline --performance --json
+# RUN: json_facts %t.analysis2.json | filecheck %s --check-prefix=ROUTE0 --match-full-lines
 
-# RUN: analyze %s:AllToOne | filecheck %s --check-prefix=ROUTE1 --match-full-lines
+# RUN: tilefoundry analyze %s:AllToOne %t.analysis3.json --compute-cost --memory --roofline --performance --json
+# RUN: json_facts %t.analysis3.json | filecheck %s --check-prefix=ROUTE1 --match-full-lines
 
-# RUN: analyze %s:SplitToBroadcast | filecheck %s --check-prefix=ROUTE2 --match-full-lines
+# RUN: tilefoundry analyze %s:SplitToBroadcast %t.analysis4.json --compute-cost --memory --roofline --performance --json
+# RUN: json_facts %t.analysis4.json | filecheck %s --check-prefix=ROUTE2 --match-full-lines
 
-# RUN: analyze %s:OneToAll | filecheck %s --check-prefix=ROUTE3 --match-full-lines
+# RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=ROUTE3 --match-full-lines
 
-# RUN: analyze %s:ShiftedPair | filecheck %s --check-prefix=ROUTE4 --match-full-lines
+# RUN: tilefoundry analyze %s:ShiftedPair %t.analysis5.json --compute-cost --memory --roofline --performance --json
+# RUN: json_facts %t.analysis5.json | filecheck %s --check-prefix=ROUTE4 --match-full-lines
 
-# RUN: analyze %s:SplitToDisjointPair | filecheck %s --check-prefix=ROUTE5 --match-full-lines
+# RUN: tilefoundry analyze %s:SplitToDisjointPair %t.analysis6.json --compute-cost --memory --roofline --performance --json
+# RUN: json_facts %t.analysis6.json | filecheck %s --check-prefix=ROUTE5 --match-full-lines
 
-# RUN: analyze %s:StageColumns | filecheck %s --check-prefix=ROUTE6 --match-full-lines
+# RUN: tilefoundry analyze %s:StageColumns %t.analysis7.json --compute-cost --memory --roofline --performance --json
+# RUN: json_facts %t.analysis7.json | filecheck %s --check-prefix=ROUTE6 --match-full-lines
 
-# RUN: analyze %s:ScaledHandoff | filecheck %s --check-prefix=ROUTE7 --match-full-lines
+# RUN: tilefoundry analyze %s:ScaledHandoff %t.analysis8.json --compute-cost --memory --roofline --performance --json
+# RUN: json_facts %t.analysis8.json | filecheck %s --check-prefix=ROUTE7 --match-full-lines
 
-# ROUTE7: functions[0].calls[1].memory.communication.gpu.logical.read = 128
-# ROUTE7: functions[0].calls[1].memory.communication.gpu.per_unit[0].read = 128
-# ROUTE7: functions[0].calls[1].memory.communication.gpu.total.read = 128
-# ROUTE7: functions[0].calls[1].memory.traffic.gmem.logical.read = 128
-# ROUTE7: functions[0].calls[1].memory.traffic.gmem.per_unit[0].read = 128
-# ROUTE7: functions[0].calls[1].memory.traffic.gmem.total.read = 128
-# ROUTE7: functions[0].calls[1].value = "moved:{{[0-9]+}}"
+# ROUTE7: $.functions[0].calls[1].memory.communication.gpu.logical.read = 128
+# ROUTE7: $.functions[0].calls[1].memory.communication.gpu.per_unit[0].read = 128
+# ROUTE7: $.functions[0].calls[1].memory.communication.gpu.total.read = 128
+# ROUTE7: $.functions[0].calls[1].memory.traffic.gmem.logical.read = 128
+# ROUTE7: $.functions[0].calls[1].memory.traffic.gmem.per_unit[0].read = 128
+# ROUTE7: $.functions[0].calls[1].memory.traffic.gmem.total.read = 128
+# ROUTE7: $.functions[0].calls[1].value = "moved:{{[0-9]+}}"
 
-# ROUTE6: functions[0].calls[0].memory.communication.gpu.logical.read = 256
-# ROUTE6: functions[0].calls[0].memory.communication.gpu.per_unit[0].read = 128
-# ROUTE6: functions[0].calls[0].memory.communication.gpu.total.read = 256
-# ROUTE6: functions[0].calls[0].memory.traffic.gmem.logical.read = 128
-# ROUTE6: functions[0].calls[0].memory.traffic.gmem.per_unit[0].read = 128
-# ROUTE6: functions[0].calls[0].memory.traffic.gmem.total.read = 256
-# ROUTE6: functions[0].calls[0].value = "{{v[0-9]+}}:{{[0-9]+}}"
+# ROUTE6: $.functions[0].calls[0].memory.communication.gpu.logical.read = 256
+# ROUTE6: $.functions[0].calls[0].memory.communication.gpu.per_unit[0].read = 128
+# ROUTE6: $.functions[0].calls[0].memory.communication.gpu.total.read = 256
+# ROUTE6: $.functions[0].calls[0].memory.traffic.gmem.logical.read = 128
+# ROUTE6: $.functions[0].calls[0].memory.traffic.gmem.per_unit[0].read = 128
+# ROUTE6: $.functions[0].calls[0].memory.traffic.gmem.total.read = 256
+# ROUTE6: $.functions[0].calls[0].value = "{{v[0-9]+}}:{{[0-9]+}}"
 
-# ROUTE5: functions[0].calls[0].memory.communication.gpu.logical.read = 128
-# ROUTE5: functions[0].calls[0].memory.communication.gpu.per_unit[0].read = 64
-# ROUTE5: functions[0].calls[0].memory.communication.gpu.total.read = 128
-# ROUTE5: functions[0].calls[0].memory.traffic.gmem.logical.read = 128
-# ROUTE5: functions[0].calls[0].memory.traffic.gmem.per_unit[0].read = 64
-# ROUTE5: functions[0].calls[0].memory.traffic.gmem.total.read = 128
-# ROUTE5: functions[0].calls[0].value = "{{v[0-9]+}}:{{[0-9]+}}"
+# ROUTE5: $.functions[0].calls[0].memory.communication.gpu.logical.read = 128
+# ROUTE5: $.functions[0].calls[0].memory.communication.gpu.per_unit[0].read = 64
+# ROUTE5: $.functions[0].calls[0].memory.communication.gpu.total.read = 128
+# ROUTE5: $.functions[0].calls[0].memory.traffic.gmem.logical.read = 128
+# ROUTE5: $.functions[0].calls[0].memory.traffic.gmem.per_unit[0].read = 64
+# ROUTE5: $.functions[0].calls[0].memory.traffic.gmem.total.read = 128
+# ROUTE5: $.functions[0].calls[0].value = "{{v[0-9]+}}:{{[0-9]+}}"
 
-# ROUTE4: functions[0].calls[0].memory.communication.gpu.logical.read = 128
-# ROUTE4: functions[0].calls[0].memory.communication.gpu.per_unit[0].read = 128
-# ROUTE4: functions[0].calls[0].memory.communication.gpu.total.read = 128
-# ROUTE4: functions[0].calls[0].memory.traffic.gmem.logical.read = 128
-# ROUTE4: functions[0].calls[0].memory.traffic.gmem.per_unit[0].read = 128
-# ROUTE4: functions[0].calls[0].memory.traffic.gmem.total.read = 128
-# ROUTE4: functions[0].calls[0].value = "{{v[0-9]+}}:{{[0-9]+}}"
+# ROUTE4: $.functions[0].calls[0].memory.communication.gpu.logical.read = 128
+# ROUTE4: $.functions[0].calls[0].memory.communication.gpu.per_unit[0].read = 128
+# ROUTE4: $.functions[0].calls[0].memory.communication.gpu.total.read = 128
+# ROUTE4: $.functions[0].calls[0].memory.traffic.gmem.logical.read = 128
+# ROUTE4: $.functions[0].calls[0].memory.traffic.gmem.per_unit[0].read = 128
+# ROUTE4: $.functions[0].calls[0].memory.traffic.gmem.total.read = 128
+# ROUTE4: $.functions[0].calls[0].value = "{{v[0-9]+}}:{{[0-9]+}}"
 
-# ROUTE3: functions[0].calls[0].memory.communication.gpu.logical.read = 384
-# ROUTE3: functions[0].calls[0].memory.communication.gpu.per_unit[0].read = 128
-# ROUTE3: functions[0].calls[0].memory.communication.gpu.total.read = 384
-# ROUTE3: functions[0].calls[0].memory.traffic.gmem.logical.read = 128
-# ROUTE3: functions[0].calls[0].memory.traffic.gmem.per_unit[0].read = 128
-# ROUTE3: functions[0].calls[0].memory.traffic.gmem.total.read = 384
-# ROUTE3: functions[0].calls[0].value = "{{v[0-9]+}}:{{[0-9]+}}"
+# ROUTE3: $.functions[0].calls[0].memory.communication.gpu.logical.read = 384
+# ROUTE3: $.functions[0].calls[0].memory.communication.gpu.per_unit[0].read = 128
+# ROUTE3: $.functions[0].calls[0].memory.communication.gpu.total.read = 384
+# ROUTE3: $.functions[0].calls[0].memory.traffic.gmem.logical.read = 128
+# ROUTE3: $.functions[0].calls[0].memory.traffic.gmem.per_unit[0].read = 128
+# ROUTE3: $.functions[0].calls[0].memory.traffic.gmem.total.read = 384
+# ROUTE3: $.functions[0].calls[0].value = "{{v[0-9]+}}:{{[0-9]+}}"
 
-# ROUTE2: functions[0].calls[0].memory.communication.gpu.logical.read = 96
-# ROUTE2: functions[0].calls[0].memory.communication.gpu.per_unit[0].read = 96
-# ROUTE2: functions[0].calls[0].memory.communication.gpu.total.read = 384
-# ROUTE2: functions[0].calls[0].memory.traffic.gmem.logical.read = 128
-# ROUTE2: functions[0].calls[0].memory.traffic.gmem.per_unit[0].read = 32
-# ROUTE2: functions[0].calls[0].memory.traffic.gmem.total.read = 128
-# ROUTE2: functions[0].calls[0].value = "{{v[0-9]+}}:{{[0-9]+}}"
+# ROUTE2: $.functions[0].calls[0].memory.communication.gpu.logical.read = 96
+# ROUTE2: $.functions[0].calls[0].memory.communication.gpu.per_unit[0].read = 96
+# ROUTE2: $.functions[0].calls[0].memory.communication.gpu.total.read = 384
+# ROUTE2: $.functions[0].calls[0].memory.traffic.gmem.logical.read = 128
+# ROUTE2: $.functions[0].calls[0].memory.traffic.gmem.per_unit[0].read = 32
+# ROUTE2: $.functions[0].calls[0].memory.traffic.gmem.total.read = 128
+# ROUTE2: $.functions[0].calls[0].value = "{{v[0-9]+}}:{{[0-9]+}}"
 
-# ROUTE1: functions[0].calls[0].memory.communication = {}
-# ROUTE1: functions[0].calls[0].memory.traffic = {}
-# ROUTE1: functions[0].calls[0].value = "{{v[0-9]+}}:{{[0-9]+}}"
+# ROUTE1: $.functions[0].calls[0].memory.communication = {}
+# ROUTE1: $.functions[0].calls[0].memory.traffic = {}
+# ROUTE1: $.functions[0].calls[0].value = "{{v[0-9]+}}:{{[0-9]+}}"
 
-# ROUTE0: functions[0].calls[0].memory.communication = {}
-# ROUTE0: functions[0].calls[0].memory.traffic = {}
-# ROUTE0: functions[0].calls[0].value = "{{v[0-9]+}}:{{[0-9]+}}"
+# ROUTE0: $.functions[0].calls[0].memory.communication = {}
+# ROUTE0: $.functions[0].calls[0].memory.traffic = {}
+# ROUTE0: $.functions[0].calls[0].value = "{{v[0-9]+}}:{{[0-9]+}}"
 
-# CASE0: allocation_over_bound = []
-# CASE0: functions[0].function_records.memory.peaks length = 1
-# CASE0: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE0: functions[0].function_records.memory.peaks[0].peak_bytes = 256
+# CASE0: $.functions[0].function_records.memory.peaks length = 1
+# CASE0: $.functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE0: $.functions[0].function_records.memory.peaks[0].peak_bytes = 256
 
 """One Reshard per way the units holding a value can change, on four GPUs."""
 

@@ -1,7 +1,11 @@
-# RUN: analyze %s:Direct.pick --dim n=128 --cli-source %s:Direct.pick | filecheck %s --check-prefix=CASE0 --match-full-lines
-# RUN: analyze %s:Direct.run --dim n=128 --cli-source %s:Direct.run | filecheck %s --check-prefix=CASE1 --match-full-lines
-# RUN: analyze %s:ToCallee.pick --dim n=128 --cli-source %s:ToCallee.pick | filecheck %s --check-prefix=CASE2 --match-full-lines
-# RUN: analyze %s:ToCallee.run --dim n=128 --cli-source %s:ToCallee.run | filecheck %s --check-prefix=CASE3 --match-full-lines
+# RUN: tilefoundry analyze %s:Direct.pick %t.analysis1.json --compute-cost --memory --roofline --performance --json --dim n=128
+# RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=CASE0 --match-full-lines
+# RUN: tilefoundry analyze %s:Direct.run %t.analysis2.json --compute-cost --memory --roofline --performance --json --dim n=128
+# RUN: json_facts %t.analysis2.json | filecheck %s --check-prefix=CASE1 --match-full-lines
+# RUN: tilefoundry analyze %s:ToCallee.pick %t.analysis3.json --compute-cost --memory --roofline --performance --json --dim n=128
+# RUN: json_facts %t.analysis3.json | filecheck %s --check-prefix=CASE2 --match-full-lines
+# RUN: tilefoundry analyze %s:ToCallee.run %t.analysis4.json --compute-cost --memory --roofline --performance --json --dim n=128
+# RUN: json_facts %t.analysis4.json | filecheck %s --check-prefix=CASE3 --match-full-lines
 # RUN: tilefoundry analyze %s:ToCallee.run --dim n=64 | filecheck %s --check-prefix=SMALL
 # RUN: tilefoundry analyze %s:ToCallee.run --dim n=512 | filecheck %s --check-prefix=LARGE
 
@@ -16,33 +20,29 @@
 # LARGE-NEXT: [[TRIPLE:v[0-9]+]] = tf.add([[PAIR]], xs)
 # LARGE-NEXT: = tf.reshard([[TRIPLE]],
 
-# CASE0: allocation_over_bound = []
-# CASE0: functions[0].function_records.memory.peaks length = 2
-# CASE0: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE0: functions[0].function_records.memory.peaks[0].peak_bytes = 1024
-# CASE0: functions[0].function_records.memory.peaks[1].memory_level = "smem"
-# CASE0: functions[0].function_records.memory.peaks[1].peak_bytes = 128
+# CASE0: $.functions[0].function_records.memory.peaks length = 2
+# CASE0: $.functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE0: $.functions[0].function_records.memory.peaks[0].peak_bytes = 1024
+# CASE0: $.functions[0].function_records.memory.peaks[1].memory_level = "smem"
+# CASE0: $.functions[0].function_records.memory.peaks[1].peak_bytes = 128
 
-# CASE1: allocation_over_bound = []
-# CASE1: functions[0].function_records.memory.peaks length = 2
-# CASE1: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE1: functions[0].function_records.memory.peaks[0].peak_bytes = 1024
-# CASE1: functions[0].function_records.memory.peaks[1].memory_level = "smem"
-# CASE1: functions[0].function_records.memory.peaks[1].peak_bytes = 128
+# CASE1: $.functions[0].function_records.memory.peaks length = 2
+# CASE1: $.functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE1: $.functions[0].function_records.memory.peaks[0].peak_bytes = 1024
+# CASE1: $.functions[0].function_records.memory.peaks[1].memory_level = "smem"
+# CASE1: $.functions[0].function_records.memory.peaks[1].peak_bytes = 128
 
-# CASE2: allocation_over_bound = []
-# CASE2: functions[0].function_records.memory.peaks length = 2
-# CASE2: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE2: functions[0].function_records.memory.peaks[0].peak_bytes = 1024
-# CASE2: functions[0].function_records.memory.peaks[1].memory_level = "smem"
-# CASE2: functions[0].function_records.memory.peaks[1].peak_bytes = 128
+# CASE2: $.functions[0].function_records.memory.peaks length = 2
+# CASE2: $.functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE2: $.functions[0].function_records.memory.peaks[0].peak_bytes = 1024
+# CASE2: $.functions[0].function_records.memory.peaks[1].memory_level = "smem"
+# CASE2: $.functions[0].function_records.memory.peaks[1].peak_bytes = 128
 
-# CASE3: allocation_over_bound = []
-# CASE3: functions[0].function_records.memory.peaks length = 2
-# CASE3: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE3: functions[0].function_records.memory.peaks[0].peak_bytes = 1024
-# CASE3: functions[0].function_records.memory.peaks[1].memory_level = "smem"
-# CASE3: functions[0].function_records.memory.peaks[1].peak_bytes = 128
+# CASE3: $.functions[0].function_records.memory.peaks length = 2
+# CASE3: $.functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE3: $.functions[0].function_records.memory.peaks[0].peak_bytes = 1024
+# CASE3: $.functions[0].function_records.memory.peaks[1].memory_level = "smem"
+# CASE3: $.functions[0].function_records.memory.peaks[1].peak_bytes = 128
 
 """A dispatch on a callee: check and analyze both select its implementation."""
 

@@ -1,12 +1,12 @@
-# RUN: analyze %s:LoopCarryFromParam --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
-# RUN: lower %s:LoopCarryFromParam --contracts > %t.lowered.py
-# RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
+# RUN: tilefoundry schedule finalize %s:LoopCarryFromParam %t.lowered.py
+# RUN: not tilefoundry schedule candidates %s:LoopCarryFromParam %t.candidates1.json --json 2>&1 | filecheck %s --check-prefix=SCHEDULE_CANDIDATES
+# SCHEDULE_CANDIDATES: source has no unscheduled candidate site
+# RUN: tilefoundry analyze %s:LoopCarryFromParam %t.memory.json --memory --json
+# RUN: json_facts %t.memory.json | filecheck %s --check-prefix=SCHEDULE --match-full-lines
+# SCHEDULE-NOT: $.functions[0].function_records.memory.peaks[{{[0-9]+}}].memory_level = "smem"
 
-# SCHEDULE: details.candidates_available = false
-# SCHEDULE: details.candidates_refusal = "source has no unscheduled candidate site"
-# SCHEDULE: details.loop_reads_outside = true
-# SCHEDULE: details.rmem_peaks = {}
-# SCHEDULE: details.smem_peak = null
+# RUN: verify %t.lowered.py
+# RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
 
 """Give a carry initialized from a function parameter its own writable buffer.
 

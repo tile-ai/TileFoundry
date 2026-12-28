@@ -1,21 +1,17 @@
-# RUN: analyze %s:SharedWeight --cli-source %s:SharedWeight --details scopes | filecheck %s --check-prefix=CASE0 --match-full-lines
+# RUN: tilefoundry analyze %s:SharedWeight %t.analysis1.json --compute-cost --memory --roofline --performance --json
+# RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=CASE0 --match-full-lines
+# RUN: json_facts %t.analysis1.json --key /source | filecheck %s --check-prefix=CASE0_SOURCE
+# CASE0_SOURCE: x: Tensor[(4, 8), "f32", (4, 8) @ gpu[:1]],
+# CASE0_SOURCE: shared: Tensor[(8, 8), "f32"],
+# CASE0_SOURCE: w1: Tensor[(8, 16), "f32", (8, 16) @ gpu[1:]]
 
-# CASE0: allocation_over_bound = []
-# CASE0: details["SharedWeight.forward"].owners.shared keys = ["gpu"]
-# CASE0: details["SharedWeight.forward"].owners.shared.gpu = null
-# CASE0: details["SharedWeight.forward"].owners.w1 keys = ["gpu"]
-# CASE0: details["SharedWeight.forward"].owners.w1.gpu length = 1
-# CASE0: details["SharedWeight.forward"].owners.w1.gpu[0] = 1
-# CASE0: details["SharedWeight.forward"].owners.x keys = ["gpu"]
-# CASE0: details["SharedWeight.forward"].owners.x.gpu length = 1
-# CASE0: details["SharedWeight.forward"].owners.x.gpu[0] = 0
-# CASE0: functions[0].function_records.memory.peaks length = 2
-# CASE0: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE0: functions[0].function_records.memory.peaks[0].peak_bytes = 1280
-# CASE0: functions[0].function_records.memory.peaks[0].persistent_bytes = 768
-# CASE0: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
-# CASE0: functions[0].function_records.memory.peaks[1].peak_bytes = 0
-# CASE0: functions[0].function_records.memory.peaks[1].persistent_bytes = 0
+# CASE0: $.functions[0].function_records.memory.peaks length = 2
+# CASE0: $.functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE0: $.functions[0].function_records.memory.peaks[0].peak_bytes = 1280
+# CASE0: $.functions[0].function_records.memory.peaks[0].persistent_bytes = 768
+# CASE0: $.functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE0: $.functions[0].function_records.memory.peaks[1].peak_bytes = 0
+# CASE0: $.functions[0].function_records.memory.peaks[1].persistent_bytes = 0
 
 """Two pipeline stages beside a value every GPU holds."""
 

@@ -1,13 +1,15 @@
 # REQUIRES: sm89
 # RUN: execute %s:Sm89SubmeshSliceInSibling
-# RUN: analyze %s:SubmeshSliceInSibling --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
-# RUN: lower %s:SubmeshSliceInSibling --contracts > %t.lowered.py
-# RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
+# RUN: not tilefoundry schedule candidates %s:SubmeshSliceInSibling %t.candidates1.json --json 2>&1 | filecheck %s --check-prefix=SCHEDULE_CANDIDATES
+# SCHEDULE_CANDIDATES: source has no unscheduled candidate site
+# SCHEDULE-DAG: $.functions[0].function_records.memory.peaks[2].memory_level = "smem"
+# SCHEDULE-DAG: $.functions[0].function_records.memory.peaks[2].peak_bytes = 32
 
-# SCHEDULE: details.candidates_available = false
-# SCHEDULE: details.candidates_refusal = "source has no unscheduled candidate site"
-# SCHEDULE: details.rmem_peaks = {}
-# SCHEDULE: details.smem_peak = 32
+# RUN: tilefoundry analyze %s:SubmeshSliceInSibling %t.analysis1.json --memory --json
+# RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=SCHEDULE --match-full-lines
+# RUN: tilefoundry schedule finalize %s:SubmeshSliceInSibling %t.lowered.py
+# RUN: verify %t.lowered.py
+# RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
 
 """A shared slice produced in one thread submesh remains usable in its sibling."""
 from dataclasses import replace as _replace_target

@@ -1,6 +1,6 @@
-# RUN: not differentiate %s:Stack --wrt x --recompute Stack.layers.1:h 2>&1 | filecheck %s --check-prefix=REFUSED32
+# RUN: not tilefoundry autodiff %s:Stack --wrt x --recompute Stack.layers.1:h 2>&1 | filecheck %s --check-prefix=REFUSED32
 
-# REFUSED32: {{^}}ValueError: {{.*}}'layers_0' is already a name in 'Stack'
+# REFUSED32: {{^}}tilefoundry: error: {{.*}}'layers_0' is already a name in 'Stack'
 """A function of the root already has the name of the first segment of its ModuleList."""
 
 from tilefoundry.dsl import *

@@ -1,9 +1,11 @@
-# RUN: analyze %s --details allocations | filecheck %s --check-prefix=ALIASES --match-full-lines
+# RUN: tilefoundry analyze %s %t.analysis1.json --memory --json
+# RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=ALIASES --match-full-lines
+# RUN: json_facts %t.analysis1.json --key /source | filecheck %s --check-prefix=ALIASES_SOURCE
+# ALIASES_SOURCE: [[VIEW:[a-zA-Z_][a-zA-Z_0-9]*]] = out[1:2, :]
+# ALIASES_SOURCE: return [[VIEW]]
 
-# ALIASES: details["InplaceOutputUpdate.gemm"].result.address_alias.relation = "{ [i0 = 0, i1] -> [o0 = 1, o1 = i1] : 0 <= i1 <= 3 }"
-# ALIASES: details["InplaceOutputUpdate.gemm"].result.address_alias.target = "out"
-# ALIASES: functions[0].calls[0].memory.buffer_bytes = null
-# ALIASES: functions[0].calls[0].memory.offsets = []
+# ALIASES: $.functions[0].calls[0].memory.buffer_bytes = null
+# ALIASES: $.functions[0].calls[0].memory.offsets = []
 
 """Return a window of the output parameter from a callee, and use it again in the caller."""
 

@@ -1,4 +1,4 @@
-# RUN: evaluate %s:Training %s:Reference --normal --rtol 0.0000013 --atol 0.00001
+# RUN: evaluate %s:Training %s:Reference --rtol 0.0000013 --atol 0.00001
 
 """A training step written by hand around a generated forward and backward (D27)."""
 
@@ -24,6 +24,7 @@ class Training:
 
     @func
     def step(x: Tensor[(4, 3), "f32"], w: Tensor[(3, 3), "f32"], target: Tensor[(4, 3), "f32"]):
+        x, w, target = x * 0.19, w * 0.17, target * 0.23
         y, saved = layer(x, w)
         error = y - target
         loss = tf.reduce(error * error, axes=(0, 1), kind=ReduceKind.SUM, keepdim=False)
@@ -35,6 +36,7 @@ class Training:
 class Reference:
     @func
     def step(x: Tensor[(4, 3), "f32"], w: Tensor[(3, 3), "f32"], target: Tensor[(4, 3), "f32"]):
+        x, w, target = x * 0.19, w * 0.17, target * 0.23
         h = tf.matmul(x, w)
         decay = tf.exp(-h)
         error = h * decay - target

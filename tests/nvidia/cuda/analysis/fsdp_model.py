@@ -1,27 +1,29 @@
-# RUN: analyze %s:FsdpModel | filecheck %s --check-prefix=CASE0 --match-full-lines
+# RUN: tilefoundry analyze %s:FsdpModel %t.analysis1.json --compute-cost --memory --roofline --performance --json
+# RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=CASE0 --match-full-lines
 # RUN: tilefoundry autodiff %s:FsdpModel %t.py --wrt we,q1,k1,v1,o1,u1,d1,q2,k2,v2,o2,u2,d2,wh
 # RUN: as_script %t.py:FsdpModelForward %t.py:FsdpModelBackward > %t.reprinted.py
 # RUN: diff %t.py %t.reprinted.py
 # RUN: gradients %s:FsdpModel %t.py:FsdpModelForward %t.py:FsdpModelBackward --wrt we,q1,k1,v1,o1,u1,d1,q2,k2,v2,o2,u2,d2,wh --rtol 0.0001 --atol 0.00001
 # RUN: roundtrip %t.py:FsdpModelForward
-# RUN: analyze %t.py:FsdpModelForward | filecheck %s --check-prefix=CASE0FORWARD --match-full-lines
+# RUN: tilefoundry analyze %t.py:FsdpModelForward %t.analysis2.json --compute-cost --memory --roofline --performance --json
+# RUN: json_facts %t.analysis2.json | filecheck %s --check-prefix=CASE0FORWARD --match-full-lines
 # RUN: roundtrip %t.py:FsdpModelBackward
-# RUN: analyze %t.py:FsdpModelBackward | filecheck %s --check-prefix=CASE0BACKWARD --match-full-lines
+# RUN: tilefoundry analyze %t.py:FsdpModelBackward %t.analysis3.json --compute-cost --memory --roofline --performance --json
+# RUN: json_facts %t.analysis3.json | filecheck %s --check-prefix=CASE0BACKWARD --match-full-lines
 
-# CASE0: allocation_over_bound = []
-# CASE0: functions[0].function_records.memory.peaks length = 2
-# CASE0: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE0: functions[0].function_records.memory.peaks[0].peak_bytes = 40704
-# CASE0: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
-# CASE0: functions[0].function_records.memory.peaks[1].peak_bytes = 0
+# CASE0: $.functions[0].function_records.memory.peaks length = 2
+# CASE0: $.functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE0: $.functions[0].function_records.memory.peaks[0].peak_bytes = 40704
+# CASE0: $.functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE0: $.functions[0].function_records.memory.peaks[1].peak_bytes = 0
 
-# CASE0FORWARD: functions[0].calls[2].callee = "FsdpModelForward.block"
-# CASE0FORWARD: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE0FORWARD: functions[0].function_records.memory.peaks[0].peak_bytes = 164096
+# CASE0FORWARD: $.functions[0].calls[2].callee = "FsdpModelForward.block"
+# CASE0FORWARD: $.functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE0FORWARD: $.functions[0].function_records.memory.peaks[0].peak_bytes = 164096
 
-# CASE0BACKWARD: functions[0].calls[74].callee = "FsdpModelBackward.block"
-# CASE0BACKWARD: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE0BACKWARD: functions[0].function_records.memory.peaks[0].peak_bytes = 187792
+# CASE0BACKWARD: $.functions[0].calls[74].callee = "FsdpModelBackward.block"
+# CASE0BACKWARD: $.functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE0BACKWARD: $.functions[0].function_records.memory.peaks[0].peak_bytes = 187792
 
 """The examples/fsdp_training model on two H200s: embedding, two GQA blocks, head, cross entropy.
 

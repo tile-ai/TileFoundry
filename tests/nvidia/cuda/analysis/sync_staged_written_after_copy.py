@@ -1,6 +1,7 @@
 # REQUIRES: sm89
 # RUN: execute %s:WrittenAfterCopy %s:ReferenceWrittenAfterCopy
-# RUN: lower %s:WrittenAfterCopy | filecheck %s --check-prefix=SYNC8 --strict-whitespace --match-full-lines
+# RUN: tilefoundry schedule finalize %s:WrittenAfterCopy %t.finalized1.py
+# RUN: filecheck %s --check-prefix=SYNC8 --strict-whitespace --match-full-lines --input-file %t.finalized1.py
 
 # SYNC8:    def rows({{.*}}
 # SYNC8:        with Mesh((Topology("cta", 1),), layout=(1,), names=("block",)) as cta:

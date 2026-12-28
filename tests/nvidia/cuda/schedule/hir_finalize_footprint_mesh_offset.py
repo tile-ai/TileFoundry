@@ -1,14 +1,19 @@
-# RUN: analyze %s:FootprintMeshCoord --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
-# RUN: not lower %s:FootprintMeshCoord --contracts 2>&1 | filecheck %s --check-prefix=REFUSAL
+# RUN: tilefoundry analyze %s:FootprintMeshCoord %t.analysis1.json --memory --json
+# SCHEDULE_CANDIDATES-DAG: $.lines length = 2
+# RUN: tilefoundry schedule candidates %s:FootprintMeshCoord %t.schedule.candidates.json --json
+# RUN: json_facts %t.schedule.candidates.json | filecheck %s --check-prefix=SCHEDULE_CANDIDATES --match-full-lines
+# SCHEDULE_CANDIDATES-DAG: $.target = "nvidia.h200_sxm"
+# SCHEDULE-NOT: $.functions[0].function_records.memory.peaks[{{[0-9]+}}].memory_level = "smem"
+# SCHEDULE-DAG: $.functions[0].meshes[0].memory.peaks[1].memory_level = "rmem"
+# SCHEDULE-DAG: $.functions[0].meshes[0].memory.peaks[1].peak_bytes = 128
+# SCHEDULE-DAG: $.functions[0].meshes[2].memory.peaks[1].memory_level = "rmem"
+# SCHEDULE-DAG: $.functions[0].meshes[2].memory.peaks[1].peak_bytes = 256
+# SCHEDULE-NOT: $.functions[0].function_records.memory.peaks[{{[0-9]+}}].memory_level = "smem"
 
-# SCHEDULE: details.candidates_available = true
-# SCHEDULE: details.loop_reads_outside = true
-# SCHEDULE: details.rmem_peaks keys = ["thread@0:32#0", "thread@0:32#1"]
-# SCHEDULE: details.rmem_peaks["thread@0:32#0"] = 128
-# SCHEDULE: details.rmem_peaks["thread@0:32#1"] = 256
-# SCHEDULE: details.smem_peak = null
+# RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=SCHEDULE --match-full-lines
+# RUN: not tilefoundry schedule finalize %s:FootprintMeshCoord %t.finalized1.py 2>&1 | filecheck %s --check-prefix=REFUSAL
 
-# REFUSAL: {{^}}Error: {{.*}}Copy dst and Copy src reach one global element
+# REFUSAL: {{^}}tilefoundry: error: {{.*}}Copy dst and Copy src reach one global element
 
 """Print a loop footprint reading rows other CTAs wrote, at mesh-coordinate offsets."""
 

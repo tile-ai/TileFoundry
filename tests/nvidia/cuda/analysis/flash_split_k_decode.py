@@ -2,16 +2,16 @@
 
 # TOPOLOGY: topologies=(Topology("cta", 128),)
 
-# RUN: analyze %s:FlashSplitKDecode.flash_split_k_decode --dim ctx=128 | filecheck %s --check-prefix=CASE0 --match-full-lines
+# RUN: tilefoundry analyze %s:FlashSplitKDecode.flash_split_k_decode %t.analysis1.json --compute-cost --memory --roofline --performance --json --dim ctx=128
+# RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=CASE0 --match-full-lines
 
-# CASE0: allocation_over_bound = []
-# CASE0: functions[0].function_records.memory.peaks length = 3
-# CASE0: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE0: functions[0].function_records.memory.peaks[0].peak_bytes = 526464
-# CASE0: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
-# CASE0: functions[0].function_records.memory.peaks[1].peak_bytes = 512
-# CASE0: functions[0].function_records.memory.peaks[2].memory_level = "smem"
-# CASE0: functions[0].function_records.memory.peaks[2].peak_bytes = 34084
+# CASE0: $.functions[0].function_records.memory.peaks length = 3
+# CASE0: $.functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE0: $.functions[0].function_records.memory.peaks[0].peak_bytes = 526464
+# CASE0: $.functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE0: $.functions[0].function_records.memory.peaks[1].peak_bytes = 512
+# CASE0: $.functions[0].function_records.memory.peaks[2].memory_level = "smem"
+# CASE0: $.functions[0].function_records.memory.peaks[2].peak_bytes = 34084
 
 """Split-K decode attention over a two-dimensional CTA mesh.
 

@@ -1,18 +1,27 @@
-# RUN: analyze %s:GEMM_8192X17408X5120_REGISTER_STORE --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
-# RUN: lower %s:GEMM_8192X17408X5120_REGISTER_STORE --contracts > %t.lowered.py
-# RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
+# RUN: tilefoundry analyze %s:GEMM_8192X17408X5120_REGISTER_STORE %t.analysis1.json --compute-cost --memory --roofline --performance --json
+# SCHEDULE_CANDIDATES-DAG: $.lines length = 1
+# RUN: tilefoundry schedule candidates %s:GEMM_8192X17408X5120_REGISTER_STORE %t.schedule.candidates.json --json
+# RUN: json_facts %t.schedule.candidates.json | filecheck %s --check-prefix=SCHEDULE_CANDIDATES --match-full-lines
+# SCHEDULE_CANDIDATES-DAG: $.target = "nvidia.h200_sxm"
+# SCHEDULE-DAG: $.functions[0].calls[10].performance.timeline.start_ns = 219
+# SCHEDULE-DAG: $.functions[0].calls[10].performance.timeline.end_ns = 779
+# SCHEDULE-DAG: $.functions[0].calls[10]["compute-cost"].flops.bf16.logical = 4194304
+# SCHEDULE-DAG: $.functions[0].calls[10].roofline.bound_by = "compute"
+# SCHEDULE-DAG: $.functions[0].meshes[4].memory.peaks[1].memory_level = "rmem"
+# SCHEDULE-DAG: $.functions[0].meshes[4].memory.peaks[1].peak_bytes = 131072
+# SCHEDULE-DAG: $.functions[0].meshes[0].memory.peaks[0].memory_level = "rmem"
+# SCHEDULE-DAG: $.functions[0].meshes[0].memory.peaks[0].peak_bytes = 131072
+# SCHEDULE-DAG: $.functions[0].meshes[2].memory.peaks[0].memory_level = "rmem"
+# SCHEDULE-DAG: $.functions[0].meshes[2].memory.peaks[0].peak_bytes = 131072
+# SCHEDULE-DAG: $.functions[0].meshes[3].memory.peaks[1].memory_level = "rmem"
+# SCHEDULE-DAG: $.functions[0].meshes[3].memory.peaks[1].peak_bytes = 131072
+# SCHEDULE-DAG: $.functions[0].function_records.memory.peaks[2].memory_level = "smem"
+# SCHEDULE-DAG: $.functions[0].function_records.memory.peaks[2].peak_bytes = 196608
 
-# SCHEDULE: details.candidates_available = true
-# SCHEDULE: details.durations_ns.acc = 560
-# SCHEDULE: details.loop_reads_outside = true
-# SCHEDULE: details.mma_bf16_flops_per_issue.acc = 524288
-# SCHEDULE: details.mma_bound_by.acc = "tensor"
-# SCHEDULE: details.rmem_peaks keys = ["thread@0:384#0", "thread@128:256#0", "thread@128:256#1", "thread@128:256#2"]
-# SCHEDULE: details.rmem_peaks["thread@0:384#0"] = 131072
-# SCHEDULE: details.rmem_peaks["thread@128:256#0"] = 131072
-# SCHEDULE: details.rmem_peaks["thread@128:256#1"] = 131072
-# SCHEDULE: details.rmem_peaks["thread@128:256#2"] = 131072
-# SCHEDULE: details.smem_peak = 196608
+# RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=SCHEDULE --match-full-lines
+# RUN: tilefoundry schedule finalize %s:GEMM_8192X17408X5120_REGISTER_STORE %t.lowered.py
+# RUN: verify %t.lowered.py
+# RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
 
 # LAUNCH: launch(gemm,
 # LAUNCH-NOT: launch(

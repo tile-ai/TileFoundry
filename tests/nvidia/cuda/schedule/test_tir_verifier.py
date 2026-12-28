@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.common import lower
+from tests.common import _lower_for_build
 from tilefoundry import cli, verifier
 from tilefoundry.interfaces import valuation
 from tilefoundry.ir import core, expr, tir, types
@@ -43,7 +43,7 @@ def test_verifier_rejects_malformed_tir_calls(wrong, refused):
 
 def test_verifier_rejects_noninteger_slot_index():
     source = Path(__file__).parents[1] / "schedule/hir_module_instances.py"
-    lowered = lower(cli.load_authored_ir(str(source)))
+    lowered = _lower_for_build(cli.load_authored_ir(str(source)))
     index = expr.Constant(0.5, type=types.TensorType.from_scalar(expr.DType.f32))
     target = core.FunctionRef(("layers", None), None)
     root = replace(lowered.lookup("gemm"), body=core.Sequential((core.Evaluate(target, (index,)),)))

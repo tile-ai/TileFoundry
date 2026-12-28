@@ -1,29 +1,33 @@
-# RUN: analyze %s:VaryingRingBitcast --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
-# RUN: lower %s:VaryingRingBitcast --contracts > %t.lowered.py
-# RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
+# RUN: tilefoundry analyze %s:VaryingRingBitcast %t.analysis1.json --compute-cost --memory --roofline --performance --json
+# RUN: not tilefoundry schedule candidates %s:VaryingRingBitcast %t.candidates1.json --json 2>&1 | filecheck %s --check-prefix=SCHEDULE_CANDIDATES
+# SCHEDULE_CANDIDATES: source has no unscheduled candidate site
+# SCHEDULE-DAG: $.functions[0].meshes[4].memory.peaks[1].memory_level = "rmem"
+# SCHEDULE-DAG: $.functions[0].meshes[4].memory.peaks[1].peak_bytes = 8192
+# SCHEDULE-DAG: $.functions[0].meshes[1].memory.peaks[0].memory_level = "rmem"
+# SCHEDULE-DAG: $.functions[0].meshes[1].memory.peaks[0].peak_bytes = 8192
+# SCHEDULE-DAG: $.functions[0].meshes[2].memory.peaks[0].memory_level = "rmem"
+# SCHEDULE-DAG: $.functions[0].meshes[2].memory.peaks[0].peak_bytes = 8192
+# SCHEDULE-DAG: $.functions[0].function_records.memory.peaks[2].memory_level = "smem"
+# SCHEDULE-DAG: $.functions[0].function_records.memory.peaks[2].peak_bytes = 36864
 
-# SCHEDULE: details.candidates_available = false
-# SCHEDULE: details.candidates_refusal = "source has no unscheduled candidate site"
-# SCHEDULE: details.rmem_peaks keys = ["thread@0:384#0", "thread@128:256#0", "thread@128:256#1"]
-# SCHEDULE: details.rmem_peaks["thread@0:384#0"] = 8192
-# SCHEDULE: details.rmem_peaks["thread@128:256#0"] = 8192
-# SCHEDULE: details.rmem_peaks["thread@128:256#1"] = 8192
-# SCHEDULE: details.smem_peak = 36864
+# RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=SCHEDULE --match-full-lines
+# RUN: tilefoundry schedule finalize %s:VaryingRingBitcast %t.lowered.py
+# RUN: verify %t.lowered.py
+# RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
 
 # LAUNCH: launch(gemm,
 # LAUNCH-NOT: launch(
 # LAUNCH: dynamic_smem=36960{{[,)]}}
 
-# RUN: analyze %s:VaryingRingBitcast.gemm --cli-source %s:VaryingRingBitcast.gemm | filecheck %s --check-prefix=CASE0 --match-full-lines
+# RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=CASE0 --match-full-lines
 
-# CASE0: allocation_over_bound = []
-# CASE0: functions[0].function_records.memory.peaks length = 3
-# CASE0: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE0: functions[0].function_records.memory.peaks[0].peak_bytes = 90112
-# CASE0: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
-# CASE0: functions[0].function_records.memory.peaks[1].peak_bytes = 8192
-# CASE0: functions[0].function_records.memory.peaks[2].memory_level = "smem"
-# CASE0: functions[0].function_records.memory.peaks[2].peak_bytes = 36864
+# CASE0: $.functions[0].function_records.memory.peaks length = 3
+# CASE0: $.functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE0: $.functions[0].function_records.memory.peaks[0].peak_bytes = 90112
+# CASE0: $.functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE0: $.functions[0].function_records.memory.peaks[1].peak_bytes = 8192
+# CASE0: $.functions[0].function_records.memory.peaks[2].memory_level = "smem"
+# CASE0: $.functions[0].function_records.memory.peaks[2].peak_bytes = 36864
 
 """Each CTA holds its own swizzled K ring in shared memory; the WGMMA reads it through a bitcast.
 

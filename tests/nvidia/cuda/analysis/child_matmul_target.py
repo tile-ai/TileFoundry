@@ -1,63 +1,63 @@
-# RUN: analyze %s:ChildMatmul.run --cli-source %s:ChildMatmul.run | filecheck %s --check-prefix=CASE0 --match-full-lines
-# RUN: analyze %s:ChildMatmulDirect.direct --cli-source %s:ChildMatmulDirect.direct | filecheck %s --check-prefix=CASE1 --match-full-lines
-# RUN: analyze %s:ChildMatmulRoot.gemm --cli-source %s:ChildMatmulRoot.gemm | filecheck %s --check-prefix=CASE2 --match-full-lines
-# RUN: analyze %s:ChildMatmulRoot.gemm_on_chip --cli-source %s:ChildMatmulRoot.gemm_on_chip | filecheck %s --check-prefix=CASE3 --match-full-lines
-# RUN: analyze %s:ChildMatmulRoot.gemm_staged --dim k_len=64 --cli-source %s:ChildMatmulRoot.gemm_staged | filecheck %s --check-prefix=CASE4 --match-full-lines
-# RUN: analyze %s:ChildMatmulStaged.staged --dim k_len=64 --cli-source %s:ChildMatmulStaged.staged | filecheck %s --check-prefix=CASE5 --match-full-lines
+# RUN: tilefoundry analyze %s:ChildMatmul.run %t.analysis1.json --compute-cost --memory --roofline --performance --json
+# RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=CASE0 --match-full-lines
+# RUN: tilefoundry analyze %s:ChildMatmulDirect.direct %t.analysis2.json --compute-cost --memory --roofline --performance --json
+# RUN: json_facts %t.analysis2.json | filecheck %s --check-prefix=CASE1 --match-full-lines
+# RUN: tilefoundry analyze %s:ChildMatmulRoot.gemm %t.analysis3.json --compute-cost --memory --roofline --performance --json
+# RUN: json_facts %t.analysis3.json | filecheck %s --check-prefix=CASE2 --match-full-lines
+# RUN: tilefoundry analyze %s:ChildMatmulRoot.gemm_on_chip %t.analysis4.json --compute-cost --memory --roofline --performance --json
+# RUN: json_facts %t.analysis4.json | filecheck %s --check-prefix=CASE3 --match-full-lines
+# RUN: tilefoundry analyze %s:ChildMatmulRoot.gemm_staged %t.analysis5.json --compute-cost --memory --roofline --performance --json --dim k_len=64
+# RUN: json_facts %t.analysis5.json | filecheck %s --check-prefix=CASE4 --match-full-lines
+# RUN: tilefoundry analyze %s:ChildMatmulStaged.staged %t.analysis6.json --compute-cost --memory --roofline --performance --json --dim k_len=64
+# RUN: json_facts %t.analysis6.json | filecheck %s --check-prefix=CASE5 --match-full-lines
 
-# CASE0: allocation_over_bound = []
-# CASE0: functions[0].function_records.memory.peaks length = 3
-# CASE0: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE0: functions[0].function_records.memory.peaks[0].peak_bytes = 20480
-# CASE0: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
-# CASE0: functions[0].function_records.memory.peaks[1].peak_bytes = 16384
-# CASE0: functions[0].function_records.memory.peaks[2].memory_level = "smem"
-# CASE0: functions[0].function_records.memory.peaks[2].peak_bytes = 3072
+# CASE0: $.functions[0].function_records.memory.peaks length = 3
+# CASE0: $.functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE0: $.functions[0].function_records.memory.peaks[0].peak_bytes = 20480
+# CASE0: $.functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE0: $.functions[0].function_records.memory.peaks[1].peak_bytes = 16384
+# CASE0: $.functions[0].function_records.memory.peaks[2].memory_level = "smem"
+# CASE0: $.functions[0].function_records.memory.peaks[2].peak_bytes = 3072
 
-# CASE1: allocation_over_bound = []
-# CASE1: functions[0].function_records.memory.peaks length = 3
-# CASE1: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE1: functions[0].function_records.memory.peaks[0].peak_bytes = 12288
-# CASE1: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
-# CASE1: functions[0].function_records.memory.peaks[1].peak_bytes = 16384
-# CASE1: functions[0].function_records.memory.peaks[2].memory_level = "smem"
-# CASE1: functions[0].function_records.memory.peaks[2].peak_bytes = 3072
+# CASE1: $.functions[0].function_records.memory.peaks length = 3
+# CASE1: $.functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE1: $.functions[0].function_records.memory.peaks[0].peak_bytes = 12288
+# CASE1: $.functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE1: $.functions[0].function_records.memory.peaks[1].peak_bytes = 16384
+# CASE1: $.functions[0].function_records.memory.peaks[2].memory_level = "smem"
+# CASE1: $.functions[0].function_records.memory.peaks[2].peak_bytes = 3072
 
-# CASE2: allocation_over_bound = []
-# CASE2: functions[0].function_records.memory.peaks length = 3
-# CASE2: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE2: functions[0].function_records.memory.peaks[0].peak_bytes = 20480
-# CASE2: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
-# CASE2: functions[0].function_records.memory.peaks[1].peak_bytes = 16384
-# CASE2: functions[0].function_records.memory.peaks[2].memory_level = "smem"
-# CASE2: functions[0].function_records.memory.peaks[2].peak_bytes = 3072
+# CASE2: $.functions[0].function_records.memory.peaks length = 3
+# CASE2: $.functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE2: $.functions[0].function_records.memory.peaks[0].peak_bytes = 20480
+# CASE2: $.functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE2: $.functions[0].function_records.memory.peaks[1].peak_bytes = 16384
+# CASE2: $.functions[0].function_records.memory.peaks[2].memory_level = "smem"
+# CASE2: $.functions[0].function_records.memory.peaks[2].peak_bytes = 3072
 
-# CASE3: allocation_over_bound = []
-# CASE3: functions[0].function_records.memory.peaks length = 3
-# CASE3: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE3: functions[0].function_records.memory.peaks[0].peak_bytes = 12288
-# CASE3: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
-# CASE3: functions[0].function_records.memory.peaks[1].peak_bytes = 16384
-# CASE3: functions[0].function_records.memory.peaks[2].memory_level = "smem"
-# CASE3: functions[0].function_records.memory.peaks[2].peak_bytes = 3072
+# CASE3: $.functions[0].function_records.memory.peaks length = 3
+# CASE3: $.functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE3: $.functions[0].function_records.memory.peaks[0].peak_bytes = 12288
+# CASE3: $.functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE3: $.functions[0].function_records.memory.peaks[1].peak_bytes = 16384
+# CASE3: $.functions[0].function_records.memory.peaks[2].memory_level = "smem"
+# CASE3: $.functions[0].function_records.memory.peaks[2].peak_bytes = 3072
 
-# CASE4: allocation_over_bound = []
-# CASE4: functions[0].function_records.memory.peaks length = 3
-# CASE4: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE4: functions[0].function_records.memory.peaks[0].peak_bytes = 20480
-# CASE4: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
-# CASE4: functions[0].function_records.memory.peaks[1].peak_bytes = 16384
-# CASE4: functions[0].function_records.memory.peaks[2].memory_level = "smem"
-# CASE4: functions[0].function_records.memory.peaks[2].peak_bytes = 3072
+# CASE4: $.functions[0].function_records.memory.peaks length = 3
+# CASE4: $.functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE4: $.functions[0].function_records.memory.peaks[0].peak_bytes = 20480
+# CASE4: $.functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE4: $.functions[0].function_records.memory.peaks[1].peak_bytes = 16384
+# CASE4: $.functions[0].function_records.memory.peaks[2].memory_level = "smem"
+# CASE4: $.functions[0].function_records.memory.peaks[2].peak_bytes = 3072
 
-# CASE5: allocation_over_bound = []
-# CASE5: functions[0].function_records.memory.peaks length = 3
-# CASE5: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE5: functions[0].function_records.memory.peaks[0].peak_bytes = 20480
-# CASE5: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
-# CASE5: functions[0].function_records.memory.peaks[1].peak_bytes = 16384
-# CASE5: functions[0].function_records.memory.peaks[2].memory_level = "smem"
-# CASE5: functions[0].function_records.memory.peaks[2].peak_bytes = 3072
+# CASE5: $.functions[0].function_records.memory.peaks length = 3
+# CASE5: $.functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE5: $.functions[0].function_records.memory.peaks[0].peak_bytes = 20480
+# CASE5: $.functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE5: $.functions[0].function_records.memory.peaks[1].peak_bytes = 16384
+# CASE5: $.functions[0].function_records.memory.peaks[2].memory_level = "smem"
+# CASE5: $.functions[0].function_records.memory.peaks[2].peak_bytes = 3072
 
 """Child Modules sharing the CUDA target of their root.
 

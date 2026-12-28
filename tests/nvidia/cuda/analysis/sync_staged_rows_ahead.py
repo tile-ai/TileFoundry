@@ -1,6 +1,7 @@
 # REQUIRES: sm89
 # RUN: execute %s:RowsAhead %s:ReferenceRowsAhead
-# RUN: lower %s:RowsAhead | filecheck %s --check-prefix=SYNC3 --strict-whitespace --match-full-lines
+# RUN: tilefoundry schedule finalize %s:RowsAhead %t.finalized1.py
+# RUN: filecheck %s --check-prefix=SYNC3 --strict-whitespace --match-full-lines --input-file %t.finalized1.py
 
 # SYNC3-NOT:{{.*}}T.cp_async_wait({{.*}}
 # SYNC3:    def rows({{.*}}

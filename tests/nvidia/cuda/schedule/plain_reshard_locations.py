@@ -1,4 +1,14 @@
 # RUN: tilefoundry analyze %s %t.memory.json --memory --json 2>&1 | filecheck %s --check-prefix=CLIQUIET --allow-empty
+# SCHEDULE_CANDIDATES-DAG: $.lines length = 5
+# RUN: tilefoundry schedule candidates %s:ReshardLocations %t.schedule.candidates.json --json
+# RUN: json_facts %t.schedule.candidates.json | filecheck %s --check-prefix=SCHEDULE_CANDIDATES --match-full-lines
+# SCHEDULE_CANDIDATES-DAG: $.target = "nvidia.h200_sxm"
+# SCHEDULE_CANDIDATES-DAG: $.lines[0].op = "tf.reshard"
+# SCHEDULE_CANDIDATES-DAG: $.lines[1].op = "tf.reshard"
+# SCHEDULE_CANDIDATES-DAG: $.lines[2].op = "tf.reshard"
+# SCHEDULE_CANDIDATES-DAG: $.lines[3].op = "tf.reshard"
+# SCHEDULE_CANDIDATES-DAG: $.lines[4].op = "tf.reshard"
+
 # RUN: json_facts %t.memory.json | filecheck %s --check-prefix=CLIMEM --match-full-lines
 # CLIQUIET-NOT: {{.+}}
 # CLIMEM: $.functions[0].calls[1].memory.operands[0].read = 256
@@ -39,14 +49,7 @@
 # CLIMEM: $.functions[0].calls[10].memory.operands[1].write = 224
 # CLIMEM: $.functions[0].calls[10].value = "shifted{{(:[0-9]+)?}}"
 
-# RUN: analyze %s:ReshardLocations --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
 # RUN: roundtrip %s:ReshardLocations
-
-# SCHEDULE: details.candidates_available = true
-# SCHEDULE: details.sites.accepted_matmuls = 0
-# SCHEDULE: details.sites.matmuls = 0
-# SCHEDULE: details.sites.reshards = 5
-# SCHEDULE: details.sites.target = "nvidia.h200_sxm"
 
 """Reshards distinguish changed addresses, owners, and views."""
 from tilefoundry.dsl import *

@@ -1,6 +1,6 @@
-# RUN: not differentiate %s --wrt x 2>&1 | filecheck %s --check-prefix=REFUSED10
+# RUN: not tilefoundry autodiff %s --wrt x 2>&1 | filecheck %s --check-prefix=REFUSED10
 
-# REFUSED10: {{^}}ValueError: {{.*}}TopK on an axis that is not the last has no autodiff rule
+# REFUSED10: {{^}}tilefoundry: error: {{.*}}TopK on an axis that is not the last has no autodiff rule
 """TopK along an axis that is not the last."""
 
 from tilefoundry.dsl import *

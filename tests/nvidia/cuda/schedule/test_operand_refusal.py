@@ -7,7 +7,6 @@ from pathlib import Path
 
 import pytest
 
-from tests.nvidia.cuda.schedule._support import _OperandMatchVisitor
 from tilefoundry import cli, inspection
 from tilefoundry.interfaces import schedule, verify
 from tilefoundry.ir import core, expr, pattern
@@ -48,8 +47,11 @@ def test_wgmma_stride_refusal_names_position(
         str(Path(__file__).parents[1] / "schedule" / "tir_wgmma_a_k_major.py")
     ).lookup("gemm")
 
-    class RejectOne(_OperandMatchVisitor):
+    class RejectOne(core.StmtVisitor[None]):
         rejected = False
+
+        def visit_MeshScope(self, stmt: core.MeshScope, ctx=None) -> None:
+            self.visit(stmt.body, ctx.enter_region(stmt))
 
         def visit_Evaluate(self, stmt: core.Evaluate, ctx=None) -> None:
             if self.rejected or not isinstance(getattr(stmt.callable, "atom", None), nn.Wgmma):
@@ -61,7 +63,7 @@ def test_wgmma_stride_refusal_names_position(
             bad = replace(outer, strides=((row[0], row[1] * row_scale), column))
             operand = expr.Var("bad_lhs", type=replace(lhs, layout=bad))
             with pytest.raises(schedule.RefusalError, match=rf"lhs:.*{position}"):
-                super().visit_Evaluate(replace(stmt, args=(stmt.args[0], operand, stmt.args[2])), ctx)
+                schedule.check_call(stmt.callable, (stmt.args[0], operand, stmt.args[2]), ctx.mesh_scope, ctx=ctx)
             self.rejected = True
 
     visitor = RejectOne()

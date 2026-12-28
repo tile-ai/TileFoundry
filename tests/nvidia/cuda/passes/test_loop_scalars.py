@@ -11,7 +11,7 @@ import pytest
 import torch
 
 import tilefoundry
-from tests.common import lower
+from tests.common import _lower_for_build
 from tilefoundry import cli
 from tilefoundry.passes import transforms
 
@@ -20,7 +20,7 @@ FIXTURE = Path(__file__).parents[1] / "passes/loop_scalars.py"
 
 def _finalized(name: str):
     module = cli.load_authored_ir(f"{FIXTURE}:{name}")
-    return lower(module)
+    return _lower_for_build(module)
 
 
 @pytest.mark.sm89

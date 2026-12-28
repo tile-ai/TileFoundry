@@ -1,4 +1,4 @@
-# RUN: lower %s > %t.storage.py
+# RUN: tilefoundry schedule finalize %s %t.storage.py
 # RUN: filecheck %s --input-file %t.storage.py --check-prefix=STORAGE --match-full-lines --strict-whitespace
 # STORAGE:    def update([[SRC:[a-z_][a-z0-9_]*]]: Tensor[{{.*}}], [[X:[a-z_][a-z0-9_]*]]: Tensor[{{.*}}], [[DST:[a-z_][a-z0-9_]*]]: Tensor[{{.*}}]):
 # STORAGE-NOT:{{ *}}T.copy({{.*}}

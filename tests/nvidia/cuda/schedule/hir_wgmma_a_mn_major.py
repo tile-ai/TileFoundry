@@ -1,16 +1,24 @@
-# RUN: analyze %s:WGMMA_A_MN_MAJOR --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
-# RUN: lower %s:WGMMA_A_MN_MAJOR --contracts > %t.lowered.py
+# RUN: tilefoundry analyze %s:WGMMA_A_MN_MAJOR %t.analysis1.json --memory --json
+# SCHEDULE_CANDIDATES-DAG: $.lines length = 1
+# RUN: tilefoundry schedule candidates %s:WGMMA_A_MN_MAJOR %t.schedule.candidates.json --json
+# RUN: json_facts %t.schedule.candidates.json | filecheck %s --check-prefix=SCHEDULE_CANDIDATES --match-full-lines
+# SCHEDULE_CANDIDATES-DAG: $.target = "nvidia.h200_sxm"
+# SCHEDULE-DAG: $.functions[0].meshes[4].memory.peaks[1].memory_level = "rmem"
+# SCHEDULE-DAG: $.functions[0].meshes[4].memory.peaks[1].peak_bytes = 8192
+# SCHEDULE-DAG: $.functions[0].meshes[0].memory.peaks[0].memory_level = "rmem"
+# SCHEDULE-DAG: $.functions[0].meshes[0].memory.peaks[0].peak_bytes = 8192
+# SCHEDULE-DAG: $.functions[0].meshes[2].memory.peaks[0].memory_level = "rmem"
+# SCHEDULE-DAG: $.functions[0].meshes[2].memory.peaks[0].peak_bytes = 8192
+# SCHEDULE-DAG: $.functions[0].meshes[3].memory.peaks[1].memory_level = "rmem"
+# SCHEDULE-DAG: $.functions[0].meshes[3].memory.peaks[1].peak_bytes = 8192
+# SCHEDULE-DAG: $.functions[0].function_records.memory.peaks[2].memory_level = "smem"
+# SCHEDULE-DAG: $.functions[0].function_records.memory.peaks[2].peak_bytes = 6144
+
+# RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=SCHEDULE --match-full-lines
+# RUN: tilefoundry schedule finalize %s:WGMMA_A_MN_MAJOR %t.lowered.py
+# RUN: verify %t.lowered.py
 # RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
 # RUN: execute %s:WGMMA_A_MN_MAJOR --reload
-
-# SCHEDULE: details.candidates_available = true
-# SCHEDULE: details.loop_reads_outside = true
-# SCHEDULE: details.rmem_peaks keys = ["thread@0:256#0", "thread@128:128#0", "thread@128:128#1", "thread@128:128#2"]
-# SCHEDULE: details.rmem_peaks["thread@0:256#0"] = 8192
-# SCHEDULE: details.rmem_peaks["thread@128:128#0"] = 8192
-# SCHEDULE: details.rmem_peaks["thread@128:128#1"] = 8192
-# SCHEDULE: details.rmem_peaks["thread@128:128#2"] = 8192
-# SCHEDULE: details.smem_peak = 6144
 
 # LAUNCH: launch(gemm,
 # LAUNCH-NOT: launch(

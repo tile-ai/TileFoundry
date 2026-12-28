@@ -2,11 +2,9 @@
 # RUN: verify %t.finalized.py
 # RUN: tilefoundry analyze %s %t.memory.json --memory --json 2>&1 | filecheck %s --check-prefix=QUIET --allow-empty
 # RUN: json_facts %t.memory.json --key /functions/0/function_records/memory/errors | filecheck %s --check-prefix=ERROR --match-full-lines
-# RUN: lower %s > %t.lowered.py
-# RUN: verify %t.lowered.py
-# RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LOWER --match-full-lines
-# RUN: as_script %t.lowered.py > %t.reprinted.py
-# RUN: diff %t.lowered.py %t.reprinted.py
+# RUN: filecheck %s --input-file %t.finalized.py --check-prefix=LOWER --match-full-lines
+# RUN: as_script %t.finalized.py > %t.reprinted.py
+# RUN: diff %t.finalized.py %t.reprinted.py
 
 # QUIET-NOT: {{.+}}
 # ERROR: $[{{[0-9]+}}] = "smem peak 256.00KiB exceeds capacity 227.00KiB"

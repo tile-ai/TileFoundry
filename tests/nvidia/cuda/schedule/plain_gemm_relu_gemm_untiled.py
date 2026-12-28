@@ -1,20 +1,18 @@
-# RUN: analyze %s:GEMM_RELU_GEMM_UNTILED --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
 # RUN: roundtrip %s:GEMM_RELU_GEMM_UNTILED
-
-# SCHEDULE: details.candidates_available = true
-# SCHEDULE: details.sites.accepted_matmuls = 0
-# SCHEDULE: details.sites.matmul_refusals length = 2
-# SCHEDULE: details.sites.matmul_refusals[0] length = 3
-# SCHEDULE: details.sites.matmul_refusals[0][0] = "T.cuda.sm80.Mma"
-# SCHEDULE: details.sites.matmul_refusals[0][1] = "T.cuda.sm89.Mma"
-# SCHEDULE: details.sites.matmul_refusals[0][2] = "T.cuda.sm90.Wgmma"
-# SCHEDULE: details.sites.matmul_refusals[1] length = 3
-# SCHEDULE: details.sites.matmul_refusals[1][0] = "T.cuda.sm80.Mma"
-# SCHEDULE: details.sites.matmul_refusals[1][1] = "T.cuda.sm89.Mma"
-# SCHEDULE: details.sites.matmul_refusals[1][2] = "T.cuda.sm90.Wgmma"
-# SCHEDULE: details.sites.matmuls = 2
-# SCHEDULE: details.sites.reshards = 0
-# SCHEDULE: details.sites.target = "nvidia.h200_sxm"
+# SCHEDULE_CANDIDATES-DAG: $.lines length = 3
+# RUN: tilefoundry schedule candidates %s:GEMM_RELU_GEMM_UNTILED %t.schedule.candidates.json --json
+# RUN: json_facts %t.schedule.candidates.json | filecheck %s --check-prefix=SCHEDULE_CANDIDATES --match-full-lines
+# SCHEDULE_CANDIDATES-DAG: $.target = "nvidia.h200_sxm"
+# SCHEDULE_CANDIDATES-DAG: $.lines[0].op = "tf.matmul"
+# SCHEDULE_CANDIDATES-DAG: $.lines[0].candidates = []
+# SCHEDULE_CANDIDATES-DAG: $.lines[0].refused[1].id = "T.cuda.sm80.Mma"
+# SCHEDULE_CANDIDATES-DAG: $.lines[0].refused[2].id = "T.cuda.sm89.Mma"
+# SCHEDULE_CANDIDATES-DAG: $.lines[0].refused[0].id = "T.cuda.sm90.Wgmma"
+# SCHEDULE_CANDIDATES-DAG: $.lines[2].op = "tf.matmul"
+# SCHEDULE_CANDIDATES-DAG: $.lines[2].candidates = []
+# SCHEDULE_CANDIDATES-DAG: $.lines[2].refused[1].id = "T.cuda.sm80.Mma"
+# SCHEDULE_CANDIDATES-DAG: $.lines[2].refused[2].id = "T.cuda.sm89.Mma"
+# SCHEDULE_CANDIDATES-DAG: $.lines[2].refused[0].id = "T.cuda.sm90.Wgmma"
 
 """Untiled baseline retained for the original placement regression workflow."""
 from tilefoundry.dsl import *

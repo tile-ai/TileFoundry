@@ -9,9 +9,9 @@
 # BUFFER5_VALUES-NOT: {{.+}}
 
 # BUFFER5_RULES-NOT: {{^(?P<saved>\S+)[ \t]+\([^\n)]*\)[ \t]+[0-9]+[ \t]+\S+[ \t]+(?!(?P=saved)(?:[ \t]|$))\S+[ \t]+[^\n]+$}}
-# RUN: not differentiate %s --wrt x --recompute Rebound.forward:h 2>&1 | filecheck %s --check-prefix=REFUSED16
+# RUN: not tilefoundry autodiff %s --wrt x --recompute Rebound.forward:h 2>&1 | filecheck %s --check-prefix=REFUSED16
 
-# REFUSED16: {{^}}ValueError: {{.*}}2 values are named 'h'
+# REFUSED16: {{^}}tilefoundry: error: {{.*}}2 values are named 'h'
 """The name h is bound to two values."""
 
 from tilefoundry.dsl import *

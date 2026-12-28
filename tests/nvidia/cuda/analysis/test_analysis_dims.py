@@ -10,7 +10,7 @@ import pytest
 from tests.nvidia.cuda.models.qwen3_1_7b.case import CASE as QWEN3_1_7B
 from tilefoundry import analysis, cli
 from tilefoundry.interfaces import valuation
-from tilefoundry.ir import expr, types
+from tilefoundry.ir import core, expr, types
 from tilefoundry_nvidia import cuda
 
 CONTEXT = 32
@@ -60,6 +60,22 @@ def test_static_view_records() -> None:
     assert valuation.origin_of(result.function) is function
     assert expr.get_metadata(result.function, analysis.ComputeCostMetadata) is not None
     assert expr.get_metadata(function, analysis.ComputeCostMetadata) is None
+
+
+def test_build_scopes_reports_persistent_gemm_trips() -> None:
+    """The scope API exposes trip counts beyond the source shown by the CLI."""
+    source = Path(__file__).with_name("persistent_gemm_flat.py")
+    module = cli.load_authored_ir(str(source))
+    module, function = analysis.check_program(module, module.entry_function())
+    root = analysis.build_scopes(module, function)
+    assert root.counted() == (1, analysis.Precision.EXACT)
+    loops = {
+        scope.owner.induction_var.name: scope.trips()
+        for scope in root.snapshot.definition.locations.values()
+        if isinstance(scope.owner, core.LoopRegion)
+    }
+    assert loops["t"] == 30
+    assert loops["ki"] == 128
 
 
 def test_unknown_dim_refused() -> None:

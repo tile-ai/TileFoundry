@@ -1,5 +1,14 @@
-# RUN: analyze %s:CapturedInsertUpdate --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
-# RUN: lower %s:CapturedInsertUpdate --contracts > %t.lowered.py
+# RUN: tilefoundry analyze %s:CapturedInsertUpdate %t.analysis1.json --memory --json
+# RUN: not tilefoundry schedule candidates %s:CapturedInsertUpdate %t.candidates1.json --json 2>&1 | filecheck %s --check-prefix=SCHEDULE_CANDIDATES
+# SCHEDULE_CANDIDATES: source has no unscheduled candidate site
+# SCHEDULE-DAG: $.functions[0].function_records.memory.peaks[2].memory_level = "smem"
+# SCHEDULE-DAG: $.functions[0].function_records.memory.peaks[2].peak_bytes = 24
+# SCHEDULE-DAG: $.functions[0].meshes[1].memory.peaks[0].memory_level = "smem"
+# SCHEDULE-DAG: $.functions[0].meshes[1].memory.peaks[0].peak_bytes = 24
+
+# RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=SCHEDULE --match-full-lines
+# RUN: tilefoundry schedule finalize %s:CapturedInsertUpdate %t.lowered.py
+# RUN: verify %t.lowered.py
 # RUN: filecheck %s --input-file %t.lowered.py --check-prefix=CARRY --strict-whitespace --match-full-lines
 # CARRY:        x: Tensor[{{.*}}], idx: Tensor[{{.*}}], [[CARRY:[a-z_][a-z0-9_]*]]: Tensor[(2, 4), "bf16", "smem"]
 # CARRY-NOT:{{ *}}T.copy{{(_async)?}}({{.*}}
@@ -22,13 +31,6 @@
 # CARRY-NOT:{{ *}}T.copy{{(_async)?}}({{.*}}
 # CARRY:                            T.copy([[READ]], [[WINDOW]])
 # CARRY-NOT:{{ *}}T.copy{{(_async)?}}({{.*}}
-
-# SCHEDULE: details.candidates_available = false
-# SCHEDULE: details.candidates_refusal = "source has no unscheduled candidate site"
-# SCHEDULE: details.loop_reads_outside = true
-# SCHEDULE: details.rmem_peaks = {}
-# SCHEDULE: details.smem_peak = 24
-# SCHEDULE: details.smem_peaks["thread@0:32#0"] = 24
 
 # RUN: filecheck %s --input-file %t.lowered.py --check-prefix=SYNC0 --strict-whitespace --match-full-lines
 

@@ -1,6 +1,6 @@
-# RUN: not differentiate %s --wrt x 2>&1 | filecheck %s --check-prefix=REFUSED5
+# RUN: not tilefoundry autodiff %s --wrt x 2>&1 | filecheck %s --check-prefix=REFUSED5
 
-# REFUSED5: {{^}}ValueError: {{.*}}Binary MIN has no autodiff rule
+# REFUSED5: {{^}}tilefoundry: error: {{.*}}Binary MIN has no autodiff rule
 """Binary has a rule, but not for MIN."""
 
 from tilefoundry.dsl import *

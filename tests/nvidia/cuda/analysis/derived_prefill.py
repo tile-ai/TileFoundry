@@ -7,12 +7,12 @@
 # PRINT-DAG: cta = Mesh(("cta",), layout=(((prefill_n - 1) // 8) + 1,), names=("tile",))
 # PRINT-DAG: @ cta.tile, 8)]:
 
-# RUN: analyze %s:DerivedPrefill.prefill --dim prefill_n=64 --dim topology_only=128 --cli-source %s:DerivedPrefill.prefill | filecheck %s --check-prefix=CASE0 --match-full-lines
+# RUN: tilefoundry analyze %s:DerivedPrefill.prefill %t.analysis1.json --compute-cost --memory --roofline --performance --json --dim topology_only=128 --dim prefill_n=64
+# RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=CASE0 --match-full-lines
 
-# CASE0: allocation_over_bound = []
-# CASE0: functions[0].function_records.memory.peaks length = 1
-# CASE0: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE0: functions[0].function_records.memory.peaks[0].peak_bytes = 288
+# CASE0: $.functions[0].function_records.memory.peaks length = 1
+# CASE0: $.functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE0: $.functions[0].function_records.memory.peaks[0].peak_bytes = 288
 
 """A placed prefill whose execution geometry derives from authored dimensions."""
 
