@@ -11,6 +11,7 @@ from tests.common import lower
 from tilefoundry import cli, verifier
 from tilefoundry.interfaces import valuation
 from tilefoundry.ir import core, expr, tir, types
+from tilefoundry.target import cpu
 from tilefoundry_nvidia import cuda
 
 
@@ -52,3 +53,25 @@ def test_verifier_rejects_noninteger_slot_index():
     malformed = replace(lowered, functions=functions)
     with pytest.raises(expr.VerifyError, match="index must be an integer scalar"):
         verifier.verify_module(malformed)
+
+
+
+def test_standalone_launch_checks_local_abi_without_resolving_the_callee():
+    """[tir §1.3](docs/spec/tir.md#13-primfunction): ctx=None resolves no reference."""
+    argument = expr.Var(
+        "x", type=types.TensorType((2,), expr.DType.f32, storage=expr.StorageKind.GMEM)
+    )
+    one = expr.Constant(1, type=types.TensorType.from_scalar(expr.DType.i64))
+    launch = core.Evaluate(
+        tir.launch.Launch(), (core.FunctionRef((), "nonexistent_device"), *(one,) * 6, argument)
+    )
+    host = core.PrimFunction("host", (argument,), core.Sequential((launch,)), target=cpu.Target())
+    verifier.verify_prim_function(host)
+    shared = expr.Var("x", type=replace(argument.type, storage=expr.StorageKind.SMEM))
+    invalid = replace(
+        host,
+        params=(shared,),
+        body=core.Sequential((replace(launch, args=(*launch.args[:-1], shared)),)),
+    )
+    with pytest.raises(expr.VerifyError, match="must be in global or host memory"):
+        verifier.verify_prim_function(invalid)

@@ -13,7 +13,7 @@ from tilefoundry.schedule import finalize
 
 def test_finalization_requires_sync_analysis():
     path = Path(__file__).parents[1] / "schedule/sm89_e4m3_gemm.py"
-    module = cli.load_authored_ir(str(path))
+    module = cli.load_authored_ir(f"{path}:SM89_E4M3_GEMM")
     result = analysis.analyze(*analysis.check_program(module, module.entry_function()), analysis=("memory",))
     with pytest.raises(transforms.LoweringError, match="needs the result of analyze"):
         finalize(result)
@@ -30,7 +30,7 @@ def test_finalization_requires_sync_analysis():
 )
 def test_the_family_refuses_what_it_cannot_order(owner, name, value, message):
     path = Path(__file__).parents[1] / "schedule/sm89_e4m3_gemm.py"
-    module = cli.load_authored_ir(str(path))
+    module = cli.load_authored_ir(f"{path}:SM89_E4M3_GEMM")
     with patch(f"{owner}.{name}", value), pytest.raises(analysis.Error, match=message):
         analysis.analyze(*analysis.check_program(module, module.entry_function()), analysis=("memory", "sync"))
 
