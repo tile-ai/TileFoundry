@@ -5,11 +5,11 @@ See [target §4](targets/nvidia/tilefoundry_nvidia/cuda/docs/spec/target.md#4-cu
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
-from tests.nvidia.cuda.ops.tir._targets import retarget
 from tilefoundry import cli, target, verifier
 from tilefoundry.interfaces import schedule, valuation, verify
 from tilefoundry.ir import core, expr, hir, types
@@ -94,7 +94,15 @@ def test_missing_capability_refused_by_name(
 
 def test_selected_atom_only_checked() -> None:
     """The SM80 atom is admitted on sm_89, although the same op also declares WGMMA."""
-    module = retarget(cli.load_authored_ir(MM_HANDWRITTEN), SM89)
+    authored = cli.load_authored_ir(MM_HANDWRITTEN)
+    module = replace(
+        authored,
+        target=SM89,
+        functions=tuple(
+            replace(function, target=SM89) if isinstance(function.target, cuda.Target) else function
+            for function in authored.functions
+        ),
+    )
     for function in module.functions:
         verifier.verify_prim_function(function, ctx=valuation.Context(module, function))
 

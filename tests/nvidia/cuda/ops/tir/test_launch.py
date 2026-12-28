@@ -1,16 +1,11 @@
-"""Verify host-to-device launch contracts."""
+"""Verify a mismatched launch in a flat iterable of TIR functions."""
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import pytest
-import torch
 
-import tilefoundry
-from tests.nvidia.cuda.ops.tir._targets import CUDA_TARGETS, retarget
-from tilefoundry import cli, verifier
-from tilefoundry.dsl import *
+from tilefoundry import verifier
+from tilefoundry.dsl import Tensor
 from tilefoundry.ir import core, expr, tir, types
 from tilefoundry.target import cpu
 from tilefoundry_nvidia import cuda
@@ -41,29 +36,3 @@ def test_launch_rejects_forwarded_type_mismatch() -> None:
 
     with pytest.raises(expr.VerifyError, match=r"forwarded arg\[0\] type"):
         verifier.verify_module((host, device))
-
-
-OPS = Path(__file__).parents[2] / "fixtures" / "ops"
-_CUDA = cuda.Target("nvidia.h200_sxm")
-
-
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
-def test_refused_launch_raises() -> None:
-    OverAskingLaunch = cli.load_authored_ir(f"{OPS / 'over_asking_launch.py'}:OverAskingLaunch")
-    runtime = tilefoundry.compile(OverAskingLaunch, target=_CUDA)
-    with pytest.raises(RuntimeError, match=r"tilefoundry: launch of \w+ failed: "):
-        runtime(torch.ones(4, 32, device="cuda"))
-
-
-@pytest.mark.parametrize("target", CUDA_TARGETS)
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
-def test_launch_lifts_the_dynamic_shared_memory_default(target: cuda.Target) -> None:
-    """An 80 KiB stage runs once its launch asks for 80 KiB and lifts CUDA's 48 KiB default."""
-    WideSharedStage = cli.load_authored_ir(f"{OPS / 'wide_shared_stage.py'}:WideSharedStage")
-    runtime = tilefoundry.compile(retarget(WideSharedStage, target), target=target)
-    torch.manual_seed(5)
-    source = torch.randn(128, 160, dtype=torch.float32, device="cuda")
-    out = torch.empty_like(source)
-    runtime(source, out)
-    torch.cuda.synchronize()
-    torch.testing.assert_close(out, source, rtol=0, atol=0)

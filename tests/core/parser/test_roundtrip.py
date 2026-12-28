@@ -9,8 +9,7 @@ from tilefoundry import cli, inspection
 from tilefoundry.interfaces import valuation
 from tilefoundry.ir import expr
 
-FIXTURES = Path(__file__).parents[1] / "fixtures"
-GQA_DECODE = FIXTURES / "placed" / "gqa_decode.py"
+GQA_DECODE = Path(__file__).parents[1] / "ir" / "core" / "gqa_decode.py"
 
 
 class RoundtripCase(Case):
@@ -20,6 +19,7 @@ class RoundtripCase(Case):
 @case
 class GqaCorrectionReadsOldCarryAndUniqueYield(RoundtripCase):
     path: Path = GQA_DECODE
+    name: str | None = "GqaOnline"
 
     def guard(self, state, problems):
         entry = state.entry_function()

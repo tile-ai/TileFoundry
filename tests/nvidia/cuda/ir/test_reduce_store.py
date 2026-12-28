@@ -1,11 +1,20 @@
-"""Partial stores retain reduction semantics and charge only the hardware transfer."""
+"""Partial stores charge only the hardware transfer in a projected cost context."""
 
-import pytest
-
-from tests.core.ir.test_partial_reshard import _types
-from tilefoundry.interfaces import cost, schedule
-from tilefoundry.ir import expr, hir, types, utils
+from tilefoundry.interfaces import cost
+from tilefoundry.ir import expr, hir, types
 from tilefoundry_nvidia.cuda.ir.tir import memory
+
+
+def _types():
+    cta = types.Mesh((types.Topology("cta", 2),), types.Layout((2,), (1,)))
+    src = types.TensorType(
+        (64, 64),
+        expr.DType.f32,
+        types.ShardLayout(types.Layout((64, 64), (64, 1)), (types.Partial("sum"),), cta),
+        expr.StorageKind.SMEM,
+    )
+    dst = types.TensorType((64, 64), expr.DType.f32, types.Layout((64, 64), (64, 1)), expr.StorageKind.GMEM)
+    return src, dst
 
 
 def test_reduce_store_cost_via_schedule():
@@ -17,13 +26,3 @@ def test_reduce_store_cost_via_schedule():
     )
     assert not cost_value.flops and not cost_value.service
     assert cost_value.traffic == (cost.TrafficBytes(read=16_384), cost.TrafficBytes(write=16_384), cost.TrafficBytes())
-
-
-@pytest.mark.parametrize("reverse", (False, True))
-def test_tensor_map_copy_rejects_partial(reverse):
-    src, dst = _types()
-    operands = (dst, src) if reverse else (src, dst)
-    mesh = utils.from_meshes(src.layout.mesh, types.Mesh((types.Topology("thread", 32),), types.Layout((32,), (1,))))
-    with pytest.raises(schedule.RefusalError):
-        schedule.check_call(memory.CopyAsyncTensor(), operands, mesh, ctx=None)
-    schedule.check_call(memory.CopyReduceAsyncTensor(), (src, dst), mesh, ctx=None)

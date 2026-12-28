@@ -1,0 +1,2 @@
+from helpers import make_call
+make_call(operation, input_type)

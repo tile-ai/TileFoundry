@@ -32,7 +32,6 @@ def is_program(path: Path) -> bool:
         path.suffix == ".py"
         and not path.name.startswith(("_", "test_", "smoke_"))
         and path.name not in {"conftest.py", "common.py"}
-        and relative.as_posix() != "core/ops/ir/op_case.py"
         and not EXCLUDED.intersection(relative.parts)
     )
 
@@ -62,7 +61,7 @@ def ir_lines(text: str) -> list[int]:
                 found.add(node.lineno)
         if isinstance(node, ast.Call):
             name = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
-            if name in {"load_authored_ir", "load_namespace", "check_case", "check_parser_case", "cases", "reload", "Module", "Function", "PrimFunction", "Call"}:
+            if name in {"load_authored_ir", "load_namespace", "check_case", "check_parser_case", "cases", "reload", "Module", "Function", "PrimFunction", "Call", "infer_call", "make_call"}:
                 found.add(node.lineno)
         if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
             for decorator in node.decorator_list:

@@ -12,7 +12,7 @@ from tests.core.cli._check import MESH_CHECK_ARGS
 from tilefoundry import cli
 
 FIXTURES = Path(__file__).parents[1] / "fixtures"
-DISPATCHING = f"{FIXTURES / 'placed' / 'gqa_decode.py'}:GqaOnline.gqa_online_attend"
+DISPATCHING = f"{Path(__file__).parents[1] / 'ir' / 'core' / 'gqa_decode.py'}:GqaOnline.gqa_online_attend"
 
 
 def test_check_requires_inputs(capsys) -> None:

@@ -2,6 +2,19 @@
 # RUN: analyze %s:Direct.run --dim n=128 --cli-source %s:Direct.run | filecheck %s --check-prefix=CASE1 --match-full-lines
 # RUN: analyze %s:ToCallee.pick --dim n=128 --cli-source %s:ToCallee.pick | filecheck %s --check-prefix=CASE2 --match-full-lines
 # RUN: analyze %s:ToCallee.run --dim n=128 --cli-source %s:ToCallee.run | filecheck %s --check-prefix=CASE3 --match-full-lines
+# RUN: tilefoundry analyze %s:ToCallee.run --dim n=64 | filecheck %s --check-prefix=SMALL
+# RUN: tilefoundry analyze %s:ToCallee.run --dim n=512 | filecheck %s --check-prefix=LARGE
+
+# SMALL: = pick(x, k)
+# SMALL: def pick(
+# SMALL: [[PAIR:v[0-9]+]] = tf.add(xs, xs)
+# SMALL-NEXT: = tf.reshard([[PAIR]],
+
+# LARGE: = pick(x, k)
+# LARGE: def pick(
+# LARGE: [[PAIR:v[0-9]+]] = tf.add(xs, xs)
+# LARGE-NEXT: [[TRIPLE:v[0-9]+]] = tf.add([[PAIR]], xs)
+# LARGE-NEXT: = tf.reshard([[TRIPLE]],
 
 # CASE0: allocation_over_bound = []
 # CASE0: functions[0].function_records.memory.peaks length = 2

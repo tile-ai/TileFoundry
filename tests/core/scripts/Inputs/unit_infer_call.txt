@@ -1,0 +1,2 @@
+from helpers import infer_call
+infer_call(operation, input_type)

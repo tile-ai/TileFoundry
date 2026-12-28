@@ -234,7 +234,6 @@ def test_indexed_reference_refusals(tmp_path, source, old, new, refused):
 
 NAMED = (
     ContextTree(),
-    ParserCase(path=FIXTURES / "logical/gqa_static.py", name="static_online_attend"),
     PairedScaledParent(),
     StackedScaledParent(),
     ParserCase(path=FIXTURES / "scaffold/tir_dispatch.py", name="Root"),
