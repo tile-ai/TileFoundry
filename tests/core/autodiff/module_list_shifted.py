@@ -1,6 +1,6 @@
-# RUN: not differentiate %s:Stack --wrt x --recompute Stack.layers.1:h 2>&1 | filecheck %s --check-prefix=REFUSED29
+# RUN: not tilefoundry autodiff %s:Stack --wrt x --recompute Stack.layers.1:h 2>&1 | filecheck %s --check-prefix=REFUSED29
 
-# REFUSED29: {{^}}ValueError: {{.*}}slot 'layers' is indexed by a value that is not the loop index
+# REFUSED29: {{^}}tilefoundry: error: {{.*}}slot 'layers' is indexed by a value that is not the loop index
 """A loop calls the next element of a ModuleList, not element t."""
 
 from tilefoundry.dsl import *

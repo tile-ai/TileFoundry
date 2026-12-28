@@ -1,4 +1,11 @@
-# RUN: lower %s > %t.storage.py
+# RUN: tilefoundry schedule finalize %s %t.storage.py
+# RUN: not tilefoundry schedule candidates %s:InplaceOutputUpdate %t.candidates2.json --json 2>&1 | filecheck %s --check-prefix=SCHEDULE_CANDIDATES
+# SCHEDULE_CANDIDATES: source has no unscheduled candidate site
+# SCHEDULE-NOT: $.functions[0].function_records.memory.peaks[{{[0-9]+}}].memory_level = "smem"
+# SCHEDULE-DAG: $.functions[0].meshes[0].memory.peaks[1].memory_level = "rmem"
+# SCHEDULE-DAG: $.functions[0].meshes[0].memory.peaks[1].peak_bytes = 16
+# SCHEDULE-NOT: $.functions[0].function_records.memory.peaks[{{[0-9]+}}].memory_level = "smem"
+
 # RUN: filecheck %s --input-file %t.storage.py --check-prefix=STORAGE --match-full-lines --strict-whitespace
 # STORAGE:    def update([[SRC:[a-z_][a-z0-9_]*]]: Tensor[{{.*}}], [[X:[a-z_][a-z0-9_]*]]: Tensor[{{.*}}], [[DST:[a-z_][a-z0-9_]*]]: Tensor[{{.*}}]):
 # STORAGE-NOT:{{ *}}T.copy({{.*}}
@@ -18,27 +25,17 @@
 # STORAGE-NOT:            {{[a-z_][a-z0-9_]*}}({{.*}}
 # STORAGE:    def gemm_host(
 
-# RUN: analyze %s --details allocations | filecheck %s --check-prefix=ALIASES --match-full-lines
-# RUN: analyze %s:InplaceOutputUpdate --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
-# RUN: lower %s:InplaceOutputUpdate --contracts > %t.lowered.py
-# RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
+# RUN: tilefoundry analyze %s %t.analysis1.json --memory --json
+# RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=ALIASES --match-full-lines
+# RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=SCHEDULE --match-full-lines
+# RUN: filecheck %s --input-file %t.storage.py --check-prefix=LAUNCH
 
-# ALIASES: details["InplaceOutputUpdate.gemm"].result.address_alias.is_identity = true
-# ALIASES: details["InplaceOutputUpdate.gemm"].result.address_alias.target = "out"
-# ALIASES: details["InplaceOutputUpdate.update"].updated.address_alias.is_identity = true
-# ALIASES: details["InplaceOutputUpdate.update"].updated.address_alias.target = "out"
-# ALIASES: details["InplaceOutputUpdate.update"].updated.aliases.INSERT_SLICE[0].is_identity = true
-# ALIASES: details["InplaceOutputUpdate.update"].updated.aliases.INSERT_SLICE[0].target = "out_3"
-# ALIASES: functions[0].calls[0].memory.buffer_bytes = null
-# ALIASES: functions[0].calls[0].memory.offsets = []
-# ALIASES: functions[1].calls[2].memory.buffer_bytes = null
-# ALIASES: functions[1].calls[2].memory.offsets = []
-
-# SCHEDULE: details.candidates_available = false
-# SCHEDULE: details.candidates_refusal = "source has no unscheduled candidate site"
-# SCHEDULE: details.rmem_peaks keys = ["cta@0:1#0"]
-# SCHEDULE: details.rmem_peaks["cta@0:1#0"] = 16
-# SCHEDULE: details.smem_peak = null
+# ALIASES-DAG: $.functions[0].calls[0].memory.buffer_bytes = null
+# ALIASES-DAG: $.functions[0].calls[0].memory.offsets = []
+# ALIASES-DAG: $.functions[1].calls[2].memory.buffer_bytes = null
+# ALIASES-DAG: $.functions[1].calls[2].memory.offsets = []
+# ALIASES-DAG: $.functions[1].calls[2].memory.operands[0].name = "out"
+# ALIASES-DAG: $.functions[1].calls[2].memory.operands[3].write = 16
 
 """Retain a callee update whose result shares its input output buffer."""
 

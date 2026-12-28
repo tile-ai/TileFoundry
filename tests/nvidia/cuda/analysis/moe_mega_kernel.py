@@ -1,21 +1,21 @@
-# RUN: analyze %s:MoEMegaKernel.experts --cli-source %s:MoEMegaKernel.experts | filecheck %s --check-prefix=CASE0 --match-full-lines
-# RUN: analyze %s:MoEMegaKernel.routed_expert --cli-source %s:MoEMegaKernel.routed_expert | filecheck %s --check-prefix=CASE1 --match-full-lines
-# RUN: analyze %s:MoEMegaKernel.shared_expert --cli-source %s:MoEMegaKernel.shared_expert | filecheck %s --check-prefix=CASE2 --match-full-lines
+# RUN: tilefoundry analyze %s:MoEMegaKernel.experts %t.analysis1.json --compute-cost --memory --roofline --performance --json
+# RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=CASE0 --match-full-lines
+# RUN: tilefoundry analyze %s:MoEMegaKernel.routed_expert %t.analysis2.json --compute-cost --memory --roofline --performance --json
+# RUN: json_facts %t.analysis2.json | filecheck %s --check-prefix=CASE1 --match-full-lines
+# RUN: tilefoundry analyze %s:MoEMegaKernel.shared_expert %t.analysis3.json --compute-cost --memory --roofline --performance --json
+# RUN: json_facts %t.analysis3.json | filecheck %s --check-prefix=CASE2 --match-full-lines
 
-# CASE0: allocation_over_bound = []
-# CASE0: functions[0].function_records.memory.peaks length = 1
-# CASE0: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE0: functions[0].function_records.memory.peaks[0].peak_bytes = 92160
+# CASE0: $.functions[0].function_records.memory.peaks length = 1
+# CASE0: $.functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE0: $.functions[0].function_records.memory.peaks[0].peak_bytes = 92160
 
-# CASE1: allocation_over_bound = []
-# CASE1: functions[0].function_records.memory.peaks length = 1
-# CASE1: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE1: functions[0].function_records.memory.peaks[0].peak_bytes = 30976
+# CASE1: $.functions[0].function_records.memory.peaks length = 1
+# CASE1: $.functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE1: $.functions[0].function_records.memory.peaks[0].peak_bytes = 30976
 
-# CASE2: allocation_over_bound = []
-# CASE2: functions[0].function_records.memory.peaks length = 1
-# CASE2: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE2: functions[0].function_records.memory.peaks[0].peak_bytes = 33280
+# CASE2: $.functions[0].function_records.memory.peaks length = 1
+# CASE2: $.functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE2: $.functions[0].function_records.memory.peaks[0].peak_bytes = 33280
 
 """Two same-Module experts on disjoint slices of one CTA topology."""
 

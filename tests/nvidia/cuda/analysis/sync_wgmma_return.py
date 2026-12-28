@@ -1,4 +1,5 @@
-# RUN: lower %s:WgmmaReturn | filecheck %s --check-prefix=SYNC0 --strict-whitespace --match-full-lines
+# RUN: tilefoundry schedule finalize %s:WgmmaReturn %t.finalized1.py
+# RUN: filecheck %s --check-prefix=SYNC0 --strict-whitespace --match-full-lines --input-file %t.finalized1.py
 
 # SYNC0-NOT:{{.*T\.(sync|cp_async_commit|cp_async_wait|wgmma_fence|wgmma_commit_group|wgmma_wait_group|fence_proxy_async)\(.*}}
 # SYNC0:    def issue({{.*}}

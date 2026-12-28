@@ -1,6 +1,7 @@
 # RUN: as_script %s:TypePrinterSugar | filecheck %s --match-full-lines --strict-whitespace
 # RUN: roundtrip %s:TypePrinterSugar
-# RUN: annotated %s | filecheck %s --match-full-lines --check-prefix=ANALYZED --strict-whitespace
+# RUN: tilefoundry analyze %s %t.annotated.json --compute-cost --memory --json
+# RUN: json_facts %t.annotated.json --key /source | filecheck %s --match-full-lines --check-prefix=ANALYZED --strict-whitespace
 
 # CHECK-NOT:{{.+}}
 # CHECK:from __future__ import annotations

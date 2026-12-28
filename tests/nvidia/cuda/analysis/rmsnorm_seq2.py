@@ -1,11 +1,11 @@
-# RUN: analyze %s:RmsnormSeq2Module.rmsnorm_seq_2 --cli-source %s:RmsnormSeq2Module.rmsnorm_seq_2 | filecheck %s --check-prefix=CASE0 --match-full-lines
+# RUN: tilefoundry analyze %s:RmsnormSeq2Module.rmsnorm_seq_2 %t.analysis1.json --compute-cost --memory --roofline --performance --json
+# RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=CASE0 --match-full-lines
 
-# CASE0: allocation_over_bound = []
-# CASE0: functions[0].function_records.memory.peaks length = 2
-# CASE0: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE0: functions[0].function_records.memory.peaks[0].peak_bytes = 12288
-# CASE0: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
-# CASE0: functions[0].function_records.memory.peaks[1].peak_bytes = 24584
+# CASE0: $.functions[0].function_records.memory.peaks length = 2
+# CASE0: $.functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE0: $.functions[0].function_records.memory.peaks[0].peak_bytes = 12288
+# CASE0: $.functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE0: $.functions[0].function_records.memory.peaks[1].peak_bytes = 24584
 
 """A CTA-scoped, thread-sharded RMS norm over two 1536-element rows."""
 

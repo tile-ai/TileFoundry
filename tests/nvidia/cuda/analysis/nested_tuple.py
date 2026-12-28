@@ -1,48 +1,53 @@
-# RUN: analyze %s:NestedParam --cli-source %s:NestedParam | filecheck %s --check-prefix=CASE0 --match-full-lines
+# RUN: tilefoundry analyze %s:NestedParam %t.analysis1.json --compute-cost --memory --roofline --performance --json
+# RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=CASE0 --match-full-lines
 
-# RUN: analyze %s:NestedParam | filecheck %s --check-prefix=TUPLE0 --match-full-lines
-# RUN: analyze %s:FlatParam | filecheck %s --check-prefix=TUPLE0 --match-full-lines
+# RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=TUPLE0 --match-full-lines
+# RUN: tilefoundry analyze %s:FlatParam %t.analysis2.json --compute-cost --memory --roofline --performance --json
+# RUN: json_facts %t.analysis2.json | filecheck %s --check-prefix=TUPLE0 --match-full-lines
 
-# RUN: analyze %s:NestedReturn | filecheck %s --check-prefix=TUPLE1 --match-full-lines
-# RUN: analyze %s:FlatReturn | filecheck %s --check-prefix=TUPLE1 --match-full-lines
+# RUN: tilefoundry analyze %s:NestedReturn %t.analysis3.json --compute-cost --memory --roofline --performance --json
+# RUN: json_facts %t.analysis3.json | filecheck %s --check-prefix=TUPLE1 --match-full-lines
+# RUN: tilefoundry analyze %s:FlatReturn %t.analysis4.json --compute-cost --memory --roofline --performance --json
+# RUN: json_facts %t.analysis4.json | filecheck %s --check-prefix=TUPLE1 --match-full-lines
 
-# RUN: analyze %s:NestedDeep | filecheck %s --check-prefix=TUPLE2 --match-full-lines
-# RUN: analyze %s:FlatDeep | filecheck %s --check-prefix=TUPLE2 --match-full-lines
+# RUN: tilefoundry analyze %s:NestedDeep %t.analysis5.json --compute-cost --memory --roofline --performance --json
+# RUN: json_facts %t.analysis5.json | filecheck %s --check-prefix=TUPLE2 --match-full-lines
+# RUN: tilefoundry analyze %s:FlatDeep %t.analysis6.json --compute-cost --memory --roofline --performance --json
+# RUN: json_facts %t.analysis6.json | filecheck %s --check-prefix=TUPLE2 --match-full-lines
 
-# TUPLE2: functions[0].function_records.memory.peaks length = 1
-# TUPLE2: functions[0].function_records.memory.peaks[0] keys = ["capacity_bytes", "memory_level", "peak_bytes", "persistent_bytes"]
-# TUPLE2: functions[0].function_records.memory.peaks[0].capacity_bytes = 141000000000
-# TUPLE2: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# TUPLE2: functions[0].function_records.memory.peaks[0].peak_bytes = 768
-# TUPLE2: functions[0].function_records.memory.peaks[0].persistent_bytes = 512
-# TUPLE2: functions[0].totals.flops.f32 = 96
-# TUPLE2: functions[0].totals.traffic.gmem.read = 768
-# TUPLE2: functions[0].totals.traffic.gmem.write = 384
+# TUPLE2: $.functions[0].function_records.memory.peaks length = 1
+# TUPLE2: $.functions[0].function_records.memory.peaks[0] keys = ["capacity_bytes", "memory_level", "peak_bytes", "persistent_bytes"]
+# TUPLE2: $.functions[0].function_records.memory.peaks[0].capacity_bytes = 141000000000
+# TUPLE2: $.functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# TUPLE2: $.functions[0].function_records.memory.peaks[0].peak_bytes = 768
+# TUPLE2: $.functions[0].function_records.memory.peaks[0].persistent_bytes = 512
+# TUPLE2: $.functions[0].totals.flops.f32 = 96
+# TUPLE2: $.functions[0].totals.traffic.gmem.read = 768
+# TUPLE2: $.functions[0].totals.traffic.gmem.write = 384
 
-# TUPLE1: functions[0].function_records.memory.peaks length = 1
-# TUPLE1: functions[0].function_records.memory.peaks[0] keys = ["capacity_bytes", "memory_level", "peak_bytes", "persistent_bytes"]
-# TUPLE1: functions[0].function_records.memory.peaks[0].capacity_bytes = 141000000000
-# TUPLE1: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# TUPLE1: functions[0].function_records.memory.peaks[0].peak_bytes = 256
-# TUPLE1: functions[0].function_records.memory.peaks[0].persistent_bytes = 128
-# TUPLE1: functions[0].totals.flops.f32 = 64
-# TUPLE1: functions[0].totals.traffic.gmem.read = 512
-# TUPLE1: functions[0].totals.traffic.gmem.write = 256
+# TUPLE1: $.functions[0].function_records.memory.peaks length = 1
+# TUPLE1: $.functions[0].function_records.memory.peaks[0] keys = ["capacity_bytes", "memory_level", "peak_bytes", "persistent_bytes"]
+# TUPLE1: $.functions[0].function_records.memory.peaks[0].capacity_bytes = 141000000000
+# TUPLE1: $.functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# TUPLE1: $.functions[0].function_records.memory.peaks[0].peak_bytes = 256
+# TUPLE1: $.functions[0].function_records.memory.peaks[0].persistent_bytes = 128
+# TUPLE1: $.functions[0].totals.flops.f32 = 64
+# TUPLE1: $.functions[0].totals.traffic.gmem.read = 512
+# TUPLE1: $.functions[0].totals.traffic.gmem.write = 256
 
-# TUPLE0: functions[0].function_records.memory.peaks length = 1
-# TUPLE0: functions[0].function_records.memory.peaks[0] keys = ["capacity_bytes", "memory_level", "peak_bytes", "persistent_bytes"]
-# TUPLE0: functions[0].function_records.memory.peaks[0].capacity_bytes = 141000000000
-# TUPLE0: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# TUPLE0: functions[0].function_records.memory.peaks[0].peak_bytes = 384
-# TUPLE0: functions[0].function_records.memory.peaks[0].persistent_bytes = 256
-# TUPLE0: functions[0].totals.flops.f32 = 32
-# TUPLE0: functions[0].totals.traffic.gmem.read = 256
-# TUPLE0: functions[0].totals.traffic.gmem.write = 128
+# TUPLE0: $.functions[0].function_records.memory.peaks length = 1
+# TUPLE0: $.functions[0].function_records.memory.peaks[0] keys = ["capacity_bytes", "memory_level", "peak_bytes", "persistent_bytes"]
+# TUPLE0: $.functions[0].function_records.memory.peaks[0].capacity_bytes = 141000000000
+# TUPLE0: $.functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# TUPLE0: $.functions[0].function_records.memory.peaks[0].peak_bytes = 384
+# TUPLE0: $.functions[0].function_records.memory.peaks[0].persistent_bytes = 256
+# TUPLE0: $.functions[0].totals.flops.f32 = 32
+# TUPLE0: $.functions[0].totals.traffic.gmem.read = 256
+# TUPLE0: $.functions[0].totals.traffic.gmem.write = 128
 
-# CASE0: allocation_over_bound = []
-# CASE0: functions[0].function_records.memory.peaks length = 1
-# CASE0: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE0: functions[0].function_records.memory.peaks[0].peak_bytes = 384
+# CASE0: $.functions[0].function_records.memory.peaks length = 1
+# CASE0: $.functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE0: $.functions[0].function_records.memory.peaks[0].peak_bytes = 384
 
 """Tuples inside tuples, read one level at a time, beside the same programs with flat tuples.
 

@@ -1,6 +1,7 @@
 # REQUIRES: sm89
 # RUN: execute %s:HalfOfFourWarps %s:ReferenceHalfOfFourWarps
-# RUN: lower %s:HalfOfFourWarps | filecheck %s --check-prefix=SYNC1 --strict-whitespace --match-full-lines
+# RUN: tilefoundry schedule finalize %s:HalfOfFourWarps %t.finalized1.py
+# RUN: filecheck %s --check-prefix=SYNC1 --strict-whitespace --match-full-lines --input-file %t.finalized1.py
 
 # SYNC1:    def rows({{.*}}
 # SYNC1:        with Mesh((Topology("cta", 1),), layout=(1,), names=("block",)) as cta:

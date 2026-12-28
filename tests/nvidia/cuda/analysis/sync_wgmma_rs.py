@@ -1,4 +1,5 @@
-# RUN: lower %s:WgmmaRs | filecheck %s --check-prefix=SYNC0 --strict-whitespace --match-full-lines
+# RUN: tilefoundry schedule finalize %s:WgmmaRs %t.finalized1.py
+# RUN: filecheck %s --check-prefix=SYNC0 --strict-whitespace --match-full-lines --input-file %t.finalized1.py
 
 # SYNC0:    def gemm({{.*}}
 # SYNC0:        with Mesh((Topology("cta", 1),), layout=(1,), names=("block",)) as cta:

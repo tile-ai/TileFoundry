@@ -1,5 +1,5 @@
 # REQUIRES: sm89
-# RUN: lower %s:FourSlices > %t.first.py
+# RUN: tilefoundry schedule finalize %s:FourSlices %t.first.py
 # RUN: as_script %t.first.py > %t.second.py
 # RUN: as_script %t.second.py > %t.third.py
 # RUN: diff %t.second.py %t.third.py

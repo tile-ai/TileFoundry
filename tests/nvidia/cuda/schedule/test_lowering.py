@@ -9,7 +9,7 @@ from unittest.mock import patch
 import isl
 import pytest
 
-from tests.common import lower
+from tests.common import _lower_for_build
 from tests.nvidia.cuda.schedule._support import (
     _RetainedStatements,
     _UnstatedInstruction,
@@ -321,4 +321,4 @@ def test_tensor_map_lowering_refuses_nonunit_leading_stride(monkeypatch):
     monkeypatch.setattr(passes_transforms.CudaLowering, "tensor_map_operand", strided)
     source = Path(__file__).parents[1] / "schedule/hir_grouped_persistent_store.py"
     with pytest.raises(transforms.LoweringError, match="TMA leading global stride must be 1, got 2"):
-        lower(cli.load_authored_ir(f"{source}:GroupedPersistentStore"))
+        _lower_for_build(cli.load_authored_ir(f"{source}:GroupedPersistentStore"))

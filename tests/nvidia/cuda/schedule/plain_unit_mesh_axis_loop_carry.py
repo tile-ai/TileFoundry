@@ -1,11 +1,10 @@
-# RUN: analyze %s:UnitAxisCarry --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
 # RUN: roundtrip %s:UnitAxisCarry
-
-# SCHEDULE: details.candidates_available = true
-# SCHEDULE: details.sites.accepted_matmuls = 0
-# SCHEDULE: details.sites.matmuls = 0
-# SCHEDULE: details.sites.reshards = 2
-# SCHEDULE: details.sites.target = "nvidia.h200_sxm"
+# SCHEDULE_CANDIDATES-DAG: $.lines length = 3
+# RUN: tilefoundry schedule candidates %s:UnitAxisCarry %t.schedule.candidates.json --json
+# RUN: json_facts %t.schedule.candidates.json | filecheck %s --check-prefix=SCHEDULE_CANDIDATES --match-full-lines
+# SCHEDULE_CANDIDATES-DAG: $.target = "nvidia.h200_sxm"
+# SCHEDULE_CANDIDATES-DAG: $.lines[0].op = "tf.reshard"
+# SCHEDULE_CANDIDATES-DAG: $.lines[2].op = "tf.reshard"
 
 """Keep a split on an extent-one mesh axis through a loop carry."""
 

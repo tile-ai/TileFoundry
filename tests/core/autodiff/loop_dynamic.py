@@ -1,6 +1,6 @@
-# RUN: not differentiate %s --wrt x 2>&1 | filecheck %s --check-prefix=REFUSED6
+# RUN: not tilefoundry autodiff %s --wrt x 2>&1 | filecheck %s --check-prefix=REFUSED6
 
-# REFUSED6: {{^}}ValueError: {{.*}}trip count is not static
+# REFUSED6: {{^}}tilefoundry: error: {{.*}}trip count is not static
 """A loop whose trip count is a dimension of the input, not a number."""
 
 from tilefoundry.dsl import *

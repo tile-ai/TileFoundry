@@ -1,4 +1,4 @@
-# RUN: lower %s > %t.lowered.py
+# RUN: tilefoundry schedule finalize %s %t.lowered.py
 # RUN: verify %t.lowered.py
 
 from tilefoundry.dsl import *

@@ -1,31 +1,31 @@
-# RUN: analyze %s:FusedBoundary.root --cli-source %s:FusedBoundary.root | filecheck %s --check-prefix=CASE0 --match-full-lines
-# RUN: analyze %s:FusedBoundary.stage --cli-source %s:FusedBoundary.stage | filecheck %s --check-prefix=CASE1 --match-full-lines
-# RUN: analyze %s:Inner.run --cli-source %s:Inner.run | filecheck %s --check-prefix=CASE2 --match-full-lines
-# RUN: analyze %s:Inner.scale --cli-source %s:Inner.scale | filecheck %s --check-prefix=CASE3 --match-full-lines
+# RUN: tilefoundry analyze %s:FusedBoundary.root %t.analysis1.json --compute-cost --memory --roofline --performance --json
+# RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=CASE0 --match-full-lines
+# RUN: tilefoundry analyze %s:FusedBoundary.stage %t.analysis2.json --compute-cost --memory --roofline --performance --json
+# RUN: json_facts %t.analysis2.json | filecheck %s --check-prefix=CASE1 --match-full-lines
+# RUN: tilefoundry analyze %s:Inner.run %t.analysis3.json --compute-cost --memory --roofline --performance --json
+# RUN: json_facts %t.analysis3.json | filecheck %s --check-prefix=CASE2 --match-full-lines
+# RUN: tilefoundry analyze %s:Inner.scale %t.analysis4.json --compute-cost --memory --roofline --performance --json
+# RUN: json_facts %t.analysis4.json | filecheck %s --check-prefix=CASE3 --match-full-lines
 
-# CASE0: allocation_over_bound = []
-# CASE0: functions[0].function_records.memory.peaks length = 3
-# CASE0: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE0: functions[0].function_records.memory.peaks[0].peak_bytes = 512
-# CASE0: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
-# CASE0: functions[0].function_records.memory.peaks[1].peak_bytes = 48
-# CASE0: functions[0].function_records.memory.peaks[2].memory_level = "smem"
-# CASE0: functions[0].function_records.memory.peaks[2].peak_bytes = 32
+# CASE0: $.functions[0].function_records.memory.peaks length = 3
+# CASE0: $.functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE0: $.functions[0].function_records.memory.peaks[0].peak_bytes = 512
+# CASE0: $.functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE0: $.functions[0].function_records.memory.peaks[1].peak_bytes = 48
+# CASE0: $.functions[0].function_records.memory.peaks[2].memory_level = "smem"
+# CASE0: $.functions[0].function_records.memory.peaks[2].peak_bytes = 32
 
-# CASE1: allocation_over_bound = []
-# CASE1: functions[0].function_records.memory.peaks length = 1
-# CASE1: functions[0].function_records.memory.peaks[0].memory_level = "smem"
-# CASE1: functions[0].function_records.memory.peaks[0].peak_bytes = 64
+# CASE1: $.functions[0].function_records.memory.peaks length = 1
+# CASE1: $.functions[0].function_records.memory.peaks[0].memory_level = "smem"
+# CASE1: $.functions[0].function_records.memory.peaks[0].peak_bytes = 64
 
-# CASE2: allocation_over_bound = []
-# CASE2: functions[0].function_records.memory.peaks length = 1
-# CASE2: functions[0].function_records.memory.peaks[0].memory_level = "rmem"
-# CASE2: functions[0].function_records.memory.peaks[0].peak_bytes = 32
+# CASE2: $.functions[0].function_records.memory.peaks length = 1
+# CASE2: $.functions[0].function_records.memory.peaks[0].memory_level = "rmem"
+# CASE2: $.functions[0].function_records.memory.peaks[0].peak_bytes = 32
 
-# CASE3: allocation_over_bound = []
-# CASE3: functions[0].function_records.memory.peaks length = 1
-# CASE3: functions[0].function_records.memory.peaks[0].memory_level = "rmem"
-# CASE3: functions[0].function_records.memory.peaks[0].peak_bytes = 256
+# CASE3: $.functions[0].function_records.memory.peaks length = 1
+# CASE3: $.functions[0].function_records.memory.peaks[0].memory_level = "rmem"
+# CASE3: $.functions[0].function_records.memory.peaks[0].peak_bytes = 256
 
 """Three call edges share one recursively matched boundary contract."""
 

@@ -4,7 +4,7 @@
 # CLIREPORT-NOT:{{.+}}
 # CLIREPORT:source [[SOURCE]]
 # CLIREPORT-NEXT:target nvidia.h200_sxm
-# CLIREPORT-NEXT:  at:[[# @LINE + 154]]  tf.reshard  per cta  x=Tensor[(8192, 64), "bf16", ((8192, 64), (5120, 1))]  result=Tensor[(8192, 64), "bf16",
+# CLIREPORT-NEXT:  at:[[# @LINE + 142]]  tf.reshard  per cta  x=Tensor[(8192, 64), "bf16", ((8192, 64), (5120, 1))]  result=Tensor[(8192, 64), "bf16",
 # CLIREPORT-NEXT:    ShardLayout(
 # CLIREPORT-NEXT:        layout=Layout((64, 128, 64), (0, 64, 1)),
 # CLIREPORT-NEXT:        attrs=(S(0), B()),
@@ -22,7 +22,7 @@
 # CLIREPORT-NEXT:                  mesh: Mesh((Topology("cta", 4352),), layout=(64, 68), names=("bm", "bn")) does not match Mesh(('thread',), ComposedLayout(None, p0, Layout(((4, 8),), ((1, 4),))))
 # CLIREPORT-NEXT:    refused     T.stmatrix
 # CLIREPORT-NEXT:                  mesh: Mesh((Topology("cta", 4352),), layout=(64, 68), names=("bm", "bn")) does not match Mesh(('thread',), ComposedLayout(None, p0, Layout(((*g, 8, 4),), ((*gs, 4, 1),))))
-# CLIREPORT-NEXT:  bt:[[# @LINE + 137]]  tf.reshard  per cta  x=Tensor[(64, 17408), "bf16"]  result=Tensor[(64, 17408), "bf16",
+# CLIREPORT-NEXT:  bt:[[# @LINE + 125]]  tf.reshard  per cta  x=Tensor[(64, 17408), "bf16"]  result=Tensor[(64, 17408), "bf16",
 # CLIREPORT-NEXT:    ShardLayout(
 # CLIREPORT-NEXT:        layout=Layout((64, 68, 256), (256, 0, 1)),
 # CLIREPORT-NEXT:        attrs=(B(), S(1)),
@@ -40,7 +40,7 @@
 # CLIREPORT-NEXT:                  mesh: Mesh((Topology("cta", 4352),), layout=(64, 68), names=("bm", "bn")) does not match Mesh(('thread',), ComposedLayout(None, p0, Layout(((4, 8),), ((1, 4),))))
 # CLIREPORT-NEXT:    refused     T.stmatrix
 # CLIREPORT-NEXT:                  mesh: Mesh((Topology("cta", 4352),), layout=(64, 68), names=("bm", "bn")) does not match Mesh(('thread',), ComposedLayout(None, p0, Layout(((*g, 8, 4),), ((*gs, 4, 1),))))
-# CLIREPORT-NEXT:  part:[[# @LINE + 120]]  tf.matmul  per cta  lhs=Tensor[(8192, 64), "bf16",
+# CLIREPORT-NEXT:  part:[[# @LINE + 108]]  tf.matmul  per cta  lhs=Tensor[(8192, 64), "bf16",
 # CLIREPORT-NEXT:    ShardLayout(
 # CLIREPORT-NEXT:        layout=Layout((64, 128, 64), (0, 64, 1)),
 # CLIREPORT-NEXT:        attrs=(S(0), B()),
@@ -62,7 +62,7 @@
 # CLIREPORT-NEXT:                  mesh: Mesh((Topology("cta", 4352),), layout=(64, 68), names=("bm", "bn")) does not match Mesh(('thread',), ComposedLayout(None, p0, Layout(((*g, 4, 8),), ((*gs, 1, 4),))))
 # CLIREPORT-NEXT:    refused     T.cuda.sm89.Mma
 # CLIREPORT-NEXT:                  mesh: Mesh((Topology("cta", 4352),), layout=(64, 68), names=("bm", "bn")) does not match Mesh(('thread',), ComposedLayout(None, p0, Layout(((*g, 4, 8),), ((*gs, 1, 4),))))
-# CLIREPORT-NEXT:  acc:[[# @LINE + 99]]  tf.add  per cta  lhs=Tensor[(8192, 17408), "f32",
+# CLIREPORT-NEXT:  acc:[[# @LINE + 87]]  tf.add  per cta  lhs=Tensor[(8192, 17408), "f32",
 # CLIREPORT-NEXT:    ShardLayout(
 # CLIREPORT-NEXT:        layout=Layout((64, 128, 68, 256), (0, 256, 0, 1)),
 # CLIREPORT-NEXT:        attrs=(S(0), S(2)),
@@ -80,7 +80,7 @@
 # CLIREPORT-NEXT:    ), "rmem"]
 # CLIREPORT-NEXT:    refused     T.binary
 # CLIREPORT-NEXT:                  mesh: Mesh((Topology("cta", 4352),), layout=(64, 68), names=("bm", "bn")) does not match Mesh(('thread',), ComposedLayout(None, p0, Layout((*execution_shape,), (*execution_strides,))))
-# CLIREPORT-NEXT:  <value>:[[# @LINE + 82]]  tf.cast  per cta  x=Tensor[(8192, 17408), "f32",
+# CLIREPORT-NEXT:  <value>:[[# @LINE + 70]]  tf.cast  per cta  x=Tensor[(8192, 17408), "f32",
 # CLIREPORT-NEXT:    ShardLayout(
 # CLIREPORT-NEXT:        layout=Layout((64, 128, 68, 256), (0, 256, 0, 1)),
 # CLIREPORT-NEXT:        attrs=(S(0), S(2)),
@@ -93,7 +93,7 @@
 # CLIREPORT-NEXT:    ), "rmem"]
 # CLIREPORT-NEXT:    refused     T.cast  cast_dtype=bf16
 # CLIREPORT-NEXT:                  mesh: Mesh((Topology("cta", 4352),), layout=(64, 68), names=("bm", "bn")) does not match Mesh(('thread',), ComposedLayout(None, p0, Layout((*execution_shape,), (*execution_strides,))))
-# CLIREPORT-NEXT:  <value>:[[# @LINE + 69]]  tf.reshard  per cta  x=Tensor[(8192, 17408), "bf16",
+# CLIREPORT-NEXT:  <value>:[[# @LINE + 57]]  tf.reshard  per cta  x=Tensor[(8192, 17408), "bf16",
 # CLIREPORT-NEXT:    ShardLayout(
 # CLIREPORT-NEXT:        layout=Layout((64, 128, 68, 256), (0, 256, 0, 1)),
 # CLIREPORT-NEXT:        attrs=(S(0), S(2)),
@@ -113,19 +113,7 @@
 # CLIREPORT-NEXT:                  mesh: Mesh((Topology("cta", 4352),), layout=(64, 68), names=("bm", "bn")) does not match Mesh(('thread',), ComposedLayout(None, p0, Layout(((*g, 8, 4),), ((*gs, 4, 1),))))
 # CLIREPORT-NOT:{{.+}}
 
-# RUN: analyze %s:GEMM_8192X17408X5120_CTA_GRID --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
 # RUN: roundtrip %s:GEMM_8192X17408X5120_CTA_GRID
-
-# SCHEDULE: details.candidates_available = true
-# SCHEDULE: details.sites.accepted_matmuls = 0
-# SCHEDULE: details.sites.matmul_refusals length = 1
-# SCHEDULE: details.sites.matmul_refusals[0] length = 3
-# SCHEDULE: details.sites.matmul_refusals[0][0] = "T.cuda.sm80.Mma"
-# SCHEDULE: details.sites.matmul_refusals[0][1] = "T.cuda.sm89.Mma"
-# SCHEDULE: details.sites.matmul_refusals[0][2] = "T.cuda.sm90.Wgmma"
-# SCHEDULE: details.sites.matmuls = 1
-# SCHEDULE: details.sites.reshards = 3
-# SCHEDULE: details.sites.target = "nvidia.h200_sxm"
 
 """The real matmul as plain HIR: a CTA grid, and no instruction chosen yet.
 

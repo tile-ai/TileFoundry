@@ -1,5 +1,7 @@
-# RUN: lower %s:TensorMapWrittenAfterCopy | filecheck %s --check-prefix=SYNC0 --strict-whitespace --match-full-lines
-# RUN: lower %s:WgmmaReadsRings | filecheck %s --check-prefix=SYNC1 --strict-whitespace --match-full-lines
+# RUN: tilefoundry schedule finalize %s:TensorMapWrittenAfterCopy %t.finalized1.py
+# RUN: filecheck %s --check-prefix=SYNC0 --strict-whitespace --match-full-lines --input-file %t.finalized1.py
+# RUN: tilefoundry schedule finalize %s:WgmmaReadsRings %t.finalized2.py
+# RUN: filecheck %s --check-prefix=SYNC1 --strict-whitespace --match-full-lines --input-file %t.finalized2.py
 
 # SYNC0-NOT:{{.*}}T.copy_async({{.*}}
 # SYNC0-NOT:{{.*}}T.cp_async_wait(n={{[1-9][0-9]*}}){{.*}}

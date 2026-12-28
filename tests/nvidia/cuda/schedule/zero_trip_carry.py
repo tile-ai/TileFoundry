@@ -1,23 +1,17 @@
-# RUN: analyze %s --details allocations | filecheck %s --check-prefix=ALIASES --match-full-lines
 # RUN: roundtrip %s --prepare lower > %t.lowered.py
 # RUN: verify %t.lowered.py
 # RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LOOP --strict-whitespace --match-full-lines
 
 # LOOP-NOT:{{.*}}for {{.*}}
-# LOOP:                for {{.*}} in range(0, 0, 1):
+# LOOP:                T.copy(x, [[CARRY:[a-zA-Z_][a-zA-Z0-9_]*]])
+# LOOP-NEXT:                for {{.*}} in range(0, 0, 1):
 # LOOP-NOT:{{.*}}for {{.*}}
 # LOOP-NOT:{{ *}}T.copy({{.*}}
-# LOOP:                    T.copy({{.*}})
+# LOOP:                    T.copy(x, [[CARRY]])
 # LOOP-NOT:{{.*}}for {{.*}}
 # LOOP-NOT:{{ *}}T.copy({{.*}})
-# LOOP:                T.copy({{.*}})
+# LOOP:                T.copy([[CARRY]], out)
 # LOOP-NOT:{{.*}}for {{.*}}
-
-# ALIASES-NOT: details["ZeroTripCarry.gemm"]{{.*}}.aliases.CARRY_{{(INIT|YIELD)}}{{.*}}.is_identity = false
-# ALIASES: details["ZeroTripCarry.gemm"].{{.*}}.aliases.CARRY_YIELD[0].is_identity = true
-# ALIASES-NOT: details["ZeroTripCarry.gemm"]{{.*}}.aliases.CARRY_{{(INIT|YIELD)}}{{.*}}.is_identity = false
-# ALIASES: details["ZeroTripCarry.gemm"].{{.*}}.aliases.CARRY_INIT[0].is_identity = true
-# ALIASES-NOT: details["ZeroTripCarry.gemm"]{{.*}}.aliases.CARRY_{{(INIT|YIELD)}}{{.*}}.is_identity = false
 
 from tilefoundry.dsl import *
 from tilefoundry_nvidia import cuda

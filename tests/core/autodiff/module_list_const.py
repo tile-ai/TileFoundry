@@ -1,6 +1,6 @@
-# RUN: not differentiate %s:Stack --wrt x --recompute Stack.layers.1:h 2>&1 | filecheck %s --check-prefix=REFUSED31
+# RUN: not tilefoundry autodiff %s:Stack --wrt x --recompute Stack.layers.1:h 2>&1 | filecheck %s --check-prefix=REFUSED31
 
-# REFUSED31: {{^}}ValueError: {{.*}}'Layer' holds a ConstTensor
+# REFUSED31: {{^}}tilefoundry: error: {{.*}}'Layer' holds a ConstTensor
 """Each element of a ModuleList holds a ConstTensor weight."""
 
 from tilefoundry.dsl import *

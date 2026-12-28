@@ -1,16 +1,25 @@
-# RUN: analyze %s:WGMMA_TWO_SCHEDULES --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
-# RUN: lower %s:WGMMA_TWO_SCHEDULES --contracts > %t.lowered.py
-# RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
+# RUN: tilefoundry analyze %s:WGMMA_TWO_SCHEDULES %t.analysis1.json --memory --json
+# SCHEDULE_CANDIDATES-DAG: $.lines length = 1
+# RUN: tilefoundry schedule candidates %s:WGMMA_TWO_SCHEDULES %t.schedule.candidates.json --json
+# RUN: json_facts %t.schedule.candidates.json | filecheck %s --check-prefix=SCHEDULE_CANDIDATES --match-full-lines
+# SCHEDULE_CANDIDATES-DAG: $.target = "nvidia.h200_sxm"
+# SCHEDULE-DAG: $.functions[0].meshes[6].memory.peaks[1].memory_level = "rmem"
+# SCHEDULE-DAG: $.functions[0].meshes[6].memory.peaks[1].peak_bytes = 8192
+# SCHEDULE-DAG: $.functions[0].meshes[0].memory.peaks[0].memory_level = "rmem"
+# SCHEDULE-DAG: $.functions[0].meshes[0].memory.peaks[0].peak_bytes = 8192
+# SCHEDULE-DAG: $.functions[0].meshes[2].memory.peaks[0].memory_level = "rmem"
+# SCHEDULE-DAG: $.functions[0].meshes[2].memory.peaks[0].peak_bytes = 8192
+# SCHEDULE-DAG: $.functions[0].meshes[4].memory.peaks[0].memory_level = "rmem"
+# SCHEDULE-DAG: $.functions[0].meshes[4].memory.peaks[0].peak_bytes = 8192
+# SCHEDULE-DAG: $.functions[0].meshes[5].memory.peaks[1].memory_level = "rmem"
+# SCHEDULE-DAG: $.functions[0].meshes[5].memory.peaks[1].peak_bytes = 8192
+# SCHEDULE-DAG: $.functions[0].function_records.memory.peaks[2].memory_level = "smem"
+# SCHEDULE-DAG: $.functions[0].function_records.memory.peaks[2].peak_bytes = 12288
 
-# SCHEDULE: details.candidates_available = true
-# SCHEDULE: details.loop_reads_outside = true
-# SCHEDULE: details.rmem_peaks keys = ["thread@0:256#0", "thread@128:128#0", "thread@128:128#1", "thread@128:128#2", "thread@128:128#3"]
-# SCHEDULE: details.rmem_peaks["thread@0:256#0"] = 8192
-# SCHEDULE: details.rmem_peaks["thread@128:128#0"] = 8192
-# SCHEDULE: details.rmem_peaks["thread@128:128#1"] = 8192
-# SCHEDULE: details.rmem_peaks["thread@128:128#2"] = 8192
-# SCHEDULE: details.rmem_peaks["thread@128:128#3"] = 8192
-# SCHEDULE: details.smem_peak = 12288
+# RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=SCHEDULE --match-full-lines
+# RUN: tilefoundry schedule finalize %s:WGMMA_TWO_SCHEDULES %t.lowered.py
+# RUN: verify %t.lowered.py
+# RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
 
 # LAUNCH: launch(gemm,
 # LAUNCH-NOT: launch(

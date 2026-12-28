@@ -14,5 +14,5 @@ class ReadwriteInputWindow:
                 delta = tf.full_like(tf.empty(Tensor[(4, 4), "f32", (4, 4), "smem"]), value=1.0)
                 return tf.schedule((delta, x[4:8, :]), op=T.copy_reduce_async_tensor())
 
-# RUN: not lower %s 2>&1 | filecheck %s
+# RUN: not tilefoundry schedule finalize %s %t.finalized1.py 2>&1 | filecheck %s
 # CHECK: caller-owned read/write operand requires a whole compact global tensor copy before launch

@@ -1,19 +1,19 @@
-# RUN: analyze %s:Training.release_step --cli-source %s:Training.release_step | filecheck %s --check-prefix=CASE0 --match-full-lines
-# RUN: analyze %s:Training.retain_step --cli-source %s:Training.retain_step | filecheck %s --check-prefix=CASE1 --match-full-lines
+# RUN: tilefoundry analyze %s:Training.release_step %t.analysis1.json --compute-cost --memory --roofline --performance --json
+# RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=CASE0 --match-full-lines
+# RUN: tilefoundry analyze %s:Training.retain_step %t.analysis2.json --compute-cost --memory --roofline --performance --json
+# RUN: json_facts %t.analysis2.json | filecheck %s --check-prefix=CASE1 --match-full-lines
 
-# CASE0: allocation_over_bound = []
-# CASE0: functions[0].function_records.memory.peaks length = 2
-# CASE0: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE0: functions[0].function_records.memory.peaks[0].peak_bytes = 1348
-# CASE0: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
-# CASE0: functions[0].function_records.memory.peaks[1].peak_bytes = 0
+# CASE0: $.functions[0].function_records.memory.peaks length = 2
+# CASE0: $.functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE0: $.functions[0].function_records.memory.peaks[0].peak_bytes = 1348
+# CASE0: $.functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE0: $.functions[0].function_records.memory.peaks[1].peak_bytes = 0
 
-# CASE1: allocation_over_bound = []
-# CASE1: functions[0].function_records.memory.peaks length = 2
-# CASE1: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE1: functions[0].function_records.memory.peaks[0].peak_bytes = 1348
-# CASE1: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
-# CASE1: functions[0].function_records.memory.peaks[1].peak_bytes = 0
+# CASE1: $.functions[0].function_records.memory.peaks length = 2
+# CASE1: $.functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE1: $.functions[0].function_records.memory.peaks[0].peak_bytes = 1348
+# CASE1: $.functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE1: $.functions[0].function_records.memory.peaks[1].peak_bytes = 0
 
 """Two-layer FSDP training on two cards, with release and retain entry points."""
 

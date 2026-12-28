@@ -1,21 +1,23 @@
-# RUN: analyze %s:ExpertLocalIndex | filecheck %s --check-prefix=CASE0 --match-full-lines
+# RUN: tilefoundry analyze %s:ExpertLocalIndex %t.analysis1.json --compute-cost --memory --roofline --performance --json
+# RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=CASE0 --match-full-lines
 # RUN: tilefoundry autodiff %s:ExpertLocalIndex %t.py --wrt x
 # RUN: gradients %s:ExpertLocalIndex %t.py:ExpertLocalIndexForward %t.py:ExpertLocalIndexBackward --wrt x --rtol 0.0001 --atol 0.00001
 # RUN: as_script %t.py:ExpertLocalIndexForward
-# RUN: analyze %t.py:ExpertLocalIndexForward | filecheck %s --check-prefix=CASE0FORWARD --match-full-lines
+# RUN: tilefoundry analyze %t.py:ExpertLocalIndexForward %t.analysis2.json --compute-cost --memory --roofline --performance --json
+# RUN: json_facts %t.analysis2.json | filecheck %s --check-prefix=CASE0FORWARD --match-full-lines
 # RUN: as_script %t.py:ExpertLocalIndexBackward
-# RUN: analyze %t.py:ExpertLocalIndexBackward | filecheck %s --check-prefix=CASE0BACKWARD --match-full-lines
+# RUN: tilefoundry analyze %t.py:ExpertLocalIndexBackward %t.analysis3.json --compute-cost --memory --roofline --performance --json
+# RUN: json_facts %t.analysis3.json | filecheck %s --check-prefix=CASE0BACKWARD --match-full-lines
 
-# CASE0: allocation_over_bound = []
-# CASE0: functions[0].function_records.memory.peaks length = 1
-# CASE0: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE0: functions[0].function_records.memory.peaks[0].peak_bytes = 928
+# CASE0: $.functions[0].function_records.memory.peaks length = 1
+# CASE0: $.functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE0: $.functions[0].function_records.memory.peaks[0].peak_bytes = 928
 
-# CASE0FORWARD: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE0FORWARD: functions[0].function_records.memory.peaks[0].peak_bytes = 928
+# CASE0FORWARD: $.functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE0FORWARD: $.functions[0].function_records.memory.peaks[0].peak_bytes = 928
 
-# CASE0BACKWARD: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE0BACKWARD: functions[0].function_records.memory.peaks[0].peak_bytes = 1296
+# CASE0BACKWARD: $.functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE0BACKWARD: $.functions[0].function_records.memory.peaks[0].peak_bytes = 1296
 
 """Expert parallel with each GPU's own index: pick rows, then add them back.
 

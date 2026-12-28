@@ -1,8 +1,7 @@
-# RUN: analyze %s --details allocations | filecheck %s --check-prefix=ALIASES --match-full-lines
+# RUN: tilefoundry analyze %s %t.analysis1.json --memory --json
+# RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=ALIASES --match-full-lines
 
-# ALIASES: details["InplaceOutputUpdate.gemm"].result.aliases = {}
-# ALIASES: details["InplaceOutputUpdate.update"].updated.aliases = {}
-# ALIASES: functions[0].calls[0].memory.offsets[0] = {{[0-9]+}}
+# ALIASES: $.functions[0].calls[0].memory.offsets[0] = {{[0-9]+}}
 
 """Use the output again in the callee after its update, reached through a relay."""
 

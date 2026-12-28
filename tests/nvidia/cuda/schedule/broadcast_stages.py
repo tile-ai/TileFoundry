@@ -1,7 +1,8 @@
-# RUN: analyze %s --details allocations | filecheck %s --check-prefix=ALIASES --match-full-lines
+# RUN: tilefoundry analyze %s %t.analysis1.json --memory --json
+# RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=ALIASES --match-full-lines
 
-# ALIASES: functions[0].calls[1].memory.buffer_bytes = {{(2[4-9]|[3-9][0-9]|[1-9][0-9]{2,})}}
-# ALIASES: functions[0].calls[1].memory.offsets length = 2
+# ALIASES: $.functions[0].calls[1].memory.buffer_bytes = {{(2[4-9]|[3-9][0-9]|[1-9][0-9]{2,})}}
+# ALIASES: $.functions[0].calls[1].memory.offsets length = 2
 
 """A staged slot whose row stride is zero, so its rows share one address span."""
 

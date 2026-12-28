@@ -1,6 +1,7 @@
 # REQUIRES: sm89
 # RUN: execute %s:OneSlice %s:ReferenceOneSlice
-# RUN: lower %s:OneSlice | filecheck %s --check-prefix=SYNC3 --strict-whitespace --match-full-lines
+# RUN: tilefoundry schedule finalize %s:OneSlice %t.finalized1.py
+# RUN: filecheck %s --check-prefix=SYNC3 --strict-whitespace --match-full-lines --input-file %t.finalized1.py
 
 # SYNC3:    def gemm({{.*}}
 # SYNC3:        with Mesh((Topology("cta", 1),), layout=(1,), names=("block",)) as cta:

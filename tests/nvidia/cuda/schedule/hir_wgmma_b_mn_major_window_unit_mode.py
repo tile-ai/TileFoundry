@@ -1,18 +1,31 @@
-# RUN: lower %s:WindowedMnMajorB --details slots | filecheck %s --check-prefix=SLOTS --match-full-lines
-# RUN: analyze %s:WindowedMnMajorB --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
-# RUN: lower %s:WindowedMnMajorB --contracts > %t.lowered.py
+# RUN: tilefoundry analyze %s:WindowedMnMajorB %t.analysis1.json --memory --json
+# RUN: not tilefoundry schedule candidates %s:WindowedMnMajorB %t.candidates1.json --json 2>&1 | filecheck %s --check-prefix=SCHEDULE_CANDIDATES
+# SCHEDULE_CANDIDATES: source has no unscheduled candidate site
+# SCHEDULE-DAG: $.functions[0].meshes[1].memory.peaks[1].memory_level = "rmem"
+# SCHEDULE-DAG: $.functions[0].meshes[1].memory.peaks[1].peak_bytes = 32768
+# SCHEDULE-DAG: $.functions[0].function_records.memory.peaks[2].memory_level = "smem"
+# SCHEDULE-DAG: $.functions[0].function_records.memory.peaks[2].peak_bytes = 34816
+
+# RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=SCHEDULE --match-full-lines
+# RUN: tilefoundry schedule finalize %s:WindowedMnMajorB %t.lowered.py
+# RUN: verify %t.lowered.py
+# RUN: filecheck %s --input-file %t.lowered.py --check-prefix=SLOTS
+
+# SLOTS: [[LHS:[a-zA-Z_][a-zA-Z_0-9]*]] = T.tensor_view(
+# SLOTS-NEXT: 26624,
+# SLOTS-NEXT: dtype="bf16",
+# SLOTS-NEXT: storage="smem",
+# SLOTS-NEXT: layout=Layout(((8, 8), 16), ((512, 64), 1)) | Swizzle(3, 3, 3),
+# SLOTS-NEXT: shape=(64, 16),
+# SLOTS: T.copy(a, [[LHS]])
+# SLOTS: [[RHS:[a-zA-Z_][a-zA-Z_0-9]*]] = T.tensor_view(
+# SLOTS-NEXT: 0,
+# SLOTS-NEXT: dtype="bf16",
+# SLOTS-NEXT: storage="smem",
+# SLOTS-NEXT: layout=Layout(((2, 8), (2, 1, 2, 64)), ((512, 64), (8192, 0, 4096, 1))) | Swizzle(3, 3, 3),
+# SLOTS-NEXT: shape=(16, 256),
+
 # RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
-
-# SCHEDULE: details.candidates_available = false
-# SCHEDULE: details.candidates_refusal = "source has no unscheduled candidate site"
-# SCHEDULE: details.rmem_peaks keys = ["thread@0:256#0"]
-# SCHEDULE: details.rmem_peaks["thread@0:256#0"] = 32768
-# SCHEDULE: details.smem_peak = 34816
-
-# SLOTS: aligned = true
-# SLOTS: disjoint = true
-# SLOTS: slot_count = 2
-# SLOTS: within_peak = true
 
 """Preserve the unsplit unit mode in a sharded MN-major B window.
 

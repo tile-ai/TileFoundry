@@ -1,7 +1,20 @@
 # REQUIRES: sm89
 # RUN: execute %s:Sm89SM89_E4M3_GEMM %s:ReferenceSM89_E4M3_GEMM
-# RUN: analyze %s:SM89_E4M3_GEMM --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
-# RUN: lower %s:SM89_E4M3_GEMM --contracts > %t.lowered.py
+# RUN: not tilefoundry schedule candidates %s:SM89_E4M3_GEMM %t.candidates1.json --json 2>&1 | filecheck %s --check-prefix=SCHEDULE_CANDIDATES
+# SCHEDULE_CANDIDATES: source has no unscheduled candidate site
+# SCHEDULE-DAG: $.functions[0].meshes[1].memory.peaks[1].memory_level = "rmem"
+# SCHEDULE-DAG: $.functions[0].meshes[1].memory.peaks[1].peak_bytes = 512
+# SCHEDULE-DAG: $.functions[0].meshes[3].memory.peaks[1].memory_level = "rmem"
+# SCHEDULE-DAG: $.functions[0].meshes[3].memory.peaks[1].peak_bytes = 1024
+# SCHEDULE-DAG: $.functions[0].meshes[4].memory.peaks[1].memory_level = "rmem"
+# SCHEDULE-DAG: $.functions[0].meshes[4].memory.peaks[1].peak_bytes = 1280
+# SCHEDULE-DAG: $.functions[0].function_records.memory.peaks[2].memory_level = "smem"
+# SCHEDULE-DAG: $.functions[0].function_records.memory.peaks[2].peak_bytes = 512
+
+# RUN: tilefoundry analyze %s:SM89_E4M3_GEMM %t.analysis1.json --memory --json
+# RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=SCHEDULE --match-full-lines
+# RUN: tilefoundry schedule finalize %s:SM89_E4M3_GEMM %t.lowered.py
+# RUN: verify %t.lowered.py
 # RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
 # RUN: build %s:SM89_E4M3_GEMM --reload
 # RUN: filecheck %s --input-file %t.lowered.py --check-prefix=GUARD --match-full-lines --strict-whitespace
@@ -40,15 +53,6 @@
 # GUARD:                T.copy({{.*}})
 # GUARD-NOT:{{.*}}for {{.*}}
 # GUARD:    @prim_func(target=cpu.Target())
-
-# SCHEDULE: details.candidates_available = false
-# SCHEDULE: details.candidates_refusal = "source has no unscheduled candidate site"
-# SCHEDULE: details.loop_reads_outside = true
-# SCHEDULE: details.rmem_peaks keys = ["thread@0:32#0", "thread@0:32#1", "thread@0:32#2"]
-# SCHEDULE: details.rmem_peaks["thread@0:32#0"] = 512
-# SCHEDULE: details.rmem_peaks["thread@0:32#1"] = 1024
-# SCHEDULE: details.rmem_peaks["thread@0:32#2"] = 1280
-# SCHEDULE: details.smem_peak = 512
 
 # RUN: filecheck %s --input-file %t.lowered.py --check-prefix=SYNC0 --strict-whitespace --match-full-lines
 

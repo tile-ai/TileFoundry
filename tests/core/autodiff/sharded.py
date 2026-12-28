@@ -1,6 +1,4 @@
-# RUN: not differentiate %s:Layer --wrt q 2>&1 | filecheck %s --check-prefixes=APIDIAG0,APIDIAG0_API
 # RUN: not tilefoundry autodiff %s:Layer --wrt q 2>&1 | filecheck %s --check-prefixes=APIDIAG0,APIDIAG0_CLI
-# RUN: not differentiate %s:Layer --wrt x --recompute Layer.forward:nope 2>&1 | filecheck %s --check-prefixes=APIDIAG1,APIDIAG1_API
 # RUN: not tilefoundry autodiff %s:Layer --wrt x --recompute Layer.forward:nope 2>&1 | filecheck %s --check-prefixes=APIDIAG1,APIDIAG1_CLI
 # RUN: tilefoundry autodiff %s:Layer --wrt x,w --saved > %t.SAVED.table
 # RUN: filecheck %s --input-file %t.SAVED.table --check-prefix=SAVED_VALUES --match-full-lines
@@ -10,13 +8,11 @@
 # RUN: filecheck %s --input-file %t.RECOMPUTED.table --check-prefix=RECOMPUTED_RULES --match-full-lines
 
 # APIDIAG0-NOT: {{.+}}
-# APIDIAG0_API: ValueError:
 # APIDIAG0_CLI: tilefoundry: error:
 # APIDIAG0-SAME: differentiate: wrt 'q' is not a parameter of Layer.forward (x, w)
 # APIDIAG0-NOT: {{.+}}
 
 # APIDIAG1-NOT: {{.+}}
-# APIDIAG1_API: ValueError:
 # APIDIAG1_CLI: tilefoundry: error:
 # APIDIAG1-SAME: recompute 'Layer.forward:nope': 'forward' binds no value named 'nope'
 # APIDIAG1-NOT: {{.+}}
@@ -48,10 +44,10 @@
 # RUN: roundtrip %t.case55.py:LayerBackward
 # RUN: as_script %t.case55.py:LayerForward %t.case55.py:LayerBackward > %t.printed
 # RUN: diff %t.case55.py %t.printed
-# RUN: not differentiate %s --wrt w --recompute Nope.forward:full 2>&1 | filecheck %s --check-prefix=REFUSED12
-# RUN: not differentiate %s --wrt w --recompute Layer.nope:full 2>&1 | filecheck %s --check-prefix=REFUSED13
-# RUN: not differentiate %s --wrt w --recompute Layer.forward:nope 2>&1 | filecheck %s --check-prefix=REFUSED14
-# RUN: not differentiate %s --wrt w --recompute Layer.forward:w 2>&1 | filecheck %s --check-prefix=REFUSED15
+# RUN: not tilefoundry autodiff %s --wrt w --recompute Nope.forward:full 2>&1 | filecheck %s --check-prefix=REFUSED12
+# RUN: not tilefoundry autodiff %s --wrt w --recompute Layer.nope:full 2>&1 | filecheck %s --check-prefix=REFUSED13
+# RUN: not tilefoundry autodiff %s --wrt w --recompute Layer.forward:nope 2>&1 | filecheck %s --check-prefix=REFUSED14
+# RUN: not tilefoundry autodiff %s --wrt w --recompute Layer.forward:w 2>&1 | filecheck %s --check-prefix=REFUSED15
 
 # CASE55: reshards[{{[0-9]+}}] = "(Partial(reduction='sum'),) -> (Split(axis=0),)"
 # CASE55: saved keys = ["full", "h", "x"]
@@ -62,13 +58,13 @@
 # CASE55: saved.full.shape[1] = 4
 # CASE55: saved.x.origin = "parameter"
 
-# REFUSED12: {{^}}ValueError: {{.*}}no Module named 'Nope'
+# REFUSED12: {{^}}tilefoundry: error: {{.*}}no Module named 'Nope'
 
-# REFUSED13: {{^}}ValueError: {{.*}}symbol 'nope' must resolve to exactly one function
+# REFUSED13: {{^}}tilefoundry: error: {{.*}}symbol 'nope' must resolve to exactly one function
 
-# REFUSED14: {{^}}ValueError: {{.*}}binds no value named 'nope'
+# REFUSED14: {{^}}tilefoundry: error: {{.*}}binds no value named 'nope'
 
-# REFUSED15: {{^}}ValueError: {{.*}}'w' is a parameter
+# REFUSED15: {{^}}tilefoundry: error: {{.*}}'w' is a parameter
 """FSDP on two GPUs: the weight is split, gathered, and its gradient reduce-scattered."""
 
 from __future__ import annotations

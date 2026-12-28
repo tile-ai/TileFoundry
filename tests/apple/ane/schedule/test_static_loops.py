@@ -2,7 +2,7 @@
 
 import pytest
 
-from tests.common import lower
+from tests.common import _lower_for_build
 from tests.core._corpus import reload
 from tilefoundry import inspection
 from tilefoundry.dsl import Layout, Mesh, ModuleList, T, Tensor, Topology, func, module, tf
@@ -51,11 +51,11 @@ class Nested:
 
 @pytest.mark.parametrize("program", (Looped, Nested), ids=("strided", "nested"))
 def test_strided_loop_matches_unrolled_image(program):
-    lowered = lower(program)
+    lowered = _lower_for_build(program)
     assert any(isinstance(stmt, core.For) for stmt in lowered.entry_function().body[0].body)
     reloaded = reload(inspection.as_script(lowered), lowered.name)
     actual = ane_codegen.function_image(reloaded.entry_function()).to_bytes()
-    assert actual == ane_codegen.function_image(lower(Expanded).entry_function()).to_bytes()
+    assert actual == ane_codegen.function_image(_lower_for_build(Expanded).entry_function()).to_bytes()
 
 
 @module(entry="forward", target=ane.Target("apple.m2_pro.ane"), topologies=(Topology("engine", 1),))
@@ -68,7 +68,7 @@ class Caller:
 
 
 def test_loop_lowering_retains_submodule_call():
-    lowered = lower(Caller)
+    lowered = _lower_for_build(Caller)
     assert "tiles" in lowered.children
     with pytest.raises(ValueError, match="H14 task descriptor cannot call 'tiles'"):
         ane_codegen.function_image(lowered.entry_function())

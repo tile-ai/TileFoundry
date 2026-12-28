@@ -1,9 +1,9 @@
-# RUN: not differentiate %s:Stack --wrt x --recompute Stack.blocks.0.inner:h 2>&1 | filecheck %s --check-prefix=REFUSED23
-# RUN: not differentiate %s:Stack --wrt x --recompute Block.inner:h 2>&1 | filecheck %s --check-prefix=REFUSED24
+# RUN: not tilefoundry autodiff %s:Stack --wrt x --recompute Stack.blocks.0.inner:h 2>&1 | filecheck %s --check-prefix=REFUSED23
+# RUN: not tilefoundry autodiff %s:Stack --wrt x --recompute Block.inner:h 2>&1 | filecheck %s --check-prefix=REFUSED24
 
-# REFUSED23: {{^}}ValueError: {{.*}}an element path has one child slot
+# REFUSED23: {{^}}tilefoundry: error: {{.*}}an element path has one child slot
 
-# REFUSED24: {{^}}ValueError: {{.*}}an element path starts at the root Module 'Stack'
+# REFUSED24: {{^}}tilefoundry: error: {{.*}}an element path starts at the root Module 'Stack'
 """Each element of a ModuleList calls a child slot of its own: a path through two slots."""
 
 from tilefoundry.dsl import *

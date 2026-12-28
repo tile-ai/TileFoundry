@@ -36,4 +36,6 @@ class SiblingRegionChain:
                 return acc
 
 # RUN: as_script %s:SiblingRegionChain
-# RUN: analyze %s:SiblingRegionChain --cli-source %s:SiblingRegionChain
+# RUN: tilefoundry analyze %s:SiblingRegionChain %t.analysis1.json --compute-cost --memory --roofline --performance --json
+# RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=ANALYSIS --match-full-lines
+# ANALYSIS: $.executed length = 4

@@ -1,11 +1,17 @@
-# RUN: analyze %s:WGMMA_B_NK --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
-# RUN: lower %s:WGMMA_B_NK --contracts > %t.lowered.py
-# RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
+# RUN: tilefoundry analyze %s:WGMMA_B_NK %t.analysis1.json --memory --json
+# SCHEDULE_CANDIDATES-DAG: $.lines length = 1
+# RUN: tilefoundry schedule candidates %s:WGMMA_B_NK %t.schedule.candidates.json --json
+# RUN: json_facts %t.schedule.candidates.json | filecheck %s --check-prefix=SCHEDULE_CANDIDATES --match-full-lines
+# SCHEDULE_CANDIDATES-DAG: $.target = "nvidia.h200_sxm"
+# SCHEDULE-DAG: $.functions[0].meshes[2].memory.peaks[1].memory_level = "rmem"
+# SCHEDULE-DAG: $.functions[0].meshes[2].memory.peaks[1].peak_bytes = 4096
+# SCHEDULE-DAG: $.functions[0].function_records.memory.peaks[2].memory_level = "smem"
+# SCHEDULE-DAG: $.functions[0].function_records.memory.peaks[2].peak_bytes = 2560
 
-# SCHEDULE: details.candidates_available = true
-# SCHEDULE: details.rmem_peaks keys = ["thread@0:128#0"]
-# SCHEDULE: details.rmem_peaks["thread@0:128#0"] = 4096
-# SCHEDULE: details.smem_peak = 2560
+# RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=SCHEDULE --match-full-lines
+# RUN: tilefoundry schedule finalize %s:WGMMA_B_NK %t.lowered.py
+# RUN: verify %t.lowered.py
+# RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
 
 """Schedule an NK weight through an explicit K,N shared-memory destination."""
 

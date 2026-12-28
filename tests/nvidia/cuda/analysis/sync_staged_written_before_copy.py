@@ -1,6 +1,7 @@
 # REQUIRES: sm89
 # RUN: execute %s:WrittenBeforeCopy %s:ReferenceWrittenBeforeCopy
-# RUN: lower %s:WrittenBeforeCopy | filecheck %s --check-prefix=SYNC9 --strict-whitespace --match-full-lines
+# RUN: tilefoundry schedule finalize %s:WrittenBeforeCopy %t.finalized1.py
+# RUN: filecheck %s --check-prefix=SYNC9 --strict-whitespace --match-full-lines --input-file %t.finalized1.py
 
 # SYNC9-NOT:{{.*}}T.copy_async({{.*}}
 # SYNC9-NOT:{{.*}}T.cp_async_wait(n={{[1-9][0-9]*}}){{.*}}

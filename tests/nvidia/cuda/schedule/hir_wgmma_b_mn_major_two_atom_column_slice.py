@@ -1,13 +1,17 @@
-# RUN: analyze %s:Wide --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
-# RUN: lower %s:Wide --contracts > %t.lowered.py
-# RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
+# RUN: tilefoundry analyze %s:Wide %t.analysis1.json --memory --json
+# RUN: not tilefoundry schedule candidates %s:Wide %t.candidates1.json --json 2>&1 | filecheck %s --check-prefix=SCHEDULE_CANDIDATES
+# SCHEDULE_CANDIDATES: source has no unscheduled candidate site
+# SCHEDULE-DAG: $.functions[0].meshes[2].memory.peaks[1].memory_level = "rmem"
+# SCHEDULE-DAG: $.functions[0].meshes[2].memory.peaks[1].peak_bytes = 32768
+# SCHEDULE-DAG: $.functions[0].meshes[1].memory.peaks[1].memory_level = "rmem"
+# SCHEDULE-DAG: $.functions[0].meshes[1].memory.peaks[1].peak_bytes = 32768
+# SCHEDULE-DAG: $.functions[0].function_records.memory.peaks[2].memory_level = "smem"
+# SCHEDULE-DAG: $.functions[0].function_records.memory.peaks[2].peak_bytes = 49152
 
-# SCHEDULE: details.candidates_available = false
-# SCHEDULE: details.candidates_refusal = "source has no unscheduled candidate site"
-# SCHEDULE: details.rmem_peaks keys = ["thread@0:256#0", "thread@128:128#0"]
-# SCHEDULE: details.rmem_peaks["thread@0:256#0"] = 32768
-# SCHEDULE: details.rmem_peaks["thread@128:128#0"] = 32768
-# SCHEDULE: details.smem_peak = 49152
+# RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=SCHEDULE --match-full-lines
+# RUN: tilefoundry schedule finalize %s:Wide %t.lowered.py
+# RUN: verify %t.lowered.py
+# RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
 
 # LAUNCH: launch(gemm,
 # LAUNCH-NOT: launch(

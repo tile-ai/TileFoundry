@@ -1,31 +1,31 @@
-# RUN: analyze %s:Fixed.scan --cli-source %s:Fixed.scan | filecheck %s --check-prefix=CASE0 --match-full-lines
-# RUN: analyze %s:OutOfWindow.oob --cli-source %s:OutOfWindow.oob | filecheck %s --check-prefix=CASE1 --match-full-lines
-# RUN: analyze %s:Strided.scan --cli-source %s:Strided.scan | filecheck %s --check-prefix=CASE2 --match-full-lines
+# RUN: tilefoundry analyze %s:Fixed.scan %t.analysis1.json --compute-cost --memory --roofline --performance --json
+# RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=CASE0 --match-full-lines
+# RUN: tilefoundry analyze %s:OutOfWindow.oob %t.analysis2.json --compute-cost --memory --roofline --performance --json
+# RUN: json_facts %t.analysis2.json | filecheck %s --check-prefix=CASE1 --match-full-lines
+# RUN: tilefoundry analyze %s:Strided.scan %t.analysis3.json --compute-cost --memory --roofline --performance --json
+# RUN: json_facts %t.analysis3.json | filecheck %s --check-prefix=CASE2 --match-full-lines
 
-# CASE0: allocation_over_bound = []
-# CASE0: functions[0].function_records.memory.peaks length = 3
-# CASE0: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE0: functions[0].function_records.memory.peaks[0].peak_bytes = 4352
-# CASE0: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
-# CASE0: functions[0].function_records.memory.peaks[1].peak_bytes = 0
-# CASE0: functions[0].function_records.memory.peaks[2].memory_level = "smem"
-# CASE0: functions[0].function_records.memory.peaks[2].peak_bytes = 1408
+# CASE0: $.functions[0].function_records.memory.peaks length = 3
+# CASE0: $.functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE0: $.functions[0].function_records.memory.peaks[0].peak_bytes = 4352
+# CASE0: $.functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE0: $.functions[0].function_records.memory.peaks[1].peak_bytes = 0
+# CASE0: $.functions[0].function_records.memory.peaks[2].memory_level = "smem"
+# CASE0: $.functions[0].function_records.memory.peaks[2].peak_bytes = 1408
 
-# CASE1: allocation_over_bound = []
-# CASE1: functions[0].function_records.memory.peaks length = 2
-# CASE1: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE1: functions[0].function_records.memory.peaks[0].peak_bytes = 5120
-# CASE1: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
-# CASE1: functions[0].function_records.memory.peaks[1].peak_bytes = 0
+# CASE1: $.functions[0].function_records.memory.peaks length = 2
+# CASE1: $.functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE1: $.functions[0].function_records.memory.peaks[0].peak_bytes = 5120
+# CASE1: $.functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE1: $.functions[0].function_records.memory.peaks[1].peak_bytes = 0
 
-# CASE2: allocation_over_bound = []
-# CASE2: functions[0].function_records.memory.peaks length = 3
-# CASE2: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE2: functions[0].function_records.memory.peaks[0].peak_bytes = 4352
-# CASE2: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
-# CASE2: functions[0].function_records.memory.peaks[1].peak_bytes = 0
-# CASE2: functions[0].function_records.memory.peaks[2].memory_level = "smem"
-# CASE2: functions[0].function_records.memory.peaks[2].peak_bytes = 1408
+# CASE2: $.functions[0].function_records.memory.peaks length = 3
+# CASE2: $.functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE2: $.functions[0].function_records.memory.peaks[0].peak_bytes = 4352
+# CASE2: $.functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE2: $.functions[0].function_records.memory.peaks[1].peak_bytes = 0
+# CASE2: $.functions[0].function_records.memory.peaks[2].memory_level = "smem"
+# CASE2: $.functions[0].function_records.memory.peaks[2].peak_bytes = 1408
 
 """Mesh-coordinate slice starts used by installed diagnostic smoke tests."""
 

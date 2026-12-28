@@ -1,6 +1,7 @@
 # REQUIRES: sm89
 # RUN: execute %s:Sm89RowWindows %s:ReferenceRowWindows
-# RUN: lower %s:RowWindows | filecheck %s --check-prefix=SYNC0 --strict-whitespace --match-full-lines
+# RUN: tilefoundry schedule finalize %s:RowWindows %t.finalized1.py
+# RUN: filecheck %s --check-prefix=SYNC0 --strict-whitespace --match-full-lines --input-file %t.finalized1.py
 
 # SYNC0:    def gemm({{.*}}
 # SYNC0:        with Mesh((Topology("cta", 1),), layout=(1,), names=("block",)) as cta:

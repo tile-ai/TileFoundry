@@ -1,22 +1,22 @@
-# RUN: lower %s:ScalarRuntimePick > %t.first.py
+# RUN: tilefoundry schedule finalize %s:ScalarRuntimePick %t.first.py
 # RUN: as_script %t.first.py:ScalarRuntimePick > %t.second.py
 # RUN: diff %t.first.py %t.second.py
 # REQUIRES: sm89
-# RUN: lower %s:RuntimePick > %t.RuntimePick.py
+# RUN: tilefoundry schedule finalize %s:RuntimePick %t.RuntimePick.py
 # RUN: verify %t.RuntimePick.py
 # RUN: execute %s:RuntimePick %s:ReferenceRuntimePick
-# RUN: lower %s:RuntimePickOfWindows > %t.RuntimePickOfWindows.py
+# RUN: tilefoundry schedule finalize %s:RuntimePickOfWindows %t.RuntimePickOfWindows.py
 # RUN: verify %t.RuntimePickOfWindows.py
 # RUN: execute %s:RuntimePickOfWindows %s:ReferenceRuntimePickOfWindows
-# RUN: lower %s:WindowOfRuntimePick > %t.WindowOfRuntimePick.py
+# RUN: tilefoundry schedule finalize %s:WindowOfRuntimePick %t.WindowOfRuntimePick.py
 # RUN: verify %t.WindowOfRuntimePick.py
 # RUN: execute %s:WindowOfRuntimePick %s:ReferenceWindowOfRuntimePick
-# RUN: lower %s:NestedRuntimePick > %t.NestedRuntimePick.py
+# RUN: tilefoundry schedule finalize %s:NestedRuntimePick %t.NestedRuntimePick.py
 # RUN: verify %t.NestedRuntimePick.py
 # RUN: execute %s:NestedRuntimePick %s:ReferenceNestedRuntimePick
 # RUN: verify %t.first.py
 # RUN: execute %s:ScalarRuntimePick %s:ReferenceScalarRuntimePick
-# RUN: lower %s:ParameterPicks > %t.ParameterPicks.py
+# RUN: tilefoundry schedule finalize %s:ParameterPicks %t.ParameterPicks.py
 # RUN: verify %t.ParameterPicks.py
 
 """Tuple elements selected where lowering cannot resolve them, for an sm_89 card.

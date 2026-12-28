@@ -97,7 +97,7 @@ def program_findings(text: str) -> list[tuple[int, str]]:
     runs = RUN.findall(text)
     if not runs:
         findings.append((1, "program has no RUN directive"))
-    if not checks and not any(re.search(r"(?:^|\|)\s*(?:(?:analyze|build|canonical|evaluate|execute|gradients|roundtrip|verify)\b|(?:lower|emit)\b[^|]*\s--contracts\b)", run) for run in runs):
+    if not checks and not any(re.search(r"(?:^|\|)\s*(?:(?:build|canonical|evaluate|execute|gradients|roundtrip|verify)\b|emit\b[^|]*\s--contracts\b)", run) for run in runs):
         findings.append((1, "RUN must check output with CHECK or a self-checking common function"))
     return findings
 

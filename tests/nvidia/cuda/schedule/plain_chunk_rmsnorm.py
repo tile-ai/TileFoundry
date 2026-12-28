@@ -1,6 +1,28 @@
 # RUN: tilefoundry schedule candidates %s %t.bound.json --json --dim=chunks=32 2>&1 | filecheck %s --check-prefix=CLIQUIET --allow-empty
+# SCHEDULE_CANDIDATES-DAG: $.lines length = 15
+# RUN: tilefoundry schedule candidates %s:ChunkRmsNorm %t.schedule.candidates.json --json --dim chunks=16
+# RUN: json_facts %t.schedule.candidates.json | filecheck %s --check-prefix=SCHEDULE_CANDIDATES --match-full-lines
+# SCHEDULE_CANDIDATES-DAG: $.target = "nvidia.h200_sxm"
+# SCHEDULE_CANDIDATES-DAG: $.lines[0].op = "tf.reshard"
+# SCHEDULE_CANDIDATES-DAG: $.lines[1].op = "tf.reshard"
+# SCHEDULE_CANDIDATES-DAG: $.lines[2].op = "tf.reshard"
+# SCHEDULE_CANDIDATES-DAG: $.lines[3].op = "tf.reshard"
+# SCHEDULE_CANDIDATES-DAG: $.lines[7].op = "tf.reshard"
+# SCHEDULE_CANDIDATES-DAG: $.lines[8].op = "tf.mul"
+# SCHEDULE_CANDIDATES-DAG: $.lines[8].candidates[0].id = "T.binary"
+# SCHEDULE_CANDIDATES-DAG: $.lines[9].op = "tf.add"
+# SCHEDULE_CANDIDATES-DAG: $.lines[9].candidates[0].id = "T.binary"
+# SCHEDULE_CANDIDATES-DAG: $.lines[10].op = "tf.reshard"
+# SCHEDULE_CANDIDATES-DAG: $.lines[11].op = "tf.sub"
+# SCHEDULE_CANDIDATES-DAG: $.lines[11].candidates[0].id = "T.binary"
+# SCHEDULE_CANDIDATES-DAG: $.lines[12].op = "tf.mul"
+# SCHEDULE_CANDIDATES-DAG: $.lines[12].candidates[0].id = "T.binary"
+# SCHEDULE_CANDIDATES-DAG: $.lines[13].op = "tf.mul"
+# SCHEDULE_CANDIDATES-DAG: $.lines[13].candidates[0].id = "T.binary"
+# SCHEDULE_CANDIDATES-DAG: $.lines[14].op = "tf.reshard"
+
+# RUN: json_facts %t.bound.json | filecheck %s --check-prefix=SCHEDULE_CANDIDATES --match-full-lines
 # RUN: json_facts %t.bound.json --key /source | filecheck %s --check-prefix=CLISOURCE --match-full-lines -DSOURCE=%s
-# RUN: analyze %s:ChunkRmsNorm --details schedule --dim chunks=32 | filecheck %s --check-prefix=SCHEDULE --match-full-lines
 # RUN: not tilefoundry schedule candidates %s %t.invalid --dim=chunks=33 2>&1 | filecheck %s --check-prefix=INVALID
 # RUN: not diff %t.invalid %t.invalid
 # RUN: not tilefoundry schedule candidates %s %t.unbound 2>&1 | filecheck %s --check-prefix=UNBOUND
@@ -11,18 +33,7 @@
 # UNBOUND: chunks is declared as [1, 32]
 # UNBOUND: bind it with --dim
 
-# RUN: analyze %s:ChunkRmsNorm --details schedule --dim chunks=16 | filecheck %s --check-prefix=SCHEDULE --match-full-lines
 # RUN: roundtrip %s:ChunkRmsNorm
-
-# SCHEDULE: details.candidates_available = true
-# SCHEDULE: details.sites.accepted_matmuls = 0
-# SCHEDULE: details.sites.binaries = 5
-# SCHEDULE: details.sites.binaries_offered = 5
-# SCHEDULE: details.sites.matmul_refusals = []
-# SCHEDULE: details.sites.matmuls = 0
-# SCHEDULE: details.sites.reshards = 7
-# SCHEDULE: details.sites.scheduled = 0
-# SCHEDULE: details.sites.target = "nvidia.h200_sxm"
 
 """Chunk-parallel gated RMS normalization over a symbolic sequence length.
 

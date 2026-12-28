@@ -1,6 +1,7 @@
 # REQUIRES: sm89
 # RUN: emit %s:CopyInInnerLoop | filecheck %s --check-prefix=INDEX
-# RUN: lower %s:CopyInInnerLoop | filecheck %s --check-prefix=SYNC0 --strict-whitespace --match-full-lines
+# RUN: tilefoundry schedule finalize %s:CopyInInnerLoop %t.finalized1.py
+# RUN: filecheck %s --check-prefix=SYNC0 --strict-whitespace --match-full-lines --input-file %t.finalized1.py
 
 # INDEX: ring_stages_{{[0-9]+}}[(i_{{[0-9]+}} % 3)]
 # SYNC0-NOT:{{.*}}T.copy_async({{.*}}

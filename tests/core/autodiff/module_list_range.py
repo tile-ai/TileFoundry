@@ -1,6 +1,6 @@
-# RUN: not differentiate %s:Stack --wrt x --recompute Stack.layers.1:h 2>&1 | filecheck %s --check-prefix=REFUSED30
+# RUN: not tilefoundry autodiff %s:Stack --wrt x --recompute Stack.layers.1:h 2>&1 | filecheck %s --check-prefix=REFUSED30
 
-# REFUSED30: {{^}}ValueError: {{.*}}loop over 'layers' must be range(a, b) with step 1
+# REFUSED30: {{^}}tilefoundry: error: {{.*}}loop over 'layers' must be range(a, b) with step 1
 """A loop over every second element of a ModuleList that also runs past its end."""
 
 from tilefoundry.dsl import *

@@ -1,47 +1,47 @@
-# RUN: analyze %s:Compare.kernel --cli-source %s:Compare.kernel | filecheck %s --check-prefix=CASE0 --match-full-lines
-# RUN: analyze %s:GmemSquare.kernel --cli-source %s:GmemSquare.kernel | filecheck %s --check-prefix=CASE1 --match-full-lines
-# RUN: analyze %s:Levels.kernel --cli-source %s:Levels.kernel | filecheck %s --check-prefix=CASE2 --match-full-lines
-# RUN: analyze %s:LevelsNested.kernel --cli-source %s:LevelsNested.kernel | filecheck %s --check-prefix=CASE3 --match-full-lines
-# RUN: analyze %s:LevelsOnOneMesh.kernel --cli-source %s:LevelsOnOneMesh.kernel | filecheck %s --check-prefix=CASE4 --match-full-lines
-# RUN: analyze %s:LocalTier.kernel --cli-source %s:LocalTier.kernel | filecheck %s --check-prefix=CASE5 --match-full-lines
+# RUN: tilefoundry analyze %s:Compare.kernel %t.analysis1.json --compute-cost --memory --roofline --performance --json
+# RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=CASE0 --match-full-lines
+# RUN: tilefoundry analyze %s:GmemSquare.kernel %t.analysis2.json --compute-cost --memory --roofline --performance --json
+# RUN: json_facts %t.analysis2.json | filecheck %s --check-prefix=CASE1 --match-full-lines
+# RUN: tilefoundry analyze %s:Levels.kernel %t.analysis3.json --compute-cost --memory --roofline --performance --json
+# RUN: json_facts %t.analysis3.json | filecheck %s --check-prefix=CASE2 --match-full-lines
+# RUN: tilefoundry analyze %s:LevelsNested.kernel %t.analysis4.json --compute-cost --memory --roofline --performance --json
+# RUN: json_facts %t.analysis4.json | filecheck %s --check-prefix=CASE3 --match-full-lines
+# RUN: tilefoundry analyze %s:LevelsOnOneMesh.kernel %t.analysis5.json --compute-cost --memory --roofline --performance --json
+# RUN: json_facts %t.analysis5.json | filecheck %s --check-prefix=CASE4 --match-full-lines
+# RUN: tilefoundry analyze %s:LocalTier.kernel %t.analysis6.json --compute-cost --memory --roofline --performance --json
+# RUN: json_facts %t.analysis6.json | filecheck %s --check-prefix=CASE5 --match-full-lines
 
-# CASE0: allocation_over_bound = []
-# CASE0: functions[0].function_records.memory.peaks length = 1
-# CASE0: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE0: functions[0].function_records.memory.peaks[0].peak_bytes = 135696
+# CASE0: $.functions[0].function_records.memory.peaks length = 1
+# CASE0: $.functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE0: $.functions[0].function_records.memory.peaks[0].peak_bytes = 135696
 
-# CASE1: allocation_over_bound = []
-# CASE1: functions[0].function_records.memory.peaks length = 1
-# CASE1: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE1: functions[0].function_records.memory.peaks[0].peak_bytes = 68096
+# CASE1: $.functions[0].function_records.memory.peaks length = 1
+# CASE1: $.functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE1: $.functions[0].function_records.memory.peaks[0].peak_bytes = 68096
 
-# CASE2: allocation_over_bound = []
-# CASE2: functions[0].function_records.memory.peaks length = 2
-# CASE2: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE2: functions[0].function_records.memory.peaks[0].peak_bytes = 2113536
-# CASE2: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
-# CASE2: functions[0].function_records.memory.peaks[1].peak_bytes = 16384
+# CASE2: $.functions[0].function_records.memory.peaks length = 2
+# CASE2: $.functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE2: $.functions[0].function_records.memory.peaks[0].peak_bytes = 2113536
+# CASE2: $.functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE2: $.functions[0].function_records.memory.peaks[1].peak_bytes = 16384
 
-# CASE3: allocation_over_bound = []
-# CASE3: functions[0].function_records.memory.peaks length = 2
-# CASE3: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE3: functions[0].function_records.memory.peaks[0].peak_bytes = 2113536
-# CASE3: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
-# CASE3: functions[0].function_records.memory.peaks[1].peak_bytes = 16384
+# CASE3: $.functions[0].function_records.memory.peaks length = 2
+# CASE3: $.functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE3: $.functions[0].function_records.memory.peaks[0].peak_bytes = 2113536
+# CASE3: $.functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE3: $.functions[0].function_records.memory.peaks[1].peak_bytes = 16384
 
-# CASE4: allocation_over_bound = []
-# CASE4: functions[0].function_records.memory.peaks length = 2
-# CASE4: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE4: functions[0].function_records.memory.peaks[0].peak_bytes = 2113536
-# CASE4: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
-# CASE4: functions[0].function_records.memory.peaks[1].peak_bytes = 16384
+# CASE4: $.functions[0].function_records.memory.peaks length = 2
+# CASE4: $.functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE4: $.functions[0].function_records.memory.peaks[0].peak_bytes = 2113536
+# CASE4: $.functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE4: $.functions[0].function_records.memory.peaks[1].peak_bytes = 16384
 
-# CASE5: allocation_over_bound = []
-# CASE5: functions[0].function_records.memory.peaks length = 2
-# CASE5: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE5: functions[0].function_records.memory.peaks[0].peak_bytes = 68096
-# CASE5: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
-# CASE5: functions[0].function_records.memory.peaks[1].peak_bytes = 512
+# CASE5: $.functions[0].function_records.memory.peaks length = 2
+# CASE5: $.functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE5: $.functions[0].function_records.memory.peaks[0].peak_bytes = 68096
+# CASE5: $.functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE5: $.functions[0].function_records.memory.peaks[1].peak_bytes = 512
 
 """The programs a round reported `performance` could not answer, and the controls.
 

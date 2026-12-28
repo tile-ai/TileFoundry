@@ -171,7 +171,9 @@ specification, or a file format. If it has neither, do not test it.
 
 Differences from lit:
 - pytest runs the files in process: `pytest tests/nvidia/cuda/schedule/foo.py`.
-- `RUN` can call a function of `tests/common.py`, for example `lower` or `execute`.
+- `RUN` uses `tilefoundry analyze`, `tilefoundry schedule finalize`, and
+  `tilefoundry autodiff` for CLI workflows. Use `tests/common.py` for operations
+  such as `execute` and `evaluate` that compare a program against a reference.
 - Compare data with `execute`. Use `CHECK` for what data cannot show.
 
 ### DSL / HIR authoring

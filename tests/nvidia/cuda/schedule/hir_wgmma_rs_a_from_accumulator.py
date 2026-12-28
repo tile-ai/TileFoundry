@@ -1,21 +1,32 @@
-# RUN: analyze %s:WGMMA_RS_A_FROM_ACCUMULATOR --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
-# RUN: lower %s:WGMMA_RS_A_FROM_ACCUMULATOR --contracts > %t.lowered.py
+# RUN: tilefoundry analyze %s:WGMMA_RS_A_FROM_ACCUMULATOR %t.analysis1.json --compute-cost --memory --roofline --performance --json
+# SCHEDULE_CANDIDATES-DAG: $.lines length = 2
+# RUN: tilefoundry schedule candidates %s:WGMMA_RS_A_FROM_ACCUMULATOR %t.schedule.candidates.json --json
+# RUN: json_facts %t.schedule.candidates.json | filecheck %s --check-prefix=SCHEDULE_CANDIDATES --match-full-lines
+# SCHEDULE_CANDIDATES-DAG: $.target = "nvidia.h200_sxm"
+# SCHEDULE-DAG: $.functions[0].calls[9].performance.timeline.start_ns = 354
+# SCHEDULE-DAG: $.functions[0].calls[9].performance.timeline.end_ns = 365
+# SCHEDULE-DAG: $.functions[0].calls[9]["compute-cost"].flops.bf16.logical = 32768
+# SCHEDULE-DAG: $.functions[0].calls[9].memory.traffic.smem.logical.read = 2560
+# SCHEDULE-DAG: $.functions[0].meshes[7].memory.peaks[1].memory_level = "rmem"
+# SCHEDULE-DAG: $.functions[0].meshes[7].memory.peaks[1].peak_bytes = 10240
+# SCHEDULE-DAG: $.functions[0].meshes[0].memory.peaks[0].memory_level = "rmem"
+# SCHEDULE-DAG: $.functions[0].meshes[0].memory.peaks[0].peak_bytes = 4096
+# SCHEDULE-DAG: $.functions[0].meshes[2].memory.peaks[0].memory_level = "rmem"
+# SCHEDULE-DAG: $.functions[0].meshes[2].memory.peaks[0].peak_bytes = 4096
+# SCHEDULE-DAG: $.functions[0].meshes[3].memory.peaks[0].memory_level = "rmem"
+# SCHEDULE-DAG: $.functions[0].meshes[3].memory.peaks[0].peak_bytes = 10240
+# SCHEDULE-DAG: $.functions[0].meshes[5].memory.peaks[0].memory_level = "rmem"
+# SCHEDULE-DAG: $.functions[0].meshes[5].memory.peaks[0].peak_bytes = 10240
+# SCHEDULE-DAG: $.functions[0].meshes[6].memory.peaks[1].memory_level = "rmem"
+# SCHEDULE-DAG: $.functions[0].meshes[6].memory.peaks[1].peak_bytes = 8192
+# SCHEDULE-DAG: $.functions[0].function_records.memory.peaks[2].memory_level = "smem"
+# SCHEDULE-DAG: $.functions[0].function_records.memory.peaks[2].peak_bytes = 5120
+
+# RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=SCHEDULE --match-full-lines
+# RUN: tilefoundry schedule finalize %s:WGMMA_RS_A_FROM_ACCUMULATOR %t.lowered.py
+# RUN: verify %t.lowered.py
 # RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
 # RUN: execute %s:WGMMA_RS_A_FROM_ACCUMULATOR --reload
-
-# SCHEDULE: details.candidates_available = true
-# SCHEDULE: details.durations_ns.p = 11
-# SCHEDULE: details.loop_reads_outside = true
-# SCHEDULE: details.mma_bf16_flops_per_issue.p = 32768
-# SCHEDULE: details.mma_bound_by.p = "smem"
-# SCHEDULE: details.rmem_peaks keys = ["thread@0:256#0", "thread@128:128#0", "thread@128:128#1", "thread@128:128#2", "thread@128:128#3", "thread@128:128#4"]
-# SCHEDULE: details.rmem_peaks["thread@0:256#0"] = 10240
-# SCHEDULE: details.rmem_peaks["thread@128:128#0"] = 4096
-# SCHEDULE: details.rmem_peaks["thread@128:128#1"] = 4096
-# SCHEDULE: details.rmem_peaks["thread@128:128#2"] = 10240
-# SCHEDULE: details.rmem_peaks["thread@128:128#3"] = 10240
-# SCHEDULE: details.rmem_peaks["thread@128:128#4"] = 8192
-# SCHEDULE: details.smem_peak = 5120
 
 # LAUNCH: launch(gemm,
 # LAUNCH-NOT: launch(

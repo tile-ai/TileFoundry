@@ -1,5 +1,6 @@
 # REQUIRES: sm89
-# RUN: lower %s:TwoWarps | filecheck %s --check-prefix=SYNC7 --strict-whitespace --match-full-lines
+# RUN: tilefoundry schedule finalize %s:TwoWarps %t.finalized1.py
+# RUN: filecheck %s --check-prefix=SYNC7 --strict-whitespace --match-full-lines --input-file %t.finalized1.py
 
 # SYNC7:    def rows({{.*}}
 # SYNC7:        with Mesh((Topology("cta", 1),), layout=(1,), names=("block",)) as cta:

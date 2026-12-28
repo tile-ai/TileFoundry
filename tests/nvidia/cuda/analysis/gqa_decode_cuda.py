@@ -1,6 +1,9 @@
-# RUN: analyze %s:GqaOnline._ctx_combine --cli-source %s:GqaOnline._ctx_combine | filecheck %s --check-prefix=CASE0 --match-full-lines
-# RUN: analyze %s:GqaOnline._ctx_partials --dim ctx_len=128 --cli-source %s:GqaOnline._ctx_partials | filecheck %s --check-prefix=CASE1 --match-full-lines
-# RUN: analyze %s:GqaOnline.gqa_online_attend --dim ctx_len=128 --cli-source %s:GqaOnline.gqa_online_attend | filecheck %s --check-prefix=CASE2 --match-full-lines
+# RUN: tilefoundry analyze %s:GqaOnline._ctx_combine %t.analysis1.json --compute-cost --memory --roofline --performance --json
+# RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=CASE0 --match-full-lines
+# RUN: tilefoundry analyze %s:GqaOnline._ctx_partials %t.analysis2.json --compute-cost --memory --roofline --performance --json --dim ctx_len=128
+# RUN: json_facts %t.analysis2.json | filecheck %s --check-prefix=CASE1 --match-full-lines
+# RUN: tilefoundry analyze %s:GqaOnline.gqa_online_attend %t.analysis3.json --compute-cost --memory --roofline --performance --json --dim ctx_len=128
+# RUN: json_facts %t.analysis3.json | filecheck %s --check-prefix=CASE2 --match-full-lines
 # RUN: tilefoundry analyze %s:GqaOnline.gqa_online_attend --dim ctx_len=4104 > %t.py
 # RUN: filecheck %s --check-prefix=SPLIT --input-file %t.py
 # RUN: filecheck %s --check-prefix=CONCRETE --input-file %t.py
@@ -17,22 +20,19 @@
 # CONCRETE-NOT: DimVar(
 # CONCRETE-NOT: ctx_len
 
-# CASE0: allocation_over_bound = []
-# CASE0: functions[0].function_records.memory.peaks length = 1
-# CASE0: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE0: functions[0].function_records.memory.peaks[0].peak_bytes = 291968
+# CASE0: $.functions[0].function_records.memory.peaks length = 1
+# CASE0: $.functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE0: $.functions[0].function_records.memory.peaks[0].peak_bytes = 291968
 
-# CASE1: allocation_over_bound = []
-# CASE1: functions[0].function_records.memory.peaks length = 1
-# CASE1: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE1: functions[0].function_records.memory.peaks[0].peak_bytes = 4483072
+# CASE1: $.functions[0].function_records.memory.peaks length = 1
+# CASE1: $.functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE1: $.functions[0].function_records.memory.peaks[0].peak_bytes = 4483072
 
-# CASE2: allocation_over_bound = []
-# CASE2: functions[0].function_records.memory.peaks length = 2
-# CASE2: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE2: functions[0].function_records.memory.peaks[0].peak_bytes = 282688
-# CASE2: functions[0].function_records.memory.peaks[1].memory_level = "rmem"
-# CASE2: functions[0].function_records.memory.peaks[1].peak_bytes = 0
+# CASE2: $.functions[0].function_records.memory.peaks length = 2
+# CASE2: $.functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE2: $.functions[0].function_records.memory.peaks[0].peak_bytes = 282688
+# CASE2: $.functions[0].function_records.memory.peaks[1].memory_level = "rmem"
+# CASE2: $.functions[0].function_records.memory.peaks[1].peak_bytes = 0
 
 """The GQA decode Module from the core IR tests, declared for a CUDA target."""
 

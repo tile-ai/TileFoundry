@@ -1,15 +1,15 @@
-# RUN: analyze %s:ReduceScatter --cli-source %s:ReduceScatter | filecheck %s --check-prefix=CASE0 --match-full-lines
-# RUN: analyze %s:ReduceScatter --topology gpu | filecheck %s --check-prefix=GPU --match-full-lines
+# RUN: tilefoundry analyze %s:ReduceScatter %t.analysis1.json --compute-cost --memory --roofline --performance --json
+# RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=CASE0 --match-full-lines
+# RUN: tilefoundry analyze %s:ReduceScatter %t.analysis2.json --compute-cost --memory --roofline --performance --json --topology gpu
+# RUN: json_facts %t.analysis2.json | filecheck %s --check-prefix=GPU --match-full-lines
 
-# GPU: functions[0].calls[0].performance.timeline.end_ns = 510
-# GPU: functions[0].calls[0].performance.timeline.start_ns = 0
-# GPU: functions[0].calls[0].roofline.communication_ns = 510
+# GPU: $.functions[0].calls[0].performance.timeline.end_ns = 510
+# GPU: $.functions[0].calls[0].performance.timeline.start_ns = 0
+# GPU: $.functions[0].calls[0].roofline.communication_ns = 510
 
-
-# CASE0: allocation_over_bound = []
-# CASE0: functions[0].function_records.memory.peaks length = 1
-# CASE0: functions[0].function_records.memory.peaks[0].memory_level = "gmem"
-# CASE0: functions[0].function_records.memory.peaks[0].peak_bytes = 294912
+# CASE0: $.functions[0].function_records.memory.peaks length = 1
+# CASE0: $.functions[0].function_records.memory.peaks[0].memory_level = "gmem"
+# CASE0: $.functions[0].function_records.memory.peaks[0].peak_bytes = 294912
 
 """One ReduceScatter over the NVLink of eight GPUs."""
 

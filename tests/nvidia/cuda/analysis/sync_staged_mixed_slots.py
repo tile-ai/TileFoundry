@@ -1,6 +1,7 @@
 # REQUIRES: sm89
 # RUN: execute %s:MixedSlots %s:ReferenceMixedSlots
-# RUN: lower %s:MixedSlots | filecheck %s --check-prefix=SYNC2 --strict-whitespace --match-full-lines
+# RUN: tilefoundry schedule finalize %s:MixedSlots %t.finalized1.py
+# RUN: filecheck %s --check-prefix=SYNC2 --strict-whitespace --match-full-lines --input-file %t.finalized1.py
 
 # SYNC2:    def gemm({{.*}}
 # SYNC2:        with Mesh((Topology("cta", 1),), layout=(1,), names=("block",)) as cta:

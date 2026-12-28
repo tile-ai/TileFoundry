@@ -1,5 +1,6 @@
 # REQUIRES: sm89
-# RUN: lower %s:SourceInLoop | filecheck %s --check-prefix=SYNC5 --strict-whitespace --match-full-lines
+# RUN: tilefoundry schedule finalize %s:SourceInLoop %t.finalized1.py
+# RUN: filecheck %s --check-prefix=SYNC5 --strict-whitespace --match-full-lines --input-file %t.finalized1.py
 
 # SYNC5-NOT:{{.*}}T.copy_async({{.*}}
 # SYNC5-NOT:{{.*}}T.cp_async_wait(n={{[1-9][0-9]*}}){{.*}}

@@ -1,6 +1,8 @@
-# RUN: lower %s:Plain | filecheck %s --check-prefix=SYNC0
-# RUN: lower %s:Staged | filecheck %s --check-prefix=SYNC1
-# RUN: not lower %s:Twice 2>&1 | filecheck %s --check-prefix=SYNC2
+# RUN: tilefoundry schedule finalize %s:Plain %t.finalized1.py
+# RUN: filecheck %s --check-prefix=SYNC0 --input-file %t.finalized1.py
+# RUN: tilefoundry schedule finalize %s:Staged %t.finalized2.py
+# RUN: filecheck %s --check-prefix=SYNC1 --input-file %t.finalized2.py
+# RUN: not tilefoundry schedule finalize %s:Twice %t.finalized3.py 2>&1 | filecheck %s --check-prefix=SYNC2
 
 # SYNC0-LABEL: def gemm(
 # SYNC0-NOT: {{T\.(sync|cp_async_commit|cp_async_wait|wgmma_fence|wgmma_commit_group|wgmma_wait_group|fence_proxy_async)\(}}

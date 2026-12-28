@@ -1,7 +1,9 @@
-# RUN: lower %s:NoRound --details ranges | filecheck %s --check-prefix=RANGES --match-full-lines
-# RANGES: run._j = null
-# RUN: lower %s:NoRound > %t.lowered.py
+# RUN: tilefoundry schedule finalize %s:NoRound %t.lowered.py
 # RUN: verify %t.lowered.py
+# RUN: filecheck %s --input-file %t.lowered.py
+
+# CHECK: for i in range(0, 1, 1):
+# CHECK: for _j in range(0, i, 1):
 
 """A loop of ``i`` rounds where ``i`` is only 0, so its index takes no value."""
 

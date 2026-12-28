@@ -1,12 +1,13 @@
-# RUN: analyze %s:SplitCopyFewerThreads --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
-# RUN: not lower %s:SplitCopyFewerThreads --contracts 2>&1 | filecheck %s --check-prefix=REFUSAL
+# RUN: tilefoundry analyze %s:SplitCopyFewerThreads %t.analysis1.json --memory --json
+# RUN: not tilefoundry schedule candidates %s:SplitCopyFewerThreads %t.candidates1.json --json 2>&1 | filecheck %s --check-prefix=SCHEDULE_CANDIDATES
+# SCHEDULE_CANDIDATES: source has no unscheduled candidate site
+# SCHEDULE-DAG: $.functions[0].function_records.memory.peaks[1].memory_level = "smem"
+# SCHEDULE-DAG: $.functions[0].function_records.memory.peaks[1].peak_bytes = 512
 
-# SCHEDULE: details.candidates_available = false
-# SCHEDULE: details.candidates_refusal = "source has no unscheduled candidate site"
-# SCHEDULE: details.rmem_peaks = {}
-# SCHEDULE: details.smem_peak = 512
+# RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=SCHEDULE --match-full-lines
+# RUN: not tilefoundry schedule finalize %s:SplitCopyFewerThreads %t.finalized1.py 2>&1 | filecheck %s --check-prefix=REFUSAL
 
-# REFUSAL: {{^}}Error: {{.*}}two threads that execute Copy dst write one shared memory element
+# REFUSAL: {{^}}tilefoundry: error: {{.*}}two threads that execute Copy dst write one shared memory element
 
 """Split a copy into shared memory over a 16-thread mesh that all 32 threads run.
 

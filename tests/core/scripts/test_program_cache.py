@@ -72,9 +72,9 @@ def test_reuse_does_not_make_keys_outside_a_program():
 
 
 @pytest.mark.parametrize(("runs", "expected"), [
-    (("analyze %s:Root --dim n=1", "analyze %s:Root --dim n=2"), 2),
-    (("analyze %s:Root", "analyze %s:Other"), 2),
-    (("lower %s:Root --contracts", "execute %s:Root %s:Reference"), 1),
+    (("build %s:Root --dim n=1", "build %s:Root --dim n=2"), 2),
+    (("build %s:Root", "build %s:Other"), 2),
+    (("build %s:Root", "execute %s:Root %s:Reference"), 1),
     (("tilefoundry analyze %s:Root", "tilefoundry analyze %s:Root"), 2),
 ])
 def test_program_admits_only_repeated_work(runs, expected):
@@ -90,43 +90,24 @@ def test_program_admits_only_repeated_work(runs, expected):
     assert len(calls) == expected
 
 
-def test_analysis_keeps_dimensions_even_when_renderings_match(monkeypatch):
-    subject = SimpleNamespace(entry="run")
+def test_lowering_keeps_dimensions_even_when_renderings_match(monkeypatch):
+    subject = SimpleNamespace(entry="run", entry_function=lambda: None)
     calls = []
 
-    def analyze(module, _function, **_options):
-        calls.append(True)
-        return SimpleNamespace(module=module, ordinal=len(calls))
+    def check(module, _entry, *, dims):
+        calls.append(dims["n"])
+        return module, None
 
     monkeypatch.setattr(common.inspection, "as_script", lambda _: "identical rendering")
-    monkeypatch.setattr(common.analysis, "analyze", analyze)
+    monkeypatch.setattr(common.analysis, "check_program", check)
+    monkeypatch.setattr(common.analysis, "analyze", lambda *_args, **_kwargs: [len(calls)])
+    monkeypatch.setattr(common, "finalize", lambda result: result)
+    subject.resolve_target = lambda: SimpleNamespace(
+        resolve=lambda *_: SimpleNamespace(analyses=("memory",)),
+    )
     with _program_cache.scope():
-        first = common._analyzed((subject, None), ("memory",), dims={"n": 4})
-        other = common._analyzed((subject, None), ("memory",), dims={"n": 8})
-        repeated = common._analyzed((subject, None), ("memory",), dims={"n": 4})
-    assert (first.ordinal, other.ordinal, repeated.ordinal) == (1, 2, 1)
-    assert len(calls) == 2
-
-
-def test_write_only_reuse_computes_before_refreshing_an_isolated_snapshot():
-    calls = []
-    state = ["authored"]
-
-    def key():
-        assert state == ["authored"]
-        return "lower", state[0]
-
-    def compute():
-        calls.append(True)
-        state[0] = "finalized"
-        return [len(calls)]
-
-    with _program_cache.scope():
-        first = _program_cache.reuse(key, compute, read=False)
-        state[0] = "authored"
-        second = _program_cache.reuse(key, compute, read=False)
-        assert (first, second) == ([1], [2])
-        second.clear()
-        state[0] = "authored"
-        assert _program_cache.reuse(key, compute) == [2]
-    assert len(calls) == 2
+        first = common._lower_for_build(subject, dims={"n": 4})
+        other = common._lower_for_build(subject, dims={"n": 8})
+        repeated = common._lower_for_build(subject, dims={"n": 4})
+    assert (first, other, repeated) == ([1], [2], [1])
+    assert calls == [4, 8]

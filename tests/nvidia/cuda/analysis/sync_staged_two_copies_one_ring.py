@@ -1,6 +1,7 @@
 # REQUIRES: sm89
 # RUN: execute %s:TwoCopiesOneRing %s:ReferenceTwoCopiesOneRing
-# RUN: lower %s:TwoCopiesOneRing | filecheck %s --check-prefix=SYNC6 --strict-whitespace --match-full-lines
+# RUN: tilefoundry schedule finalize %s:TwoCopiesOneRing %t.finalized1.py
+# RUN: filecheck %s --check-prefix=SYNC6 --strict-whitespace --match-full-lines --input-file %t.finalized1.py
 
 # SYNC6-NOT:{{.*}}T.copy_async({{.*}}
 # SYNC6-NOT:{{.*}}T.cp_async_wait(n={{[1-9][0-9]*}}){{.*}}

@@ -1,2 +1,2 @@
-# RUN: lower %s | filecheck %s
+# RUN: as_script %s | filecheck %s
 # CHECK-NXT: value
