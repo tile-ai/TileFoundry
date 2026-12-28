@@ -22,16 +22,20 @@ def _compiled(output_count, tmp_path):
         "sum_and_scale",
         params=(
             codegen.TensorSignature(
-                "x", types.TensorType((2,), expr.DType.f32, storage=expr.StorageKind.GMEM)
+                "x",
+                types.TensorType((2,), expr.DType.f32, layout=None, storage=expr.StorageKind.GMEM),
             ),
             codegen.TensorSignature(
-                "total", types.TensorType((1,), expr.DType.f64, storage=expr.StorageKind.GMEM)
+                "total",
+                types.TensorType((1,), expr.DType.f64, layout=None, storage=expr.StorageKind.GMEM),
             ),
             *(
                 (
                     codegen.TensorSignature(
                         "scaled",
-                        types.TensorType((2,), expr.DType.i64, storage=expr.StorageKind.GMEM),
+                        types.TensorType(
+                            (2,), expr.DType.i64, layout=None, storage=expr.StorageKind.GMEM
+                        ),
                     ),
                 )
                 if output_count == 2

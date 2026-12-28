@@ -59,7 +59,7 @@ def test_verifier_rejects_noninteger_slot_index():
 def test_standalone_launch_checks_local_abi_without_resolving_the_callee():
     """[tir §1.3](docs/spec/tir.md#13-primfunction): ctx=None resolves no reference."""
     argument = expr.Var(
-        "x", type=types.TensorType((2,), expr.DType.f32, storage=expr.StorageKind.GMEM)
+        "x", type=types.TensorType((2,), expr.DType.f32, types.Layout((2,), (1,)), expr.StorageKind.GMEM)
     )
     one = expr.Constant(1, type=types.TensorType.from_scalar(expr.DType.i64))
     launch = core.Evaluate(
