@@ -24,8 +24,17 @@ CUTE_HOST_DEVICE auto local_as(T &&t,
         as_logical,
         tilefoundry::mesh_coords(sl.mesh_value, tilefoundry::unit_ids()));
     auto const plain = reverse(cute::flatten(t.layout()));
-    return cute::make_tensor(t.data() + plain(origin),
-                             cute::composition(plain, window));
+    using Plain = cute::remove_cvref_t<decltype(plain)>;
+    if constexpr (cute::is_composed_layout<Plain>::value) {
+        auto const &affine = plain.layout_b();
+        return cute::make_tensor(
+            t.data(), cute::make_composed_layout(
+                          plain.layout_a(), plain.offset() + affine(origin),
+                          cute::composition(affine, window)));
+    } else {
+        return cute::make_tensor(t.data() + plain(origin),
+                                 cute::composition(plain, window));
+    }
 }
 
 /// The widest of ``V`` elements, or a power of two below it, that a recast
@@ -123,7 +132,8 @@ template <class T, class SL> CUTE_HOST_DEVICE constexpr int projected_step() {
                                                typename SL::mesh>;
     using O = decltype(tilefoundry::detail::origin_layout(
         std::declval<AsLogical const &>()));
-    if constexpr (!cute::is_static<Plain>::value ||
+    if constexpr (cute::is_composed_layout<Plain>::value ||
+                  !cute::is_static<Plain>::value ||
                   !cute::is_static<O>::value) {
         return -1;
     } else {
@@ -186,16 +196,22 @@ __device__ void move_vectors(SBase const &sb, DBase const &db, SView const &s,
 /// ``cute::copy`` that moves wide only where the slices' starts allow it,
 /// with the broadcast filtering CuTe applies to static views first. For
 /// static layouts CuTe assumes 16-byte pointers, which a padded shared tile,
-/// a view into a tile or a parameter at a storage offset breaks.
+/// a view into a tile or a parameter at a storage offset breaks. Composed
+/// views copy elementwise: CuTe's slice decay assumes the offset carries no
+/// active swizzle bits, and its alignment queries reject runtime offsets and
+/// ``cute::identity``.
 template <int SrcStep, int DstStep, class SBase, class DBase, class SView,
           class DView>
 __device__ void move_slice(SBase const &sb, DBase const &db, SView const &s,
                            DView &d) {
     using S = cute::remove_cvref_t<SView>;
     using D = cute::remove_cvref_t<DView>;
-    if constexpr (!cute::is_static<typename S::layout_type>::value ||
-                  !cute::is_static<typename D::layout_type>::value ||
-                  cute::sizeof_bits_v<typename D::value_type> < 8) {
+    if constexpr (cute::is_composed_layout<typename S::layout_type>::value ||
+                  cute::is_composed_layout<typename D::layout_type>::value) {
+        cute::copy_if(cute::constant_fn<cute::true_type>{}, s, d);
+    } else if constexpr (!cute::is_static<typename S::layout_type>::value ||
+                         !cute::is_static<typename D::layout_type>::value ||
+                         cute::sizeof_bits_v<typename D::value_type> < 8) {
         cute::copy(s, d);
     } else if constexpr (cute::is_constant<true,
                                            decltype(cute::size(s) ==
