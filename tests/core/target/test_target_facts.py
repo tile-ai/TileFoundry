@@ -57,3 +57,13 @@ def test_topology_limits_are_target_facts_and_base_validation_is_inherited() -> 
     _DirectTarget().validate_program_topology(types.Topology("unit", 4))
     with pytest.raises(ValueError, match="1 <= extent <= 4"):
         _DirectTarget().validate_program_topology(types.Topology("unit", 5))
+
+
+def test_target_python_refuses_an_opaque_field() -> None:
+    @dataclass(frozen=True)
+    class _OpaqueTarget(target.Target):
+        name: ClassVar[str] = "test.opaque"
+        opaque: object
+
+    with pytest.raises(TypeError, match="cannot render object as target Python"):
+        _OpaqueTarget(opaque=object()).to_python()

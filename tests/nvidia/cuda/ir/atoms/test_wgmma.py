@@ -19,7 +19,6 @@ from ._cute_reference import (
     tv_key,
 )
 from ._operand_layout import (
-    _assert_reshard_typeinfer_ok,
     _bound_fragment,
     _check_split_extents_match_mesh,
 )
@@ -106,8 +105,6 @@ def test_wgmma_atom():
             if not broadcast:
                 shard = _bound_fragment(atom, role)
                 _check_split_extents_match_mesh(shard)
-                shape = atom.operand_shapes()[("C", "A", "B").index(role)]
-                _assert_reshard_typeinfer_ok(shape, "f32" if role == "C" else dtype.name, shard)
             ours = to_tv_layout(atom, role)
             theirs = reference_tv(reference[key][role], broadcast=broadcast)
             if ours != theirs:

@@ -12,6 +12,8 @@
 # RUN: tilefoundry schedule finalize %s:StoreP %t.lowered.py
 # RUN: verify %t.lowered.py
 # RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
+# RUN: not emit %t.lowered.py 2>&1 | filecheck %s --check-prefix=CODEGEN
+# CODEGEN: no codegen handler for StMatrix on cuda.Target
 
 """Store a narrowed WGMMA accumulator into SW32 shared memory."""
 

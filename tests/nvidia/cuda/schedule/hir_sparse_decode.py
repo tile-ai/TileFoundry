@@ -1,4 +1,5 @@
-# RUN: tilefoundry schedule finalize %s %t.finalized.py 2>&1 | filecheck %s --check-prefix=CLIQUIET --allow-empty
+# RUN: evaluate %s:MaskedSparseDecode %s:Reference --rtol 0.0078125
+# RUN: tilefoundry schedule finalize %s:SparseDecode %t.finalized.py 2>&1 | filecheck %s --check-prefix=CLIQUIET --allow-empty
 # SCHEDULE_CANDIDATES-DAG: $.lines length = 14
 # RUN: tilefoundry schedule candidates %s:SparseDecode %t.schedule.candidates.json --json
 # RUN: json_facts %t.schedule.candidates.json | filecheck %s --check-prefix=SCHEDULE_CANDIDATES --match-full-lines
@@ -36,6 +37,8 @@ The register copy into the RS fragment requires redistribution; this fixture
 checks TIR and evaluation, not the missing cross-thread shuffle codegen.
 """
 
+from tests.nvidia.cuda.schedule.Inputs.sparse_decode_reference import Inputs
+from tests.nvidia.cuda.schedule.Inputs.sparse_decode_reference import Reference as Reference
 from tilefoundry.dsl import *
 from tilefoundry_nvidia import cuda
 
@@ -178,3 +181,14 @@ class SparseDecode:
 
 # LAUNCH: launch(gemm,
 # LAUNCH: dynamic_smem=16384{{[,)]}}
+
+
+@module(entry="run", target=cuda.Target("nvidia.h200_sxm"))
+class MaskedSparseDecode:
+    inputs = Inputs
+    decode = SparseDecode
+
+    @func
+    def run(q: Tensor[(1, 2, 128, 64), "bf16"], kv: Tensor[(1, 256, 1, 64), "bf16"]):
+        query, keys, idx = inputs(q, kv)
+        return decode(query, keys, idx)

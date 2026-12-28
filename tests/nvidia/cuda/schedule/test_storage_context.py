@@ -1,89 +1,9 @@
-"""Storage-plan contracts checked through focused IR assertions."""
-
-from pathlib import Path
+"""Address equivalence for directly constructed nested storage layouts."""
 
 import pytest
 
-from tilefoundry import analysis, cli, target
-from tilefoundry.interfaces import valuation
 from tilefoundry.ir import core, dim, expr, types
 from tilefoundry.passes import transforms
-from tilefoundry_nvidia import cuda
-
-
-def storage_plan(name):
-    source = Path(__file__).parents[3] / 'nvidia/cuda/schedule' / f'hir_{name}.py'
-    module = cli.load_authored_ir(str(source))
-    result = analysis.analyze(*analysis.check_program(module, module.entry_function()), analysis="memory")
-    return transforms.StoragePlan(result.function, valuation.Context(result.module, result.function))
-
-
-@pytest.mark.parametrize("required,offsets", ((1, (0, 48)), (128, (0, 128))))
-def test_staged_storage_answer_reserves_two_aligned_physical_slots(monkeypatch, required, offsets):
-    inherited = cuda.Target.get_facts
-
-    def get_facts(self, facts_type, query=None):
-        if facts_type is target.AddressAlignmentFacts and query.type.storage is expr.StorageKind.SMEM:
-            return target.AddressAlignmentFacts(required)
-        return inherited(self, facts_type, query)
-
-    monkeypatch.setattr(cuda.Target, "get_facts", get_facts)
-    plan = storage_plan("smem_padded_stages")
-    staged = next(
-        node
-        for node in core.collect_exprs(plan.function.body)
-        if isinstance(node, expr.Call) and getattr(node.target, "buffers", 1) == 2
-    )
-    answer = plan.answers[core.SSAValue(staged)]
-    assert answer.partner is None
-    assert answer.offsets == offsets
-    assert answer.refusal is None
-
-
-@pytest.mark.parametrize(
-    ("bits", "starts", "offset"), ((2, (8, 16), 528), (3, (16, 0), 1024), (3, (0, 16), 16))
-)
-def test_swizzled_window_retains_its_full_offset(bits, starts, offset):
-    source_type = types.TensorType(
-        (32, 64),
-        expr.DType.bf16,
-        types.ComposedLayout(types.Swizzle(bits, 3, 3), 0, types.Layout((32, 64), (64, 1))),
-        expr.StorageKind.SMEM,
-    )
-    source = expr.Var("source", type=source_type)
-    function = core.Function.from_parts(name="window", params=(source,), body=source, return_type=source_type)
-    plan = transforms.StoragePlan(function)
-    desired = types.TensorType(
-        (16, 16),
-        expr.DType.bf16,
-        types.ComposedLayout(types.Swizzle(bits, 3, 3), 0, types.Layout((16, 16), (64, 1))),
-        expr.StorageKind.SMEM,
-    )
-    coordinates = tuple(dim.i64_const(start) for start in starts)
-    actual_starts, actual = plan.window(source, desired, coordinates)
-    assert actual_starts == coordinates
-    assert actual.layout.offset == offset
-    assert actual.layout.inner == source_type.layout.inner
-
-
-@pytest.mark.parametrize("producer", ("materialization", "issue_window", "view"))
-def test_a_view_stores_its_unit_mode_at_stride_zero_over_the_same_addresses(producer):
-    f32, smem = expr.DType.f32, expr.StorageKind.SMEM
-    source = expr.Var("source", type=types.TensorType((4, 32), f32, types.Layout((4, 32)), smem))
-    function = core.Function.from_parts(name="rows", params=(source,), body=source, return_type=source.type)
-    plan = transforms.StoragePlan(function)
-    row = types.Layout((1, 32), (32, 1))
-    desired = types.TensorType((1, 32), f32, row, smem)
-    starts = (dim.i64_const(2), dim.i64_const(0))
-    if producer == "materialization":
-        view = plan.materialization(transforms.View(source, starts, (1, 32), desired), source, ())
-    elif producer == "issue_window":
-        placed = types.TensorType((1, 32), f32, types.Layout((1, 32)), smem)
-        view = plan.issue_window(source, placed, starts, ())
-    else:
-        view = plan.view(0, None, desired)
-    assert view.target.layout == view.type.layout == types.Layout((1, 32), (0, 1))
-    assert [view.type.layout((0, j)) for j in range(32)] == [row((0, j)) for j in range(32)]
 
 
 @pytest.mark.parametrize(

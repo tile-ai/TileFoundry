@@ -1,104 +1,20 @@
-"""Scheduling lowering checks."""
-
-from __future__ import annotations
+"""Lowering cases whose intermediate symbolic layouts require direct construction."""
 
 from dataclasses import replace
 from pathlib import Path
-from unittest.mock import patch
 
-import isl
 import pytest
 
 from tests.common import _lower_for_build
-from tests.nvidia.cuda.schedule._support import (
-    _RetainedStatements,
-    _UnstatedInstruction,
-)
 from tilefoundry import analysis, cli, services
-from tilefoundry.interfaces import access, schedule, typeinfer
+from tilefoundry.interfaces import schedule
 from tilefoundry.ir import core, dim, expr, hir, types
 from tilefoundry.ir.hir import tensor
 from tilefoundry.passes import transforms
-from tilefoundry.schedule import finalize
 from tilefoundry_nvidia.cuda.ir.tir import nn
 from tilefoundry_nvidia.cuda.passes import transforms as passes_transforms
 
-
-def _m1_analysis():
-    source = Path(__file__).parents[1] / "schedule/wgmma_a_k_major.py"
-    module = cli.load_authored_ir(str(source))
-    return (
-        source,
-        module,
-        analysis.analyze(
-            *analysis.check_program(module, module.entry_function()),
-            analysis=("memory", "sync"),
-        ),
-    )
-
-
-def _assert_cli_lowering_error(
-    source: Path,
-    message: str,
-    tmp_path: Path,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    out = tmp_path / "failed.py"
-    assert cli.main(["schedule", "finalize", str(source), str(out)]) == 1
-    captured = capsys.readouterr()
-    assert captured.out == ""
-    assert message in captured.err
-    assert not out.exists()
-
-
-def test_lowering_rejects_missing_access_relation(
-    monkeypatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    source, _module, result = _m1_analysis()
-    transfer = next(
-        node
-        for node in core.collect_exprs(result.function.body)
-        if isinstance(node, expr.Call)
-        and isinstance(node.target, hir.schedule.ScheduleOp)
-        and not isinstance(node.target.op, nn.TiledMma)
-    )
-    monkeypatch.delitem(access.relation_registry.entries, type(transfer.target.op))
-    monkeypatch.setattr(analysis, "analyze", lambda *_args, **_kwargs: result)
-
-    _assert_cli_lowering_error(source, "states no access relations", tmp_path, capsys)
-
-
-def test_finalize_rejects_missing_memory_analysis():
-    module = cli.load_authored_ir(str(Path(__file__).parents[3] / 'nvidia/cuda/schedule/hir_smem_padded_stages.py'))
-    result = analysis.analyze(
-        *analysis.check_program(module, module.entry_function()), analysis=("compute-cost",)
-    )
-    with pytest.raises(transforms.LoweringError, match="finalize needs the result of analyze"):
-        finalize(result)
-
-
-@pytest.mark.parametrize("coordinate_division", [False, True])
-def test_view_strides_distinguish_divisions(coordinate_division):
-    source = expr.Var("x", type=types.TensorType((64,), expr.DType.f32, types.Layout((64,), (1,)), expr.StorageKind.GMEM))
-    desired = replace(source.type, shape=(8,), layout=types.Layout((8,), (1,)))
-    relation = access.Relation(isl.map("{ [i] -> [floor(i/2)] : 0 <= i < 8 }"))
-    if not coordinate_division:
-        tile = expr.Var("tile", type=types.TensorType.from_umat_scalar(expr.DType.i64))
-        relation = access.Relation(
-            isl.map("[tile] -> { [i] -> [i + floor(tile/4)] : 0 <= i < 8 }"), {"tile": tile}
-        )
-    function = core.Function.from_parts(name="view", params=(source,), body=source, return_type=source.type)
-    storage = transforms.StoragePlan(function)
-    values = {} if coordinate_division else {id(tile): tile}
-    if coordinate_division:
-        with pytest.raises(transforms.LoweringError, match="non-affine address"):
-            storage.view(source, relation, desired, values=values)
-    else:
-        view = storage.view(source, relation, desired, values=values)
-        assert view.type.layout == types.Layout((8,), (1,))
-
-
-_UNIT =expr.Var("unit", type=types.TensorType.from_scalar(expr.DType.i64))
+_UNIT = expr.Var("unit", type=types.TensorType.from_scalar(expr.DType.i64))
 
 
 @pytest.mark.parametrize(
@@ -142,83 +58,7 @@ def _runtime_leaves(value) -> list[expr.Var]:
     return []
 
 
-def test_lowering_rejects_offsetless_result(
-    monkeypatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    source, _module, result = _m1_analysis()
-    addressable = next(
-        node
-        for node in core.collect_exprs(result.function.body)
-        if isinstance(node, expr.Call)
-        and isinstance(node.target, tensor.Empty)
-        and node.type.storage is expr.StorageKind.SMEM
-    )
-    addressable.detach_metadata(analysis.MemoryMetadata)
-    monkeypatch.setattr(analysis, "analyze", lambda *_args, **_kwargs: result)
-
-    _assert_cli_lowering_error(source, "addressable smem result but no offsets", tmp_path, capsys)
-
-
-def test_lowering_rejects_unknown_hir_call(
-    monkeypatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    source, _module, result = _m1_analysis()
-    view = next(
-        node
-        for node in core.collect_exprs(result.function.body)
-        if isinstance(node, expr.Call) and type(node.target).__name__ == "Slice"
-    )
-    view.target = _UnstatedInstruction()
-    monkeypatch.setattr(analysis, "analyze", lambda *_args, **_kwargs: result)
-
-    _assert_cli_lowering_error(
-        source, "_UnstatedInstruction states no access relations", tmp_path, capsys
-    )
-
-
-def test_lowering_rejects_unscheduled_gmem_cast(
-    monkeypatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    source, _module, result = _m1_analysis()
-    cast = next(
-        node
-        for node in core.collect_exprs(result.function.body)
-        if isinstance(node, expr.Call) and isinstance(node.target, tensor.Cast)
-    )
-    cast.type = replace(cast.type, storage=expr.StorageKind.GMEM)
-    monkeypatch.setattr(analysis, "analyze", lambda *_args, **_kwargs: result)
-
-    _assert_cli_lowering_error(
-        source,
-        "addressable gmem result but no offsets",
-        tmp_path,
-        capsys,
-    )
-
-
-def test_projection_rejects_partial_atom_tiles() -> None:
-    source = Path(__file__).parents[1] / "schedule/hir_wgmma_repeat_along_k.py"
-    module = cli.load_authored_ir(str(source))
-    result = analysis.analyze(*analysis.check_program(module, module.entry_function()), analysis=("memory",))
-    sched = next(
-        node
-        for node in core.collect_exprs(result.function.body)
-        if isinstance(node, expr.Call)
-        and isinstance(node.target, hir.schedule.ScheduleOp)
-        and isinstance(node.target.op, nn.TiledMma)
-    )
-    acc, lhs, rhs = (arg.type for arg in sched.args)
-    with pytest.raises(
-        schedule.RefusalError, match="iteration extent 17 is not divisible by single-issue extent 16"
-    ):
-        schedule.project(
-            sched.target.op,
-            (replace(acc, shape=(acc.shape[0], 17)), lhs, replace(rhs, shape=(rhs.shape[0], 17))),
-            None,
-        )
-
-
-@pytest.mark.parametrize("failure", ("leftmost", "runtime", "factor"))
+@pytest.mark.parametrize("failure", ("leftmost", "runtime"))
 def test_projection_names_bad_repeat_mode(failure):
     """A refused repeat names its mode, also beside a mode a stored runtime extent sizes."""
     source = Path(__file__).parents[1] / "schedule/hir_wgmma_n16_within_warpgroup_share.py"
@@ -238,7 +78,7 @@ def test_projection_names_bad_repeat_mode(failure):
         )
         operands = (replace(acc, layout=layout), lhs, rhs)
         reason = "acc axis 1: repeat is not leftmost at mode 4"
-    elif failure == "runtime":
+    else:
         rows = expr.Var("rows", type=types.TensorType.from_scalar(expr.DType.i64))
         rows.attach_metadata(expr.RangeMetadata(2, 3))
         extent = services.simplify_dim("mul", (1, rows))
@@ -249,65 +89,52 @@ def test_projection_names_bad_repeat_mode(failure):
         assert stored.layout.layout.shape[1] is rows
         operands = (stored, lhs, rhs)
         reason = "acc axis 0: repeat is not leftmost at mode 0"
-    else:
-        layout = replace(
-            rhs.layout,
-            outer=types.Layout(((3, 4, 16), (3, 2, 2, 8)), ((6144, 16, 1), (8192, 1024, 512, 64))),
-        )
-        operands = (acc, lhs, replace(rhs, layout=layout))
-        reason = "rhs iteration axis 1: repeat mode .* cannot factor as"
     with pytest.raises(schedule.RefusalError, match=reason):
         schedule.project(sched.target.op, operands, None)
 
 
-@pytest.mark.parametrize(
-    ("name", "issues"), (("wgmma_repeat_along_n_order", 4), ("wgmma_k_slices_of_wide_run", 2))
-)
-def test_lowering_issues_statically_without_readmission(name, issues, monkeypatch):
-    source = Path(__file__).parents[1] / f"schedule/hir_{name}.py"
+def _m1_analysis():
+    source = Path(__file__).parents[1] / "schedule/wgmma_a_k_major.py"
     module = cli.load_authored_ir(str(source))
-    result = analysis.analyze(
-        *analysis.check_program(module, module.entry_function()), analysis=("memory", "sync")
+    return (
+        source,
+        module,
+        analysis.analyze(
+            *analysis.check_program(module, module.entry_function()),
+            analysis=("memory", "sync"),
+        ),
     )
 
-    def reject(*args, **kwargs):
-        raise AssertionError("lowering repeated instruction admission")
 
-    monkeypatch.setattr(schedule, "check_call", reject)
-    monkeypatch.setattr(schedule.instruction, "check_call", reject)
-    lowered = passes_transforms.CudaLowering(
-        typeinfer.TypeInferContext(module=result.module, function=result.function, owner=result.function),
-    ).run()
-    statements = _RetainedStatements()
-    statements.visit(lowered.body)
-    assert not any(loop.induction_var.name.startswith("o_") for loop in statements.loops)
-    issued = [stmt for stmt in statements.statements if isinstance(stmt.callable, nn.TiledMma)]
-    assert len(issued) == issues
-    for stmt in issued:
-        for arg in stmt.args:
-            value = statements.bindings.get(id(arg), arg)
-            if isinstance(value, core.Allocate):
-                continue
-            for node in core.collect_exprs(value):
-                if isinstance(node, expr.Call) and isinstance(node.target, tensor.Slice):
-                    assert all(
-                        expr.static_dim_value(start) is not None for start in node.args[1].elements
-                    )
+def _assert_cli_lowering_error(
+    source: Path,
+    message: str,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    out = tmp_path / "failed.py"
+    assert cli.main(["schedule", "finalize", str(source), str(out)]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert message in captured.err
+    assert not out.exists()
 
 
-@pytest.mark.parametrize("nested", [False, True])
-def test_retained_caller_refuses_before_transfer(nested):
-    name = "retained_caller_returns_output_via_relay.py" if nested else "retained_caller_returns_output.py"
-    module = cli.load_authored_ir(str(Path(__file__).parent / name))
-    result = analysis.analyze(
-        *analysis.check_program(module, module.entry_function()), analysis=("memory", "sync")
+def test_lowering_rejects_offsetless_result(
+    monkeypatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    source, _module, result = _m1_analysis()
+    addressable = next(
+        node
+        for node in core.collect_exprs(result.function.body)
+        if isinstance(node, expr.Call)
+        and isinstance(node.target, tensor.Empty)
+        and node.type.storage is expr.StorageKind.SMEM
     )
-    with patch.object(
-        transforms.TirBuilder, "transfer", autospec=True, side_effect=transforms.TirBuilder.transfer
-    ) as copy:
-        with pytest.raises(transforms.LoweringError, match="cannot be placed"):
-            finalize(result)
-    copy.assert_not_called()
+    addressable.detach_metadata(analysis.MemoryMetadata)
+    monkeypatch.setattr(analysis, "analyze", lambda *_args, **_kwargs: result)
+
+    _assert_cli_lowering_error(source, "addressable smem result but no offsets", tmp_path, capsys)
 
 
 def test_tensor_map_lowering_refuses_nonunit_leading_stride(monkeypatch):

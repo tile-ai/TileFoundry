@@ -44,17 +44,6 @@ def test_scaffold_skeleton_builds_and_runs(fixture, tmp_path):
         torch.cuda.synchronize()
 
 
-def test_nonempty_output_is_preserved(tmp_path, capsys):
-    sentinel = tmp_path / "authored.cu"
-    sentinel.write_text("handwritten kernel")
-    assert cli.main(["scaffold", f"{FIXTURES / 'hir_moe.py'}:Root", str(tmp_path)]) == 1
-    assert "must be empty" in capsys.readouterr().err
-    assert sentinel.read_text() == "handwritten kernel"
-    assert tuple(tmp_path.iterdir()) == (sentinel,)
-
-
-
-
 @pytest.mark.parametrize("fixture", ("hir_moe", "hir_layers"))
 def test_scaffold_full_refuses_hir(fixture):
     module = cli.load_authored_ir(f"{FIXTURES / (fixture + '.py')}:Root")

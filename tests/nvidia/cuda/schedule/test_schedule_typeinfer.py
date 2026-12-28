@@ -1,131 +1,11 @@
-"""Scheduling schedule typeinfer checks."""
-
-from __future__ import annotations
-
-from dataclasses import replace
+"""The registered operand declarations state structural patterns."""
 
 import pytest
 
-from tests.nvidia.cuda.schedule._support import (
-    _copy_schedule_call,
-    _UnstatedInstruction,
-)
 from tilefoundry import inspection
-from tilefoundry.interfaces import access, schedule, typeinfer
-from tilefoundry.ir import expr, hir, pattern, tir, types
+from tilefoundry.interfaces import schedule
+from tilefoundry.ir import expr, tir, types
 from tilefoundry.ir.hir import tensor
-
-
-def test_arange_candidates_refuse_symbolic_start() -> None:
-    type_ = types.TensorType((8,), expr.DType.i32, types.Layout((8,), (1,)), expr.StorageKind.RMEM)
-    call = expr.Call(target=tensor.Arange(type=type_, start=expr.DimVar("start", 0, 8)), args=(), type=type_)
-    with pytest.raises(schedule.RefusalError, match="start must be a static integer"):
-        schedule.candidate_operands(call, tir.arange.Arange)
-
-
-def test_single_issue_keeps_instruction_relations() -> None:
-    sched = _copy_schedule_call(repeat=(1,), order=(0,))
-    source = sched.args[0]
-    destination_type = types.TensorType((4,), expr.DType.bf16, types.Layout((4,), (1,)), expr.StorageKind.SMEM)
-    inferred = typeinfer.TypeInferContext(mesh_scope=types.Mesh((types.Topology("thread", 32),), types.Layout((32,), (1,))))
-    typeinfer.inference_type(sched, inferred)
-    scheduled = access.relations_of(sched, inferred)
-    single = schedule.operand_relations(sched.target.op, (source.type, destination_type))
-    assert len(scheduled) == len(single)
-    assert all(
-        left.relation.is_equal(right.relation)
-        for left, right in zip(scheduled, single, strict=True)
-    )
-
-
-
-
-def test_schedule_typeinfer_requires_access_relations() -> None:
-    type_ = types.TensorType((4,), expr.DType.bf16, types.Layout((4,), (1,)), expr.StorageKind.RMEM)
-    call = expr.Call(
-        target=hir.schedule.ScheduleOp(op=_UnstatedInstruction()),
-        args=(expr.Var(name="value", type=type_),),
-        type=type_,
-    )
-    with pytest.raises(ValueError, match="states no access relations"):
-        typeinfer.inference_type(
-            call,
-            typeinfer.TypeInferContext(mesh_scope=types.Mesh((types.Topology("thread", 32),), types.Layout((32,), (1,)))),
-        )
-
-
-def test_schedule_typeinfer_requires_instruction_verifier(monkeypatch) -> None:
-    type_ = types.TensorType((4,), expr.DType.bf16, types.Layout((4,), (1,)), expr.StorageKind.RMEM)
-    call = expr.Call(
-        target=hir.schedule.ScheduleOp(op=_UnstatedInstruction()),
-        args=(expr.Var(name="value", type=type_),),
-        type=type_,
-    )
-    monkeypatch.setitem(
-        access.relation_registry.entries,
-        _UnstatedInstruction,
-        access.identity_relations,
-    )
-
-    context = typeinfer.TypeInferContext(mesh_scope=types.Mesh((types.Topology("thread", 32),), types.Layout((32,), (1,))))
-    assert typeinfer.inference_type(call, replace(context, memo={})) == type_
-    param = expr.schema_of(_UnstatedInstruction).signature[0]
-    monkeypatch.setattr(param, "pattern", pattern.Tensor(shape=(3,)))
-    with pytest.raises(
-        ValueError, match="iteration extent 4 is not divisible by single-issue extent 3"
-    ):
-        typeinfer.inference_type(call, replace(context, memo={}))
-    monkeypatch.setattr(param, "pattern", None)
-    with pytest.raises(
-        ValueError, match="has no input pattern, between relation, or registered verifier"
-    ):
-        typeinfer.inference_type(call, replace(context, memo={}))
-
-
-def test_schedule_typeinfer_requires_whole_tiles(monkeypatch) -> None:
-    type_ = types.TensorType((4,), expr.DType.bf16, types.Layout((4,), (1,)), expr.StorageKind.RMEM)
-    call = expr.Call(
-        target=hir.schedule.ScheduleOp(op=_UnstatedInstruction()),
-        args=(expr.Var(name="value", type=type_),),
-        type=type_,
-    )
-    param = expr.schema_of(_UnstatedInstruction).signature[0]
-    monkeypatch.setattr(param, "pattern", pattern.Tensor(shape=(3,)))
-    monkeypatch.setitem(
-        access.relation_registry.entries,
-        _UnstatedInstruction,
-        access.identity_relations,
-    )
-
-    with pytest.raises(
-        ValueError,
-        match="iteration extent 4 is not divisible by single-issue extent 3",
-    ):
-        typeinfer.inference_type(
-            call,
-            typeinfer.TypeInferContext(mesh_scope=types.Mesh((types.Topology("thread", 32),), types.Layout((32,), (1,)))),
-        )
-
-
-def test_schedule_typeinfer_requires_instruction_operands(monkeypatch) -> None:
-    type_ = types.TensorType((4,), expr.DType.bf16, types.Layout((4,), (1,)), expr.StorageKind.RMEM)
-    call = expr.Call(
-        target=hir.schedule.ScheduleOp(op=_UnstatedInstruction()),
-        args=(),
-        type=type_,
-    )
-    param = expr.schema_of(_UnstatedInstruction).signature[0]
-    monkeypatch.setattr(param, "effect", expr.MemoryEffect.WRITE)
-    monkeypatch.setattr(param, "pattern", None)
-
-    with pytest.raises(
-        ValueError,
-        match="expects operands.*value.*got 0",
-    ):
-        typeinfer.inference_type(
-            call,
-            typeinfer.TypeInferContext(mesh_scope=types.Mesh((types.Topology("thread", 32),), types.Layout((32,), (1,)))),
-        )
 
 
 def test_parameter_pattern_states_structure() -> None:
@@ -153,7 +33,8 @@ def test_parameter_pattern_states_structure() -> None:
                 )
 
 
-def test_instruction_requires_execution_mesh(monkeypatch) -> None:
-    monkeypatch.delattr(_UnstatedInstruction, "execution_mesh")
-    with pytest.raises(ValueError, match="T.unstated_instruction execution_mesh must be"):
-        pattern.declared_execution_mesh(_UnstatedInstruction)
+def test_arange_candidates_refuse_symbolic_start() -> None:
+    type_ = types.TensorType((8,), expr.DType.i32, types.Layout((8,), (1,)), expr.StorageKind.RMEM)
+    call = expr.Call(target=tensor.Arange(type=type_, start=expr.DimVar("start", 0, 8)), args=(), type=type_)
+    with pytest.raises(schedule.RefusalError, match="start must be a static integer"):
+        schedule.candidate_operands(call, tir.arange.Arange)

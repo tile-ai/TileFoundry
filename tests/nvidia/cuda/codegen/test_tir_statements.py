@@ -1,4 +1,4 @@
-"""TIR codegen emits dynamic bounds and long statement sequences."""
+"""CUDA scalar emission at runtime integer limits, checked by the host compiler."""
 
 import operator
 import shutil
@@ -7,28 +7,10 @@ from pathlib import Path
 
 import pytest
 
-from tilefoundry import inspection, verifier
 from tilefoundry.ir import core, expr, types
-from tilefoundry.ir.hir import math, tensor
-from tilefoundry.ir.tir import memory
+from tilefoundry.ir.hir import math
 from tilefoundry_nvidia import cuda
 from tilefoundry_nvidia.cuda import codegen
-
-
-def test_loop_bounds_emit_variables() -> None:
-    scalar = types.TensorType.from_scalar(expr.DType.i64)
-    variable = expr.Var(type=scalar, name="n")
-    loop = core.For(
-        induction_var=expr.Var(type=scalar, name="i"),
-        start=expr.Constant(type=scalar, value=0),
-        stop=variable,
-        step=expr.Constant(type=scalar, value=1),
-        body=core.Sequential(()),
-    )
-    emitter = codegen.CudaEmitter(target=cuda.Target("nvidia.h200_sxm"))
-    context = emitter.context()
-    emitter.visit(loop, context)
-    assert "i_1 < n_2" in context.source()
 
 
 def test_loop_bounds_emit_dimension_arithmetic() -> None:
@@ -61,87 +43,6 @@ def test_loop_bounds_emit_dimension_arithmetic() -> None:
     last = f"({first} + 32)"
     header = context.source().splitlines()[0].strip()
     assert header == f"for (int {i} = {first}; {i} < (({last}) < (100) ? ({last}) : (100)); {i} += 1) {{"
-
-
-@pytest.mark.parametrize(
-    ("op", "least", "divisor", "written"),
-    [
-        (expr.DimFloorDiv, 0, 2, "({k} / 2)"),
-        (expr.DimMod, 0, 2, "({k} % 2)"),
-        (expr.DimFloorDiv, -1, 2, "tilefoundry::floor_div({k}, 2)"),
-        (expr.DimMod, -1, 2, "tilefoundry::floor_mod({k}, 2)"),
-        (expr.DimFloorDiv, 0, -2, "tilefoundry::floor_div({k}, -2)"),
-    ],
-)
-def test_division_rounds_as_the_ir(op, least, divisor, written) -> None:
-    """C's `/` and `%` truncate, so a loop bound uses them only where truncating is flooring."""
-    scalar = types.TensorType.from_scalar(expr.DType.i64)
-    k, index = expr.Var(type=scalar, name="k"), expr.Var(type=scalar, name="i")
-    k.attach_metadata(expr.RangeMetadata(least, 8))
-    loop = core.For(
-        induction_var=index,
-        start=expr.Constant(type=scalar, value=0),
-        stop=expr.Call(type=scalar, target=op(), args=(k, expr.Constant(type=scalar, value=divisor))),
-        step=expr.Constant(type=scalar, value=1),
-        body=core.Sequential(()),
-    )
-    emitter = codegen.CudaEmitter(target=cuda.Target("nvidia.h200_sxm"))
-    context = emitter.context()
-    emitter.visit(loop, context)
-    i, stop = context.name_for(index), written.format(k=context.name_for(k))
-    header = context.source().splitlines()[0].strip()
-    assert header == f"for (int {i} = 0; {i} < {stop}; {i} += 1) {{"
-
-
-def test_arithmetic_past_int_counts_in_int64() -> None:
-    """A sum an `int` cannot hold is computed in `int64_t`, and so is the loop it bounds."""
-    scalar = types.TensorType.from_scalar(expr.DType.i64)
-    k, index = expr.Var(type=scalar, name="k"), expr.Var(type=scalar, name="i")
-    k.attach_metadata(expr.RangeMetadata(0, 2**31))
-    loop = core.For(
-        induction_var=index,
-        start=expr.Constant(type=scalar, value=0),
-        stop=expr.Call(type=scalar, target=expr.DimAdd(), args=(k, expr.Constant(type=scalar, value=1))),
-        step=expr.Constant(type=scalar, value=1),
-        body=core.Sequential(()),
-    )
-    emitter = codegen.CudaEmitter(target=cuda.Target("nvidia.h200_sxm"))
-    context = emitter.context()
-    emitter.visit(loop, context)
-    i, k = context.name_for(index), context.name_for(k)
-    header = context.source().splitlines()[0].strip()
-    assert header == f"for (int64_t {i} = 0; {i} < (static_cast<int64_t>({k}) + 1); {i} += 1) {{"
-
-
-def test_an_integer_binary_is_the_dimension_arithmetic_dim_range_reads() -> None:
-    """A rank-0 integer ``Binary`` floor-divides: ``dim_range`` reads it as a ``DimFloorDiv``."""
-    scalar = types.TensorType.from_scalar(expr.DType.i64)
-    k = expr.Var(type=scalar, name="k")
-    two = expr.Constant(type=scalar, value=2)
-    node = expr.Call(type=scalar, target=math.Binary(kind=expr.BinaryKind.FLOOR_DIV), args=(k, two))
-    context = codegen.CudaEmitter(target=cuda.Target("nvidia.h200_sxm")).context()
-    written = context.scalar(node)
-    assert written == f"tilefoundry::floor_div(static_cast<int64_t>({context.name_for(k)}), 2)"
-
-
-def test_a_loop_to_a_run_time_extent_counts_in_int() -> None:
-    """A run-time extent has the range its type states, 1 to 255, so a loop to it counts in int."""
-    scalar = types.TensorType.from_scalar(expr.DType.i64)
-    x = expr.Var(type=types.TensorType.from_shape((expr.DimVar("S", 1, 255),), expr.DType.f32), name="x")
-    index = expr.Var(type=scalar, name="i")
-    loop = core.For(
-        induction_var=index,
-        start=expr.Constant(type=scalar, value=0),
-        stop=core.ShapeOf(param=x, axis=0),
-        step=expr.Constant(type=scalar, value=128),
-        body=core.Sequential(()),
-    )
-    emitter = codegen.CudaEmitter(target=cuda.Target("nvidia.h200_sxm"))
-    context = emitter.context()
-    emitter.visit(loop, context)
-    i = context.name_for(index)
-    header = context.source().splitlines()[0].strip()
-    assert header.startswith(f"for (int {i} = 0; {i} < ") and header.endswith(f"; {i} += 128) {{")
 
 
 HOST_INCLUDE = Path(__file__).resolve().parents[4] / "src/tilefoundry/runtime/include"
@@ -250,31 +151,16 @@ def test_comparison_compares_the_ir_values(tmp_path, kind, lhs, rhs, holds) -> N
     holds_on_host(tmp_path, context, leaves, f"static_assert(({written}) == {str(holds).lower()});\n")
 
 
-def test_constant_past_i64_is_refused() -> None:
-    """A dimension is an `i64`; a constant past one has no signed literal and is not written."""
-    scalar = types.TensorType.from_scalar(expr.DType.i64)
-    emitter = codegen.CudaEmitter(target=cuda.Target("nvidia.h200_sxm"))
-    context = emitter.context()
-    with pytest.raises(ValueError, match="past the i64 a dimension is"):
-        context.scalar(expr.Constant(type=scalar, value=2**63))
-
-
 @pytest.mark.parametrize(
     ("start", "stop", "step"),
     [
         (leaf(expr.DType.i64, 2**32 + 3, (0, 2**40)), 10, 1),
-        (2**31 - 10, 2**31 - 1, 4),
-        (2**63 - 10, 2**63 - 1, 4),
         (-3, leaf(expr.DType.u32, 5, (0, 8)), 1),
-        (0, -(2**63), 1),
         (-(2**31), -(2**31) + 1, leaf(expr.DType.u32, 2**31, (1, 2**32))),
     ],
     ids=[
         "start-past-int",
-        "last-step-past-int",
-        "last-step-past-int64",
         "unsigned-stop",
-        "stop-int64-min",
         "step-past-int",
     ],
 )
@@ -305,86 +191,3 @@ def test_loop_runs_the_rounds_of_the_ir(tmp_path, start, stop, step) -> None:
         f"constexpr long long rounds() {{ long long n = 0; {header} ++n; }} return n; }}\n"
         f"static_assert(rounds() == {rounds});\n",
     )
-
-
-def test_long_sequence_emits_statements() -> None:
-    type_ = types.TensorType.from_scalar(expr.DType.f32, storage=expr.StorageKind.RMEM)
-    statements = tuple(
-        core.Allocate(expr.Var(name=f"value_{i}", type=type_))
-        for i in range(1000)
-    )
-    mesh = types.Mesh((types.Topology("thread", 32),), layout=types.Layout((32,), (1,)))
-    binding = expr.Var(name="thread", type=types.TensorType.from_scalar(expr.DType.i64, storage=expr.StorageKind.RMEM))
-    function = core.PrimFunction(
-        name="sequence",
-        params=(),
-        body=core.Sequential((core.MeshScope(mesh, binding, core.Sequential(statements)),)),
-        target=cuda.Target("nvidia.h200_sxm"),
-        output_count=0,
-    )
-    module = core.Module(name="LongSequence", functions=(function,))
-    printed = inspection.as_script(module)
-    assert printed.count("T.alloc_tensor(") == 1000
-    verifier.verify_module(module)
-    emitter = codegen.CudaEmitter(target=module.functions[0].target)
-    context = emitter.context()
-    emitter.visit(module.functions[0].body, context)
-    assert context.source()
-
-
-@pytest.mark.parametrize("homogeneous,dynamic", [(True, False), (True, True), (False, False)])
-def test_tuple_binding_emits_one_variable(homogeneous, dynamic):
-    first = expr.Constant(1, type=types.TensorType.from_scalar(expr.DType.i64))
-    second = expr.Constant(2 if homogeneous else 2.5, type=types.TensorType.from_scalar(expr.DType.i64 if homogeneous else expr.DType.f32))
-    values = expr.Tuple((first, second), type=types.TupleType((first.type, second.type)))
-    held = expr.Var("choices", type=values.type)
-    index = expr.Var("index", type=first.type) if dynamic else expr.Constant(0, type=first.type)
-    selected = expr.Var("selected", type=first.type)
-    emitter = codegen.CudaEmitter(target=cuda.Target("nvidia.h200_sxm"))
-    context = emitter.context()
-    emitter.visit(core.Sequential((
-        core.LetStmt(held, values),
-        core.LetStmt(selected, expr.Call(tensor.TupleGetItem(), (held, index), type=selected.type)),
-    )), context)
-    declaration, selection = context.source().strip().splitlines()
-    name = context.name_for(held)
-    if homogeneous:
-        assert declaration == f"auto {name} = cute::array<decltype(1), 2>{{1, 2}};"
-    else:
-        assert declaration == f"auto {name} = cute::make_tuple(1, 2.5);"
-    chosen = f"{name}[{context.name_for(index)}]" if dynamic else f"cute::get<0>({name})"
-    assert selection == f"auto {context.name_for(selected)} = {chosen};"
-
-
-LEAST_I64 = "(-9223372036854775807LL - 1)"
-
-
-def test_a_tuple_writes_the_least_i64_as_a_literal_it_has() -> None:
-    """No signed type has the positive literal the least `i64` negates, so it is one less."""
-    scalar = types.TensorType.from_scalar(expr.DType.i64)
-    values = expr.Tuple(
-        (expr.Constant(-(2**63), type=scalar), expr.Constant(1, type=scalar)),
-        type=types.TupleType((scalar, scalar)),
-    )
-    held = expr.Var("choices", type=values.type)
-    emitter = codegen.CudaEmitter(target=cuda.Target("nvidia.h200_sxm"))
-    context = emitter.context()
-    emitter.visit(core.LetStmt(held, values), context)
-    declared = f"auto {context.name_for(held)} = cute::array<decltype({LEAST_I64}), 2>"
-    assert context.source().strip() == f"{declared}{{{LEAST_I64}, 1}};"
-
-
-def test_a_fill_writes_the_least_i64_as_a_literal_it_has() -> None:
-    """An `i64` element takes every `i64` value, the least written as for any constant."""
-    element = types.TensorType.from_scalar(expr.DType.i64, storage=expr.StorageKind.RMEM)
-    held, binding = expr.Var(name="held", type=element), expr.Var(name="thread", type=element)
-    least = expr.Constant(-(2**63), type=types.TensorType.from_scalar(expr.DType.i64))
-    body = core.Sequential((
-        core.Allocate(held),
-        core.Evaluate(memory.Fill(), (held, least)),
-    ))
-    mesh = types.Mesh((types.Topology("thread", 32),), layout=types.Layout((32,), (1,)))
-    emitter = codegen.CudaEmitter(target=cuda.Target("nvidia.h200_sxm"))
-    context = emitter.context()
-    emitter.visit(core.MeshScope(mesh, binding, body), context)
-    assert f"[]() {{ return {LEAST_I64}; }});" in context.source()

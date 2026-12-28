@@ -1,4 +1,4 @@
-"""Verify ``tir.ShapeOf`` construction."""
+"""The public ShapeOf constructor and isolated-node verifier."""
 
 from __future__ import annotations
 

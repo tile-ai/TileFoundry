@@ -1,4 +1,6 @@
 # RUN: evaluate %s:SumOfFive %s:DynamicExtent --rtol 1e-5 --atol 1e-8
+# RUN: evaluate %s:SumTwoOfEight %s:DynamicCeilDiv
+# RUN: evaluate %s:SumThreeOfTen %s:DynamicCeilDiv
 # RUN: evaluate %s:SumEvenPositions %s:DynamicStep --rtol 1e-5 --atol 1e-8
 # RUN: not evaluate %s:SumOfFive %s:UnboundExtent 2>&1 | filecheck %s --check-prefix=UNBOUND
 # RUN: not evaluate %s:SumOfFive %s:NegativeExtent 2>&1 | filecheck %s --check-prefix=NEGATIVE
@@ -82,6 +84,31 @@ class NegativeExtent:
     def sumloop(x: Tensor[(_N,), "f32"]):
         acc = tf.zeros(Tensor[(), "f32"])
         for i in range(_N - 100):
+            selected = tf.index_select(x, tf.reshape(i, new_shape=(1,)), dim=0)
+            acc = acc + tf.reshape(selected, new_shape=())
+        return acc
+
+
+@module(entry="run", target=cpu.Target())
+class SumTwoOfEight:
+    @func
+    def run(x: Tensor[(8,), "f32"]):
+        return tf.reduce(x[:2], axes=(0,), keepdim=False, kind=ReduceKind.SUM)
+
+
+@module(entry="run", target=cpu.Target())
+class SumThreeOfTen:
+    @func
+    def run(x: Tensor[(10,), "f32"]):
+        return tf.reduce(x[:3], axes=(0,), keepdim=False, kind=ReduceKind.SUM)
+
+
+@module(entry="run", target=cpu.Target())
+class DynamicCeilDiv:
+    @func
+    def run(x: Tensor[(_N,), "f32"]):
+        acc = tf.zeros(Tensor[(), "f32"])
+        for i in range(ceildiv(_N, 4)):
             selected = tf.index_select(x, tf.reshape(i, new_shape=(1,)), dim=0)
             acc = acc + tf.reshape(selected, new_shape=())
         return acc

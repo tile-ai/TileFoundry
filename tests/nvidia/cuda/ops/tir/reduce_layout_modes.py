@@ -18,6 +18,7 @@
 # RUN: not emit %s:ScalarNonemptyAxes 2>&1 | filecheck %s --check-prefix=AXES2
 
 # MODES0: tilefoundry::ops::reduce<tilefoundry::primitive::add_op, cute::tuple<cute::Int<3>, cute::Int<4>, cute::Int<5>>>(
+# MODES0: tilefoundry::ops::reduce<tilefoundry::primitive::max_op, cute::tuple<cute::Int<3>, cute::Int<4>, cute::Int<5>>>(
 # MODES1: tilefoundry::ops::reduce<tilefoundry::primitive::add_op, cute::tuple<cute::Int<0>, cute::Int<1>, cute::Int<2>>>(
 # MODES2: tilefoundry::ops::reduce<tilefoundry::primitive::add_op, cute::tuple<cute::Int<3>, cute::Int<4>, cute::Int<5>>>(
 # MODES3: tilefoundry::ops::reduce<tilefoundry::primitive::add_op, cute::tuple<cute::Int<2>>>(
@@ -27,6 +28,7 @@
 # MODES7: tilefoundry::ops::reduce<tilefoundry::primitive::add_op, cute::tuple<cute::Int<2>, cute::Int<3>>>(
 # MODES9: tilefoundry::ops::reduce<tilefoundry::primitive::add_op, cute::tuple<cute::Int<1>>>(
 # MODES10: tilefoundry::ops::reduce<tilefoundry::primitive::add_op, cute::tuple<>>(
+# MODES10: tilefoundry::ops::reduce<tilefoundry::primitive::max_op, cute::tuple<>>(
 # MODES14: tilefoundry::ops::reduce<tilefoundry::primitive::add_op, cute::tuple<cute::Int<2>, cute::Int<3>>>(
 # MODES15: tilefoundry::ops::reduce<tilefoundry::primitive::add_op, cute::tuple<cute::Int<3>, cute::Int<4>, cute::Int<5>>>(
 # MODES16: tilefoundry::ops::reduce<tilefoundry::primitive::add_op, cute::tuple<cute::Int<1>, cute::Int<2>, cute::Int<3>>>(
@@ -65,6 +67,7 @@ class FactoredAxis1:
                 ]
             )
             T.reduce(source, dest, axes=(1,), keepdim=True, kind=ReduceKind.SUM)
+            T.reduce(source, dest, axes=(1,), keepdim=True, kind=ReduceKind.MAX)
 
     @prim_func(target=cpu.Target())
     def host():
@@ -258,6 +261,7 @@ class EmptyAxes:
                 tensor_type=Tensor[(8, 128), "f32", ((8, 128 @ mesh.t), (128, 1)), "rmem"]
             )
             T.reduce(source, dest, axes=(), keepdim=True, kind=ReduceKind.SUM)
+            T.reduce(source, dest, axes=(), keepdim=True, kind=ReduceKind.MAX)
 
     @prim_func(target=cpu.Target())
     def host():

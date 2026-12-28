@@ -20,6 +20,19 @@
 
 # RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=SCHEDULE --match-full-lines
 # RUN: tilefoundry schedule finalize %s:WGMMA_REPEAT_ALONG_N_ORDER %t.lowered.py
+# RUN: filecheck %s --input-file %t.lowered.py --check-prefix=ISSUES
+# ISSUES-COUNT-4: T.tiled_mma(
+# ISSUES-NOT: T.tiled_mma(
+# RUN: filecheck %s --input-file %t.lowered.py --check-prefix=STATIC --allow-empty
+# STATIC-NOT: for o_
+# STATIC: {{\w+}}[0:0 + 64, 0:0 + 64]
+# STATIC-NOT: for o_
+# STATIC: {{\w+}}[0:0 + 64, 64:64 + 64]
+# STATIC-NOT: for o_
+# STATIC: {{\w+}}[0:0 + 64, 128:128 + 64]
+# STATIC-NOT: for o_
+# STATIC: {{\w+}}[0:0 + 64, 192:192 + 64]
+# STATIC-NOT: for o_
 # RUN: verify %t.lowered.py
 # RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
 

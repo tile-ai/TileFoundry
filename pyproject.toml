@@ -121,6 +121,8 @@ extend-immutable-calls = [
 
 [tool.ruff.lint.per-file-ignores]
 "tests/common.py" = ["PLC0415"]
+# This program declares a duplicate name to test the DSL diagnostic.
+"tests/core/dsl/module_duplicate_function.py" = ["F811"]
 # DSL tests use `from tilefoundry.dsl import *` as part of the
 # authoring-surface ergonomics. Internal implementation code in
 # `src/` uses explicit imports except for the curated DSL re-exports.
@@ -132,8 +134,6 @@ extend-immutable-calls = [
 "**/__init__.py" = ["F401"]
 # The conftests of installed suites re-export the fixtures of tests/core/installed/conftest.py.
 "tests/*/*/installed/conftest.py" = ["F401"]
-# The fixture file re-exports ChildMatmulRoot so its namespace holds the CUDA root beside the CPU root.
-"tests/nvidia/cuda/Inputs/dsl/child_matmul_cpu_root.py" = ["F401"]
 # These conftests import torch late: the root one after xdist binds a device, the other only when an sm89 test runs.
 "tests/conftest.py" = ["PLC0415"]
 "tests/nvidia/conftest.py" = ["PLC0415"]
@@ -166,7 +166,6 @@ src = ["src", "targets/nvidia", "targets/apple"]
 "setup.py" = ["C3", "C4"]
 "targets/*/setup.py" = ["C3", "C4"]
 # These tests import names from the shipped model sources, which follow no rule.
-"tests/nvidia/cuda/analysis/test_analyze_cross_module.py" = ["C11"]
 "tests/nvidia/cuda/cli/Inputs/nested_checkpoint.py" = ["C11"]
 # The user entry points re-export names of other directories (D57, D58).
 "src/tilefoundry/__init__.py" = ["C3", "C11"]
@@ -249,76 +248,57 @@ ignore = ["tilefoundry.orchestrator", "tilefoundry.orchestrator.*", "tilefoundry
 legacy = [
     "tests/apple/amx/schedule/test_projection.py",
     "tests/apple/ane/schedule/test_images_and_references.py",
-    "tests/apple/ane/target/test_target.py",
-    "tests/apple/metal/schedule/test_evaluation.py",
     "tests/core/analysis/test_access_charges.py",
+    "tests/core/analysis/test_allocation.py",
     "tests/core/analysis/test_isl_utility.py",
+    "tests/core/analysis/test_mesh_region_cost.py",
+    "tests/core/analysis/test_shard_propagate.py",
     "tests/core/cli/test_cli.py",
-    "tests/core/cli/test_cli_check.py",
-    "tests/core/dsl/test_dsl_namespace.py",
-    "tests/core/dsl/test_module_decorator.py",
-    "tests/core/dsl/test_tiled_mlp.py",
+    "tests/core/dsl/test_module_runner.py",
     "tests/core/evaluator/test_evaluate.py",
-    "tests/core/inspection/test_python_printer.py",
     "tests/core/inspection/test_specialization_print.py",
     "tests/core/integration/test_host_launch.py",
+    "tests/core/ir/test_function_call_typeinfer.py",
+    "tests/core/ir/test_shape_of.py",
     "tests/core/ir/test_simplify_dim.py",
     "tests/core/ir/test_verify_letstmt.py",
     "tests/core/ir/test_visitor.py",
     "tests/core/ops/ir/test_arange.py",
     "tests/core/ops/ir/test_matmul.py",
-    "tests/core/ops/ir/test_pool2d.py",
-    "tests/core/ops/ir/test_quant.py",
-    "tests/core/ops/ir/test_repeat_interleave.py",
-    "tests/core/ops/ir/test_split.py",
-    "tests/core/parser/test_parser_corpus.py",
     "tests/core/passes/test_pass_manager.py",
+    "tests/core/passes/test_transfer_meshes.py",
     "tests/core/runtime/test_jit_cache.py",
-    "tests/core/target/test_target.py",
-    "tests/core/visitor_registry/test_visitor_registry.py",
-    "tests/nvidia/cuda/analysis/test_allocation.py",
+    "tests/core/target/test_target_facts.py",
     "tests/nvidia/cuda/analysis/test_analysis_closure.py",
-    "tests/nvidia/cuda/analysis/test_analysis_corpus.py",
     "tests/nvidia/cuda/analysis/test_analysis_dims.py",
-    "tests/nvidia/cuda/analysis/test_analysis_families.py",
     "tests/nvidia/cuda/analysis/test_analysis_variants.py",
-    "tests/nvidia/cuda/analysis/test_analyze_cross_module.py",
-    "tests/nvidia/cuda/analysis/test_isl_utility.py",
-    "tests/nvidia/cuda/analysis/test_mesh_region_cost.py",
+    "tests/nvidia/cuda/analysis/test_footprint.py",
     "tests/nvidia/cuda/analysis/test_qwen3_training_facts.py",
     "tests/nvidia/cuda/analysis/test_sync.py",
     "tests/nvidia/cuda/cli/test_cli.py",
     "tests/nvidia/cuda/cli/test_cli_check.py",
-    "tests/nvidia/cuda/codegen/test_host_multi_launch.py",
+    "tests/nvidia/cuda/codegen/test_function_ref.py",
     "tests/nvidia/cuda/codegen/test_shard_layout_value.py",
     "tests/nvidia/cuda/codegen/test_tir_statements.py",
-    "tests/nvidia/cuda/dsl/test_module_context.py",
-    "tests/nvidia/cuda/dsl/test_module_decorator.py",
-    "tests/nvidia/cuda/evaluator/test_child_evaluation.py",
-    "tests/nvidia/cuda/inspection/test_function_dot.py",
+    "tests/nvidia/cuda/evaluator/test_fsdp_training.py",
     "tests/nvidia/cuda/inspection/test_viewer.py",
+    "tests/nvidia/cuda/integration/models/deepseek_v4_flash/test_case.py",
     "tests/nvidia/cuda/integration/models/deepseek_v4_flash/test_causal_lm_e2e.py",
+    "tests/nvidia/cuda/integration/models/qwen3_5_35b_a3b/test_provenance.py",
     "tests/nvidia/cuda/ir/core/test_specialize.py",
-    "tests/nvidia/cuda/ir/test_reduce_store.py",
+    "tests/nvidia/cuda/ir/test_visitor.py",
     "tests/nvidia/cuda/ops/tir/test_launch.py",
     "tests/nvidia/cuda/ops/tir/test_reduce.py",
-    "tests/nvidia/cuda/parser/test_functions.py",
-    "tests/nvidia/cuda/parser/test_mesh_visibility.py",
     "tests/nvidia/cuda/parser/test_parser_corpus.py",
-    "tests/nvidia/cuda/passes/test_destination_order.py",
     "tests/nvidia/cuda/runtime/resource/test_child_module_resources.py",
     "tests/nvidia/cuda/runtime/resource/test_placed_launch.py",
-    "tests/nvidia/cuda/runtime/resource/test_resource_device.py",
     "tests/nvidia/cuda/runtime/resource/test_weight_loading.py",
-    "tests/nvidia/cuda/runtime/test_jit.py",
     "tests/nvidia/cuda/scaffold/test_scaffold.py",
     "tests/nvidia/cuda/schedule/test_lowering.py",
     "tests/nvidia/cuda/schedule/test_operand_refusal.py",
-    "tests/nvidia/cuda/schedule/test_schedule_cli.py",
     "tests/nvidia/cuda/schedule/test_schedule_typeinfer.py",
     "tests/nvidia/cuda/schedule/test_storage_context.py",
     "tests/nvidia/cuda/schedule/test_tir_verifier.py",
     "tests/nvidia/cuda/target/test_target.py",
-    "tests/nvidia/cuda/visitor_registry/test_capability_admission.py",
     "tests/nvidia/cuda/visitor_registry/test_visitor_registry.py",
 ]

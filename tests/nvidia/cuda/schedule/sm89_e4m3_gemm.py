@@ -1,4 +1,5 @@
 # REQUIRES: sm89
+# RUN: evaluate %s:SignedGemm %s:SignedReference
 # RUN: execute %s:Sm89SM89_E4M3_GEMM %s:ReferenceSM89_E4M3_GEMM
 # RUN: not tilefoundry schedule candidates %s:SM89_E4M3_GEMM %t.candidates1.json --json 2>&1 | filecheck %s --check-prefix=SCHEDULE_CANDIDATES
 # SCHEDULE_CANDIDATES: source has no unscheduled candidate site
@@ -120,6 +121,11 @@ to the implementation, as in ``tests/nvidia/cuda/inspection/e4m3_gemm.py``.
 
 from dataclasses import replace as _replace_target
 
+from tests.nvidia.cuda.schedule.Inputs.e4m3_reference import (
+    ReferenceSM89_E4M3_GEMM as ReferenceSM89_E4M3_GEMM,
+)
+from tests.nvidia.cuda.schedule.Inputs.e4m3_reference import SignedInputs
+from tests.nvidia.cuda.schedule.Inputs.e4m3_reference import SignedReference as SignedReference
 from tilefoundry.dsl import *
 from tilefoundry_nvidia import cuda
 
@@ -201,11 +207,16 @@ class SM89_E4M3_GEMM:
 
 Sm89SM89_E4M3_GEMM = _replace_target(SM89_E4M3_GEMM, target=cuda.Target("nvidia.rtx_6000_ada"))
 
-@module(entry="run", target=cuda.Target("nvidia.rtx_6000_ada"))
-class ReferenceSM89_E4M3_GEMM:
-    @func
-    def run(a: Tensor[(16, 128), "fp8e4m3"], b: Tensor[(128, 8), "fp8e4m3"]):
-        return tf.matmul(tf.cast(a, dtype="f32"), tf.cast(b, dtype="f32"))
-
 # LAUNCH: launch(gemm,
 # LAUNCH: dynamic_smem=512{{[,)]}}
+
+
+@module(entry="run", target=cuda.Target("nvidia.rtx_6000_ada"))
+class SignedGemm:
+    inputs = SignedInputs
+    gemm = SM89_E4M3_GEMM
+
+    @func
+    def run(a: Tensor[(16, 128), "fp8e4m3"], b: Tensor[(128, 8), "fp8e4m3", ((128, 8), (1, 128))]):
+        lhs, rhs = inputs(a, b)
+        return gemm(lhs, rhs)

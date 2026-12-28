@@ -1,4 +1,4 @@
-"""Construction and IR-boundary normalization for dimension arithmetic."""
+"""Construction and attribute normalization for dimension arithmetic."""
 
 from __future__ import annotations
 
@@ -8,7 +8,6 @@ import operator
 import pytest
 
 from tilefoundry import services
-from tilefoundry.interfaces import typeinfer
 from tilefoundry.ir import expr, types
 from tilefoundry.ir.hir import math, tensor
 
@@ -157,58 +156,6 @@ def test_a_var_gains_dimension_arithmetic_only_with_dimension_operands(left, rig
         for a, b in ((left, right), (right, left)):
             with pytest.raises(TypeError):
                 build(a, b)
-
-
-def test_typeinfer_canonicalizes_equivalent_symbolic_shapes() -> None:
-    seq = expr.DimVar("S_canonical", 1, 8192)
-    verbose = services.simplify_dim(
-        "floordiv",
-        (
-            services.simplify_dim(
-                "add",
-                (services.simplify_dim("sub", (services.simplify_dim("add", (seq, 0)), 0)), 0),
-            ),
-            1,
-        ),
-    )
-    def layout(dim):
-        return types.ComposedLayout(
-            inner=types.Layout(shape=(dim,), strides=(dim,)),
-            offset=dim,
-            outer=types.ShardLayout(
-                layout=types.Layout(shape=(dim,), strides=(dim,)),
-                attrs=(types.Broadcast(),),
-                mesh=types.Mesh(
-                    topologies=(types.Topology("cta", dim),),
-                    layout=types.Layout(shape=(dim,), strides=(1,)),
-                ),
-            ),
-        )
-
-    verbose_type = types.TensorType(
-        shape=(verbose, 128), dtype=expr.DType.f32, layout=layout(verbose), storage="gmem"
-    )
-    direct_type = types.TensorType(
-        shape=(seq, 128), dtype=expr.DType.f32, layout=layout(seq), storage="gmem"
-    )
-
-    inferred = typeinfer.TypeInferVisitor().visit(
-        expr.Var(type=verbose_type, name="verbose"), typeinfer.TypeInferContext()
-    )
-
-    assert inferred == direct_type
-    assert inferred.shape[0] is seq
-
-
-def test_typeinfer_preserves_an_already_static_type() -> None:
-    static = types.TensorType(
-        shape=(8, 128), dtype=expr.DType.f32, layout=types.Layout((8, 128), (128, 1)), storage="gmem"
-    )
-
-    assert (
-        typeinfer.TypeInferVisitor().visit(expr.Var(type=static, name="static"), typeinfer.TypeInferContext())
-        is static
-    )
 
 
 def test_a_fully_static_dim_has_one_canonical_int_representation() -> None:

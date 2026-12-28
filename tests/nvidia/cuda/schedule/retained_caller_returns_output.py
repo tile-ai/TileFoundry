@@ -1,3 +1,5 @@
+# RUN: not tilefoundry schedule finalize %s %t.placement.py 2>&1 | filecheck %s --check-prefix=PLACED
+# PLACED: return leaf () cannot be placed on its output
 # RUN: tilefoundry analyze %s %t.analysis1.json --memory --json
 # RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=ALIASES --match-full-lines
 

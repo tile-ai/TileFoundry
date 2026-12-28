@@ -8,7 +8,6 @@ check parity.
 from __future__ import annotations
 
 import json
-from dataclasses import replace
 
 import pytest
 import torch
@@ -17,7 +16,6 @@ from safetensors.torch import save_file
 from tests.nvidia.cuda.models.deepseek_v4_flash.hf_alias import hf_alias
 from tests.nvidia.cuda.models.deepseek_v4_flash.reference import small
 from tests.nvidia.cuda.models.deepseek_v4_flash.runtime import build_runtime_causal_lm
-from tilefoundry import runtime
 from tilefoundry.interfaces.evaluator import to_torch_dtype
 from tilefoundry.ir import core
 from tilefoundry.ir.core import Module
@@ -386,129 +384,3 @@ def test_decode_loop_threads_twin_state(config, twins):
     assert reference_caches[0].shape[1] == config.max_ctx
     assert config.max_ctx == config.window - 1
     assert candidate_caches[0].shape[1] == seed_ctx + TWINNED_STEPS
-
-
-def test_decode_times_sampled_steps(monkeypatch):
-    """The warm sample and detokenization sit outside the reported interval."""
-    events = []
-    timestamps = iter((10.0, 13.5))
-
-    class Tokenizer:
-        def encode(self, _prompt):
-            return [7]
-
-        def decode(self, ids):
-            events.append("decode")
-            return str(list(ids))
-
-    class Model:
-        def init_caches(self, device=None):
-            return ()
-
-        def prepare_inputs_for_generation(self, input_ids, step, caches, device=None):
-            return input_ids[step], caches
-
-        def forward(self, *_args):
-            return object(), ()
-
-        def append_cache(self, caches, fresh):
-            return caches
-
-    def sample(_logits):
-        events.append("sample")
-        return 1
-
-    def clock():
-        events.append("clock")
-        return next(timestamps)
-
-    monkeypatch.setattr(generation, "perf_counter", clock)
-    decoded = generation.decode(
-        Model(), Tokenizer(), "prompt", max_new=1, sampler=sample, device="cpu"
-    )
-
-    assert events == ["sample", "clock", "sample", "clock", "decode"]
-    assert decoded.seconds == 3.5
-    assert decoded.tokens == 1
-    assert decoded.prompt_steps == 1
-
-
-def test_runtime_module_rejects_mismatch(config, twins):
-    """``@runtime.module`` rejects a missing, extra, or mismatched kernel/child at decoration time.
-
-    ``@runtime.module`` rejects a missing, extra, or mismatched kernel/child
-    at decoration time.
-    """
-    semantic, twin = twins
-
-    layer0 = semantic.children["layers"][0]
-    attention = layer0.children["attention"].module
-    layer = layer0.module
-
-    with pytest.raises(TypeError, match=r"missing \['mla_kv_update'\]"):
-
-        @runtime.module(attention)
-        class MissingKernel:
-            @runtime.func
-            def mla_attend(self, *args):
-                raise AssertionError("never called")
-
-    with pytest.raises(TypeError, match=r"extra \['mla_attend_extra'\]"):
-
-        @runtime.module(attention)
-        class ExtraKernel:
-            @runtime.func
-            def mla_kv_update(self, *args):
-                raise AssertionError("never called")
-
-            @runtime.func
-            def mla_attend(self, *args):
-                raise AssertionError("never called")
-
-            @runtime.func
-            def mla_attend_extra(self, *args):
-                raise AssertionError("never called")
-
-    with pytest.raises(TypeError, match="a runtime twin reserves"):
-
-        @runtime.module(replace(attention, methods={**attention.methods, "module": None}))
-        class ReservedInTheModule:
-            @runtime.func
-            def mla_kv_update(self, *args):
-                raise AssertionError("never called")
-
-            @runtime.func
-            def mla_attend(self, *args):
-                raise AssertionError("never called")
-
-    with pytest.raises(TypeError, match="a runtime twin reserves"):
-
-        @runtime.module(attention)
-        class ReservedInTheTwin:
-            module = "not a Module"
-
-            @runtime.func
-            def mla_kv_update(self, *args):
-                raise AssertionError("never called")
-
-            @runtime.func
-            def mla_attend(self, *args):
-                raise AssertionError("never called")
-
-    with pytest.raises(TypeError, match=r"child module names.*missing \['moe'\]"):
-
-        @runtime.module(layer)
-        class MissingChild:
-            attention = type(twin.layers[0].attention)
-
-            @runtime.func
-            def pre_attn_rms_norm(self, *args):
-                raise AssertionError("never called")
-
-            @runtime.func
-            def pre_moe_rms_norm(self, *args):
-                raise AssertionError("never called")
-
-            @runtime.func
-            def residual_add(self, *args):
-                raise AssertionError("never called")

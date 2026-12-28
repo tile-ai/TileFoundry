@@ -903,16 +903,14 @@ def wave_of(
         limits = facts.parallel() if topology is None else facts.topology(topology)
         if limits is None or limits.max_physical_units is None:
             return None
-        declared_units = expr.static_dim_value(
-            (
-                module.resolve_topology(limits.name)
-                if topologies is None
-                else next(item for item in topologies if item.name == limits.name)
-            ).size
+        declared = (
+            module.resolve_topology(limits.name)
+            if topologies is None
+            else next((item for item in topologies if item.name == limits.name), None)
         )
     except (target.UnsupportedCapabilityError, ValueError):
         return None
-    if declared_units is None:
+    if declared is None or (declared_units := expr.static_dim_value(declared.size)) is None:
         return None
     return min(declared_units, limits.max_physical_units), declared_units
 

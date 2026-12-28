@@ -1,4 +1,4 @@
-"""Communication conservation at the Qwen3 example's CPAttention boundary."""
+"""Rank-local graph and scheduling policy checks for the Qwen3 training fixture."""
 
 from __future__ import annotations
 
@@ -7,12 +7,9 @@ from pathlib import Path
 
 import pytest
 
-from examples.qwen3_training import facts, policies, step
-from examples.qwen3_training.configs import CONFIGS
-from tests.common import gradients
+from tests.nvidia.cuda.analysis.Inputs.qwen3_training import facts, policies
+from tests.nvidia.cuda.analysis.Inputs.qwen3_training.configs import CONFIGS
 from tilefoundry import cli
-from tilefoundry.dsl import differentiate
-from tilefoundry.passes.transforms import differentiate as diff_pass
 
 FIXTURE = Path(__file__).with_name("Inputs") / "cp_attention.py"
 
@@ -83,41 +80,3 @@ def test_cp_attention_conserves_expanded_facts(selector, expanded, recompute):
     check_cp_values(actual)
     for policy, choose in policies.POLICIES.items():
         policies.check(actual, choose(actual), policy)
-
-
-def test_stage_rule() -> None:
-    """FlashAttention's Module rule replaces the FlashAttention0 recompute selector on Stage0."""
-    module = cli.load_authored_ir(f"{FIXTURE}:Stage0")
-    assert step.selectors("none", 0) == ()
-    with pytest.raises(ValueError, match="'FlashAttention0' has an autodiff rule"):
-        differentiate(module, wrt=("table",) + step.LAYER_WEIGHTS, recompute=("FlashAttention0",))
-    forward, _ = differentiate(
-        module, wrt=("table",) + step.LAYER_WEIGHTS, recompute=step.selectors("none", 0)
-    )
-    cpa_fwd = forward.children["layers"][0].children["cp_attention"]
-    assert cpa_fwd.children["attention"].name == "FlashAttention0"
-    saved_names = {row.name for row in diff_pass.saved_values(forward)}
-    assert not any("topk[0]" in name for name in saved_names)
-    differentiate(
-        module, wrt=("table",) + step.LAYER_WEIGHTS, recompute=step.selectors("layer", 0)
-    )
-
-
-
-def test_stacked_gradients() -> None:
-    """Two-layer loop-stacked CPAttention matches autograd under none and whole-stage recompute."""
-    module = cli.load_authored_ir(f"{FIXTURE}:StackedCompositeStage")
-    for recompute, saves_gathered_kv in (((), True), (("StackedCompositeStage",), False)):
-        forward, backward = differentiate(module, wrt=("q", "k", "v"), recompute=recompute)
-        shapes = [row.type.shape for row in diff_pass.saved_values(forward)]
-        assert (2, 2, 4, 16) in shapes
-        assert (2, 2, 16, 64) not in shapes
-        assert ((2, 2, 16, 2, 16) in shapes) is saves_gathered_kv
-        gradients(module, forward, backward, wrt=("q", "k", "v"), rtol=1e-4, atol=1e-5)
-
-
-
-@pytest.mark.parametrize("config", CONFIGS.values(), ids=lambda config: config.name)
-def test_training_step_builds_with_stage_local_callees(config) -> None:
-    namespace, _ = cli.load_namespace(f"{FIXTURE}:SIZE")
-    step.build_step(config, namespace["SIZE"])

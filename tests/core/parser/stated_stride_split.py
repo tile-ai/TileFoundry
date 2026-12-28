@@ -21,3 +21,18 @@ class StatedStrideSplit:
 
 # RUN: roundtrip %s:StatedStrideSplit | filecheck %s
 # CHECK: (4 @ {{.*}}.y, 8 @ {{.*}}.t, 2)
+
+
+@module(entry="run", target=cpu.Target(), topologies=(Topology("thread", 32),))
+class Unfactored:
+    m = Mesh(("thread",), (4, 4), names=("y", "t"))
+
+    @func
+    def run(x: Tensor[(4,), "f32", ShardLayout(layout=Layout((4,), (1,)), attrs=(S(0), S(0)), mesh=m)]):
+        with m:
+            return x
+
+# RUN: roundtrip %s:Unfactored | filecheck %s --check-prefix=UNFACTORED
+# UNFACTORED: ShardLayout(
+# UNFACTORED-NEXT: layout=Layout((4,), (1,)),
+# UNFACTORED-NEXT: attrs=(S(0), S(0)),

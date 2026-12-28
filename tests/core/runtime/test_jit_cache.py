@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from tilefoundry import cli, jit
+from tilefoundry.target import cpu
 
 FIXTURES = Path(__file__).parents[1] / "Inputs" / "logical"
 SIBLINGS = f"{Path(__file__).parents[1] / 'inspection/sibling_call.py'}:_Siblings"
@@ -61,3 +62,19 @@ def test_jit_hits_when_the_same_source_is_reloaded() -> None:
 
     assert first is second
     assert jit.cache_info()["size"] == 1
+
+
+def test_jit_rejects_bad_arguments() -> None:
+    """Raw Python, authored string Targets, and unexpected kwargs all raise."""
+
+    def raw_fn(a):
+        return a
+
+    with pytest.raises(TypeError, match="expected Function or Module"):
+        jit(raw_fn, target=cpu.Target())
+
+    fn = cli.load_authored_ir(SIBLINGS).entry_function()
+    with pytest.raises(TypeError, match="Target instance, not a string"):
+        jit(fn, target="vulkan")
+    with pytest.raises(TypeError, match="unexpected keyword argument"):
+        jit(fn, target=cpu.Target(), foo=1)

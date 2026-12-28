@@ -24,6 +24,11 @@
 # RUN: tilefoundry analyze %s:WaveTruncation.read %t.analysis11.json --compute-cost --memory --roofline --performance --json
 # RUN: json_facts %t.analysis11.json | filecheck %s --check-prefix=CASE10 --match-full-lines
 
+
+# CASE0: $.functions[0].function_records.memory.advisories = []
+# CASE0: $.functions[0].function_records.memory.errors length = 2
+# CASE0: $.functions[0].function_records.memory.errors[0] = "rmem peak 1.50MiB exceeds capacity 256.00KiB"
+# CASE0: $.functions[0].function_records.memory.errors[1] = "l2 working set 1.50MiB at the first iteration of a 1-unit wave exceeds capacity 1.00MiB"
 # CASE0: $.functions[0].function_records.memory.peaks length = 2
 # CASE0: $.functions[0].function_records.memory.peaks[0].memory_level = "gmem"
 # CASE0: $.functions[0].function_records.memory.peaks[0].peak_bytes = 1572864

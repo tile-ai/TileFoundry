@@ -109,6 +109,13 @@ def test_dim_range_interval_arithmetic():
     assert services.dim_range(shared_leaf) == (plo + P.lo, phi + P.hi)
 
 
+def test_runtime_dim_bounds_are_optional():
+    value = expr.Var("value", type=types.TensorType.from_umat_scalar())
+    assert services.dim_range(value) is None
+    value.attach_metadata(expr.RangeMetadata(3, 11))
+    assert services.dim_range(value) == (3, 11)
+
+
 def test_dim_range_symbolic_divisor_unsupported():
     n = expr.DimVar("N", 1, 7)
     with pytest.raises(NotImplementedError, match="symbolic divisor"):

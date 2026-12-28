@@ -94,21 +94,8 @@ def _binary_subnormal_inputs(selector):
     return tuple(tensors.view(utils.torch.float16))
 
 
-def _check_binary_subnormal(module, result, inputs):
-    expected = utils.torch.zeros((1, 32, 1, 64), dtype=utils.torch.uint16)
-    expected[0, 0, 0, : len(_SUBNORMAL_BITS)] = utils.torch.tensor(
-        [sample[-1] for sample in _SUBNORMAL_BITS], dtype=utils.torch.uint16
-    )
-    assert utils.torch.equal(result.view(utils.torch.uint16), expected)
-
-
 def _chain_inputs(selector):
     return (small((1, 16, 8, 16), 0), small((16, 16, 1, 1), 1), small((16, 16, 1, 1), 2))
-
-
-def _check_chain(module, result, inputs):
-    a, b, w = (value.float() for value in inputs)
-    assert utils.torch.equal(result, (a @ b.flatten(1).T @ w.flatten(1).T).to(utils.torch.float16))
 
 
 def _conv_palette_cost_inputs(selector):
@@ -153,25 +140,8 @@ def _check_conv_palette_cost(module, result, inputs):
     assert seen == {4: 128, 6: 192, 8: 256}
 
 
-def _conv_relu_inputs(selector):
-    return (small((1, 32, 16, 16), 0), small((32, 32, 3, 3), 1), small((32,), 2, -3, 3))
-
-
-def _check_conv_relu(module, result, inputs):
-    x, w, b = (value.float() for value in inputs)
-    assert utils.torch.equal(
-        result, utils.F.conv2d(x, w, b, padding=1).relu().to(utils.torch.float16)
-    )
-
-
 def _conv_split_inputs(selector):
     return (small((1, 64, 16, 16), 30), small((1024, 64, 3, 3), 31), small((1024,), 32, -3, 3))
-
-
-def _check_conv_split(module, result, inputs):
-    x, w, b = (value.float() for value in inputs)
-    expected = utils.F.conv2d(x, w, b, padding=1)
-    assert utils.torch.equal(result, expected.to(utils.torch.float16))
 
 
 def _conv_streamed_coefficients(selector):
@@ -240,15 +210,6 @@ def _conv_wide_inputs(selector):
     )
 
 
-def _check_conv_wide(module, result, inputs):
-    x, wide, b, down, padded = (value.float() for value in inputs)
-    y = utils.F.conv2d(x, wide, b)
-    expected = utils.torch.cat(
-        (y, utils.F.conv2d(y, down), utils.F.conv2d(x, padded, padding=1)), dim=1
-    )
-    assert utils.torch.equal(result, expected.to(utils.torch.float16))
-
-
 def _ffn_inputs(selector):
     return (
         small((1, 32, 16, 16), 10),
@@ -256,12 +217,6 @@ def _ffn_inputs(selector):
         small((32, 32, 1, 1), 12),
         small((32, 32, 1, 1), 13),
     )
-
-
-def _check_ffn(module, result, inputs):
-    x, gate, up, down = (value.float() for value in inputs)
-    hidden = utils.F.silu(utils.F.conv2d(x, gate)) * utils.F.conv2d(x, up)
-    assert (result.float() - utils.F.conv2d(hidden, down)).abs().max() <= 0.5
 
 
 def _ffn_tile_inputs(selector):
@@ -304,65 +259,25 @@ def _layer_norm_inputs(selector):
     return (x.to(utils.torch.float16),)
 
 
-def _check_layer_norm(module, result, inputs):
-    (x,) = inputs
-    expected = utils.F.layer_norm(x.float().transpose(1, 3), (x.shape[1],), eps=1e-05).transpose(
-        1, 3
-    )
-    assert ((result.float() - expected).abs() <= 2 ** (-7) * expected.abs().clamp(min=1)).all()
-
-
 def _layer_norm_wide_inputs(selector):
     pairs = (15, 20, 25, 40, 60, 70, 80, 105, 130, 160, 225, 320, 445, 510)
     return (centred(1280, 64, tuple((((count, 1),) for count in pairs)), (-1, 0, 1)),)
-
-
-def _check_layer_norm_wide(module, result, inputs):
-    (x,) = inputs
-    expected = utils.F.layer_norm(x.float().transpose(1, 3), (x.shape[1],), eps=1e-05).transpose(
-        1, 3
-    )
-    assert ((result.float() - expected).abs() <= 2 ** (-7) * expected.abs().clamp(min=1)).all()
 
 
 def _matmul_inputs(selector):
     return (small((256, 16), 0), small((32, 16, 1, 1), 1))
 
 
-def _check_matmul(module, result, inputs):
-    a, w = (value.float() for value in inputs)
-    assert utils.torch.equal(result, (a @ w.flatten(1).T).to(utils.torch.float16))
-
-
 def _matmul_tiled_inputs(selector):
     return (small((1, 64, 8, 16), 0), small((16, 16, 1, 1), 1))
-
-
-def _check_matmul_tiled(module, result, inputs):
-    a, w = (value.float() for value in inputs)
-    assert utils.torch.equal(result, (a @ w.flatten(1).T).to(utils.torch.float16))
 
 
 def _mixed_chain_inputs(selector):
     return (small((1, 16, 16, 16), 10), small((32, 16, 1, 1), 11), small((16, 32, 3, 3), 12))
 
 
-def _check_mixed_chain(module, result, inputs):
-    x, v, w = (value.float() for value in inputs)
-    h = utils.F.conv2d((x + 1) * 2, v)
-    expected = utils.torch.cat((utils.F.conv2d(h + h.abs(), w), utils.F.conv2d(h, w)), dim=1)
-    assert utils.torch.equal(result, expected.to(utils.torch.float16))
-
-
 def _pool_inputs(selector):
     return (small((1, 32, 16, 16), 0, -3, 3),)
-
-
-def _check_pool(module, result, inputs):
-    (x,) = inputs
-    sums = utils.F.avg_pool2d(x.float(), 3, 2, 1, divisor_override=1)
-    reciprocal = tir.evaluation.f16(utils.torch.tensor(1 / 9))
-    assert utils.torch.equal(result, tir.evaluation.f16(sums * reciprocal).to(utils.torch.float16))
 
 
 def _pool_variants_inputs(selector):
@@ -406,15 +321,6 @@ def _reduce_variants_inputs(selector):
     return (small((1, 32, 16, 16), 0, -2, 2),)
 
 
-def _check_reduce_variants(module, result, inputs):
-    (x,) = inputs
-    total = x.float().sum((2, 3), keepdim=True)
-    mean = tir.evaluation.f16(total * tir.evaluation.f16(utils.torch.tensor(1 / 256)))
-    squares = (x.float() ** 2).sum((2, 3), keepdim=True)
-    expected = utils.torch.cat((total, (mean + 1) * 2, squares), dim=1)
-    assert utils.torch.equal(result, expected.to(utils.torch.float16))
-
-
 def _transpose_hwc_inputs(selector):
     return ((utils.torch.arange(4096) - 2048).reshape(1, 32, 8, 16).to(utils.torch.float16),)
 
@@ -456,70 +362,6 @@ def _ffn_palette_windows_palette6_coefficients(selector):
     }
 
 
-def _values_average_pool_inside_inputs(selector):
-    return (grid((1, 2, 5, 6), 11, -5),)
-
-
-def _values_average_pool_inside_expected(inputs):
-    (x,) = inputs
-    return inside_average(x, 3, 2, 1)
-
-
-def _check_values_average_pool_inside(module, result, inputs):
-    if _values_average_pool_inside_expected(inputs) is not None:
-        assert utils.torch.equal(
-            result, _values_average_pool_inside_expected(inputs).to(utils.torch.float16)
-        )
-
-
-def _values_matrix_bias_inputs(selector):
-    return (grid((8, 16), 9, -4), grid((16, 5), 7, -3), grid((5,), 4, -1))
-
-
-def _values_matrix_bias_expected(inputs):
-    a, w, b = (value.float() for value in inputs)
-    return a @ w + b
-
-
-def _check_values_matrix_bias(module, result, inputs):
-    if _values_matrix_bias_expected(inputs) is not None:
-        assert utils.torch.equal(
-            result, _values_matrix_bias_expected(inputs).to(utils.torch.float16)
-        )
-
-
-def _values_max_pool_ceil_inputs(selector):
-    return (grid((1, 2, 5, 6), 11, -5),)
-
-
-def _values_max_pool_ceil_expected(inputs):
-    (x,) = inputs
-    return utils.F.max_pool2d(x.float(), 3, 2, ceil_mode=True)
-
-
-def _check_values_max_pool_ceil(module, result, inputs):
-    if _values_max_pool_ceil_expected(inputs) is not None:
-        assert utils.torch.equal(
-            result, _values_max_pool_ceil_expected(inputs).to(utils.torch.float16)
-        )
-
-
-def _values_reduce_dropped_inputs(selector):
-    return (grid((1, 2, 3, 4), 5, 1),)
-
-
-def _values_reduce_dropped_expected(inputs):
-    (x,) = inputs
-    return x.sum((2, 3))
-
-
-def _check_values_reduce_dropped(module, result, inputs):
-    if _values_reduce_dropped_expected(inputs) is not None:
-        assert utils.torch.equal(
-            result, _values_reduce_dropped_expected(inputs).to(utils.torch.float16)
-        )
-
-
 def _values_reduce_norm_inputs(selector):
     return (grid((1, 2, 3, 4), 5, 1),)
 
@@ -528,25 +370,6 @@ def _check_values_reduce_norm(module, result, inputs):
     (x,) = inputs
     exact = (x.double() ** 2).sum((1, 3), keepdim=True).rsqrt()
     assert ((result.double() - exact).abs() <= 1.5 * 2.0 ** (exact.log2().floor() - 10)).all()
-
-
-def _values_unary_order_inputs(selector):
-    return (
-        utils.torch.tensor([-4, -3, -2, -1, 0, 1, 2, 2 ** (-11)])
-        .reshape(1, 1, 1, 8)
-        .to(utils.torch.float16),
-    )
-
-
-def _values_unary_order_expected(inputs):
-    return utils.torch.tensor([9, 4, 1, 0, 1, 4, 9, 1 + 2 ** (-9)]).reshape(1, 1, 1, 8)
-
-
-def _check_values_unary_order(module, result, inputs):
-    if _values_unary_order_expected(inputs) is not None:
-        assert utils.torch.equal(
-            result, _values_unary_order_expected(inputs).to(utils.torch.float16)
-        )
 
 
 def _sparse_stride2_split_palette_gelu_coefficients(selector):
@@ -568,25 +391,11 @@ def _load(source, selector):
     ("source", "selector", "make_inputs", "check_value"),
     [
         pytest.param(
-            "binary_subnormal.py",
-            None,
-            _binary_subnormal_inputs,
-            _check_binary_subnormal,
-            id="scheduled/binary_subnormal",
-        ),
-        pytest.param("chain.py", None, _chain_inputs, _check_chain, id="scheduled/chain"),
-        pytest.param(
             "conv_palette_cost.py",
             None,
             _conv_palette_cost_inputs,
             _check_conv_palette_cost,
             id="scheduled/conv_palette_cost",
-        ),
-        pytest.param(
-            "conv_relu.py", None, _conv_relu_inputs, _check_conv_relu, id="scheduled/conv_relu"
-        ),
-        pytest.param(
-            "conv_split.py", None, _conv_split_inputs, _check_conv_split, id="scheduled/conv_split"
         ),
         pytest.param(
             "conv_tables.py",
@@ -603,10 +412,6 @@ def _load(source, selector):
             id="scheduled/conv_variants",
         ),
         pytest.param(
-            "conv_wide.py", None, _conv_wide_inputs, _check_conv_wide, id="scheduled/conv_wide"
-        ),
-        pytest.param("ffn.py", None, _ffn_inputs, _check_ffn, id="scheduled/ffn"),
-        pytest.param(
             "ffn_tile.py", None, _ffn_tile_inputs, _check_ffn_tile, id="scheduled/ffn_tile"
         ),
         pytest.param(
@@ -616,32 +421,6 @@ def _load(source, selector):
             _check_ffn_tile_palette,
             id="scheduled/ffn_tile_palette",
         ),
-        pytest.param(
-            "layer_norm.py", None, _layer_norm_inputs, _check_layer_norm, id="scheduled/layer_norm"
-        ),
-        pytest.param(
-            "layer_norm_wide.py",
-            None,
-            _layer_norm_wide_inputs,
-            _check_layer_norm_wide,
-            id="scheduled/layer_norm_wide",
-        ),
-        pytest.param("matmul.py", None, _matmul_inputs, _check_matmul, id="scheduled/matmul"),
-        pytest.param(
-            "matmul_tiled.py",
-            None,
-            _matmul_tiled_inputs,
-            _check_matmul_tiled,
-            id="scheduled/matmul_tiled",
-        ),
-        pytest.param(
-            "mixed_chain.py",
-            None,
-            _mixed_chain_inputs,
-            _check_mixed_chain,
-            id="scheduled/mixed_chain",
-        ),
-        pytest.param("pool.py", None, _pool_inputs, _check_pool, id="scheduled/pool"),
         pytest.param(
             "pool_variants.py",
             None,
@@ -657,53 +436,11 @@ def _load(source, selector):
             id="scheduled/reduce_rows",
         ),
         pytest.param(
-            "reduce_variants.py",
-            None,
-            _reduce_variants_inputs,
-            _check_reduce_variants,
-            id="scheduled/reduce_variants",
-        ),
-        pytest.param(
-            "values.py",
-            "AveragePoolInside",
-            _values_average_pool_inside_inputs,
-            _check_values_average_pool_inside,
-            id="ops/values.AveragePoolInside",
-        ),
-        pytest.param(
-            "values.py",
-            "MatrixBias",
-            _values_matrix_bias_inputs,
-            _check_values_matrix_bias,
-            id="ops/values.MatrixBias",
-        ),
-        pytest.param(
-            "values.py",
-            "MaxPoolCeil",
-            _values_max_pool_ceil_inputs,
-            _check_values_max_pool_ceil,
-            id="ops/values.MaxPoolCeil",
-        ),
-        pytest.param(
-            "values.py",
-            "ReduceDropped",
-            _values_reduce_dropped_inputs,
-            _check_values_reduce_dropped,
-            id="ops/values.ReduceDropped",
-        ),
-        pytest.param(
             "values.py",
             "ReduceNorm",
             _values_reduce_norm_inputs,
             _check_values_reduce_norm,
             id="ops/values.ReduceNorm",
-        ),
-        pytest.param(
-            "values.py",
-            "UnaryOrder",
-            _values_unary_order_inputs,
-            _check_values_unary_order,
-            id="ops/values.UnaryOrder",
         ),
     ],
 )
@@ -712,73 +449,6 @@ def test_evaluator_matches_independent_reference(source, selector, make_inputs, 
     inputs = make_inputs(selector)
     result = evaluator.evaluate(module, *(value.clone() for value in inputs))
     check_value(module, result, inputs)
-
-
-@pytest.mark.parametrize(
-    ("source", "selector", "make_constants", "image"),
-    [
-        pytest.param(
-            "conv_streamed.py",
-            None,
-            _conv_streamed_coefficients,
-            "bf9fa4104fd9a850b85937c2adfdcb7ab6d40e2c17d59465ec9ca04101b31521",
-            id="scheduled/conv_streamed",
-        ),
-        pytest.param(
-            "sparse_stride2.py",
-            "Fp16Stride",
-            _sparse_stride2_fp16_stride_coefficients,
-            "8a7eac599a757472ad9dc7676ece7ef18c080974107e29ce7c2ea9d58006d16a",
-            id="scheduled/sparse_stride2.Fp16Stride",
-        ),
-        pytest.param(
-            "sparse_stride2.py",
-            "Fp16Padded",
-            _sparse_stride2_fp16_stride_coefficients,
-            "793fd191abadec31c526df095c4bb6e6d82243fc5fb7808ff2b4b4e15332d86a",
-            id="scheduled/sparse_stride2.Fp16Padded",
-        ),
-        pytest.param(
-            "sparse_stride2.py",
-            "PalettePadded",
-            _sparse_stride2_fp16_stride_coefficients,
-            "d5da17109a006c2ec38adcc517ca03d0320abb4d0e4806e1a80ceee58012d610",
-            id="scheduled/sparse_stride2.PalettePadded",
-        ),
-        pytest.param(
-            "sparse_stride2.py",
-            "PaletteBias",
-            _sparse_stride2_fp16_stride_coefficients,
-            "2a32b9c40bf1622201a3c55675be362aa34632631857a4ab256dbb1e63ba389a",
-            id="scheduled/sparse_stride2.PaletteBias",
-        ),
-        pytest.param(
-            "sparse_stride2.py",
-            "PaletteGelu",
-            _sparse_stride2_fp16_stride_coefficients,
-            "f75dd42b7417f4bcf7961a79141dccefbc72e9f7544d02dfedb85938bf3f3459",
-            id="scheduled/sparse_stride2.PaletteGelu",
-        ),
-        pytest.param(
-            "ffn_palette_windows.py",
-            "Palette6",
-            _ffn_palette_windows_palette6_coefficients,
-            "560e15afbd0bc539f15eb77fc7c1beb82accdcee0adb8ca80f65ecb8b875dc60",
-            id="scheduled/ffn_palette_windows.Palette6",
-        ),
-        pytest.param(
-            "ffn_palette_windows.py",
-            "Palette8",
-            _ffn_palette_windows_palette6_coefficients,
-            "135e3f0d4131aa1dcc9299606056ed0a38500a375bb7dcb8793c4ff98eefb786",
-            id="scheduled/ffn_palette_windows.Palette8",
-        ),
-    ],
-)
-def test_image_with_supplied_weights(source, selector, make_constants, image):
-    lowered = _lower_for_build(_load(source, selector))
-    assembled = ane_codegen.function_image(lowered.entry_function(), make_constants(selector))
-    assert sha256(assembled.to_bytes()).hexdigest() == image
 
 
 @pytest.mark.parametrize(

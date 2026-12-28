@@ -41,6 +41,7 @@
 # RUN: not as_script %s:Rank4Input 2>&1 | filecheck %s --check-prefix=ERROR5
 # RUN: not as_script %s:SpatialSplitIsUnderivable 2>&1 | filecheck %s --check-prefix=ERROR6
 # RUN: not as_script %s:StaticSpatialExtent 2>&1 | filecheck %s --check-prefix=ERROR7
+# RUN: not as_script %s:KindNotPoolKind 2>&1 | filecheck %s --check-prefix=ERROR8
 
 
 # ERROR1: {{^}}VerifyError: {{.*}}{{kernel_size must be length-2.*\(2,\)}}
@@ -50,6 +51,7 @@
 # ERROR5: {{^}}VerifyError: {{.*}}{{expects rank-4 NCHW input.*\(4, 7, 7\)}}
 # ERROR6: {{^}}VerifyError: {{.*}}{{input 0.*non-projection.*Reshard}}
 # ERROR7: {{^}}VerifyError: {{.*}}{{input height and width must be static}}
+# ERROR8: {{^}}VerifyError: {{.*}}Pool2D: kind must be PoolKind, got <class 'int'>
 
 
 from __future__ import annotations
@@ -270,3 +272,10 @@ class AvgPoolAlias:
     @func
     def pool(x: Tensor[(1, 32, 16, 16), "f32"]) -> Tensor[(1, 32, 8, 8), "f32"]:
         return tf.avg_pool2d(x, kernel_size=(2, 2), stride=(2, 2))
+
+
+@module(entry="run", target=cpu.Target())
+class KindNotPoolKind:
+    @func
+    def run(x: Tensor[(1, 32, 16, 16), "f32"]):
+        return tf.pool2d(x, kernel_size=(2, 2), stride=(2, 2), kind=3)

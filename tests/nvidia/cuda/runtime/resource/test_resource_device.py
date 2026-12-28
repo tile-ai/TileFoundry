@@ -1,24 +1,11 @@
-"""CUDA resource drawing and process-selected device handling."""
+"""Process-selected CUDA device handling."""
 
 from __future__ import annotations
-
-from pathlib import Path
 
 import pytest
 import torch
 
-from tilefoundry import cli, runtime
-
-
-def cpu_gen() -> torch.Generator:
-    return torch.Generator(device="cpu").manual_seed(0)
-
-
-def test_drawn_resource_never_redraws():
-    leaf_weights = Path(__file__).parents[2] / "analysis/leaf_weights.py"
-    Small = cli.load_authored_ir(f"{leaf_weights}:Small")
-    resource = runtime.DrawnResource(Small, cpu_gen(), "cpu")
-    assert resource.load("w") is resource.load("w")
+from tilefoundry import runtime
 
 
 def test_bare_cuda_resolves_current_device() -> None:

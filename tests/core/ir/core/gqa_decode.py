@@ -1,3 +1,7 @@
+# RUN: not tilefoundry analyze %s:GqaOnline --dim ctx_len=32.0 2>&1 | filecheck %s --check-prefix=INVALID_DIM
+
+# INVALID_DIM: tilefoundry: error: --dim ctx_len: every value must be an integer, got '32.0'
+
 # RUN: not tilefoundry check %s:GqaOnline --weights random --out output --fn nan_inf 2>&1 | filecheck %s --check-prefix=NO_INPUTS
 # RUN: not tilefoundry check %s:GqaOnline --inputs random --out output --fn nan_inf --json %t/missing/report.json 2>&1 | filecheck %s --check-prefix=BAD_OUTPUT
 # RUN: not tilefoundry check %s:GqaOnline --device cpu --inputs random --weights random --dim ctx_len=64 --out output --fn rel_l2 --max 1 2>&1 | filecheck %s --check-prefix=NO_REFERENCE

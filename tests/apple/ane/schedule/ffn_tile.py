@@ -1,3 +1,15 @@
+# RUN: tilefoundry analyze %s:Program %t.cost.json --compute-cost --memory --roofline --json
+# RUN: json_facts %t.cost.json | filecheck %s --check-prefix=COST --match-full-lines
+# COST-DAG: $.functions[0].function_records.memory.peaks[1].capacity_bytes = 2097152
+# COST-DAG: $.functions[0].function_records.memory.peaks[1].memory_level = "smem"
+# COST-DAG: $.functions[0].function_records.memory.traffic.gmem.total.read = 26554880
+# COST-DAG: $.functions[0].function_records.memory.traffic.gmem.total.write = 327680
+# COST-DAG: $.functions[0].function_records.roofline.bound_by = "compute"
+# COST-DAG: $.functions[0].function_records.roofline.compute_ns = 200805
+# COST-DAG: $.functions[0].function_records.roofline.memory_ns = 134413
+# COST-DAG: $.functions[0].function_records["compute-cost"].flops.f16.logical = 3355443200
+# COST-DAG: $.functions[0].function_records["compute-cost"].flops.f16.total = 3355443200
+
 # RUN: tilefoundry schedule finalize %s %t.case0.py
 # RUN: as_script %t.case0.py > %t.case0.printed.py
 # RUN: diff %t.case0.py %t.case0.printed.py
@@ -5,7 +17,7 @@
 # RUN: emit %t.case0.py | filecheck %s --check-prefix=CASE0_EMIT
 # RUN: filecheck %s --input-file %t.case0.py --check-prefix=CASE0_TIR
 
-# CASE0_IMAGE: 1403bdf658acb2e8e31ac0169a46f8e3a6b84ff7ae36104cb17e1892d09eb7a4
+# CASE0_IMAGE: 24611ed1a3ee332334903369bc2f0f2e8938d0aa3e22340ff83527bb9bccbb8b
 # CASE0_EMIT: #include "tilefoundry/runtime/ane/launcher.h"
 # CASE0_TIR-NOT: T.ane.{{[a-z_]+}}(
 # CASE0_TIR: T.ane.load({{\s*}}x,{{\s*}}[[T0:[a-zA-Z_][a-zA-Z_0-9]*]]

@@ -1,3 +1,20 @@
+# RUN: tilefoundry analyze %s:_CrossScopePerformance.cross_scope %t.cs.json --performance --json --dim seq_len=8192
+# RUN: json_facts %t.cs.json | filecheck %s --check-prefix=CROSS --match-full-lines
+
+# CROSS: $.functions[0].calls[0].performance.timeline.end_ns = 17152
+# CROSS: $.functions[0].calls[0].performance.timeline.start_ns = 0
+# CROSS: $.functions[0].calls[0].performance.timeline.stride_ns = 17152
+# CROSS: $.functions[0].calls[0].performance.timeline.trips = 2
+# CROSS: $.functions[0].calls[1].performance.timeline.end_ns = 51456
+# CROSS: $.functions[0].calls[1].performance.timeline.start_ns = 34304
+# CROSS: $.functions[1].calls[0].performance.timeline.end_ns = 1
+# CROSS: $.functions[1].calls[0].performance.timeline.start_ns = 0
+# CROSS: $.functions[1].calls[0].performance.timeline.stride_ns = 536
+# CROSS: $.functions[1].calls[1].performance.timeline.start_ns = 1
+# CROSS: $.functions[1].calls[1].value = "placed:{{[0-9]+}}"
+# CROSS: $.functions[1].calls[3].performance.timeline.end_ns = 536
+# CROSS: $.functions[1].calls[3].value = "acc_2:{{[0-9]+}}"
+
 # RUN: tilefoundry analyze %s:Compare.kernel %t.analysis1.json --compute-cost --memory --roofline --performance --json
 # RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=CASE0 --match-full-lines
 # RUN: tilefoundry analyze %s:GmemSquare.kernel %t.analysis2.json --compute-cost --memory --roofline --performance --json

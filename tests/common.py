@@ -126,12 +126,28 @@ def build(module: core.Module, dims: Mapping[str, int] | None = None, *, reload:
 
 
 def image_sha256(module: core.Module) -> str:
-    """Fingerprint the complete ANE image assembled with default coefficients."""
+    """Fingerprint the complete ANE image including deterministic coefficients."""
     from tilefoundry_apple.ane.codegen import module as ane_codegen
 
     if not isinstance(module.entry_function(), core.PrimFunction):
         module = _lower_for_build(module)
-    return sha256(ane_codegen.function_image(module.entry_function()).to_bytes()).hexdigest() + "\n"
+    entry = module.entry_function()
+    generator = torch.Generator(device="cpu").manual_seed(0)
+    coefficients = {
+        param.name: _draw_value(param.type, generator, "cpu").reshape(-1).view(torch.uint8).numpy().tobytes()
+        for param in entry.params if param.is_const
+    }
+    image = ane_codegen.function_image(entry, coefficients or None)
+    return sha256(image.to_bytes()).hexdigest() + "\n"
+
+
+def dot(module: core.Module, *, viewer: bool = False) -> str:
+    """Render the entry DOT or the interactive viewer's DOT graph."""
+    if viewer:
+        from tilefoundry.inspection import viewer as graph_viewer
+
+        return graph_viewer.Builder(module, collapsed=set()).build().source
+    return inspection.hir_function_to_dot(module.entry_function())
 
 
 def canonical(source: str) -> None:
@@ -166,43 +182,80 @@ def _poisoned(shape, dtype, device):
     return torch.full(shape, float("nan") if dtype.is_floating_point else -1, dtype=dtype, device=device)
 
 
+def _draw_value(declared, generator, device):
+    dtype = evaluator.to_torch_dtype(declared.dtype)
+    if isinstance(declared.dtype, expr.PaletteDType):
+        return runtime.draw_tensor(declared, generator, device)
+    low, high = (-4, 5) if dtype.is_floating_point else (0, 2 if dtype == torch.bool else 8)
+    return torch.randint(low, high, tuple(declared.shape), generator=generator, device=device).to(dtype)
+
+
+def _draw_parameter(declared, generator, device):
+    values = _draw_value(declared, generator, device)
+    shape = tuple(declared.shape)
+    layout = declared.layout
+    if (
+        isinstance(layout, types.Layout)
+        and isinstance(layout.shape, tuple)
+        and isinstance(layout.strides, tuple)
+        and len(layout.shape) == len(layout.strides) == len(shape)
+        and all(isinstance(value, int) for value in (*layout.shape, *layout.strides))
+    ):
+        buffer = _poisoned((types.cosize(layout),), values.dtype, device)
+        view = buffer.as_strided(shape, layout.strides)
+        view.copy_(values)
+        return view
+    return values
+
+
 def draw_inputs(
     module: core.Module,
     seed: int = 0,
     device: str = "cuda",
     dims: Mapping[str, int] | None = None,
 ) -> tuple:
-    """Draw exact small values, preserving flat integer layouts and poisoning their gaps."""
+    """Draw all entry parameters in order, preserving flat layouts and poisoning gaps."""
     function = module.entry_function()
     if isinstance(function, core.Function):
         valuation.residual_dims(function, valuation.Context(module, function))
     generator = torch.Generator(device=device).manual_seed(seed)
-    inputs = []
-    for param in function.params:
-        if param.is_const:
-            continue
-        declared = dim.substitute_dims(param.type, dims or {})
-        shape = tuple(declared.shape)
-        dtype = evaluator.to_torch_dtype(declared.dtype)
-        if isinstance(declared.dtype, expr.PaletteDType):
-            values = runtime.draw_tensor(declared, generator, device)
+    weight_generator = torch.Generator(device=device).manual_seed(seed)
+    return tuple(
+        _draw_parameter(dim.substitute_dims(param.type, dims or {}),
+                        weight_generator if param.is_const else generator, device)
+        for param in function.params
+    )
+
+
+def _weight_types(module, prefix=""):
+    for name, type_ in module.weights.items():
+        yield prefix + name, type_
+    for name, slot in module.children.items():
+        if isinstance(slot, tuple):
+            for index, child in enumerate(slot):
+                yield from _weight_types(child, f"{prefix}{name}.{index}.")
         else:
-            low, high = (-4, 5) if dtype.is_floating_point else (0, 2 if dtype == torch.bool else 8)
-            values = torch.randint(low, high, shape, generator=generator, device=device).to(dtype)
-        layout = declared.layout
-        if (
-            isinstance(layout, types.Layout)
-            and isinstance(layout.shape, tuple)
-            and isinstance(layout.strides, tuple)
-            and len(layout.shape) == len(layout.strides) == len(shape)
-            and all(isinstance(value, int) for value in (*layout.shape, *layout.strides))
-        ):
-            buffer = _poisoned((types.cosize(layout),), dtype, device)
-            view = buffer.as_strided(shape, layout.strides)
-            view.copy_(values)
-            values = view
-        inputs.append(values)
-    return tuple(inputs)
+            yield from _weight_types(slot, f"{prefix}{name}.")
+
+
+def _draw_other_weights(module, device, entry_names, dims):
+    generator = torch.Generator(device=device).manual_seed(1)
+    return {
+        name: _draw_value(dim.substitute_dims(type_, dims or {}), generator, device)
+        for name, type_ in _weight_types(module)
+        if name not in entry_names
+    }
+
+
+def _evaluated(module, args, weights):
+    bound = dict(weights)
+    activations = []
+    for param, value in zip(module.entry_function().params, args, strict=True):
+        if param.is_const:
+            bound[param.name] = value
+        else:
+            activations.append(value)
+    return evaluator.evaluate(module.load(runtime.DictResource(bound)), *activations)
 
 
 def _compiled_candidate(module, inputs, *, reload=False):
@@ -215,14 +268,14 @@ def _compiled_candidate(module, inputs, *, reload=False):
 
 
 def _compare(module, reference, prepare, *, device, dims, writes=None, rtol=0, atol=0, copies=1):
-    if any(param.is_const for param in module.entry_function().params):
-        raise ValueError("comparison does not support const parameters")
     if dims is not None:
         if isinstance(module.entry_function(), core.Function):
             module, _ = valuation.instantiate(module, module.entry_function(), dims)
         reference, _ = valuation.instantiate(reference, reference.entry_function(), dims)
     inputs = draw_inputs(module, device=device, dims=dims)
-    names = [param.name for param in module.entry_function().params]
+    params = module.entry_function().params
+    names = [param.name for param in params]
+    weights = _draw_other_weights(module, device, {param.name for param in params if param.is_const}, dims)
     written = tuple(names.index(name) for name in writes.split(",")) if writes else ()
     if written:
         reference_inputs = tuple(inputs[names.index(param.name)] for param in reference.entry_function().params)
@@ -232,8 +285,10 @@ def _compare(module, reference, prepare, *, device, dims, writes=None, rtol=0, a
                 inputs[index].fill_(float("nan") if inputs[index].dtype.is_floating_point else -1)
     else:
         reference_inputs = inputs
+        if len(reference.entry_function().params) > len(inputs):
+            reference_inputs = (*inputs, *weights.values())
     originals = tuple(value.clone() for value in inputs)
-    expected = evaluator.evaluate(reference.load(runtime.DictResource({})), *reference_inputs)
+    expected = _evaluated(reference, reference_inputs, weights)
 
     def snapshot(value):
         return tuple(snapshot(item) for item in value) if isinstance(value, tuple) else value.to(device).clone()
@@ -244,7 +299,7 @@ def _compare(module, reference, prepare, *, device, dims, writes=None, rtol=0, a
     runs = []
     for ordinal in range(1, copies + 1):
         try:
-            runs.append(prepare(module, inputs))
+            runs.append(prepare(module, inputs, weights))
         except Exception as error:
             if copies > 1:
                 raise AssertionError(f"copy {ordinal}/{copies} compilation: {error}") from error
@@ -295,7 +350,7 @@ def execute(
         raise ValueError("written parameters require an explicit reference")
     _compare(
         module, module if reference is None else reference,
-        lambda held, inputs: _compiled_candidate(held, inputs, reload=reload),
+        lambda held, inputs, _: _compiled_candidate(held, inputs, reload=reload),
         device="cuda", dims=dims, writes=writes, rtol=rtol, atol=atol, copies=copies,
     )
 
@@ -311,7 +366,7 @@ def evaluate(
     """Compare two explicit HIR programs through the CPU evaluator, preserving inputs."""
     _compare(
         module, reference,
-        lambda module, _: lambda *args: evaluator.evaluate(module.load(runtime.DictResource({})), *args),
+        lambda held, _, weights: lambda *args: _evaluated(held, args, weights),
         device="cpu", dims=dims, rtol=rtol, atol=atol,
     )
 
@@ -596,6 +651,7 @@ __all__ = [
     "as_script",
     "build",
     "canonical",
+    "dot",
     "draw_inputs",
     "emit",
     "evaluate",

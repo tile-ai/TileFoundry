@@ -9,6 +9,7 @@ from types import MappingProxyType
 from typing import Sequence
 
 from tilefoundry import analysis
+from tilefoundry import target as target_api
 from tilefoundry.ir import expr
 
 from .analyze import ANALYSES, EVIDENCE, AnalysisTimeout, guidance, run_authored_analysis
@@ -417,7 +418,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             operands=args.operands,
             dims=args.dim,
         )
-    except (AnalysisTimeout, analysis.Error, expr.VerifyError, OSError, TypeError, ValueError) as error:
+    except (AnalysisTimeout, analysis.Error, expr.VerifyError, target_api.FactsError, OSError, TypeError, ValueError) as error:
         print(f"tilefoundry: error: {error}", file=sys.stderr)
         return 1
 

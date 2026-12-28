@@ -1,3 +1,13 @@
+# RUN: tilefoundry analyze %s:RmsnormModule %t.closure.json --performance --json
+# RUN: json_facts %t.closure.json | filecheck %s --check-prefix=UNION --match-full-lines
+# UNION: $.executed length = 4
+# UNION: $.executed[0] = "compute-cost"
+# UNION: $.executed[1] = "memory"
+# UNION: $.executed[2] = "roofline"
+# UNION: $.executed[3] = "performance"
+# UNION: $.requested length = 1
+# UNION: $.requested[0] = "performance"
+
 # RUN: tilefoundry analyze %s:RmsnormModule --memory | filecheck %s --check-prefix=STDOUT
 # RUN: roundtrip %s:RmsnormModule | filecheck %s --check-prefix=TOPOLOGY
 

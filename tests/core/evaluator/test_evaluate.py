@@ -8,15 +8,14 @@ import pytest
 import torch
 from safetensors.torch import save_file
 
+from tests.core.evaluator.Inputs.nested_weights import WeightRoot
 from tilefoundry import runtime
-from tilefoundry.dsl import *
 from tilefoundry.interfaces import evaluator
-from tilefoundry.ir import core, expr
-from tilefoundry.target import cpu
+from tilefoundry.ir import core, expr, types
 
 
 def test_equal_params_keep_distinct_bindings():
-    tensor_type = TensorType((1,), DType.f32, layout=None, storage="gmem")
+    tensor_type = types.TensorType((1,), expr.DType.f32, layout=None, storage="gmem")
     first = expr.Var(name="same", type=tensor_type)
     second = expr.Var(name="same", type=tensor_type)
     function = core.Function.from_parts(
@@ -29,31 +28,6 @@ def test_equal_params_keep_distinct_bindings():
     result = evaluator.evaluate(function, torch.tensor([1.0]), torch.tensor([2.0]))
 
     assert torch.equal(result, torch.tensor([1.0]))
-
-
-@module(entry="run")
-class WeightLeaf:
-    @func
-    def run(x: Tensor[(1,), "f32"], w: ConstTensor[(1,), "f32"]):
-        return x * w
-
-
-@module(entry="run")
-class WeightBranch:
-    leaf = WeightLeaf
-
-    @func
-    def run(x: Tensor[(1,), "f32"]):
-        return leaf(x)
-
-
-@module(entry="run", target=cpu.Target())
-class WeightRoot:
-    branch = WeightBranch
-
-    @func
-    def run(x: Tensor[(1,), "f32"], w: ConstTensor[(1,), "f32"]):
-        return branch(x * w)
 
 
 def test_weight_release_options_reach_nested_calls(tmp_path, monkeypatch) -> None:

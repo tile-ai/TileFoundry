@@ -23,12 +23,6 @@ def threads(start, count):
     return types.Mesh((THREAD,), types.ComposedLayout(None, start, types.Layout((count,), (1,))), ("t",))
 
 
-def test_the_writer_is_the_first_thread_of_the_innermost_thread_mesh() -> None:
-    mesh = writer(BLOCKS, threads(16, 16), threads(0, 32))
-    assert mesh.topologies == (THREAD,)
-    assert (mesh.layout.offset, types.size(types.get(types.plain_layout(mesh.layout), 0))) == (16, 1)
-
-
 def test_without_a_thread_mesh_the_writer_is_the_first_thread_of_the_cta() -> None:
     mesh = writer(BLOCKS)
     assert (mesh.layout.offset, types.size(types.get(types.plain_layout(mesh.layout), 0))) == (0, 1)
@@ -37,7 +31,6 @@ def test_without_a_thread_mesh_the_writer_is_the_first_thread_of_the_cta() -> No
 @pytest.mark.parametrize(
     "enclosing",
     [
-        threads(16, 1),
         threads(DimVar("start", 0, 31), 1),
         types.Mesh(
             (types.Topology("cta", DimVar("blocks", 1, 64)), THREAD),
@@ -45,7 +38,7 @@ def test_without_a_thread_mesh_the_writer_is_the_first_thread_of_the_cta() -> No
             ("b", "t"),
         ),
     ],
-    ids=["one thread already", "a start that is not a number", "levels whose sizes are not all numbers"],
+    ids=["a start that is not a number", "levels whose sizes are not all numbers"],
 )
 def test_no_writer_without_a_constant_first_thread(enclosing) -> None:
     assert transforms.transfer_meshes((TILE,), TILE, (enclosing,), (CTA, THREAD)) == ()

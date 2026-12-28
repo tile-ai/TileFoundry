@@ -1,0 +1,4 @@
+from tilefoundry import analysis as reports
+
+def test_report():
+    reports.analyze(checked, function)

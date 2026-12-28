@@ -1,0 +1,2 @@
+def test_schedule_facts(tf):
+    tf("schedule", "facts", "--target", "cpu", "facts.txt")
