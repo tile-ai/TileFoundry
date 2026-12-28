@@ -1,7 +1,6 @@
-# RUN: tilefoundry analyze %s %t.memory.json --memory --json 2>&1 | filecheck %s --check-prefix=CLIQUIET --allow-empty
+# RUN: tilefoundry analyze %s %t.memory.json --memory --compute-cost --json 2>&1 | filecheck %s --check-prefix=CLIQUIET --allow-empty
 # RUN: json_facts %t.memory.json | filecheck %s --check-prefix=CLIMEM --match-full-lines
-# RUN: tilefoundry analyze %s %t.cost.json --compute-cost --json 2>&1 | filecheck %s --check-prefix=CLIQUIET --allow-empty
-# RUN: json_facts %t.cost.json | filecheck %s --check-prefix=CLICOST --match-full-lines
+# RUN: json_facts %t.memory.json | filecheck %s --check-prefix=CLICOST --match-full-lines
 # RUN: tilefoundry schedule candidates %s %t.candidates.json --json 2>&1 | filecheck %s --check-prefix=CLIQUIET --allow-empty
 # RUN: json_facts %t.candidates.json | filecheck %s --check-prefix=CLIGATHER --match-full-lines
 # CLIQUIET-NOT: {{.+}}

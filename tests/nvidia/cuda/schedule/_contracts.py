@@ -296,13 +296,15 @@ def analyzed(module, checked, dims=None):
 
 def finalized(lowered, result):
     """Check lowered operand admissions, memory lifetimes and host launch sizing."""
-    rebuilt = common._reload(lowered)
+    printed = inspection.as_script(lowered)
+    rebuilt = common._reload(lowered, printed=printed)
     before = _binding_contracts(lowered)
     after = _binding_contracts(rebuilt, rebuilt=True)
     assert before == after, "printing must preserve the number of mesh coordinates"
     _tir_checks(rebuilt)
     peak = expr.get_metadata(result.function, analysis.RegionMemoryMetadata).peak_for("smem")
     _host_launch(rebuilt, result.function, peak.peak_bytes if peak is not None else 0)
+    return printed
 
 
 def _binding_contracts(module, *, rebuilt=False):

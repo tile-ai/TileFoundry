@@ -5,7 +5,7 @@
 # RUN: diff %t.second.py %t.third.py
 # RUN: filecheck %s --input-file %t.second.py --check-prefix=SCALARARITH
 # RUN: execute %s:FourSlices %s:ReferenceFourSlices
-# RUN: lower %s:FourSlices | filecheck %s --check-prefix=SYNC0 --strict-whitespace --match-full-lines
+# RUN: filecheck %s --input-file %t.first.py --check-prefix=SYNC0 --strict-whitespace --match-full-lines
 
 # SCALARARITH: if k + 64 < 128:
 # SYNC0:    def gemm({{.*}}

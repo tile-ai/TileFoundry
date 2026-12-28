@@ -98,17 +98,16 @@ def lower(
         result = _contracts.analyzed(module, checked, dims)
     lowering = module.resolve_target().resolve(transforms.ConvertHIRToTIR, passes.Options())
     analyzed = _analyzed(checked, lowering.analyses, dims=dims)
-    lowered = (
-        finalize(analyzed) if query is not None else _program_cache.reuse(
-            lambda: _work_key("lower", analyzed.module, dims, analyzed.analyses, analyzed.topology),
-            lambda: finalize(analyzed),
-        )
+    lowered = _program_cache.reuse(
+        lambda: _work_key("lower", analyzed.module, dims, analyzed.analyses, analyzed.topology),
+        lambda: finalize(analyzed),
+        read=query is None,
     )
     if contracts:
-        _contracts.finalized(lowered, result)
+        printed = _contracts.finalized(lowered, result)
     if query is not None:
         return _fact_lines(query(lowered, analyzed))
-    return lowered
+    return printed if contracts else lowered
 
 
 def emit(
@@ -421,8 +420,8 @@ def _difference(a, b, path: str, seen=None) -> str | None:
     return None
 
 
-def _require_call_spans(module):
-    for ctx in valuation.collect_functions(module).values():
+def _require_call_spans(contexts):
+    for ctx in contexts.values():
         if isinstance(ctx.function, core.Function):
             for node in core.collect_exprs(ctx.function.body):
                 if isinstance(node, expr.Call):
@@ -431,16 +430,18 @@ def _require_call_spans(module):
 
 def roundtrip(module: core.Module, *, prepare: str | None = None) -> str:
     """Require a print fixed point and structural equality, optionally after lowering."""
-    _require_call_spans(module)
+    before = valuation.collect_functions(module)
+    _require_call_spans(before)
     if prepare not in (None, "lower"):
         raise ValueError("prepare must be lower")
     if prepare == "lower":
         module = lower(module)
+        before = valuation.collect_functions(module)
     printed = inspection.as_script(module)
     rebuilt = _reload(module, printed=printed)
-    _require_call_spans(rebuilt)
+    after = valuation.collect_functions(rebuilt)
+    _require_call_spans(after)
     assert inspection.as_script(rebuilt) == printed
-    before, after = (valuation.collect_functions(value) for value in (module, rebuilt))
     assert before.keys() == after.keys()
     for ref in before:
         difference = _difference(before[ref].function, after[ref].function, ref.qualified_name)

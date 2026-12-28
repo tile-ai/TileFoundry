@@ -1,7 +1,5 @@
 # RUN: lower %s:ScalarRuntimePick > %t.first.py
 # RUN: as_script %t.first.py:ScalarRuntimePick > %t.second.py
-# RUN: as_script %t.second.py:ScalarRuntimePick > %t.third.py
-# RUN: diff %t.second.py %t.third.py
 # RUN: diff %t.first.py %t.second.py
 # REQUIRES: sm89
 # RUN: lower %s:RuntimePick > %t.RuntimePick.py
@@ -16,8 +14,7 @@
 # RUN: lower %s:NestedRuntimePick > %t.NestedRuntimePick.py
 # RUN: verify %t.NestedRuntimePick.py
 # RUN: execute %s:NestedRuntimePick %s:ReferenceNestedRuntimePick
-# RUN: lower %s:ScalarRuntimePick > %t.ScalarRuntimePick.py
-# RUN: verify %t.ScalarRuntimePick.py
+# RUN: verify %t.first.py
 # RUN: execute %s:ScalarRuntimePick %s:ReferenceScalarRuntimePick
 # RUN: lower %s:ParameterPicks > %t.ParameterPicks.py
 # RUN: verify %t.ParameterPicks.py

@@ -44,13 +44,13 @@ def _clone(value):
                 copyreg.dispatch_table.pop(cls, None)
 
 
-def reuse(key, compute):
-    """Retain a private snapshot; callers never receive the retained object."""
+def reuse(key, compute, *, read=True):
+    """Retain an isolated snapshot; read=False refreshes it without reusing old work."""
     cache = _CURRENT.get()
     if cache is None:
         return compute()
     key = key()
-    if key in cache:
+    if read and key in cache:
         return _clone(cache[key])
     result = compute()
     cache[key] = _clone(result)

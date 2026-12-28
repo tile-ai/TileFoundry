@@ -106,3 +106,27 @@ def test_analysis_keeps_dimensions_even_when_renderings_match(monkeypatch):
         repeated = common._analyzed((subject, None), ("memory",), dims={"n": 4})
     assert (first.ordinal, other.ordinal, repeated.ordinal) == (1, 2, 1)
     assert len(calls) == 2
+
+
+def test_write_only_reuse_computes_before_refreshing_an_isolated_snapshot():
+    calls = []
+    state = ["authored"]
+
+    def key():
+        assert state == ["authored"]
+        return "lower", state[0]
+
+    def compute():
+        calls.append(True)
+        state[0] = "finalized"
+        return [len(calls)]
+
+    with _program_cache.scope():
+        first = _program_cache.reuse(key, compute, read=False)
+        state[0] = "authored"
+        second = _program_cache.reuse(key, compute, read=False)
+        assert (first, second) == ([1], [2])
+        second.clear()
+        state[0] = "authored"
+        assert _program_cache.reuse(key, compute) == [2]
+    assert len(calls) == 2

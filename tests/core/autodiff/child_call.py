@@ -22,11 +22,10 @@
 # RUN: as_script %t.case7.py:ChildCallForward %t.case7.py:ChildCallBackward > %t.printed
 # RUN: diff %t.case7.py %t.printed
 # RUN: gradients %s:ChildCall --wrt x,w1,w2 --recompute ChildCall.rest.1:h --details | filecheck %s --check-prefix=CASE8 --match-full-lines
-# RUN: tilefoundry autodiff %s:ChildCall %t.case8.py --wrt x,w1,w2 --recompute ChildCall.rest.1:h
-# RUN: roundtrip %t.case8.py:ChildCallForward
-# RUN: roundtrip %t.case8.py:ChildCallBackward
-# RUN: as_script %t.case8.py:ChildCallForward %t.case8.py:ChildCallBackward > %t.printed
-# RUN: diff %t.case8.py %t.printed
+# RUN: roundtrip %t.cli.py:ChildCallForward
+# RUN: roundtrip %t.cli.py:ChildCallBackward
+# RUN: as_script %t.cli.py:ChildCallForward %t.cli.py:ChildCallBackward > %t.printed
+# RUN: diff %t.cli.py %t.printed
 # RUN: gradients %s:ChildCall --wrt x,w1,w2 --recompute Layer,ChildCall.rest.0:None --details | filecheck %s --check-prefix=CASE9 --match-full-lines
 # RUN: tilefoundry autodiff %s:ChildCall %t.case9.py --wrt x,w1,w2 --recompute Layer --recompute ChildCall.rest.0:None
 # RUN: roundtrip %t.case9.py:ChildCallForward
