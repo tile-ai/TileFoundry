@@ -15,7 +15,7 @@
 
 # LAUNCH: launch(gemm,
 # LAUNCH-NOT: launch(
-# LAUNCH: dynamic_smem=61536
+# LAUNCH: dynamic_smem=61536{{[,)]}}
 
 """Each CTA multiplies its own rows, then its threads stage their register slices in shared memory.
 

@@ -16,7 +16,7 @@
 
 # LAUNCH: launch(gemm,
 # LAUNCH-NOT: launch(
-# LAUNCH: dynamic_smem=196704
+# LAUNCH: dynamic_smem=196704{{[,)]}}
 
 """Store the winning four-stage schedule directly from registers.
 

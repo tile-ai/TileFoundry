@@ -204,4 +204,4 @@ class ReferenceSM89_E4M3_GEMM:
         return tf.matmul(tf.cast(a, dtype="f32"), tf.cast(b, dtype="f32"))
 
 # LAUNCH: launch(gemm,
-# LAUNCH: dynamic_smem=512
+# LAUNCH: dynamic_smem=512{{[,)]}}

@@ -11,7 +11,7 @@
 
 # LAUNCH: launch(copy,
 # LAUNCH-NOT: launch(
-# LAUNCH: dynamic_smem=8200
+# LAUNCH: dynamic_smem=8200{{[,)]}}
 
 """Two CTAs each load their own row window of a strided input through a tensor map."""
 

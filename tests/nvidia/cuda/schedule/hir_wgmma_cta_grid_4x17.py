@@ -13,7 +13,7 @@
 
 # LAUNCH: launch(gemm,
 # LAUNCH-NOT: launch(
-# LAUNCH: dynamic_smem=13920
+# LAUNCH: dynamic_smem=13920{{[,)]}}
 
 """Launch the three-stage WGMMA schedule over a 4 by 17 CTA grid.
 

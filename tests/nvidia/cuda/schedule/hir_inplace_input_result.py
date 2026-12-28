@@ -25,4 +25,4 @@ class InplaceInputResult:
                 return tf.schedule((delta, x), op=T.copy_reduce_async_tensor())
 
 # LAUNCH: launch(update,
-# LAUNCH: dynamic_smem=128
+# LAUNCH: dynamic_smem=128{{[,)]}}

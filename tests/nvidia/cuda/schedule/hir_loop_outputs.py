@@ -57,4 +57,4 @@ class LoopOutputs:
                 return direct, scratch, third
 
 # LAUNCH: launch(gemm,
-# LAUNCH: dynamic_smem=8
+# LAUNCH: dynamic_smem=8{{[,)]}}

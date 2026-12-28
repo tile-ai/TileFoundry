@@ -42,4 +42,4 @@ class MnMajorB:
                 return tf.insert_slice(output, result, (0, 0))
 
 # LAUNCH: launch(gemm,
-# LAUNCH: dynamic_smem=16384
+# LAUNCH: dynamic_smem=16384{{[,)]}}

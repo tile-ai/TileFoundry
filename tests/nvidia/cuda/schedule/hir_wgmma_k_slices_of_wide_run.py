@@ -14,7 +14,7 @@
 
 # LAUNCH: launch(gemm,
 # LAUNCH-NOT: launch(
-# LAUNCH: dynamic_smem=20544
+# LAUNCH: dynamic_smem=20544{{[,)]}}
 
 """Read two K slices of a wider, nonzero swizzled TMA window.
 

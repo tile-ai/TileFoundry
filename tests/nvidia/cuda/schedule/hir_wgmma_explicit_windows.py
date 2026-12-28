@@ -13,7 +13,7 @@
 
 # LAUNCH: launch(gemm,
 # LAUNCH-NOT: launch(
-# LAUNCH: dynamic_smem=6208
+# LAUNCH: dynamic_smem=6208{{[,)]}}
 
 """The same outer M/N tiling, with every window written out instead of tiled.
 

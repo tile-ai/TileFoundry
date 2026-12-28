@@ -20,7 +20,7 @@
 
 # LAUNCH: launch(gemm,
 # LAUNCH-NOT: launch(
-# LAUNCH: dynamic_smem=13920
+# LAUNCH: dynamic_smem=13920{{[,)]}}
 
 """Stage TMA transfers three deep for two 64x16 WGMMA groups.
 

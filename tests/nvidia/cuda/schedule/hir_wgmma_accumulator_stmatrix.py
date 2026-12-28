@@ -30,4 +30,4 @@ class StoreP:
                 return tf.schedule((p_s, tf.empty(Tensor[(64, 48), "bf16", (64, 48)])), op=T.copy())
 
 # LAUNCH: launch(gemm,
-# LAUNCH: dynamic_smem=6144
+# LAUNCH: dynamic_smem=6144{{[,)]}}

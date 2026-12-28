@@ -33,4 +33,4 @@ class SubmeshSliceInSibling:
 Sm89SubmeshSliceInSibling = _replace_target(SubmeshSliceInSibling, target=cuda.Target("nvidia.rtx_6000_ada"))
 
 # LAUNCH: launch(gemm,
-# LAUNCH: dynamic_smem=32
+# LAUNCH: dynamic_smem=32{{[,)]}}

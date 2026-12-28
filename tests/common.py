@@ -95,13 +95,18 @@ def _linkable_contracts(module, parts):
                 assert part.functions[0] is function
 
 
+def _reload(module, *, printed=None):
+    """Reload one printed module, reusing an existing rendering when supplied."""
+    with TemporaryDirectory() as directory:
+        path = Path(directory) / "reload.py"
+        path.write_text(inspection.as_script(module) if printed is None else printed)
+        return cli.load_authored_ir(f"{path}:{module.name}")
+
+
 def _compile(module, dims=None, *, reload=False):
     lowered = lower(module, dims)
     if reload:
-        with TemporaryDirectory() as directory:
-            path = Path(directory) / "lowered.py"
-            path.write_text(inspection.as_script(lowered))
-            lowered = cli.load_authored_ir(f"{path}:{lowered.name}")
+        lowered = _reload(lowered)
     return tilefoundry.build(lowered)
 
 
@@ -383,10 +388,7 @@ def roundtrip(module: core.Module, *, prepare: str | None = None) -> str:
     if prepare == "lower":
         module = lower(module)
     printed = inspection.as_script(module)
-    with TemporaryDirectory() as directory:
-        path = Path(directory) / "roundtrip.py"
-        path.write_text(printed)
-        rebuilt = cli.load_authored_ir(f"{path}:{module.name}")
+    rebuilt = _reload(module, printed=printed)
     _require_call_spans(rebuilt)
     assert inspection.as_script(rebuilt) == printed
     before, after = (valuation.collect_functions(value) for value in (module, rebuilt))

@@ -14,7 +14,7 @@
 
 # LAUNCH: launch(gemm,
 # LAUNCH-NOT: launch(
-# LAUNCH: dynamic_smem=6208
+# LAUNCH: dynamic_smem=6208{{[,)]}}
 
 """Read an explicitly M-contiguous A with a swizzled MN-major descriptor.
 

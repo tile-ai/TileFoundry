@@ -19,7 +19,7 @@
 
 # LAUNCH: launch(gemm,
 # LAUNCH-NOT: launch(
-# LAUNCH: dynamic_smem=5184
+# LAUNCH: dynamic_smem=5184{{[,)]}}
 
 """Read RS-form WGMMA A from a preceding WGMMA accumulator.
 

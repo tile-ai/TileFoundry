@@ -19,7 +19,7 @@
 # SYNCS-NOT: T.sync(
 # LAUNCH: launch(store,
 # LAUNCH-NOT: launch(
-# LAUNCH: dynamic_smem=16392
+# LAUNCH: dynamic_smem=16392{{[,)]}}
 
 """Four CTAs each load and store their own row window through tensor maps."""
 

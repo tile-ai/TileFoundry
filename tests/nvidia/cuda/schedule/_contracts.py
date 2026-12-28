@@ -1,16 +1,15 @@
 """Contracts shared by explicitly opted-in CUDA scheduled programs."""
 
 from math import prod
-from pathlib import Path
-from tempfile import TemporaryDirectory
 
+from tests import common
 from tests.nvidia.cuda.schedule._support import (
     _assert_live_smem_views_do_not_overlap,
     _direct_operand_matches,
     _region_key,
     _RetainedStatements,
 )
-from tilefoundry import analysis, cli, inspection, target
+from tilefoundry import analysis, inspection, target
 from tilefoundry.interfaces import access, valuation
 from tilefoundry.ir import core, dim, expr, hir, tir, types
 from tilefoundry.ir.expr import op_registry
@@ -263,13 +262,6 @@ def _host_launch(lowered, function, smem_peak):
         assert lowered.entry == function.name
 
 
-def _reload(module):
-    with TemporaryDirectory() as directory:
-        path = Path(directory) / "contracts.py"
-        path.write_text(inspection.as_script(module))
-        return cli.load_authored_ir(f"{path}:{module.name}")
-
-
 def analyzed(module, checked):
     """Check metadata, allocation and candidate invariants before finalization."""
     _structural_layouts(module)
@@ -292,7 +284,7 @@ def analyzed(module, checked):
             if schedules:
                 assert any(expr.get_metadata(node, record_type) is not None for node in schedules)
     _memory_report(result, inspection.render_analysis(result).data)
-    _reload(module)
+    common._reload(module)
     try:
         report = candidates(*checked)
     except ValueError as error:
@@ -304,7 +296,7 @@ def analyzed(module, checked):
 
 def finalized(lowered, result):
     """Check lowered operand admissions, memory lifetimes and host launch sizing."""
-    rebuilt = _reload(lowered)
+    rebuilt = common._reload(lowered)
     before = _binding_contracts(lowered)
     after = _binding_contracts(rebuilt, rebuilt=True)
     assert before == after, "printing must preserve the number of mesh coordinates"

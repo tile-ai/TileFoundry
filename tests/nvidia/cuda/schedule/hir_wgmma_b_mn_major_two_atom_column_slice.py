@@ -11,7 +11,7 @@
 
 # LAUNCH: launch(gemm,
 # LAUNCH-NOT: launch(
-# LAUNCH: dynamic_smem=49216
+# LAUNCH: dynamic_smem=49216{{[,)]}}
 
 """Slice two swizzle atoms of an MN-major WGMMA B operand."""
 

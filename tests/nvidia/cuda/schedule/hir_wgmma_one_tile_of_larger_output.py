@@ -13,7 +13,7 @@
 
 # LAUNCH: launch(gemm,
 # LAUNCH-NOT: launch(
-# LAUNCH: dynamic_smem=6208
+# LAUNCH: dynamic_smem=6208{{[,)]}}
 
 """One tile written into a larger output: the seeded zeros is not dead.
 

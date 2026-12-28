@@ -49,4 +49,4 @@ class GroupedMnMajorB:
                 return tf.insert_slice(out, result, (0, 0))
 
 # LAUNCH: launch(gemm,
-# LAUNCH: dynamic_smem=18432
+# LAUNCH: dynamic_smem=18432{{[,)]}}

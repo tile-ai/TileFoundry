@@ -12,7 +12,7 @@
 
 # LAUNCH: launch(round_trip,
 # LAUNCH-NOT: launch(
-# LAUNCH: dynamic_smem=232456
+# LAUNCH: dynamic_smem=232456{{[,)]}}
 
 """A tensor-map round trip whose staging tile fills shared memory exactly.
 

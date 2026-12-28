@@ -15,7 +15,7 @@
 
 # LAUNCH: launch(gemm,
 # LAUNCH-NOT: launch(
-# LAUNCH: dynamic_smem=65632
+# LAUNCH: dynamic_smem=65632{{[,)]}}
 
 """Schedule the block-scaled FP8 GEMM: TMA loads, FP8 WGMMA, per-block scaling.
 

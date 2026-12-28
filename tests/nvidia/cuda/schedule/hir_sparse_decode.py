@@ -172,4 +172,4 @@ class SparseDecode:
         return result
 
 # LAUNCH: launch(gemm,
-# LAUNCH: dynamic_smem=16384
+# LAUNCH: dynamic_smem=16384{{[,)]}}

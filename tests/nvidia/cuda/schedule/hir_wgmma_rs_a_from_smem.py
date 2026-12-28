@@ -14,7 +14,7 @@
 
 # LAUNCH: launch(gemm,
 # LAUNCH-NOT: launch(
-# LAUNCH: dynamic_smem=6208
+# LAUNCH: dynamic_smem=6208{{[,)]}}
 
 """Read RS-form FP8 WGMMA A after staging it through shared memory.
 

@@ -13,7 +13,7 @@
 
 # LAUNCH: launch(gemm,
 # LAUNCH-NOT: launch(
-# LAUNCH: dynamic_smem=36960
+# LAUNCH: dynamic_smem=36960{{[,)]}}
 
 """A BK=64 authored schedule: one WGMMA repeats over K as well as M.
 

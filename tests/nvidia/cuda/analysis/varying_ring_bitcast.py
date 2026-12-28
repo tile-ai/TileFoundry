@@ -12,7 +12,7 @@
 
 # LAUNCH: launch(gemm,
 # LAUNCH-NOT: launch(
-# LAUNCH: dynamic_smem=36960
+# LAUNCH: dynamic_smem=36960{{[,)]}}
 
 # RUN: analyze %s:VaryingRingBitcast.gemm --cli-source %s:VaryingRingBitcast.gemm | filecheck %s --check-prefix=CASE0 --match-full-lines
 

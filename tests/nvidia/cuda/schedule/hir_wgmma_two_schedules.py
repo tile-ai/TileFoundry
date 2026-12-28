@@ -14,7 +14,7 @@
 
 # LAUNCH: launch(gemm,
 # LAUNCH-NOT: launch(
-# LAUNCH: dynamic_smem=12352
+# LAUNCH: dynamic_smem=12352{{[,)]}}
 
 """Two independent WGMMA schedules in one function, each with its own TMA pair.
 

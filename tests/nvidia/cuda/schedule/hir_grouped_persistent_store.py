@@ -21,7 +21,7 @@
 
 # LAUNCH: launch(store,
 # LAUNCH-NOT: launch(
-# LAUNCH: dynamic_smem=16400
+# LAUNCH: dynamic_smem=16400{{[,)]}}
 
 """Persistent CTAs store output tiles in the grouped order of the schedule tutorial.
 

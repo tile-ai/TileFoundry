@@ -29,4 +29,4 @@ class PaddedStages:
                 return out
 
 # LAUNCH: launch(gemm,
-# LAUNCH: dynamic_smem=96
+# LAUNCH: dynamic_smem=96{{[,)]}}

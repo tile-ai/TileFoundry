@@ -95,4 +95,4 @@ class WGMMA_CP_ASYNC_LOADS:
                 return result
 
 # LAUNCH: launch(gemm,
-# LAUNCH: dynamic_smem=6144
+# LAUNCH: dynamic_smem=6144{{[,)]}}

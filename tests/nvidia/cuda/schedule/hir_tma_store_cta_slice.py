@@ -15,7 +15,7 @@
 # SYNCS-NOT: T.sync(
 # LAUNCH: launch(store,
 # LAUNCH-NOT: launch(
-# LAUNCH: dynamic_smem=16392
+# LAUNCH: dynamic_smem=16392{{[,)]}}
 
 """Only the first two of four CTAs run a sliced mesh; each stores its own row window.
 

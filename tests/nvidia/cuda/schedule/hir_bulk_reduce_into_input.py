@@ -34,4 +34,4 @@ class BulkReduceIntoInput:
                 return tf.schedule((part_s, dq0), op=T.copy_reduce_async_tensor())
 
 # LAUNCH: launch(gemm,
-# LAUNCH: dynamic_smem=16384
+# LAUNCH: dynamic_smem=16384{{[,)]}}

@@ -35,4 +35,4 @@ class MeshZerosSubmesh:
                 return tf.schedule((tile, tf.empty(Tensor[(32,), "f32"])), op=T.copy())
 
 # LAUNCH: launch(gemm,
-# LAUNCH: dynamic_smem=128
+# LAUNCH: dynamic_smem=128{{[,)]}}

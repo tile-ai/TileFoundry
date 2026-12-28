@@ -12,7 +12,7 @@
 
 # LAUNCH: launch(gemm,
 # LAUNCH-NOT: launch(
-# LAUNCH: dynamic_smem=61536
+# LAUNCH: dynamic_smem=61536{{[,)]}}
 
 # ADDRESS: copies.k_map = [[#KROOT:]]
 # ADDRESS: mma length = 36

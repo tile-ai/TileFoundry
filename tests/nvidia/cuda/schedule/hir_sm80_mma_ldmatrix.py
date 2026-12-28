@@ -13,7 +13,7 @@
 
 # LAUNCH: launch(gemm,
 # LAUNCH-NOT: launch(
-# LAUNCH: dynamic_smem=1552
+# LAUNCH: dynamic_smem=1552{{[,)]}}
 
 """Load both register operands of an SM80 warp MMA from shared memory.
 

@@ -47,4 +47,4 @@ class WindowedMnMajorB:
                 return tf.insert_slice(out, result, (0, 0))
 
 # LAUNCH: launch(gemm,
-# LAUNCH: dynamic_smem=34816
+# LAUNCH: dynamic_smem=34816{{[,)]}}

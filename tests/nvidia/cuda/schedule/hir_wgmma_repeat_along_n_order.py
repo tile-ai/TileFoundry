@@ -16,7 +16,7 @@
 
 # LAUNCH: launch(gemm,
 # LAUNCH-NOT: launch(
-# LAUNCH: dynamic_smem=24672
+# LAUNCH: dynamic_smem=24672{{[,)]}}
 
 """A 256-wide schedule whose authored order makes N the outer atom loop.
 

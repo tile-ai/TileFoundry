@@ -14,7 +14,7 @@
 
 # LAUNCH: launch(gemm,
 # LAUNCH-NOT: launch(
-# LAUNCH: dynamic_smem=7232
+# LAUNCH: dynamic_smem=7232{{[,)]}}
 
 """Stage a two-stage 64x32 WGMMA through swizzled shared memory.
 

@@ -55,4 +55,4 @@ class WGMMA_B_NK:
                 return tf.insert_slice(output, result, (0, 0))
 
 # LAUNCH: launch(gemm,
-# LAUNCH: dynamic_smem=2560
+# LAUNCH: dynamic_smem=2560{{[,)]}}
