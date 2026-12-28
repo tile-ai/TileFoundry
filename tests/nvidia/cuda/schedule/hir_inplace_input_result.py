@@ -1,6 +1,7 @@
 # RUN: analyze %s:InplaceInputResult --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
 # RUN: lower %s:InplaceInputResult --contracts > %t.lowered.py
-# RUN: execute %s:InplaceInputResult
+# RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
+# RUN: execute %s:InplaceInputResult --reload
 
 # SCHEDULE: details.candidates_available = false
 # SCHEDULE: details.candidates_refusal = "source has no unscheduled candidate site"
@@ -22,3 +23,6 @@ class InplaceInputResult:
             with Mesh(("thread",), layout=(32,), names=("lane",)) as _warp:
                 delta = tf.full_like(tf.empty(Tensor[(4, 4), "f32", (4, 4), "smem"]), value=1.0)
                 return tf.schedule((delta, x), op=T.copy_reduce_async_tensor())
+
+# LAUNCH: launch(update,
+# LAUNCH: dynamic_smem=128

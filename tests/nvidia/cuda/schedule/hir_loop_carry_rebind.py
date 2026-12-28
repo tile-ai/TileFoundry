@@ -1,5 +1,6 @@
 # RUN: analyze %s:LoopCarryWindow --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
 # RUN: lower %s:LoopCarryWindow --contracts > %t.lowered.py
+# RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
 
 # SCHEDULE: details.candidates_available = true
 # SCHEDULE: details.loop_reads_outside = true
@@ -37,3 +38,6 @@ class LoopCarryWindow:
                     out = tf.insert_slice(out, acc, (2 * m, 0))
                 output = tf.zeros(Tensor[(4, 4), "f32"])
                 return tf.insert_slice(output, out, (0, 0))
+
+# LAUNCH: launch(gemm,
+# LAUNCH-NOT: dynamic_smem={{-?[1-9][0-9]*}}

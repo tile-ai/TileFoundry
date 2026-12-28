@@ -1,5 +1,6 @@
 # RUN: analyze %s:WGMMA_B_NK --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
 # RUN: lower %s:WGMMA_B_NK --contracts > %t.lowered.py
+# RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
 
 # SCHEDULE: details.candidates_available = true
 # SCHEDULE: details.rmem_peaks keys = ["thread@0:128#0"]
@@ -52,3 +53,6 @@ class WGMMA_B_NK:
                     )),
                 )
                 return tf.insert_slice(output, result, (0, 0))
+
+# LAUNCH: launch(gemm,
+# LAUNCH: dynamic_smem=2560

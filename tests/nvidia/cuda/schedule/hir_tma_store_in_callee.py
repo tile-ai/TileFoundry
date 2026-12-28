@@ -7,7 +7,7 @@
 # SCHEDULE: details.rmem_peaks = {}
 # SCHEDULE: details.smem_peak = 16384
 
-# REFUSAL: the call to 'window' and the call to 'window' may reach one global element
+# REFUSAL: {{^}}Error: {{.*}}the call to 'window' and the call to 'window' may reach one global element
 
 """Four CTAs call a retained callee that stores a row window through a tensor map.
 

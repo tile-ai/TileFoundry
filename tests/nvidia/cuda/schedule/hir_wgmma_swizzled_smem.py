@@ -1,7 +1,7 @@
 # RUN: analyze %s:WGMMA_SWIZZLED_SMEM --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
 # RUN: lower %s:WGMMA_SWIZZLED_SMEM --contracts > %t.lowered.py
 # RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
-# RUN: execute %s:WGMMA_SWIZZLED_SMEM
+# RUN: execute %s:WGMMA_SWIZZLED_SMEM --reload
 
 # SCHEDULE: details.candidates_available = true
 # SCHEDULE: details.loop_reads_outside = true

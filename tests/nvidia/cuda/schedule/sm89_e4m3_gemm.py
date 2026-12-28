@@ -2,7 +2,8 @@
 # RUN: execute %s:Sm89SM89_E4M3_GEMM %s:ReferenceSM89_E4M3_GEMM
 # RUN: analyze %s:SM89_E4M3_GEMM --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
 # RUN: lower %s:SM89_E4M3_GEMM --contracts > %t.lowered.py
-# RUN: build %s:SM89_E4M3_GEMM
+# RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
+# RUN: build %s:SM89_E4M3_GEMM --reload
 # RUN: filecheck %s --input-file %t.lowered.py --check-prefix=GUARD --match-full-lines --strict-whitespace
 
 # GUARD:    def gemm(
@@ -201,3 +202,6 @@ class ReferenceSM89_E4M3_GEMM:
     @func
     def run(a: Tensor[(16, 128), "fp8e4m3"], b: Tensor[(128, 8), "fp8e4m3"]):
         return tf.matmul(tf.cast(a, dtype="f32"), tf.cast(b, dtype="f32"))
+
+# LAUNCH: launch(gemm,
+# LAUNCH: dynamic_smem=512

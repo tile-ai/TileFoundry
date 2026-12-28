@@ -1,6 +1,6 @@
-# RUN: not tilefoundry autodiff %s --wrt table 2>&1 | filecheck %s --check-prefix=REFUSED9
+# RUN: not differentiate %s --wrt table 2>&1 | filecheck %s --check-prefix=REFUSED9
 
-# REFUSED9: IndexSelect with a fill_value has no autodiff rule
+# REFUSED9: {{^}}ValueError: {{.*}}IndexSelect with a fill_value has no autodiff rule
 """IndexSelect with a fill_value for indices out of range."""
 
 from tilefoundry.dsl import *

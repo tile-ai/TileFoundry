@@ -5,7 +5,7 @@
 # RUN: analyze %s:WGMMA_A_K_MAJOR --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
 # RUN: lower %s:WGMMA_A_K_MAJOR --contracts > %t.lowered.py
 # RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
-# RUN: execute %s:WGMMA_A_K_MAJOR
+# RUN: execute %s:WGMMA_A_K_MAJOR --reload
 
 # QUIET-NOT: {{.+}}
 # JSON: $ keys = ["source"]

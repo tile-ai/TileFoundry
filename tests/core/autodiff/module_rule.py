@@ -26,8 +26,8 @@
 # RUN: tilefoundry autodiff %s:KcpStack %t.case45.py --wrt x,w --recompute KcpStack.layers.1:h
 # RUN: as_script %t.case45.py:KcpStackForward
 # RUN: as_script %t.case45.py:KcpStackBackward
-# RUN: not tilefoundry autodiff %s:KcpBlock --wrt x --recompute Kcp:hm 2>&1 | filecheck %s --check-prefix=REFUSED33
-# RUN: not tilefoundry autodiff %s:KcpBlock --wrt x --recompute KcpBlock.kcp 2>&1 | filecheck %s --check-prefix=REFUSED34
+# RUN: not differentiate %s:KcpBlock --wrt x --recompute Kcp:hm 2>&1 | filecheck %s --check-prefix=REFUSED33
+# RUN: not differentiate %s:KcpBlock --wrt x --recompute KcpBlock.kcp 2>&1 | filecheck %s --check-prefix=REFUSED34
 
 # CASE41: reshards length = 1
 # CASE41: reshards[0] = "(Partial(reduction='sum'),) -> (Broadcast(),)"
@@ -105,9 +105,9 @@
 # CASE45: slots.layers_1 length = 1
 # CASE45: slots.layers_1[0] = "KcpBlock_1Forward"
 
-# REFUSED33: 'Kcp' has an autodiff rule; differentiate does not enter it
+# REFUSED33: {{^}}ValueError: {{.*}}'Kcp' has an autodiff rule; differentiate does not enter it
 
-# REFUSED34: 'Kcp' has an autodiff rule; differentiate does not enter it
+# REFUSED34: {{^}}ValueError: {{.*}}'Kcp' has an autodiff rule; differentiate does not enter it
 """A Module with an autodiff rule: one call, a loop, a ModuleList, and a copied element."""
 
 from __future__ import annotations

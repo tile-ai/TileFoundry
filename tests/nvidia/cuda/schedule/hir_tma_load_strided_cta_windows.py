@@ -1,7 +1,7 @@
 # RUN: analyze %s:TmaLoadStridedCtaWindows --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
 # RUN: lower %s:TmaLoadStridedCtaWindows --contracts > %t.lowered.py
 # RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
-# RUN: execute %s:TmaLoadStridedCtaWindows %s:Reference
+# RUN: execute %s:TmaLoadStridedCtaWindows %s:Reference --reload
 
 # SCHEDULE: details.candidates_available = false
 # SCHEDULE: details.candidates_refusal = "source has no unscheduled candidate site"

@@ -1,6 +1,6 @@
-# RUN: not tilefoundry autodiff %s --wrt index 2>&1 | filecheck %s --check-prefix=REFUSED2
+# RUN: not differentiate %s --wrt index 2>&1 | filecheck %s --check-prefix=REFUSED2
 
-# REFUSED2: wrt 'index' is not a floating point
+# REFUSED2: {{^}}ValueError: {{.*}}wrt 'index' is not a floating point
 """An integer parameter beside a floating point one."""
 
 from tilefoundry.dsl import *

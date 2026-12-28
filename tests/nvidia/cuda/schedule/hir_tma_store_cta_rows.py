@@ -7,7 +7,7 @@
 # SCHEDULE: details.rmem_peaks = {}
 # SCHEDULE: details.smem_peak = 16384
 
-# REFUSAL: CopyAsyncTensor dst and CopyAsyncTensor dst reach one global element
+# REFUSAL: {{^}}Error: {{.*}}CopyAsyncTensor dst and CopyAsyncTensor dst reach one global element
 
 """A two by two CTA grid stores row windows chosen by the first CTA axis alone.
 

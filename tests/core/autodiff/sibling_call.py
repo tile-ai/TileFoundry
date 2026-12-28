@@ -4,9 +4,9 @@
 # RUN: roundtrip %t.case56.py:SiblingCallBackward
 # RUN: as_script %t.case56.py:SiblingCallForward %t.case56.py:SiblingCallBackward > %t.printed
 # RUN: diff %t.case56.py %t.printed
-# RUN: not tilefoundry autodiff %s --wrt x --recompute SiblingCall.forward:a 2>&1 | filecheck %s --check-prefix=REFUSED18
+# RUN: not differentiate %s --wrt x --recompute SiblingCall.forward:a 2>&1 | filecheck %s --check-prefix=REFUSED18
 
-# REFUSED18: result of calling 'layer'
+# REFUSED18: {{^}}ValueError: {{.*}}result of calling 'layer'
 """A function that calls another function of its Module twice; the callee returns a tuple."""
 
 from tilefoundry.dsl import *

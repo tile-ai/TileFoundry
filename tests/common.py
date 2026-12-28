@@ -39,7 +39,7 @@ def lower(
     details: str | None = None,
 ) -> core.Module | str:
     """Lower HIR using target analyses, or prepare authored TIR with the default pipeline."""
-    queries = {"addresses": _address_details, "slots": _slot_details}
+    queries = {"addresses": _address_details, "slots": _slot_details, "ranges": _range_details}
     query = _detail_query(details, queries)
     if isinstance(module.entry_function(), core.PrimFunction):
         if details is not None:
@@ -95,9 +95,19 @@ def _linkable_contracts(module, parts):
                 assert part.functions[0] is function
 
 
-def build(module: core.Module, dims: Mapping[str, int] | None = None) -> None:
-    """Compile lowered code without executing it."""
-    tilefoundry.build(lower(module, dims))
+def _compile(module, dims=None, *, reload=False):
+    lowered = lower(module, dims)
+    if reload:
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "lowered.py"
+            path.write_text(inspection.as_script(lowered))
+            lowered = cli.load_authored_ir(f"{path}:{lowered.name}")
+    return tilefoundry.build(lowered)
+
+
+def build(module: core.Module, dims: Mapping[str, int] | None = None, *, reload: bool = False) -> None:
+    """Compile lowered code, optionally after printing and reloading it, without execution."""
+    _compile(module, dims, reload=reload)
 
 
 def canonical(source: str) -> None:
@@ -137,6 +147,8 @@ def draw_inputs(
     seed: int = 0,
     device: str = "cuda",
     dims: Mapping[str, int] | None = None,
+    *,
+    normal: bool = False,
 ) -> tuple:
     """Draw exact small values, preserving flat integer layouts and poisoning their gaps."""
     function = module.entry_function()
@@ -152,6 +164,8 @@ def draw_inputs(
         dtype = evaluator.to_torch_dtype(declared.dtype)
         if isinstance(declared.dtype, expr.PaletteDType):
             values = runtime.draw_tensor(declared, generator, device)
+        elif normal and dtype.is_floating_point:
+            values = torch.randn(shape, generator=generator, device=device).to(dtype)
         else:
             low, high = (-4, 5) if dtype.is_floating_point else (0, 2 if dtype == torch.bool else 8)
             values = torch.randint(low, high, shape, generator=generator, device=device).to(dtype)
@@ -171,8 +185,8 @@ def draw_inputs(
     return tuple(inputs)
 
 
-def _compiled_candidate(module, inputs):
-    compiled = tilefoundry.build(lower(module))
+def _compiled_candidate(module, inputs, *, reload=False):
+    compiled = _compile(module, reload=reload)
     trailing = tuple(
         _poisoned(tuple(param.type.shape), evaluator.to_torch_dtype(param.type.dtype), "cuda")
         for param in compiled.type.params[len(inputs):]
@@ -180,14 +194,14 @@ def _compiled_candidate(module, inputs):
     return lambda *args: compiled(*args, *trailing)
 
 
-def _compare(module, reference, prepare, *, device, dims, writes=None, rtol=0, atol=0, copies=1):
+def _compare(module, reference, prepare, *, device, dims, writes=None, rtol=0, atol=0, copies=1, normal=False):
     if any(param.is_const for param in module.entry_function().params):
         raise ValueError("comparison does not support const parameters")
     if dims is not None:
         if isinstance(module.entry_function(), core.Function):
             module, _ = valuation.instantiate(module, module.entry_function(), dims)
         reference, _ = valuation.instantiate(reference, reference.entry_function(), dims)
-    inputs = draw_inputs(module, device=device, dims=dims)
+    inputs = draw_inputs(module, device=device, dims=dims, normal=normal)
     names = [param.name for param in module.entry_function().params]
     written = tuple(names.index(name) for name in writes.split(",")) if writes else ()
     if written:
@@ -251,6 +265,7 @@ def execute(
     rtol: float = 0,
     atol: float = 0,
     copies: int = 1,
+    reload: bool = False,
 ) -> None:
     """Compile and compare returns or named written parameters; preserve other inputs."""
     copies = int(copies)
@@ -259,7 +274,8 @@ def execute(
     if writes and reference is None:
         raise ValueError("written parameters require an explicit reference")
     _compare(
-        module, module if reference is None else reference, _compiled_candidate,
+        module, module if reference is None else reference,
+        lambda held, inputs: _compiled_candidate(held, inputs, reload=reload),
         device="cuda", dims=dims, writes=writes, rtol=rtol, atol=atol, copies=copies,
     )
 
@@ -271,12 +287,13 @@ def evaluate(
     rtol: float = 0,
     atol: float = 0,
     dims: Mapping[str, int] | None = None,
+    normal: bool = False,
 ) -> None:
     """Compare two explicit HIR programs through the CPU evaluator, preserving inputs."""
     _compare(
         module, reference,
         lambda module, _: lambda *args: evaluator.evaluate(module.load(runtime.DictResource({})), *args),
-        device="cpu", dims=dims, rtol=rtol, atol=atol,
+        device="cpu", dims=dims, rtol=rtol, atol=atol, normal=normal,
     )
 
 
@@ -816,6 +833,30 @@ def _detail_query(name, queries):
         return queries[name]
     except KeyError:
         raise ValueError(f"details must be one of {', '.join(sorted(queries))}") from None
+
+
+def _range_details(lowered, result):
+    """Expose each lowered For index's inherited half-open RangeMetadata, or null."""
+    class Indices(core.StmtVisitor):
+        def __init__(self):
+            self.values = []
+
+        def visit_For(self, stmt, ctx=None):
+            self.values.append(stmt.induction_var)
+            self.generic_visit(stmt, ctx)
+
+    facts = {}
+    for ref, context in valuation.collect_functions(lowered).items():
+        visitor = Indices()
+        visitor.visit(context.function.body)
+        if not visitor.values:
+            continue
+        facts[ref.qualified_name] = {
+            name: None if bounds is None else (bounds.lo, bounds.hi)
+            for name, index in zip(_unique_labels([value.name for value in visitor.values]), visitor.values, strict=True)
+            for bounds in [expr.get_metadata(index, expr.RangeMetadata)]
+        }
+    return facts
 
 
 def _address_details(lowered, result):

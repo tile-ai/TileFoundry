@@ -6,7 +6,7 @@
 # SCHEDULE: details.rmem_peaks = {}
 # SCHEDULE: details.smem_peak = 16384
 
-# REFUSAL: CopyAsyncTensor dst and CopyAsync src may reach one global element
+# REFUSAL: {{^}}Error: {{.*}}CopyAsyncTensor dst and CopyAsync src may reach one global element
 
 """Four CTAs store row windows through tensor maps, then gather rows that data chooses.
 

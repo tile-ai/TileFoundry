@@ -1,5 +1,6 @@
 # RUN: analyze %s:StoreP --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
 # RUN: lower %s:StoreP --contracts > %t.lowered.py
+# RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
 
 # SCHEDULE: details.candidates_available = true
 # SCHEDULE: details.rmem_peaks keys = ["thread@0:128#0"]
@@ -27,3 +28,6 @@ class StoreP:
                 p = tf.cast(acc, dtype="bf16")
                 p_s = tf.schedule((p, tf.empty(Tensor[(64, 48), "bf16", P_SMEM, "smem"])), op=T.stmatrix())
                 return tf.schedule((p_s, tf.empty(Tensor[(64, 48), "bf16", (64, 48)])), op=T.copy())
+
+# LAUNCH: launch(gemm,
+# LAUNCH: dynamic_smem=6144

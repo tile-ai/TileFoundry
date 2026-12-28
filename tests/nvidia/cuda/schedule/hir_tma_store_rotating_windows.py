@@ -7,7 +7,7 @@
 # SCHEDULE: details.rmem_peaks = {}
 # SCHEDULE: details.smem_peak = 16384
 
-# REFUSAL: CopyAsyncTensor dst and CopyAsyncTensor dst reach one global element
+# REFUSAL: {{^}}Error: {{.*}}CopyAsyncTensor dst and CopyAsyncTensor dst reach one global element
 
 """Four CTAs store rotating row windows: apart in each iteration, shared across iterations."""
 

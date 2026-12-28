@@ -1,3 +1,4 @@
+# RUN: build %s
 # RUN: emit %s | filecheck %s --check-prefix=SCALAR
 
 # SCALAR: auto [[UNIT:unit_[0-9]+]] = cute::get<0>(cute::flatten(tilefoundry::mesh_coords(

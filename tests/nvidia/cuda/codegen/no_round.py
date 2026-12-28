@@ -1,3 +1,5 @@
+# RUN: lower %s:NoRound --details ranges | filecheck %s --check-prefix=RANGES --match-full-lines
+# RANGES: run._j = null
 # RUN: lower %s:NoRound > %t.lowered.py
 # RUN: verify %t.lowered.py
 

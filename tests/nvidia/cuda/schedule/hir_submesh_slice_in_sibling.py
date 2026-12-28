@@ -2,6 +2,7 @@
 # RUN: execute %s:Sm89SubmeshSliceInSibling
 # RUN: analyze %s:SubmeshSliceInSibling --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
 # RUN: lower %s:SubmeshSliceInSibling --contracts > %t.lowered.py
+# RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
 
 # SCHEDULE: details.candidates_available = false
 # SCHEDULE: details.candidates_refusal = "source has no unscheduled candidate site"
@@ -30,3 +31,6 @@ class SubmeshSliceInSibling:
 
 
 Sm89SubmeshSliceInSibling = _replace_target(SubmeshSliceInSibling, target=cuda.Target("nvidia.rtx_6000_ada"))
+
+# LAUNCH: launch(gemm,
+# LAUNCH: dynamic_smem=32

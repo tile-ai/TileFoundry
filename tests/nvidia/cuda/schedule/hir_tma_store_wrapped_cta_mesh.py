@@ -7,7 +7,7 @@
 # SCHEDULE: details.rmem_peaks = {}
 # SCHEDULE: details.smem_peak = 16384
 
-# REFUSAL: CopyAsyncTensor dst and CopyAsyncTensor dst reach one global element
+# REFUSAL: {{^}}Error: {{.*}}CopyAsyncTensor dst and CopyAsyncTensor dst reach one global element
 
 """Four CTAs run a two-CTA mesh, so CTAs 0 and 2, and 1 and 3, store the same row window.
 

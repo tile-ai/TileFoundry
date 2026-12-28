@@ -2,7 +2,7 @@
 # RUN: lower %s:TmaStoreCtaSlice --contracts > %t.lowered.py
 # RUN: filecheck %s --input-file %t.lowered.py --check-prefix=SYNCS
 # RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
-# RUN: execute %s:TmaStoreCtaSlice %s:Reference
+# RUN: execute %s:TmaStoreCtaSlice %s:Reference --reload
 
 # SCHEDULE: details.candidates_available = false
 # SCHEDULE: details.candidates_refusal = "source has no unscheduled candidate site"

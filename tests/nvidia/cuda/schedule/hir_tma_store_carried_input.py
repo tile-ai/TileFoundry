@@ -7,7 +7,7 @@
 # SCHEDULE: details.rmem_peaks = {}
 # SCHEDULE: details.smem_peak = 16384
 
-# REFUSAL: CopyAsyncTensor dst and carry entry copy may reach one global element
+# REFUSAL: {{^}}Error: {{.*}}CopyAsyncTensor dst and carry entry copy may reach one global element
 
 """Four CTAs each store their own row window into a loop-carried copy of the input.
 

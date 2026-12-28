@@ -1,6 +1,7 @@
 # RUN: lower %s:GroupedMnMajorB --details slots | filecheck %s --check-prefix=SLOTS --match-full-lines
 # RUN: analyze %s:GroupedMnMajorB --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
 # RUN: lower %s:GroupedMnMajorB --contracts > %t.lowered.py
+# RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
 
 # SCHEDULE: details.candidates_available = false
 # SCHEDULE: details.candidates_refusal = "source has no unscheduled candidate site"
@@ -46,3 +47,6 @@ class GroupedMnMajorB:
                 result = tf.schedule((acc, lhs, rhs), op=T.tiled_mma(atom=T.cuda.sm90.Wgmma(n=64, dtype="bf16", form=T.cuda.sm90.Form.SS, a_major=T.cuda.sm90.Major.K, b_major=T.cuda.sm90.Major.MN)))
                 out = tf.zeros(Tensor[(64, 128), "f32"])
                 return tf.insert_slice(out, result, (0, 0))
+
+# LAUNCH: launch(gemm,
+# LAUNCH: dynamic_smem=18432

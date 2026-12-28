@@ -1,7 +1,7 @@
 # RUN: not lower %s:Window4 2>&1 | filecheck %s --check-prefix=ALIGNMENT
 # RUN: lower %s:Window8 > %t.aligned.py
 # RUN: verify %t.aligned.py
-# ALIGNMENT: WGMMA shared window element offset 4 requires 16-byte alignment
+# ALIGNMENT: {{^}}LoweringError: {{.*}}WGMMA shared window element offset 4 requires 16-byte alignment
 
 from tilefoundry.dsl import *
 from tilefoundry_nvidia import cuda

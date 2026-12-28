@@ -6,7 +6,7 @@
 # SCHEDULE: details.rmem_peaks = {}
 # SCHEDULE: details.smem_peak = 512
 
-# REFUSAL: two threads that execute Copy dst write one shared memory element
+# REFUSAL: {{^}}Error: {{.*}}two threads that execute Copy dst write one shared memory element
 
 """Split a copy into shared memory over a 16-thread mesh that all 32 threads run.
 

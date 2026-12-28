@@ -8,7 +8,7 @@
 # SCHEDULE: details.rmem_peaks["thread@0:32#1"] = 256
 # SCHEDULE: details.smem_peak = null
 
-# REFUSAL: Copy dst and Copy src reach one global element
+# REFUSAL: {{^}}Error: {{.*}}Copy dst and Copy src reach one global element
 
 """Print a loop footprint reading rows other CTAs wrote, at mesh-coordinate offsets."""
 

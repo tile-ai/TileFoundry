@@ -1,6 +1,7 @@
 # RUN: analyze %s:PaddedStages --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
 # RUN: lower %s:PaddedStages --contracts > %t.lowered.py
-# RUN: build %s:PaddedStages
+# RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
+# RUN: build %s:PaddedStages --reload
 
 # SCHEDULE: details.candidates_available = false
 # SCHEDULE: details.candidates_refusal = "source has no unscheduled candidate site"
@@ -26,3 +27,6 @@ class PaddedStages:
                     tile = tf.schedule((x, tf.empty(Tensor[(2, 3), "f32", ((2, 3), (8, 1)), "smem"], buffers=2)), op=T.copy())
                     out = tf.schedule((tile, out), op=T.copy())
                 return out
+
+# LAUNCH: launch(gemm,
+# LAUNCH: dynamic_smem=96

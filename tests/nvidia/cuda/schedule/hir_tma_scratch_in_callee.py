@@ -8,7 +8,7 @@
 # SCHEDULE: details.rmem_peaks["thread@0:32#0"] = 512
 # SCHEDULE: details.smem_peak = 512
 
-# REFUSAL: the call to 'round_trip' and the call to 'round_trip' may reach one global
+# REFUSAL: {{^}}Error: {{.*}}the call to 'round_trip' and the call to 'round_trip' may reach one global
 
 """Four CTAs call a retained callee that round-trips a tile through its own global scratch.
 

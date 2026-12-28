@@ -1,31 +1,42 @@
 # RUN: analyze %s:ModuleInstances --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
 # RUN: lower %s:ModuleInstances --contracts > %t.lowered.py
+# RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
 # RUN: filecheck %s --input-file %t.lowered.py --check-prefix=GUARD --match-full-lines --strict-whitespace
 # RUN: filecheck %s --input-file %t.lowered.py --check-prefix=FUNCTIONS --match-full-lines --strict-whitespace
+# RUN: filecheck %s --input-file %t.lowered.py --check-prefix=CALLS --match-full-lines --strict-whitespace
+# RUN: filecheck %s --input-file %t.lowered.py --check-prefix=CALLCOUNT --match-full-lines --strict-whitespace
 
-# FUNCTIONS-COUNT-4:    @prim_func({{.*}})
 # FUNCTIONS-NOT:{{.*}}@{{(prim_func|func)}}({{.*}}
+# FUNCTIONS:    @prim_func({{.*}})
+# FUNCTIONS-NOT:{{.*}}@{{(prim_func|func)}}({{.*}}
+# FUNCTIONS:    @prim_func({{.*}})
+# FUNCTIONS-NOT:{{.*}}@{{(prim_func|func)}}({{.*}}
+# FUNCTIONS:    @prim_func({{.*}})
+# FUNCTIONS-NOT:{{.*}}@{{(prim_func|func)}}({{.*}}
+# FUNCTIONS:    @prim_func({{.*}})
+# FUNCTIONS-NOT:{{.*}}@{{(prim_func|func)}}({{.*}}
+
 
 # GUARD:    layers = ModuleList([[CHILD:[a-zA-Z_0-9]+]], 3)
 # GUARD-NEXT:    mm = [[CHILD]]
-# GUARD-NOT:{{ *}}{{(?!T\.)[a-zA-Z_][a-zA-Z_0-9.]*(\[.*\])?}}({{.*}}
 # GUARD:    def gemm(
 # GUARD-NOT:{{.*}}for {{.*}}
 # GUARD:            for [[INDEX:[a-zA-Z_0-9]+]] in range({{.*}}):
-# GUARD-NOT:{{ *}}{{(?!T\.)[a-zA-Z_][a-zA-Z_0-9.]*(\[.*\])?}}({{.*}}
+# GUARD-NOT:{{.*}}for {{.*}}
 # GUARD:                layers[[[INDEX]]]({{.*}})
 # GUARD-NOT:{{.*}}for {{.*}}
-# GUARD-NOT:{{ *}}{{(?!T\.)[a-zA-Z_][a-zA-Z_0-9.]*(\[.*\])?}}({{.*}}
-# GUARD:            mm({{.*}})
-# GUARD-NOT:{{ *}}{{(?!T\.)[a-zA-Z_][a-zA-Z_0-9.]*(\[.*\])?}}({{.*}}
-# GUARD:            mm({{.*}})
-# GUARD-NOT:{{ *}}{{(?!T\.)[a-zA-Z_][a-zA-Z_0-9.]*(\[.*\])?}}({{.*}}
-# GUARD:            layers[0]({{.*}})
-# GUARD-NOT:{{ *}}{{(?!T\.)[a-zA-Z_][a-zA-Z_0-9.]*(\[.*\])?}}({{.*}}
-# GUARD:            helper({{.*}})
-# GUARD-NOT:{{.*}}for {{.*}}
-# GUARD-NOT:{{ *}}{{(?!T\.)[a-zA-Z_][a-zA-Z_0-9.]*(\[.*\])?}}({{.*}}
 # GUARD:    @prim_func(target=cpu.Target())
+# CALLS:    def gemm(
+# CALLS-DAG:{{ +}}layers[{{[a-zA-Z_][a-zA-Z_0-9]*}}]({{.*}})
+# CALLS-DAG:{{ +}}mm({{.*}})
+# CALLS-DAG:{{ +}}mm({{.*}})
+# CALLS-DAG:{{ +}}layers[0]({{.*}})
+# CALLS-DAG:{{ +}}helper({{.*}})
+# CALLS:    @prim_func(target=cpu.Target())
+# CALLCOUNT:    def gemm(
+# CALLCOUNT-COUNT-5:{{ *}}{{(?!T\.)[a-zA-Z_][a-zA-Z_0-9.]*(\[.*\])?}}({{.*}}
+# CALLCOUNT-NOT:{{ *}}{{(?!T\.)[a-zA-Z_][a-zA-Z_0-9.]*(\[.*\])?}}({{.*}}
+# CALLCOUNT:    @prim_func(target=cpu.Target())
 
 # SCHEDULE: details.candidates_available = false
 # SCHEDULE: details.candidates_refusal = "source has no unscheduled candidate site"
@@ -97,3 +108,6 @@ def _program():
 
 
 ModuleInstances = _program()
+
+# LAUNCH: launch(gemm,
+# LAUNCH-NOT: dynamic_smem={{-?[1-9][0-9]*}}

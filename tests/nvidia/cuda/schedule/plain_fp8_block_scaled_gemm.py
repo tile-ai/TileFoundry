@@ -1,5 +1,6 @@
 # RUN: analyze %s:FP8_BLOCK_SCALED_GEMM --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
-# RUN: as_script %s:FP8_BLOCK_SCALED_GEMM
+# RUN: as_script %s:FP8_BLOCK_SCALED_GEMM > %t.printed.py
+# RUN: verify %t.printed.py:FP8_BLOCK_SCALED_GEMM
 
 # SCHEDULE: details.candidates_available = true
 # SCHEDULE: details.sites.accepted_matmuls = 0

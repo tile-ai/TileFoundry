@@ -78,7 +78,6 @@ extend-exclude = [
     "targets/*/tilefoundry_*/*/models",
     "src/tilefoundry/orchestrator",
     "tests/parser/golden",
-    "tests/*/*/fixtures/schedule/tir",
 ]
 force-exclude = true
 line-length = 100

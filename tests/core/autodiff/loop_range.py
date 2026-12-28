@@ -4,15 +4,17 @@
 # RUN: roundtrip %t.case24.py:LoopRangeBackward
 # RUN: as_script %t.case24.py:LoopRangeForward %t.case24.py:LoopRangeBackward > %t.printed
 # RUN: diff %t.case24.py %t.printed
-# RUN: not tilefoundry autodiff %s --wrt x --recompute LoopRange.forward:row 2>&1 | filecheck %s --check-prefix=REFUSED7
+# RUN: not differentiate %s --wrt x --recompute LoopRange.forward:row 2>&1 | filecheck %s --check-prefix=REFUSED7
 
-# REFUSED7: 'row' is computed inside a loop
-# STACKS-NOT: saved{{.*}}.origin = "parameter"
+# REFUSED7: {{^}}ValueError: {{.*}}'row' is computed inside a loop
+# STACKS: saved keys = ["h", "v0", "v3", "w"]
 # STACKS: saved.h.origin = "stack of 5: carry"
 # STACKS: saved.h.shape[0] = 5
+# STACKS: saved.v0.origin = "{{(?!parameter")[^"]*}}"
+# STACKS: saved.v3.origin = "{{(?!parameter")[^"]*}}"
 # STACKS: saved.w.origin = "parameter"
+# STACKS: saved.w.shape length = 1
 # STACKS: saved.w.shape[0] = 3
-# STACKS-NOT: saved{{.*}}.origin = "parameter"
 
 """A range loop with one carry, reading one row of x per step and a loop-invariant weight."""
 

@@ -10,7 +10,7 @@
 # SCHEDULE: details.rmem_peaks["thread@128:256#2"] = 131072
 # SCHEDULE: details.smem_peak = 163840
 
-# REFUSAL: CopyAsyncTensor dst and CopyAsyncTensor dst reach one global element
+# REFUSAL: {{^}}Error: {{.*}}CopyAsyncTensor dst and CopyAsyncTensor dst reach one global element
 
 """Persistent split-K work rasterized in groups of 33 across 128 CTAs.
 

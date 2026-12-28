@@ -1,5 +1,6 @@
 # RUN: analyze %s:ZeroTripInsertSlice --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
 # RUN: lower %s:ZeroTripInsertSlice --contracts > %t.lowered.py
+# RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
 # RUN: filecheck %s --input-file %t.lowered.py --check-prefix=GUARD --match-full-lines --strict-whitespace
 
 # GUARD-NOT:{{.*}}for {{.*}}
@@ -30,3 +31,6 @@ class ZeroTripInsertSlice:
                     row = tf.schedule((x, tf.empty(Tensor[(1, 4), "f32", (1, 4), "rmem"])), op=T.copy())
                     out = tf.insert_slice(out, row, (0, 0))
                 return out
+
+# LAUNCH: launch(gemm,
+# LAUNCH-NOT: dynamic_smem={{-?[1-9][0-9]*}}

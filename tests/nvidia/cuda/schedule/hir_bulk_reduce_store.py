@@ -6,7 +6,7 @@
 # SCHEDULE: details.rmem_peaks = {}
 # SCHEDULE: details.smem_peak = 16384
 
-# REFUSAL: Fill tensor and Fill tensor reach one global element
+# REFUSAL: {{^}}Error: {{.*}}Fill tensor and Fill tensor reach one global element
 
 """Reduce two CTA partial sums from shared memory into an explicit global destination."""
 

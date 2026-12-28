@@ -1,5 +1,6 @@
 # RUN: analyze %s:LoopOutputs --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
 # RUN: lower %s:LoopOutputs --contracts > %t.lowered.py
+# RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
 # RUN: filecheck %s --input-file %t.lowered.py --check-prefix=GUARD --match-full-lines --strict-whitespace
 # RUN: as_script %t.lowered.py > %t.reprinted.py
 # RUN: diff %t.lowered.py %t.reprinted.py
@@ -54,3 +55,6 @@ class LoopOutputs:
                 third = tf.empty(Tensor[(2, 4), "bf16"])
                 third = tf.schedule((direct, third), op=T.copy())
                 return direct, scratch, third
+
+# LAUNCH: launch(gemm,
+# LAUNCH: dynamic_smem=8

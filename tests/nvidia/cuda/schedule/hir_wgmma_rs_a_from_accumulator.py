@@ -1,7 +1,7 @@
 # RUN: analyze %s:WGMMA_RS_A_FROM_ACCUMULATOR --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
 # RUN: lower %s:WGMMA_RS_A_FROM_ACCUMULATOR --contracts > %t.lowered.py
 # RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
-# RUN: execute %s:WGMMA_RS_A_FROM_ACCUMULATOR
+# RUN: execute %s:WGMMA_RS_A_FROM_ACCUMULATOR --reload
 
 # SCHEDULE: details.candidates_available = true
 # SCHEDULE: details.durations_ns.p = 11

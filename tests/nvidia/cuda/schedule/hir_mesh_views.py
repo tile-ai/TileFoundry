@@ -1,5 +1,6 @@
 # RUN: analyze %s:MeshViews --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
 # RUN: lower %s:MeshViews --contracts > %t.lowered.py
+# RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
 
 # SCHEDULE: details.candidates_available = true
 # SCHEDULE: details.rmem_peaks keys = ["thread@0:32#0", "thread@0:32#1", "thread@0:32#2"]
@@ -34,3 +35,6 @@ class MeshViews:
                 output = tf.zeros(Tensor[(8, 4), "f32"])
                 result = transposed + moved
                 return tf.insert_slice(output, result, (0, 0))
+
+# LAUNCH: launch(gemm,
+# LAUNCH-NOT: dynamic_smem={{-?[1-9][0-9]*}}

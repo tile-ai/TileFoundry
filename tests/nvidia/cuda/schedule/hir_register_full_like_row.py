@@ -1,6 +1,7 @@
 # RUN: analyze %s:RegisterFullLikeRow --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
 # RUN: lower %s:RegisterFullLikeRow --contracts > %t.lowered.py
-# RUN: execute %s:RegisterFullLikeRow
+# RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
+# RUN: execute %s:RegisterFullLikeRow --reload
 # RUN: as_script %t.lowered.py > %t.reprinted.py
 # RUN: diff %t.lowered.py %t.reprinted.py
 # RUN: filecheck %s --input-file %t.lowered.py --check-prefix=STORAGE
@@ -30,3 +31,6 @@ class RegisterFullLikeRow:
                 low = tf.full_like(top, value=-1e999)
                 selected = tf.where(top > 0.0, top, low)
                 return tf.schedule((selected, tf.empty(Tensor[(1, 8), "f32", (1, 8), "gmem"])), op=T.copy())
+
+# LAUNCH: launch(row,
+# LAUNCH-NOT: dynamic_smem={{-?[1-9][0-9]*}}

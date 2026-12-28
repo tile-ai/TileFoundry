@@ -19,6 +19,7 @@ import tempfile
 import time
 from contextlib import chdir, contextmanager, redirect_stderr, redirect_stdout
 from fnmatch import fnmatch
+from inspect import signature
 from io import StringIO
 from pathlib import Path
 
@@ -299,15 +300,14 @@ class Program(pytest.Item):
                     if name not in functions:
                         raise ValueError(f"unknown function {name!r}; available: {', '.join(sorted(functions))}")
                     positional, keywords, dims = [], {}, []
-                    from inspect import signature
-
-                    parameters = tuple(signature(functions[name]).parameters.values())
+                    call_signature = signature(functions[name])
+                    parameters = tuple(call_signature.parameters.values())
                     index = 0
                     while index < len(arguments):
                         argument = arguments[index]
                         if argument.startswith("--"):
                             key = argument[2:].replace("-", "_")
-                            parameter = signature(functions[name]).parameters.get(key)
+                            parameter = call_signature.parameters.get(key)
                             if parameter is not None and parameter.annotation is bool:
                                 keywords[key] = True
                                 index += 1

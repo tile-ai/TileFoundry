@@ -7,7 +7,7 @@
 # SCHEDULE: details.rmem_peaks = {}
 # SCHEDULE: details.smem_peak = 8
 
-# REFUSAL: return leaf (2,) shares storage with another output
+# REFUSAL: {{^}}LoweringError: {{.*}}return leaf (2,) shares storage with another output
 
 """Repeat an output leaf and reuse an induction name in a second loop."""
 

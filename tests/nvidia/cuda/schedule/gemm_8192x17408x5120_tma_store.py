@@ -52,7 +52,7 @@
 # RUN: analyze %s:GEMM_8192X17408X5120_TMA_STORE --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
 # RUN: lower %s:GEMM_8192X17408X5120_TMA_STORE --contracts > %t.lowered.py
 # RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
-# RUN: build %s:GEMM_8192X17408X5120_TMA_STORE
+# RUN: build %s:GEMM_8192X17408X5120_TMA_STORE --reload
 
 # SCHEDULE: details.candidates_available = true
 # SCHEDULE: details.durations_ns.lhs = 118

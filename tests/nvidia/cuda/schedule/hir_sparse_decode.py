@@ -6,6 +6,7 @@
 
 # RUN: analyze %s:SparseDecode --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
 # RUN: lower %s:SparseDecode --contracts > %t.lowered.py
+# RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
 # RUN: as_script %t.lowered.py > %t.reprinted.py
 # RUN: diff %t.lowered.py %t.reprinted.py
 # RUN: filecheck %s --input-file %t.lowered.py --check-prefix=STORAGE
@@ -169,3 +170,6 @@ class SparseDecode:
                     result = tf.cast(o, "bf16")
                     result = tf.insert_slice(output, result, (0, 0))
         return result
+
+# LAUNCH: launch(gemm,
+# LAUNCH: dynamic_smem=16384

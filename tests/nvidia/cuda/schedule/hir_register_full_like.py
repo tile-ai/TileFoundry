@@ -1,6 +1,7 @@
 # RUN: analyze %s:RegisterFullLike --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
 # RUN: lower %s:RegisterFullLike --contracts > %t.lowered.py
-# RUN: execute %s:RegisterFullLike
+# RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
+# RUN: execute %s:RegisterFullLike --reload
 
 # SCHEDULE: details.candidates_available = true
 # SCHEDULE: details.rmem_peaks keys = ["cta@0:1#0", "thread@0:1#0"]
@@ -24,3 +25,6 @@ class RegisterFullLike:
                 low = tf.full_like(held, value=-1e999)
                 selected = tf.where(held > 0.0, held, low)
                 return tf.schedule((selected, tf.empty(Tensor[(8,), "f32", (8,), "gmem"])), op=T.copy())
+
+# LAUNCH: launch(gemm,
+# LAUNCH-NOT: dynamic_smem={{-?[1-9][0-9]*}}

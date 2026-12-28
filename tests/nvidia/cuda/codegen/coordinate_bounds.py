@@ -1,3 +1,4 @@
+# RUN: build %s
 # RUN: emit %s | filecheck %s --check-prefix=BOUNDS
 
 # BOUNDS-NOT: for (

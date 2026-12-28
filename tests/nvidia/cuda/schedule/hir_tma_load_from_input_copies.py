@@ -6,7 +6,7 @@
 # SCHEDULE: details.rmem_peaks = {}
 # SCHEDULE: details.smem_peak = 16384
 
-# REFUSAL: InsertSlice base and InsertSlice update reach one global element
+# REFUSAL: {{^}}Error: {{.*}}InsertSlice base and InsertSlice update reach one global element
 
 """Four CTAs build two updated copies of one input, then load each copy's untouched tail.
 

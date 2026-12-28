@@ -1,6 +1,6 @@
-# RUN: not tilefoundry autodiff %s --wrt x 2>&1 | filecheck %s --check-prefix=REFUSED4
+# RUN: not differentiate %s --wrt x 2>&1 | filecheck %s --check-prefix=REFUSED4
 
-# REFUSED4: Tanh has no autodiff rule
+# REFUSED4: {{^}}ValueError: {{.*}}Tanh has no autodiff rule
 # REFUSED4: {{.*}}no_rule.py:[[# @LINE + 11]] (r)
 """Tanh has no autodiff rule."""
 

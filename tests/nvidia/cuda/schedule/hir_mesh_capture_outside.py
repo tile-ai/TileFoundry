@@ -6,7 +6,7 @@
 # SCHEDULE: details.rmem_peaks = {}
 # SCHEDULE: details.smem_peak = null
 
-# REFUSAL: Copy dst and Copy dst reach one global element
+# REFUSAL: {{^}}Error: {{.*}}Copy dst and Copy dst reach one global element
 
 """Capture storage written by a two-CTA region in a later one-CTA region."""
 from tilefoundry.dsl import *

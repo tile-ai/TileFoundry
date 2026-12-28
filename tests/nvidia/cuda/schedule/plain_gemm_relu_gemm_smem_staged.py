@@ -1,6 +1,6 @@
 # RUN: not as_script %s:GEMM_RELU_GEMM_SMEM_STAGED 2>&1 | filecheck %s --check-prefix=REFUSAL
 
-# REFUSAL: no nvidia.h200_sxm MMA reads lhs f32 smem and rhs f32 smem into f32
+# REFUSAL: {{^}}VerifyError: {{.*}}no nvidia.h200_sxm MMA reads lhs f32 smem and rhs f32 smem into f32
 # REFUSAL: {{.*}}plain_gemm_relu_gemm_smem_staged.py:[[# @LINE + 40]]:29
 
 """The matmul-ReLU-matmul of `gemm_relu_gemm_tiled`, with both operand windows staged.

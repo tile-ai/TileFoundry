@@ -1,6 +1,7 @@
 # RUN: analyze %s:BulkReduceIntoInput --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
 # RUN: lower %s:BulkReduceIntoInput --contracts > %t.lowered.py
-# RUN: execute %s:BulkReduceIntoInput
+# RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
+# RUN: execute %s:BulkReduceIntoInput --reload
 # RUN: filecheck %s --input-file %t.lowered.py --check-prefix=GUARD --match-full-lines --strict-whitespace
 
 # GUARD-NOT:{{.*}}T.cuda.copy_reduce_async_tensor_store({{.*}}
@@ -31,3 +32,6 @@ class BulkReduceIntoInput:
             with Mesh(("thread",), layout=(32,), names=("lane",)) as _warp:
                 part_s = tf.zeros(Tensor[(64, 64), "f32", (64, 64) @ {cta.k @ P("sum")}, "smem"])
                 return tf.schedule((part_s, dq0), op=T.copy_reduce_async_tensor())
+
+# LAUNCH: launch(gemm,
+# LAUNCH: dynamic_smem=16384

@@ -147,7 +147,8 @@ def _structural_layouts(program):
     )
 
 
-def _memory_report(program, report):
+def _memory_report(result, report):
+    program = result.module
     mem = report["functions"][0]["function_records"]["memory"]
     peaks = {item["memory_level"]: item["peak_bytes"] for item in mem["peaks"]}
     has_smem = any(
@@ -155,6 +156,8 @@ def _memory_report(program, report):
         for function in program.functions for node in core.collect_exprs(function.body)
     )
     assert ("smem" in peaks) == has_smem
+    peak = expr.get_metadata(result.function, analysis.RegionMemoryMetadata).peak_for("smem")
+    assert peaks.get("smem", 0) == (peak.peak_bytes if peak is not None else 0)
     assert mem["solver_status"] == "feasible"
     for row in report["functions"][0]["calls"]:
         allocation = row["memory"]
@@ -174,11 +177,11 @@ def _memory_report(program, report):
             assert offset + allocation["buffer_bytes"] <= peaks[storage]
 
 
-def _tir_checks(lowered, source):
+def _tir_checks(lowered):
     functions = tuple(ctx.function for ctx in valuation.collect_functions(lowered).values())
     found = []
     for function in functions:
-        _assert_live_smem_views_do_not_overlap(function, source)
+        _assert_live_smem_views_do_not_overlap(function)
         matches = _direct_operand_matches(function)
         statements = _RetainedStatements()
         statements.visit(function.body)
@@ -288,7 +291,7 @@ def analyzed(module, checked):
             record_type = analysis.PerformanceMetadata if name == "performance" else metadata_type
             if schedules:
                 assert any(expr.get_metadata(node, record_type) is not None for node in schedules)
-    _memory_report(module, inspection.render_analysis(result).data)
+    _memory_report(result, inspection.render_analysis(result).data)
     _reload(module)
     try:
         report = candidates(*checked)
@@ -305,7 +308,7 @@ def finalized(lowered, result):
     before = _binding_contracts(lowered)
     after = _binding_contracts(rebuilt, rebuilt=True)
     assert before == after, "printing must preserve the number of mesh coordinates"
-    _tir_checks(rebuilt, Path(result.module.name))
+    _tir_checks(rebuilt)
     peak = expr.get_metadata(result.function, analysis.RegionMemoryMetadata).peak_for("smem")
     _host_launch(rebuilt, result.function, peak.peak_bytes if peak is not None else 0)
 

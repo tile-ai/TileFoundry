@@ -14,8 +14,6 @@ from tilefoundry.ir.tir import memory
 from tilefoundry_nvidia import cuda
 from tilefoundry_nvidia.cuda import codegen
 
-FIXTURES = Path(__file__).parents[1] / "fixtures"
-
 
 def test_loop_bounds_emit_variables() -> None:
     scalar = types.TensorType.from_scalar(expr.DType.i64)

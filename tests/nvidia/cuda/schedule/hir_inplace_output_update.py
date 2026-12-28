@@ -21,6 +21,7 @@
 # RUN: analyze %s --details allocations | filecheck %s --check-prefix=ALIASES --match-full-lines
 # RUN: analyze %s:InplaceOutputUpdate --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
 # RUN: lower %s:InplaceOutputUpdate --contracts > %t.lowered.py
+# RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
 
 # ALIASES: details["InplaceOutputUpdate.gemm"].result.address_alias.is_identity = true
 # ALIASES: details["InplaceOutputUpdate.gemm"].result.address_alias.target = "out"
@@ -63,3 +64,6 @@ class InplaceOutputUpdate:
         with Mesh(("cta",), layout=(1,), names=("block",)) as _cta:
             result = update(out, x)
             return result
+
+# LAUNCH: launch(gemm,
+# LAUNCH-NOT: dynamic_smem={{-?[1-9][0-9]*}}

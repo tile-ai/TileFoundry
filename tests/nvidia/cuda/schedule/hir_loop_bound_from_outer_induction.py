@@ -1,5 +1,6 @@
 # RUN: analyze %s:LoopStart --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
 # RUN: lower %s:LoopStart --contracts > %t.lowered.py
+# RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
 
 # SCHEDULE: details.candidates_available = true
 # SCHEDULE: details.loop_reads_outside = true
@@ -28,3 +29,6 @@ class LoopStart:
                         u = tf.schedule((x[n * R : n * R + R], tf.empty(Tensor[(R,), "f32", ((R @ th.lane,), (1,)), "rmem"])), op=T.copy())
                         acc = acc + u
                 return tf.schedule((acc, tf.empty(Tensor[(R,), "f32", (R,)])), op=T.copy())
+
+# LAUNCH: launch(gemm,
+# LAUNCH-NOT: dynamic_smem={{-?[1-9][0-9]*}}

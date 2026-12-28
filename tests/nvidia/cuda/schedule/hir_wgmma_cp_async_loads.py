@@ -1,6 +1,7 @@
 # RUN: analyze %s:WGMMA_CP_ASYNC_LOADS --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
 # RUN: lower %s:WGMMA_CP_ASYNC_LOADS --contracts > %t.lowered.py
-# RUN: execute %s:WGMMA_CP_ASYNC_LOADS
+# RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
+# RUN: execute %s:WGMMA_CP_ASYNC_LOADS --reload
 
 # SCHEDULE: details.candidates_available = true
 # SCHEDULE: details.loop_reads_outside = true
@@ -92,3 +93,6 @@ class WGMMA_CP_ASYNC_LOADS:
                     result = tf.cast(acc, dtype="bf16")
                     result = tf.insert_slice(output, result, (0, 0))
                 return result
+
+# LAUNCH: launch(gemm,
+# LAUNCH: dynamic_smem=6144

@@ -1,6 +1,6 @@
-# RUN: not tilefoundry autodiff %s --wrt x 2>&1 | filecheck %s --check-prefix=REFUSED11
+# RUN: not differentiate %s --wrt x 2>&1 | filecheck %s --check-prefix=REFUSED11
 
-# REFUSED11: declares a function named 'backward'
+# REFUSED11: {{^}}ValueError: {{.*}}declares a function named 'backward'
 """A Module whose callee is named backward, the name the generated entry takes."""
 
 from tilefoundry.dsl import *

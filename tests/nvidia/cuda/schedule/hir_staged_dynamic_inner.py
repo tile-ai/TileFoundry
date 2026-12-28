@@ -9,7 +9,7 @@
 # SCHEDULE: details.rmem_peaks["thread@0:32#0"] = 16
 # SCHEDULE: details.smem_peak = 32
 
-# REFUSAL: a barrier is needed inside loop 'j'
+# REFUSAL: {{^}}Error: {{.*}}a barrier is needed inside loop 'j'
 
 """Keep a continuous staged ordinal when the inner loop depends on its thread."""
 

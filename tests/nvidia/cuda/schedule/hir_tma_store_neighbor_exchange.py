@@ -6,7 +6,7 @@
 # SCHEDULE: details.rmem_peaks = {}
 # SCHEDULE: details.smem_peak = 16384
 
-# REFUSAL: CopyAsyncTensor dst and InsertSlice update reach one global element
+# REFUSAL: {{^}}Error: {{.*}}CopyAsyncTensor dst and InsertSlice update reach one global element
 
 """Four CTAs each store a row window through a tensor map and copy out their neighbour's.
 

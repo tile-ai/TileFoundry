@@ -1,5 +1,6 @@
 # RUN: analyze %s:MeshZerosSubmesh --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
 # RUN: lower %s:MeshZerosSubmesh --contracts > %t.lowered.py
+# RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
 
 # SCHEDULE: details.candidates_available = false
 # SCHEDULE: details.candidates_refusal = "source has no unscheduled candidate site"
@@ -32,3 +33,6 @@ class MeshZerosSubmesh:
                 with threads[0:16] as _half:
                     tile = tf.zeros(Tensor[(32,), "f32", Layout((32,), (1,)), "smem"])
                 return tf.schedule((tile, tf.empty(Tensor[(32,), "f32"])), op=T.copy())
+
+# LAUNCH: launch(gemm,
+# LAUNCH: dynamic_smem=128

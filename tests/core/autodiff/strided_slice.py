@@ -1,6 +1,6 @@
-# RUN: not tilefoundry autodiff %s --wrt x 2>&1 | filecheck %s --check-prefix=REFUSED8
+# RUN: not differentiate %s --wrt x 2>&1 | filecheck %s --check-prefix=REFUSED8
 
-# REFUSED8: Slice with strides (2, 1) has no autodiff rule
+# REFUSED8: {{^}}ValueError: {{.*}}Slice with strides (2, 1) has no autodiff rule
 """A Slice that takes every second row, which InsertSlice cannot write back."""
 
 from tilefoundry.dsl import *

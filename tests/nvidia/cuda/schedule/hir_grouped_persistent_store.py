@@ -1,7 +1,7 @@
 # RUN: analyze %s:GroupedPersistentStore --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
 # RUN: lower %s:GroupedPersistentStore --contracts > %t.lowered.py
 # RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
-# RUN: execute %s:GroupedPersistentStore %s:Reference
+# RUN: execute %s:GroupedPersistentStore %s:Reference --reload
 # RUN: filecheck %s --input-file %t.lowered.py --check-prefix=GUARD --match-full-lines --strict-whitespace
 
 # GUARD:    def store(

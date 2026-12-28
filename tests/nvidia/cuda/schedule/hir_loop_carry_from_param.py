@@ -1,5 +1,6 @@
 # RUN: analyze %s:LoopCarryFromParam --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
 # RUN: lower %s:LoopCarryFromParam --contracts > %t.lowered.py
+# RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
 
 # SCHEDULE: details.candidates_available = false
 # SCHEDULE: details.candidates_refusal = "source has no unscheduled candidate site"
@@ -34,3 +35,6 @@ class LoopCarryFromParam:
                     acc = tf.insert_slice(acc, y, (r, 0))
                 result = acc
         return result
+
+# LAUNCH: launch(gemm,
+# LAUNCH-NOT: dynamic_smem={{-?[1-9][0-9]*}}

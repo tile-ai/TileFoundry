@@ -1,5 +1,6 @@
 # RUN: analyze %s:SM89_E4M3_GEMM --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
-# RUN: as_script %s:SM89_E4M3_GEMM
+# RUN: as_script %s:SM89_E4M3_GEMM > %t.printed.py
+# RUN: verify %t.printed.py:SM89_E4M3_GEMM
 
 # SCHEDULE: details.candidates_available = true
 # SCHEDULE: details.sites.accepted_matmuls = 0

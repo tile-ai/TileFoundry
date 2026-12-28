@@ -1,6 +1,7 @@
-# RUN: tilefoundry autodiff %s:ChildCall %t.cli.py --wrt x,w1,w2 --recompute ChildCall.rest.1:h
+# RUN: tilefoundry autodiff %s:ChildCall %t.cli.py --wrt x,w1,w2 --recompute ChildCall.rest.1:h | filecheck %s --check-prefix=QUIET --allow-empty
 # RUN: differentiate %s:ChildCall --wrt x,w1,w2 --recompute ChildCall.rest.1:h > %t.api.py
 # RUN: diff %t.cli.py %t.api.py
+# QUIET-NOT:{{.}}
 
 # RUN: gradients %s:ChildCall --wrt x,w1,w2
 # RUN: tilefoundry autodiff %s:ChildCall %t.case5.py --wrt x,w1,w2
@@ -32,14 +33,14 @@
 # RUN: roundtrip %t.case9.py:ChildCallBackward
 # RUN: as_script %t.case9.py:ChildCallForward %t.case9.py:ChildCallBackward > %t.printed
 # RUN: diff %t.case9.py %t.printed
-# RUN: not tilefoundry autodiff %s:ChildCall --wrt x --recompute ChildCall.nope.0 2>&1 | filecheck %s --check-prefix=REFUSED19
-# RUN: not tilefoundry autodiff %s:ChildCall --wrt x --recompute ChildCall.rest.5 2>&1 | filecheck %s --check-prefix=REFUSED20
-# RUN: not tilefoundry autodiff %s:ChildCall --wrt x --recompute ChildCall.rest 2>&1 | filecheck %s --check-prefix=REFUSED21
-# RUN: not tilefoundry autodiff %s:ChildCall --wrt x --recompute ChildCall.first.0 2>&1 | filecheck %s --check-prefix=REFUSED22
-# RUN: not tilefoundry autodiff %s:ChildCall --wrt x --recompute Layer:None 2>&1 | filecheck %s --check-prefix=REFUSED25
-# RUN: not tilefoundry autodiff %s:ChildCall --wrt x --recompute ChildCall.rest.0:None --recompute ChildCall.rest.0:h 2>&1 | filecheck %s --check-prefix=REFUSED26
-# RUN: not tilefoundry autodiff %s:ChildCall --wrt x --recompute :h 2>&1 | filecheck %s --check-prefix=REFUSED27
-# RUN: not tilefoundry autodiff %s:ChildCall --wrt x --recompute Layer.forward 2>&1 | filecheck %s --check-prefix=REFUSED28
+# RUN: not differentiate %s:ChildCall --wrt x --recompute ChildCall.nope.0 2>&1 | filecheck %s --check-prefix=REFUSED19
+# RUN: not differentiate %s:ChildCall --wrt x --recompute ChildCall.rest.5 2>&1 | filecheck %s --check-prefix=REFUSED20
+# RUN: not differentiate %s:ChildCall --wrt x --recompute ChildCall.rest 2>&1 | filecheck %s --check-prefix=REFUSED21
+# RUN: not differentiate %s:ChildCall --wrt x --recompute ChildCall.first.0 2>&1 | filecheck %s --check-prefix=REFUSED22
+# RUN: not differentiate %s:ChildCall --wrt x --recompute Layer:None 2>&1 | filecheck %s --check-prefix=REFUSED25
+# RUN: not differentiate %s:ChildCall --wrt x --recompute ChildCall.rest.0:None,ChildCall.rest.0:h 2>&1 | filecheck %s --check-prefix=REFUSED26
+# RUN: not differentiate %s:ChildCall --wrt x --recompute :h 2>&1 | filecheck %s --check-prefix=REFUSED27
+# RUN: not differentiate %s:ChildCall --wrt x --recompute Layer.forward 2>&1 | filecheck %s --check-prefix=REFUSED28
 
 # CASE6: saved keys = ["first.saved[0]", "rest.0.saved[0]", "rest.0.saved[1]", "rest.1.saved[0]", "w1", "w2", "x", "y", "z"]
 # CASE6: slots keys = ["first", "rest"]
@@ -73,21 +74,21 @@
 # CASE9: slots.rest[0] = "Layer_1Forward"
 # CASE9: slots.rest[1] = "LayerForward"
 
-# REFUSED19: child slot 'nope' does not exist
+# REFUSED19: {{^}}ValueError: {{.*}}child slot 'nope' does not exist
 
-# REFUSED20: index 5 out of range for N=2
+# REFUSED20: {{^}}ValueError: {{.*}}index 5 out of range for N=2
 
-# REFUSED21: ModuleList slot 'rest' must be indexed before calling
+# REFUSED21: {{^}}ValueError: {{.*}}ModuleList slot 'rest' must be indexed before calling
 
-# REFUSED22: single slot 'first' cannot be indexed
+# REFUSED22: {{^}}ValueError: {{.*}}single slot 'first' cannot be indexed
 
-# REFUSED25: ':None' names one element
+# REFUSED25: {{^}}ValueError: {{.*}}':None' names one element
 
-# REFUSED26: ':None' and another selector
+# REFUSED26: {{^}}ValueError: {{.*}}':None' and another selector
 
-# REFUSED27: an empty segment names nothing
+# REFUSED27: {{^}}ValueError: {{.*}}an empty segment names nothing
 
-# REFUSED28: name a variable after the function
+# REFUSED28: {{^}}ValueError: {{.*}}name a variable after the function
 """A Module that calls the entry of a child slot and of an indexed child slot."""
 
 from tilefoundry.dsl import *

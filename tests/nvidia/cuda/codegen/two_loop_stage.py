@@ -1,3 +1,4 @@
+# REQUIRES: sm89
 # RUN: execute %s:TwoLoopStage %s:Reference --writes first,second
 # RUN: execute %s:Ada %s:Reference --writes first,second
 

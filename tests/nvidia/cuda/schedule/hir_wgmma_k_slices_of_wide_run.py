@@ -1,7 +1,7 @@
 # RUN: analyze %s:WGMMA_K_SLICES_OF_WIDE_RUN --details schedule | filecheck %s --check-prefix=SCHEDULE --match-full-lines
 # RUN: lower %s:WGMMA_K_SLICES_OF_WIDE_RUN --contracts > %t.lowered.py
 # RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
-# RUN: execute %s:WGMMA_K_SLICES_OF_WIDE_RUN
+# RUN: execute %s:WGMMA_K_SLICES_OF_WIDE_RUN --reload
 
 # SCHEDULE: details.candidates_available = true
 # SCHEDULE: details.loop_reads_outside = true
