@@ -2,7 +2,7 @@ from dataclasses import dataclass
 
 import pytest
 
-from tests.core.fixtures.meshes import CT, CTA
+from tests.core.ir.Inputs.meshes import CT, CTA
 from tilefoundry.ir import expr, pattern, types
 
 

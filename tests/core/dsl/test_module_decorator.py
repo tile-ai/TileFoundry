@@ -13,7 +13,7 @@ from tilefoundry import cli, runtime, utils
 from tilefoundry.interfaces import evaluator
 from tilefoundry.ir import core
 
-FIXTURES = Path(__file__).parents[1] / "fixtures"
+FIXTURES = Path(__file__).parents[1] / "Inputs"
 CLASS_BODIES = FIXTURES / "dsl" / "class_body_modules.py"
 WEIGHTED = FIXTURES / "dsl" / "weighted_modules.py"
 

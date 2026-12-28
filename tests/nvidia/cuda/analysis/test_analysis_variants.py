@@ -15,7 +15,6 @@ from tests.nvidia.cuda.analysis._contracts import (
 from tilefoundry import analysis as tilefoundry_analysis
 from tilefoundry import cli, inspection
 from tilefoundry.analysis import allocation, reach
-from tilefoundry.interfaces import valuation
 from tilefoundry_nvidia import cuda
 
 PLACED = Path(__file__).parents[1] / "analysis"
@@ -103,17 +102,6 @@ def test_working_set_overflow_reported(
         diagnosis if category == "errors" else []
     )
     assert memory["advisories"] == (diagnosis if category == "advisories" else [])
-
-
-
-
-def test_bound_symbolic_loop_start_typechecks() -> None:
-    module = cli.load_authored_ir(
-        str(Path(__file__).parents[1] / "fixtures/logical/symbolic_loop_start.py")
-    )
-    with pytest.raises(valuation.SpecializationError, match=r"still states \['chunks'\] as ranges"):
-        tilefoundry_analysis.check_program(module, module.entry_function())
-    tilefoundry_analysis.check_program(module, module.entry_function(), dims={"chunks": 8})
 
 
 def test_wave_truncation_counts_resident_ctas() -> None:

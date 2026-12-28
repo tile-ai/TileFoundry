@@ -20,10 +20,10 @@ def test_registered_targets_drive_commands(
     shutil.copyfile(fixtures / "hw" / architecture.name, architecture)
     shutil.copyfile(fixtures / "hw" / device.name, device)
     provider_fixture = (
-        Path(__file__).parents[4] / "core" / "fixtures" / "target_plugins" / "vendor_npu"
+        Path(__file__).parents[4] / "core" / "target" / "Inputs" / "vendor_npu"
     )
     shutil.copyfile(provider_fixture / "__init__.py", provider)
-    models = Path(__file__).parents[2] / "fixtures" / "cli"
+    models = Path(__file__).parents[2] / "cli" / "Inputs"
 
     for source, document in ((architecture, True), (device, True), (provider, False)):
         arguments = ["--registry", registry, "target", "add"]

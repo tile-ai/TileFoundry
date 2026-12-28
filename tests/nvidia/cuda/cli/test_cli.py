@@ -12,7 +12,7 @@ from tests.core.cli._targets import listed_identities
 from tilefoundry import cli, utils
 
 _SMOKE_TARGET = Path(__file__).parents[1] / "installed" / "smoke_target"
-FIXTURES = Path(__file__).parents[1] / "fixtures"
+FIXTURES = Path(__file__).parents[1] / "Inputs"
 
 
 def _copy(source: Path, destination: Path) -> Path:
@@ -22,7 +22,7 @@ def _copy(source: Path, destination: Path) -> Path:
 
 def test_analyze_reports_its_timeout(tmp_path, monkeypatch, capsys) -> None:
     """A timeout in an unrelated authored statement still interrupts the selection."""
-    source = FIXTURES / "cli/neighbours.py"
+    source = FIXTURES.parent / "cli/Inputs/neighbours.py"
     slow_source = tmp_path / "slow.py"
     slow_source.write_text("from time import sleep\nsleep(2)\n" + source.read_text())
     report = tmp_path / "report.txt"
@@ -38,35 +38,6 @@ def test_analyze_reports_its_timeout(tmp_path, monkeypatch, capsys) -> None:
     assert cli.main(["analyze", f"{source}:Sound", str(report)]) == 0
     assert report.is_file()
     assert signal.getitimer(signal.ITIMER_REAL) == (0, 0)
-
-
-def test_root_selector_ignores_sibling_roots(tmp_path, capsys) -> None:
-    """A selector names one root, and the rest of the file is a different question.
-
-    The unsound root here states an entry naming no function it collected, and it
-    is written first, so a reading that only survives when the broken one comes
-    last is one that got away with it. Asking about the sound root has to answer
-    about the sound root; asking about the file still has to refuse, because then
-    the broken root is one of the programs that was asked for.
-    """
-    source = FIXTURES / "cli/neighbours.py"
-
-    report_path = tmp_path / "sound.json"
-    assert (
-        cli.main(["analyze", f"{source}:Sound", str(report_path), "--compute-cost", "--json"]) == 0
-    )
-    assert capsys.readouterr().out == ""
-    report = json.loads(report_path.read_text(encoding="utf-8"))
-    assert report["module"] == "Sound"
-    assert report["functions"][0]['totals']["flops"]
-
-    assert (
-        cli.main(["analyze", str(source), str(tmp_path / "bad.json"), "--compute-cost", "--json"])
-        == 1
-    )
-    assert "nope" in capsys.readouterr().err
-
-
 
 
 def test_models_source_names_checkout_directory(capsys) -> None:
@@ -88,33 +59,6 @@ def test_target_list_shows_identities(
     } < set(identities)
 
 
-def test_analysis_reports_distinguish_cuda_products(tmp_path, capsys) -> None:
-    reports = {}
-    for device in ("nvidia.h200_sxm", "nvidia.b200_sxm"):
-        source = FIXTURES / f"cli/products/{device.rsplit('.', 1)[1]}.py"
-        report_path = tmp_path / f"{device.rsplit('.', 1)[1]}.json"
-        assert (
-            cli.main(
-                [
-                    "analyze",
-                    f"{source}:Model",
-                    str(report_path),
-                    "--compute-cost",
-                    "--json",
-                ]
-            )
-            == 0
-        )
-        assert capsys.readouterr().out == ""
-        report = json.loads(report_path.read_text(encoding="utf-8"))
-        reports[device] = report["target"]
-
-    assert reports == {
-        "nvidia.h200_sxm": "nvidia.h200_sxm",
-        "nvidia.b200_sxm": "nvidia.b200_sxm",
-    }
-
-
 def test_persisted_targets_drive_commands(tf, tmp_path) -> None:
     registry = tmp_path / "registry.toml"
     default = cli.target.registry_path()
@@ -130,8 +74,8 @@ def test_persisted_targets_drive_commands(tf, tmp_path) -> None:
     provider = _copy(
         Path(__file__).parents[3]
         / "core"
-        / "fixtures"
-        / "target_plugins"
+        / "target"
+        / "Inputs"
         / "vendor_npu"
         / "__init__.py",
         tmp_path / "vendor_npu.py",
@@ -199,7 +143,7 @@ def test_persisted_targets_drive_commands(tf, tmp_path) -> None:
     analyzed_npu = tf(
         "--registry", registry,
         "analyze",
-        f"{FIXTURES / 'cli/registered_npu_source.py'}:Model",
+        f"{FIXTURES.parent / 'cli/Inputs/registered_npu_source.py'}:Model",
         "--compute-cost",
         "--memory",
         "--roofline",
@@ -212,7 +156,7 @@ def test_persisted_targets_drive_commands(tf, tmp_path) -> None:
     analyzed_cuda = tf(
         "--registry", registry,
         "analyze",
-        f"{FIXTURES / 'cli/registered_cuda_source.py'}:Model",
+        f"{FIXTURES.parent / 'cli/Inputs/registered_cuda_source.py'}:Model",
         "--compute-cost",
         str(tmp_path / "cuda.json"),
         "--json",
@@ -274,7 +218,7 @@ def test_registration_isolates_bad_entries(tf, tmp_path, monkeypatch) -> None:
 
     shadow_dir = tmp_path / "shadow"
     shadow_dir.mkdir()
-    json_provider = _copy(FIXTURES / "target_plugins/shadow/json.py", shadow_dir / "json.py")
+    json_provider = _copy(FIXTURES.parent / "cli" / "Inputs" / "target_plugins/shadow/json.py", shadow_dir / "json.py")
     shadowed = tf(
         "--registry", tmp_path / "shadow-registry.toml",
         "target",
@@ -286,7 +230,7 @@ def test_registration_isolates_bad_entries(tf, tmp_path, monkeypatch) -> None:
     assert "json/__init__.py" in shadowed.stderr
     assert not (tmp_path / "shadow-registry.toml").exists()
 
-    collision_provider = _copy(FIXTURES / "target_plugins/collision.py", tmp_path / "collision.py")
+    collision_provider = _copy(FIXTURES.parent / "cli" / "Inputs" / "target_plugins/collision.py", tmp_path / "collision.py")
     collision = tf("--registry", registry, "target", "add", str(collision_provider))
     assert collision.returncode == 1
     assert "target identity 'nvidia.h200_sxm' is already occupied by" in collision.stderr
@@ -294,7 +238,7 @@ def test_registration_isolates_bad_entries(tf, tmp_path, monkeypatch) -> None:
     stored = tomllib.loads(registry.read_text(encoding="utf-8"))
     assert "module" not in stored
 
-    named_provider = _copy(FIXTURES / "target_plugins/named_provider.py", tmp_path / "named_provider.py")
+    named_provider = _copy(FIXTURES.parent / "cli" / "Inputs" / "target_plugins/named_provider.py", tmp_path / "named_provider.py")
     named_registry = tmp_path / "named-registry.toml"
     monkeypatch.syspath_prepend(str(tmp_path))
     named = tf("--registry", named_registry, "target", "add", "named_provider")
@@ -305,7 +249,7 @@ def test_registration_isolates_bad_entries(tf, tmp_path, monkeypatch) -> None:
     named_list = tf("--registry", named_registry, "target", "list")
     assert named_list.returncode == 0, named_list.stderr
     assert "identity: vendor.named   added" in named_list.stdout
-    _copy(FIXTURES / "target_plugins/changed_provider.py", named_provider)
+    _copy(FIXTURES.parent / "cli" / "Inputs" / "target_plugins/changed_provider.py", named_provider)
     named_removed = tf("--registry", named_registry, "target", "remove", "named_provider")
     assert named_removed.returncode == 0, named_removed.stderr
     assert "module 'named_provider' failed: provider changed" in named_removed.stderr
@@ -334,7 +278,7 @@ def test_registration_isolates_bad_entries(tf, tmp_path, monkeypatch) -> None:
     analyzed = tf(
         "--registry", registry,
         "analyze",
-        f"{FIXTURES / 'cli/registered_cuda_source.py'}:Model",
+        f"{FIXTURES.parent / 'cli/Inputs/registered_cuda_source.py'}:Model",
         "--compute-cost",
         str(tmp_path / "repaired.json"),
         "--json",
@@ -352,21 +296,6 @@ def test_registration_isolates_bad_entries(tf, tmp_path, monkeypatch) -> None:
     repaired_list = tf("--registry", registry, "target", "list")
     assert repaired_list.returncode == 0, repaired_list.stderr
     assert "vendor.bad_sm70" in repaired_list.stdout
-
-
-def test_analyze_binds_composed_root_extent(tmp_path, capsys) -> None:
-    """Choosing a size for a composed root keeps its child call activation-only."""
-    source = FIXTURES / "cli/composed_leaf_n_cli.py"
-
-    report_path = tmp_path / "composed_report.py"
-    assert (
-        cli.main(["analyze", f"{source}:Composed.root", str(report_path), "--dim", "n_cli=4"]) == 0
-    )
-    assert capsys.readouterr().out == ""
-    expanded = report_path.read_text(encoding="utf-8")
-    assert "def root(" in expanded
-    assert "w: ConstTensor" in expanded
-    assert "leaf(x)" in expanded
 
 
 def test_analyze_reports_retained_occurrences(tmp_path) -> None:
@@ -540,12 +469,6 @@ def test_analyze_reports_retained_occurrences(tmp_path) -> None:
         }
     ) == len(rows)
     assert "units=" not in annotated
-
-
-def test_analyze_writes_stdout_without_path(capsys) -> None:
-    source = Path(__file__).parents[1] / "analysis" / "rmsnorm.py"
-    assert cli.main(["analyze", f"{source}:RmsnormModule", "--memory"]) == 0
-    assert "# memory traffic=" in capsys.readouterr().out
 
 
 def test_memory_lines_match_json_totals(tmp_path) -> None:

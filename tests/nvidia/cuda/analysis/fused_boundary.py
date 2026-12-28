@@ -6,6 +6,11 @@
 # RUN: json_facts %t.analysis3.json | filecheck %s --check-prefix=CASE2 --match-full-lines
 # RUN: tilefoundry analyze %s:Inner.scale %t.analysis4.json --compute-cost --memory --roofline --performance --json
 # RUN: json_facts %t.analysis4.json | filecheck %s --check-prefix=CASE3 --match-full-lines
+# RUN: json_facts %t.analysis2.json --key /source | filecheck %s --check-prefix=SCOPES
+
+# SCOPES: def stage(
+# SCOPES:     with {{.*}}:
+# SCOPES-NEXT:         with Mesh(("thread",), layout=(32,)
 
 # CASE0: $.functions[0].function_records.memory.peaks length = 3
 # CASE0: $.functions[0].function_records.memory.peaks[0].memory_level = "gmem"

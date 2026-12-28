@@ -9,7 +9,7 @@ import torch
 import tilefoundry
 from tilefoundry import cli
 
-FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "scaffold"
+FIXTURES = Path(__file__).with_name("Inputs")
 
 CASES = ("hir_moe", "hir_layers", "tir_launches", "tir_dispatch")
 

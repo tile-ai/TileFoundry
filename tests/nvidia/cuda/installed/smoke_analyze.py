@@ -8,7 +8,7 @@ from pathlib import Path
 
 from tests.core.installed._analyze import check_usage_error
 
-FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
+FIXTURES = Path(__file__).resolve().parents[1] / "Inputs"
 
 
 def test_analyze_logical_root(tf, cmine, tmp_path) -> None:

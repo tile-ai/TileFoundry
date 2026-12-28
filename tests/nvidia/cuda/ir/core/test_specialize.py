@@ -7,7 +7,7 @@ from tilefoundry.interfaces import valuation
 
 
 def test_bound_dims_distinguish_identical_signatures() -> None:
-    path = Path(__file__).with_name("body_only_loop_dimension.py")
+    path = Path(__file__).with_name("Inputs") / "body_only_loop_dimension.py"
     module = cli.load_authored_ir(f"{path}:_LoopOnly")
     entry = module.entry_function()
     for extent in (8, 512):

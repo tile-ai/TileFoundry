@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import isl
 import pytest
 
-from tilefoundry import analysis, cli
-from tilefoundry.ir import core, expr
+from tilefoundry import analysis
+from tilefoundry.ir import core, expr, types
 
-INVARIANT_REUSE = f"{Path(__file__).parents[1] / 'analysis/hand_checked.py'}:InvariantReuse"
+
+def _buffer():
+    shape = (4,)
+    return expr.Var("buffer", type=types.TensorType(
+        shape, expr.DType.bf16, types.Layout(shape), expr.StorageKind.GMEM
+    ))
 
 
 @pytest.mark.parametrize("counted_precision", tuple(analysis.Precision))
@@ -21,7 +24,7 @@ def test_uncounted_boundary_lowers_precision(
     counted_precision: analysis.Precision,
     missing_precision: analysis.Precision,
 ) -> None:
-    buffer = cli.load_authored_ir(INVARIANT_REUSE).entry_function().params[0]
+    buffer = _buffer()
     uncounted = analysis.ReachedAddresses(
         target=core.SSAValue(buffer),
         output_index=0,
@@ -59,7 +62,7 @@ def test_tuple_output_footprints_add(
     left: analysis.Precision,
     right: analysis.Precision,
 ) -> None:
-    buffer = cli.load_authored_ir(INVARIANT_REUSE).entry_function().params[0]
+    buffer = _buffer()
     addresses = isl.set("{ [i] : 0 <= i < 4 }")
     reached = tuple(
         analysis.ReachedAddresses(

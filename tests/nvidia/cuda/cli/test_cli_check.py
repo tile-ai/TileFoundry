@@ -474,7 +474,7 @@ def test_nested_child_reads_own_checkpoint(routing, tmp_path) -> None:
     Reaching `router.routing` reads `router.w_router`: the checkpoint holds
     that one tensor and none of the eight the block around it declares.
     """
-    source = Path(__file__).parents[1] / "fixtures/cli/nested_checkpoint.py"
+    source = Path(__file__).parents[1] / "cli/Inputs/nested_checkpoint.py"
     save_file(
         {"router.w_router": load_file(str(routing["dir"] / "model.safetensors"))["w_router"]},
         str(tmp_path / "model.safetensors"),
@@ -498,7 +498,7 @@ def test_nested_child_reads_own_checkpoint(routing, tmp_path) -> None:
 
 def test_check_binds_composed_root_extent(capsys) -> None:
     """Binding an extent must not turn the child call back into an exact one."""
-    source = Path(__file__).parents[1] / "fixtures/cli/composed_leaf_n_check.py"
+    source = Path(__file__).parents[1] / "cli/Inputs/composed_leaf_n_check.py"
     assert (
         cli.main(
             [

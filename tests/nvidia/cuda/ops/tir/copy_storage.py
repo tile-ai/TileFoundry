@@ -9,7 +9,7 @@ The misaligned windows begin 4 or 8 bytes into an aligned row.
 
 from __future__ import annotations
 
-from tests.core.fixtures.tir.layouts import split_pairs, split_rows, split_short_rows
+from tests.core.ir.Inputs.layouts import split_pairs, split_rows, split_short_rows
 from tilefoundry.dsl import *
 from tilefoundry.target import cpu
 from tilefoundry_nvidia import cuda

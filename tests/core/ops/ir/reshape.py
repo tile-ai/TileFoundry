@@ -10,7 +10,6 @@
 # COMMUTE: # [[TYPE]]{{$}}
 
 # RUN: tilefoundry analyze %s:TestViewReshapeDerivesCOrderCompact0 | filecheck %s --check-prefix=LAYOUT0
-# RUN: tilefoundry analyze %s:TestViewReshapeDerivesCOrderCompact1 | filecheck %s --check-prefix=LAYOUT1
 # RUN: tilefoundry analyze %s:TestViewReshapeDerivesCOrderWindowUnitAxes0 | filecheck %s --check-prefix=LAYOUT2
 # RUN: tilefoundry analyze %s:TestViewReshapeDerivesCOrderWindowUnitAxes1 | filecheck %s --check-prefix=LAYOUT3
 # RUN: tilefoundry analyze %s:TestNoncontiguousReshapeUsesDefaultStrides0 | filecheck %s --check-prefix=LAYOUT4
@@ -21,9 +20,6 @@
 # LAYOUT0: result =
 # LAYOUT0: # Tensor[(8, 16), "{{[^"\n]+}}"{{(?:, "[^"]+")?}}]{{$}}
 # LAYOUT0-NEXT: return result
-# LAYOUT1: result =
-# LAYOUT1: # Tensor[(8, 16), "{{[^"\n]+}}"{{(?:, "[^"]+")?}}]{{$}}
-# LAYOUT1-NEXT: return result
 # LAYOUT2: result =
 # LAYOUT2: # Tensor[(64, 576), "{{[^"\n]+}}"{{(?:, "[^"]+")?}}]{{$}}
 # LAYOUT2-NEXT: return result
@@ -101,15 +97,6 @@ class DynamicAxisInferredValueReference:
 
 @module(entry='run', target=cpu.Target())
 class TestViewReshapeDerivesCOrderCompact0:
-
-    @func
-    def run(x0: Tensor[(16, 8), 'f32']):
-        result = tf.reshape(x0, new_shape=(8, 16))
-        return result
-
-
-@module(entry='run', target=cpu.Target())
-class TestViewReshapeDerivesCOrderCompact1:
 
     @func
     def run(x0: Tensor[(16, 8), 'f32']):

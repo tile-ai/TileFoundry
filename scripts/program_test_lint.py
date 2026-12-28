@@ -13,7 +13,7 @@ from io import StringIO
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-EXCLUDED = {"fixtures", "Inputs", "models", "installed"}
+EXCLUDED = {"Inputs", "models", "installed"}
 RUN = re.compile(r"^\s*# RUN:\s*(.*)$", re.MULTILINE)
 GUIDANCE = (
     "Can a DSL program show this behavior? Write a program with RUN/CHECK. "
@@ -38,10 +38,10 @@ def is_program(path: Path) -> bool:
 
 @cache
 def program_names() -> frozenset[str]:
-    """Names of programs already migrated or still living in fixture directories."""
+    """Names of programs and Python inputs shared by program tests."""
     return frozenset(
         path.name for path in (ROOT / "tests").rglob("*.py")
-        if is_program(path) or ("fixtures" in path.parts and path.name != "__init__.py")
+        if is_program(path) or ("Inputs" in path.parts and path.name != "__init__.py")
     )
 
 
@@ -97,7 +97,7 @@ def program_findings(text: str) -> list[tuple[int, str]]:
     runs = RUN.findall(text)
     if not runs:
         findings.append((1, "program has no RUN directive"))
-    if not checks and not any(re.search(r"(?:^|\|)\s*(?:(?:build|canonical|evaluate|execute|gradients|roundtrip|verify)\b|emit\b[^|]*\s--contracts\b)", run) for run in runs):
+    if not checks and not any(re.search(r"(?:^|\|)\s*(?:(?:build|canonical|diff|evaluate|execute|gradients|roundtrip|verify)\b|emit\b[^|]*\s--contracts\b)", run) for run in runs):
         findings.append((1, "RUN must check output with CHECK or a self-checking common function"))
     return findings
 

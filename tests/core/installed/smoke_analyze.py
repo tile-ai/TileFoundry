@@ -6,7 +6,7 @@ from pathlib import Path
 
 from tests.core.installed._analyze import check_usage_error
 
-FIXTURES = Path(__file__).parents[1] / "fixtures"
+FIXTURES = Path(__file__).parents[1] / "Inputs"
 
 
 def test_analyze_usage_error_prints_usage(tf) -> None:
@@ -18,7 +18,7 @@ def test_analyze_usage_error_prints_usage(tf) -> None:
 
 
 def test_analyze_names_missing_sibling_directory(tf, tmp_path) -> None:
-    source = FIXTURES / "cli/missing_sibling/runtime_model.py"
+    source = FIXTURES.parent / "cli/Inputs/missing_sibling/runtime_model.py"
 
     done = tf("analyze", str(source), str(tmp_path / "missing.py"), "--memory")
     assert done.returncode == 1
@@ -30,7 +30,7 @@ def test_analyze_names_missing_sibling_directory(tf, tmp_path) -> None:
 def test_analyze_refuses_duplicate_dim(tf, tmp_path) -> None:
     done = tf(
         "analyze",
-        str(FIXTURES / "cli/empty.py"),
+        str(FIXTURES.parent / "cli/Inputs/empty.py"),
         str(tmp_path / "duplicate.py"),
         "--dim=ctx_len=8",
         "--dim=ctx_len=512",

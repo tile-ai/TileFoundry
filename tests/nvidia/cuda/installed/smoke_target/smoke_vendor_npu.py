@@ -10,11 +10,11 @@ from pathlib import Path
 def _vendor_npu_model(tmp_path: Path) -> Path:
     provider = tmp_path / "vendor_npu"
     provider_fixture = (
-        Path(__file__).parents[4] / "core" / "fixtures" / "target_plugins" / "vendor_npu"
+        Path(__file__).parents[4] / "core" / "target" / "Inputs" / "vendor_npu"
     )
     shutil.copytree(provider_fixture, provider)
     model = tmp_path / "vendor_npu_model.py"
-    shutil.copyfile(Path(__file__).parents[2] / "fixtures/cli/vendor_npu/model.py", model)
+    shutil.copyfile(Path(__file__).parents[2] / "cli/Inputs/vendor_npu/model.py", model)
     return model
 
 

@@ -1,4 +1,4 @@
-from tests.nvidia.cuda.fixtures.shapes.scaled_modules import NestedScaledMiddle, ScaledChild
+from tests.nvidia.cuda.parser.Inputs.scaled_modules import NestedScaledMiddle, ScaledChild
 from tilefoundry.dsl import *
 from tilefoundry_nvidia import cuda
 

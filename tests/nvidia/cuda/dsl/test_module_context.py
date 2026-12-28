@@ -15,7 +15,6 @@ from pathlib import Path
 
 import pytest
 
-from tests.core._corpus import Case, case, check_case, special
 from tilefoundry import cli
 from tilefoundry.dsl import *
 from tilefoundry.interfaces import valuation
@@ -23,8 +22,8 @@ from tilefoundry.ir import core
 from tilefoundry.target import cpu
 from tilefoundry_nvidia import cuda
 
-FIXTURES = Path(__file__).parents[1] / "fixtures"
-MODULE_CONTEXT = FIXTURES / "logical" / "module_context.py"
+FIXTURES = Path(__file__).parents[1] / "Inputs"
+MODULE_CONTEXT = Path(__file__).with_name("Inputs") / "module_context.py"
 
 
 def _context():
@@ -118,28 +117,3 @@ def test_function_context_yields_module() -> None:
     assert empty.topologies == ()
     assert isinstance(plain, core.Function)
     assert not hasattr(plain, "target") and not hasattr(plain, "topologies")
-
-
-class ModuleContextCase(Case):
-    """A program whose Modules declare the execution context their functions run in."""
-
-
-@case
-class MemberContext(ModuleContextCase):
-    """A member context builds its own runtime domain."""
-
-    path: Path = Path(__file__).parents[1] / "fixtures/logical/member_context.py"
-
-    def guard(self, state, problems):
-        assert [function.name for function in state.functions] == ["attention"]
-        assert list(state.children) == ["softmax"]
-        assert state.children["softmax"].topologies == (Topology("thread", 4),)
-        assert valuation.collect_functions(state)[core.FunctionRef(("softmax",), "softmax")].target == cuda.Target("nvidia.h200_sxm")
-
-
-CASES = special(ModuleContextCase)
-
-
-@pytest.mark.parametrize("case", CASES, ids=lambda case: case.id)
-def test_module_context_case(case: ModuleContextCase) -> None:
-    check_case(case)

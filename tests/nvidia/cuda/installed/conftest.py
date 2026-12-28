@@ -19,7 +19,7 @@ from tests.core.installed.conftest import (
 @pytest.fixture
 def cmine() -> Path:
     """The corpus' unplaced matmul followed by RMS norm."""
-    return REPO / "tests" / "nvidia" / "cuda" / "fixtures" / "logical" / "matmul_rms_norm.py"
+    return REPO / "tests" / "nvidia" / "cuda" / "Inputs" / "logical" / "matmul_rms_norm.py"
 
 
 @pytest.fixture
@@ -28,7 +28,7 @@ def siblings(tmp_path) -> Callable[[str, str], Path]:
 
     def write(directory: str, name: str) -> Path:
         home = tmp_path / directory
-        source = REPO / "tests/nvidia/cuda/fixtures/cli/siblings" / name
+        source = REPO / "tests/nvidia/cuda/cli/Inputs/siblings" / name
         shutil.copytree(source, home)
         return home / "runtime_model.py"
 
@@ -71,4 +71,4 @@ def specialize_through_call() -> Path:
 
 
 def _fixture_path(category: str, name: str) -> Path:
-    return Path(__file__).parents[1] / "fixtures" / category / name
+    return Path(__file__).parents[1] / "Inputs" / category / name

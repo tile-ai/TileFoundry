@@ -1,14 +1,10 @@
 # RUN: tilefoundry analyze %s:TestBroadcastFallbackKeepsShardMismatch0 | filecheck %s --check-prefix=LAYOUT0
-# RUN: tilefoundry analyze %s:TestBroadcastFallbackKeepsShardMismatch1 | filecheck %s --check-prefix=LAYOUT1
 # RUN: tilefoundry analyze %s:TestLowerRankSplitRightAligns0 | filecheck %s --check-prefix=LAYOUT2
 # RUN: tilefoundry analyze %s:TestLowerRankSplitRightAligns1 | filecheck %s --check-prefix=LAYOUT3
 
 # LAYOUT0: result =
 # LAYOUT0: # Tensor[(1, 1, 16, 4, 128), "{{[^"\n]+}}"]{{$}}
 # LAYOUT0-NEXT: return result
-# LAYOUT1: result =
-# LAYOUT1: # Tensor[(1, 1, 16, 4, 128), "{{[^"\n]+}}"]{{$}}
-# LAYOUT1-NEXT: return result
 # LAYOUT2: result =
 # LAYOUT2: # Tensor[(4, 8), {{.*}}attrs=(S(1),),{{.*}}]{{$}}
 # LAYOUT2-NEXT: return result
@@ -194,15 +190,6 @@ class TestBroadcastFallbackKeepsShardMismatch2:
 
 @module(entry='run', target=cpu.Target())
 class TestBroadcastFallbackKeepsShardMismatch0:
-
-    @func
-    def run(x0: Tensor[(1, 1, 16, 1, 128), 'f32'], x1: Tensor[(1, 1, 16, 4, 128), 'f32']):
-        result = tf.mul(x0, x1)
-        return result
-
-
-@module(entry='run', target=cpu.Target())
-class TestBroadcastFallbackKeepsShardMismatch1:
 
     @func
     def run(x0: Tensor[(1, 1, 16, 1, 128), 'f32'], x1: Tensor[(1, 1, 16, 4, 128), 'f32']):

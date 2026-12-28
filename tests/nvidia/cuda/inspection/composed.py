@@ -9,7 +9,7 @@
 # CHECK-NEXT: {{v[0-9]+}} = second(x)
 # CHECK-NOT: .run(
 
-from tests.nvidia.cuda.fixtures.logical.hir_composition import Expert
+from tests.nvidia.cuda.Inputs.logical.hir_composition import Expert
 from tilefoundry.dsl import *
 from tilefoundry_nvidia import cuda
 

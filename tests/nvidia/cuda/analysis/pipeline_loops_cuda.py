@@ -94,7 +94,7 @@
 
 from dataclasses import replace
 
-from tests.core.fixtures.autodiff.pipeline_loops import OneLoop, TwoLoops
+from tests.core.autodiff.Inputs.pipeline_loops import OneLoop, TwoLoops
 from tilefoundry.dsl import Topology
 from tilefoundry_nvidia import cuda
 

@@ -1,19 +1,10 @@
-"""CPU instruction details and constraints against a text golden."""
+"""Schedule facts agree with the canonical text for this target."""
 
 from pathlib import Path
 
-import pytest
 
-from tests.core._corpus import case
-from tests.core.schedule._fixtures import FactsCase, check_facts_case
-
-
-@case
-class CpuFacts(FactsCase):
-    path: Path = Path(__file__).with_name("fixtures") / "cpu.facts.txt"
-    target: str = "cpu"
-
-
-@pytest.mark.parametrize("case", (CpuFacts(),), ids=lambda case: case.id)
-def test_facts_case(case, tmp_path, capsys):
-    check_facts_case(case, tmp_path, capsys)
+def test_facts_match_golden(tf, tmp_path):
+    out = tmp_path / "facts.txt"
+    result = tf("schedule", "facts", "--target", "cpu", str(out))
+    assert (result.returncode, result.stdout, result.stderr) == (0, "", "")
+    assert out.read_text() == (Path(__file__).with_name("Inputs") / "cpu.facts.txt").read_text()

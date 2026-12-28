@@ -1,19 +1,10 @@
-"""ANE instruction details and constraints against a text golden."""
+"""Schedule facts agree with the canonical text for this target."""
 
 from pathlib import Path
 
-import pytest
 
-from tests.core._corpus import case
-from tests.core.schedule._fixtures import FactsCase, check_facts_case
-
-
-@case
-class AneFacts(FactsCase):
-    path: Path = Path(__file__).parents[1] / "fixtures" / "ane.facts.txt"
-    target: str = "apple.m2_pro.ane"
-
-
-@pytest.mark.parametrize("case", (AneFacts(),), ids=lambda case: case.id)
-def test_facts_case(case, tmp_path, capsys):
-    check_facts_case(case, tmp_path, capsys)
+def test_facts_match_golden(tf, tmp_path):
+    out = tmp_path / "facts.txt"
+    result = tf("schedule", "facts", "--target", "apple.m2_pro.ane", str(out))
+    assert (result.returncode, result.stdout, result.stderr) == (0, "", "")
+    assert out.read_text() == (Path(__file__).with_name("Inputs") / "ane.facts.txt").read_text()

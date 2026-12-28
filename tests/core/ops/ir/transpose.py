@@ -1,14 +1,10 @@
 # RUN: tilefoundry analyze %s:TestTransposeWritesCompactResult0 | filecheck %s --check-prefix=LAYOUT0
-# RUN: tilefoundry analyze %s:TestTransposeWritesCompactResult1 | filecheck %s --check-prefix=LAYOUT1
 # RUN: tilefoundry analyze %s:TestFactorizedSplitReordersSubaxes0 | filecheck %s --check-prefix=LAYOUT2
 # RUN: tilefoundry analyze %s:TestTransposeDerivesFreshStrides0 | filecheck %s --check-prefix=LAYOUT3
 
 # LAYOUT0: result =
 # LAYOUT0: # {{Tensor\[\(8, 16\), "[^"\n]+"\]}}{{$}}
 # LAYOUT0-NEXT: return result
-# LAYOUT1: result =
-# LAYOUT1: # {{Tensor\[\(8, 16\), "[^"\n]+"\]}}{{$}}
-# LAYOUT1-NEXT: return result
 # LAYOUT2: result =
 # LAYOUT2: # Tensor[(2048, 4096), "{{[^"\n]+}}", ShardLayout( layout=Layout((2048, 128, 32), (4096, 32, 1)), attrs=(B(), S(1), B(), B()), mesh={{.*}})]{{$}}
 # LAYOUT2-NEXT: return result
@@ -24,15 +20,6 @@ from tilefoundry.target import cpu
 
 @module(entry='run', target=cpu.Target())
 class TestTransposeWritesCompactResult0:
-
-    @func
-    def run(x0: Tensor[(16, 8), 'bf16']):
-        result = tf.transpose(x0, perm=(1, 0))
-        return result
-
-
-@module(entry='run', target=cpu.Target())
-class TestTransposeWritesCompactResult1:
 
     @func
     def run(x0: Tensor[(16, 8), 'bf16']):

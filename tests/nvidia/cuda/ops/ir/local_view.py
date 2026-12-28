@@ -1,7 +1,7 @@
 # RUN: tilefoundry analyze %s:_LocalProgram.main %t.main.json --compute-cost --memory --json
 # RUN: json_facts %t.main.json | filecheck %s --check-prefix=STATIC --match-full-lines
 # RUN: json_facts %t.main.json --key /source | filecheck %s --check-prefix=STATIC-TYPE
-# RUN: tilefoundry analyze %s:_LocalProgram.symbolic %t.symbolic.json --compute-cost --memory --json --topology thread --dim n=8
+# RUN: tilefoundry analyze %s:_LocalProgram.symbolic %t.symbolic.json --compute-cost --memory --json --topology thread --dim n=12
 # RUN: json_facts %t.symbolic.json | filecheck %s --check-prefix=SYMBOLIC --match-full-lines
 # RUN: json_facts %t.symbolic.json --key /source | filecheck %s --check-prefix=SYMBOLIC-TYPE
 
@@ -34,7 +34,7 @@
 # SYMBOLIC: $.functions[0].calls[0].memory.topologies[1] = "thread"
 # SYMBOLIC: $.functions[0].calls[0].memory.traffic = {}
 # SYMBOLIC: $.topology = "thread"
-# SYMBOLIC-TYPE: tf.local({{.*}})  # Tensor[(2,), "f32", ShardLayout( layout=Layout((2,), (1,)), attrs=(V(),), mesh={{[a-z_][a-z0-9_]*}}, ), "rmem"]
+# SYMBOLIC-TYPE: tf.local({{.*}})  # Tensor[(3,), "f32", ShardLayout( layout=Layout((3,), (1,)), attrs=(V(),), mesh={{[a-z_][a-z0-9_]*}}, ), "rmem"]
 
 """A local view of a thread-sharded tensor, with a static and a symbolic extent."""
 

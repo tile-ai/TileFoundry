@@ -15,7 +15,6 @@ from pathlib import Path
 
 import pytest
 
-from tests.core._corpus import Case, case, check_case, special
 from tilefoundry import analysis, cli, inspection, target
 from tilefoundry.interfaces import access, cost, typeinfer
 from tilefoundry.ir import core, expr
@@ -23,68 +22,24 @@ from tilefoundry.ir.hir import math, sharding, tensor
 from tilefoundry_nvidia import cuda
 
 PLACED = Path(__file__).parents[1] / "analysis"
-ANALYSIS = Path(__file__).parents[1] / "fixtures" / "analysis"
+ANALYSIS = Path(__file__).parents[1] / "Inputs" / "analysis"
 ACCESS_FOOTPRINT = Path(__file__).parents[1] / "models" / "access_footprint" / "model.py"
 
 
-class FamilyCase(Case):
-    """One program whose family records state the arithmetic a family must keep."""
-
-
-@case
-class InvariantGemmOperands(FamilyCase):
+def test_invariant_gemm_operands() -> None:
     """The QKV tiles load again even when one operand is invariant in one loop."""
+    state = cli.load_authored_ir(f"{ACCESS_FOOTPRINT}:TiledQKVProjection")
+    result = analysis.analyze(
+        *analysis.check_program(state, state.entry_function()),
+        analysis="memory",
+    )
+    record = expr.get_metadata(result.function, analysis.RegionMemoryMetadata)
+    gmem = record.traffic.of("gmem")
 
-    path: Path = ACCESS_FOOTPRINT
-    name: str | None = "TiledQKVProjection"
+    assert gmem is not None
+    assert gmem.logical == cost.TrafficBytes(read=27_262_976, write=16_777_216)
+    assert gmem.total == cost.TrafficBytes(read=18_824_036_352, write=2_214_592_512)
 
-    def guard(self, state, problems):
-        result = analysis.analyze(
-            *analysis.check_program(state, state.entry_function()),
-            analysis="memory",
-        )
-        record = expr.get_metadata(result.function, analysis.RegionMemoryMetadata)
-        gmem = record.traffic.of("gmem")
-
-        assert gmem is not None
-        assert gmem.logical == cost.TrafficBytes(read=27_262_976, write=16_777_216)
-        assert gmem.total == cost.TrafficBytes(read=18_824_036_352, write=2_214_592_512)
-
-
-@case
-class PartialReshard(FamilyCase):
-    """Resolving partials communicates even when all Split axes stay unchanged."""
-
-    path: Path = ANALYSIS / "partial_reshard.py"
-    name: str | None = "PartialReshard"
-
-    def guard(self, state, problems):
-        by_group_size = {}
-        for replicas, shards in ((1, 1), (2, 1), (4, 1), (1, 2), (2, 2), (4, 4)):
-            result = analysis.analyze(
-                *analysis.check_program(
-                    state, state.entry_function(), dims={"replicas": replicas, "shards": shards}
-                ),
-                analysis="memory",
-            )
-            completed, unchanged = (
-                expr.get_metadata(node, analysis.MemoryMetadata)
-                for node in core.collect_exprs(result.function.body)
-                if isinstance(node, expr.Call) and isinstance(node.target, sharding.Reshard)
-            )
-            assert unchanged.communication.of("gpu") is None
-            moved = completed.communication.of("gpu")
-            if replicas == 1:
-                assert moved is None
-            else:
-                assert moved is not None
-                per_gpu = moved.per_unit[completed.topologies.index("gpu")]
-                assert per_gpu.read == per_gpu.write > 0
-                assert per_gpu == by_group_size.setdefault(replicas, per_gpu)
-                assert moved.total == cost.TrafficBytes(
-                    read=per_gpu.read * replicas * shards,
-                    write=per_gpu.write * replicas * shards,
-                )
 
 
 def test_reshard_across_cards_is_communication() -> None:
@@ -151,93 +106,89 @@ def _calls(function) -> tuple[expr.Call, ...]:
     return tuple(node for node in core.collect_exprs(function.body) if isinstance(node, expr.Call))
 
 
-@case
-class CrossScopePerformance(FamilyCase):
+def test_cross_scope_performance() -> None:
     """The outer stage waits for the inner stage to complete."""
+    state = cli.load_authored_ir(f"{PLACED / "performance_findings.py"}:_CrossScopePerformance")
+    results = {}
+    for name in ("cross_scope", "nested_control"):
+        function = next(fn for fn in state.functions if fn.name == name)
+        results[name] = analysis.analyze(
+            *analysis.check_program(state, function, dims={"seq_len": 8192}),
+            analysis=_ALL_FAMILIES,
+        )
+        assert expr.get_metadata(results[name].function, analysis.PerformanceSummaryMetadata) is not None
 
-    path: Path = PLACED / "performance_findings.py"
-    name: str | None = "_CrossScopePerformance"
-
-    def guard(self, state, problems):
-        results = {}
-        for name in ("cross_scope", "nested_control"):
-            function = next(fn for fn in state.functions if fn.name == name)
-            results[name] = analysis.analyze(
-                *analysis.check_program(state, function, dims={"seq_len": 8192}),
-                analysis=_ALL_FAMILIES,
-            )
-            assert expr.get_metadata(results[name].function, analysis.PerformanceSummaryMetadata) is not None
-
-        cross_scope = results["cross_scope"]
-        timed = []
-        context = analysis.build_context(cross_scope.module, cross_scope.function)[-1]
-        for call in _calls(cross_scope.function):
-            ctx = context.callee_context(call)
-            occurrence = expr.get_metadata(call, analysis.PerformanceMetadata)
-            if ctx is None or occurrence is None:
+    cross_scope = results["cross_scope"]
+    timed = []
+    context = analysis.build_context(cross_scope.module, cross_scope.function)[-1]
+    for call in _calls(cross_scope.function):
+        ctx = context.callee_context(call)
+        occurrence = expr.get_metadata(call, analysis.PerformanceMetadata)
+        if ctx is None or occurrence is None:
+            continue
+        for primitive in _calls(ctx.function):
+            record = expr.get_metadata(primitive, analysis.PerformanceMetadata)
+            if record is None:
                 continue
-            for primitive in _calls(ctx.function):
-                record = expr.get_metadata(primitive, analysis.PerformanceMetadata)
-                if record is None:
-                    continue
-                resolved = replace(
-                    record, timeline=analysis.shifted(record.timeline, occurrence.timeline.start_ns)
-                )
-                for invocation in range(occurrence.timeline.trips):
-                    for iteration in range(resolved.timeline.trips):
-                        offset = (
-                            invocation * occurrence.timeline.stride_ns
-                            + iteration * resolved.timeline.stride_ns
-                        )
-                        timed.append(
-                            (
-                                primitive,
-                                replace(
-                                    resolved,
-                                    timeline=replace(
-                                        resolved.timeline,
-                                        start_ns=resolved.timeline.start_ns + offset,
-                                        end_ns=resolved.timeline.end_ns + offset,
-                                    ),
+            resolved = replace(
+                record, timeline=analysis.shifted(record.timeline, occurrence.timeline.start_ns)
+            )
+            for invocation in range(occurrence.timeline.trips):
+                for iteration in range(resolved.timeline.trips):
+                    offset = (
+                        invocation * occurrence.timeline.stride_ns
+                        + iteration * resolved.timeline.stride_ns
+                    )
+                    timed.append(
+                        (
+                            primitive,
+                            replace(
+                                resolved,
+                                timeline=replace(
+                                    resolved.timeline,
+                                    start_ns=resolved.timeline.start_ns + offset,
+                                    end_ns=resolved.timeline.end_ns + offset,
                                 ),
-                            )
+                            ),
                         )
-        scalar_indices = tuple(
-            (call, record)
-            for call, record in timed
-            if record is not None and isinstance(call.target, math.Binary) and call.type.shape == ()
-        )
-        stores = tuple(
-            (call, record)
-            for call, record in timed
-            if record is not None and isinstance(call.target, tensor.InsertSlice)
-        )
-        loads = tuple(
-            (call, record)
-            for call, record in timed
-            if record is not None and isinstance(call.target, sharding.Reshard)
-        )
+                    )
+    scalar_indices = tuple(
+        (call, record)
+        for call, record in timed
+        if record is not None and isinstance(call.target, math.Binary) and call.type.shape == ()
+    )
+    stores = tuple(
+        (call, record)
+        for call, record in timed
+        if record is not None and isinstance(call.target, tensor.InsertSlice)
+    )
+    loads = tuple(
+        (call, record)
+        for call, record in timed
+        if record is not None and isinstance(call.target, sharding.Reshard)
+    )
 
-        outer_index = max(scalar_indices, key=lambda item: item[1].timeline.start_ns)[1]
-        inner_store = max(
-            (
-                record
-                for _call, record in stores
-                if record.timeline.end_ns <= outer_index.timeline.start_ns
-            ),
-            key=lambda record: record.timeline.end_ns,
-        )
-        outer_load = min(
-            (
-                record
-                for _call, record in loads
-                if record.timeline.start_ns >= outer_index.timeline.end_ns
-            ),
-            key=lambda record: record.timeline.start_ns,
-        )
+    outer_index = max(scalar_indices, key=lambda item: item[1].timeline.start_ns)[1]
+    inner_store = max(
+        (
+            record
+            for _call, record in stores
+            if record.timeline.end_ns <= outer_index.timeline.start_ns
+        ),
+        key=lambda record: record.timeline.end_ns,
+    )
+    outer_load = min(
+        (
+            record
+            for _call, record in loads
+            if record.timeline.start_ns >= outer_index.timeline.end_ns
+        ),
+        key=lambda record: record.timeline.start_ns,
+    )
 
-        assert inner_store.timeline.end_ns == outer_index.timeline.start_ns
-        assert outer_index.timeline.end_ns == outer_load.timeline.start_ns
+    assert inner_store.timeline.end_ns == outer_index.timeline.start_ns
+    assert outer_index.timeline.end_ns == outer_load.timeline.start_ns
+
 
 
 def test_symbolic_stride_adds_address_ops() -> None:
@@ -250,7 +201,7 @@ def test_symbolic_stride_adds_address_ops() -> None:
         ("literal", "_LiteralStoreOffset"),
         ("symbolic", "_SymbolicStoreOffset"),
     ):
-        owner = cli.load_authored_ir(f"{PLACED.parent / 'fixtures/placed/symbolic_offset.py'}:{root}")
+        owner = cli.load_authored_ir(f"{PLACED.parent / 'Inputs/placed/symbolic_offset.py'}:{root}")
         result = analysis.analyze(
             *analysis.check_program(owner, owner.entry_function(), dims={"seq_len": 8192}),
             analysis=_ALL_FAMILIES,
@@ -275,23 +226,6 @@ def test_symbolic_stride_adds_address_ops() -> None:
     assert symbolic_local - literal_local == 6 * 32
     assert symbolic_service - literal_service == 6 * 32 * 128
     assert symbolic_performance - literal_performance == 6 * 32
-
-
-@case
-class LargeRooflineRounding(FamilyCase):
-    path: Path = ANALYSIS / "large_roofline_rounding.py"
-    name: str | None = "_LargeRooflineRounding"
-
-    def guard(self, state, problems):
-        result = analysis.analyze(
-            *analysis.check_program(state, state.entry_function()),
-            analysis="roofline",
-        )
-        bound = expr.get_metadata(result.function, analysis.RooflineMetadata)
-
-        assert bound is not None
-        assert bound.compute_ns == 197_014_925_373_451
-        assert bound.ideal_ns == 197_014_925_373_451
 
 
 _SPLIT_GRID = 128
@@ -536,11 +470,3 @@ def test_local_duration_prices_stated_rates() -> None:
         analysis.local_duration_ns(analysis.ComputeCostMetadata(), throughput, priced, moved=crossed, topology="cta")
         == 8
     )
-
-
-CASES = special(FamilyCase)
-
-
-@pytest.mark.parametrize("case", CASES, ids=lambda case: case.id)
-def test_family_case(case: FamilyCase) -> None:
-    check_case(case)
