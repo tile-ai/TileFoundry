@@ -72,12 +72,12 @@ def shipped(installation: Path, tmp_path_factory) -> dict[str, str]:
 def mine(tmp_path) -> Path:
     """A two-file model of one's own, which the installation never shipped."""
     home = tmp_path / "mine"
-    shutil.copytree(REPO / "tests/core/fixtures/cli/mine", home)
+    shutil.copytree(REPO / "tests/core/cli/Inputs/mine", home)
     return home / "runtime_model.py"
 
 
 def _fixture_path(category: str, name: str) -> Path:
-    return REPO / "tests" / "core" / "fixtures" / category / name
+    return REPO / "tests" / "core" / "Inputs" / category / name
 
 
 @pytest.fixture(scope="module")

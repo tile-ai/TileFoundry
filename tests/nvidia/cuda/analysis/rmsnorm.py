@@ -1,5 +1,7 @@
+# RUN: tilefoundry analyze %s:RmsnormModule --memory | filecheck %s --check-prefix=STDOUT
 # RUN: roundtrip %s:RmsnormModule | filecheck %s --check-prefix=TOPOLOGY
 
+# STDOUT: # memory traffic=
 # TOPOLOGY: topologies=(Topology("cta", 1), Topology("thread", 192),)
 
 # RUN: as_script %s:RmsnormModule | filecheck %s --check-prefix=CANONICAL

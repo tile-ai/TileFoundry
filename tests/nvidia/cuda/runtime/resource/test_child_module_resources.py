@@ -16,14 +16,13 @@ import pytest
 import torch
 from safetensors.torch import load_file
 
-from tests.core._corpus import Case, case, check_case, special
 from tilefoundry import cli, runtime
 from tilefoundry.dsl import *
 from tilefoundry.interfaces import evaluator
 from tilefoundry.ir import core
 
-SCALED_MODULES = Path(__file__).parents[2] / "fixtures" / "shapes" / "scaled_modules.py"
-RUNTIME = Path(__file__).parents[2] / "fixtures" / "runtime"
+SCALED_MODULES = Path(__file__).parents[2] / "parser" / "Inputs" / "scaled_modules.py"
+RUNTIME = Path(__file__).parents[2] / "Inputs" / "runtime"
 
 
 class _Weights:
@@ -79,40 +78,29 @@ def test_converter_calls_staged_child(tmp_path) -> None:
     assert torch.equal(prepared["scaled.w"], torch.full((4,), 2.0))
 
 
-class ChildResourceCase(Case):
-    """A program whose reading fills each reached child's constants from its own place."""
-
-
-@case
-class SquaringConverter(ChildResourceCase):
+def test_squaring_converter() -> None:
     """A converter runs on the requested device, and what it produced stays there."""
+    state = cli.load_authored_ir(str(RUNTIME / "squaring_converter.py"))
+    staged: dict[str, object] = {}
+    reading = runtime.prepare_into(state, _Weights({"w": torch.full((4,), 3.0)}), "", staged, "meta")
 
-    path: Path = RUNTIME / "squaring_converter.py"
-
-    def guard(self, state, problems):
-        staged: dict[str, object] = {}
-        reading = runtime.prepare_into(state, _Weights({"w": torch.full((4,), 3.0)}), "", staged, "meta")
-
-        assert str(staged["w"].device) == "meta"
-        assert str(reading.resource.load("w").device) == "meta"
+    assert str(staged["w"].device) == "meta"
+    assert str(reading.resource.load("w").device) == "meta"
 
 
-@case
-class NestedSameNameEntries(ChildResourceCase):
+
+def test_nested_same_name_entries() -> None:
     """Nested same-name entries load weights from the current instance."""
+    state = cli.load_authored_ir(f"{SCALED_MODULES}:NestedScaledRoot")
+    root = state
+    middle = root.children["middle"]
+    leaf = middle.children["scaled"]
+    for owner in (root, middle, leaf):
+        assert owner.entry_function() is owner.lookup("run")
+    assert len({id(owner.entry_function()) for owner in (root, middle, leaf)}) == 3
+    loaded = root.load(runtime.DictResource({"middle.scaled.w": torch.full((4,), 2.0)}))
+    assert torch.equal(loaded.run(torch.ones(4)), torch.full((4,), 2.0))
 
-    path: Path = SCALED_MODULES
-    name: str | None = "NestedScaledRoot"
-
-    def guard(self, state, problems):
-        root = state
-        middle = root.children["middle"]
-        leaf = middle.children["scaled"]
-        for owner in (root, middle, leaf):
-            assert owner.entry_function() is owner.lookup("run")
-        assert len({id(owner.entry_function()) for owner in (root, middle, leaf)}) == 3
-        loaded = root.load(runtime.DictResource({"middle.scaled.w": torch.full((4,), 2.0)}))
-        assert torch.equal(loaded.run(torch.ones(4)), torch.full((4,), 2.0))
 
 
 def test_indexed_children_read_own_weights() -> None:
@@ -171,11 +159,3 @@ def test_runtime_twin_rejects_slot_mismatch(key, count, indexed) -> None:
     namespace = {key: children, "run": runtime.func(lambda self, x: x)}
     with pytest.raises(TypeError, match="children|layers|indexed|count"):
         runtime.module(StackedScaledParent)(type("WrongTwin", (), namespace))
-
-
-CASES = special(ChildResourceCase)
-
-
-@pytest.mark.parametrize("case", CASES, ids=lambda case: case.id)
-def test_child_resource_case(case: ChildResourceCase) -> None:
-    check_case(case)

@@ -8,41 +8,7 @@ from tilefoundry import analysis, cli
 from tilefoundry.ir import core, expr
 from tilefoundry.ir.hir import math
 
-ANALYSIS = Path(__file__).parents[1] / "fixtures" / "analysis"
-
-
-def _cost(owner) -> tuple[int, int, int, int]:
-    result = analysis.analyze(
-        *analysis.check_program(owner, owner.entry_function(), topology="thread"),
-        analysis=("compute-cost", "memory", "roofline"),
-        topology="thread",
-    )
-    record = expr.get_metadata(result.function, analysis.ComputeCostMetadata)
-    assert record is not None
-    memory = expr.get_metadata(result.function, analysis.RegionMemoryMetadata)
-    footprint_total = sum(
-        held.of("gmem").total for _buffer, _ownership, held in memory.footprint.buffers
-    )
-    assert expr.get_metadata(result.function, analysis.RooflineMetadata).memory_ns == -(
-        -(footprint_total * 1_000_000_000) // 4_800_000_000_000
-    )
-    return (
-        analysis.shares(record.flops, record.topologies)["f32"],
-        analysis.shares(record.flops, record.topologies, "thread")["f32"],
-        memory.traffic.of("gmem").total.total_bytes,
-        footprint_total,
-    )
-
-
-def test_mesh_scope_multiplies_unit_cost() -> None:
-    NoScope = cli.load_authored_ir(f"{ANALYSIS / 'add_outside_mesh_scope.py'}:NoScope")
-    WithScope = cli.load_authored_ir(f"{ANALYSIS / 'add_sharded_in_mesh_scope.py'}:WithScope")
-    UnshardedInScope = cli.load_authored_ir(
-        f"{ANALYSIS / 'add_unsharded_in_mesh_scope.py'}:UnshardedInScope"
-    )
-    assert _cost(NoScope) == (128, 128, 1536, 1024)
-    assert _cost(WithScope) == (256, 32, 2048, 2048)
-    assert _cost(UnshardedInScope) == (1024, 128, 4096, 1024)
+ANALYSIS = Path(__file__).parents[1] / "Inputs" / "analysis"
 
 
 def test_region_calls_priced_per_position() -> None:

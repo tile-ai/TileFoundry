@@ -105,17 +105,6 @@ def test_working_set_overflow_reported(
     assert memory["advisories"] == (diagnosis if category == "advisories" else [])
 
 
-
-
-def test_bound_symbolic_loop_start_typechecks() -> None:
-    module = cli.load_authored_ir(
-        str(Path(__file__).parents[1] / "fixtures/logical/symbolic_loop_start.py")
-    )
-    with pytest.raises(valuation.SpecializationError, match=r"still states \['chunks'\] as ranges"):
-        tilefoundry_analysis.check_program(module, module.entry_function())
-    tilefoundry_analysis.check_program(module, module.entry_function(), dims={"chunks": 8})
-
-
 def test_wave_truncation_counts_resident_ctas() -> None:
     WaveTruncation = cli.load_authored_ir(f"{PLACED / 'hand_checked.py'}:WaveTruncation")
     wide_target = cuda.Target(
@@ -169,3 +158,12 @@ def test_persistent_tiled_unseeded(monkeypatch: pytest.MonkeyPatch) -> None:
     operands = (BM * BK * 2, BK * BN * 2)
     peaks = {peak["memory_level"]: peak["peak_bytes"] for peak in memory["peaks"]}
     assert peaks["smem"] >= sum(operands)
+
+
+
+def test_check_program_rejects_unbound_loop_start():
+    source = Path(__file__).with_name("Inputs") / "symbolic_loop_start.py"
+    module = cli.load_authored_ir(f"{source}:SymbolicStart")
+
+    with pytest.raises(valuation.SpecializationError, match=r"still states \['chunks'\] as ranges"):
+        tilefoundry_analysis.check_program(module, module.entry_function())

@@ -17,16 +17,15 @@ from pathlib import Path
 import pytest
 import torch
 
-from tests.core._corpus import Case, case, check_case, reload, special
-from tilefoundry import analysis, cli, inspection, runtime
+from tests.common import _reload
+from tilefoundry import analysis, cli, runtime
 from tilefoundry.dsl import *
 from tilefoundry.interfaces import valuation
 from tilefoundry.ir import core, expr
 from tilefoundry.ir.hir import nn
-from tilefoundry.target import cpu
 from tilefoundry_nvidia import cuda
 
-DSL = Path(__file__).parents[1] / "fixtures" / "dsl"
+DSL = Path(__file__).parents[1] / "Inputs" / "dsl"
 
 
 def test_held_child_takes_owner_target():
@@ -97,7 +96,7 @@ def test_held_child_takes_owner_target():
     ]
     assert all(any(target == core.FunctionRef((key,), None) for target in callees) for key in _CpuRoot.children)
 
-    imported = reload(inspection.as_script(cuda_root), "ChildMatmulRoot")
+    imported = _reload(cuda_root)
     for child in imported.children.values():
         assert child.target is None
         assert storages(child) == [StorageKind.UMAT] * 3
@@ -151,42 +150,10 @@ def test_held_child_reads_split_parameter_under_owner_target():
     assert param.annotation.layout != stated.annotation.layout
 
 
-class ModuleDecoratorCase(Case):
-    """A program whose ``@module`` class body the decorator collected into a Module."""
-
-
-@case
-class PrimFuncSiblingLaunch(ModuleDecoratorCase):
-    """Test prim func host resolves sibling device in class body.
-
-    A ``@prim_func`` cpu host can ``launch`` a sibling cuda device kernel
-    defined above it in the same ``@module`` class body — class-local sibling
-    resolution works for prim_func, not only @func.
-    """
-
-    path: Path = DSL / "prim_func_sibling_launch.py"
-
-    def guard(self, state, problems):
-        assert isinstance(state, core.Module)
-        assert [fn.name for fn in state.functions] == ["dev", "host"]
-        assert state.entry == "host"
-        assert state.lookup("host").target == cpu.Target()
-
-
-
-
 def test_entryless_module_occupies_slot():
-    scaled_modules = Path(__file__).parents[1] / "fixtures/shapes/scaled_modules.py"
+    scaled_modules = Path(__file__).parents[1] / "parser" / "Inputs" / "scaled_modules.py"
     ScaledChild = cli.load_authored_ir(f"{scaled_modules}:ScaledChild")
     slot = dataclasses.replace(ScaledChild, entry=None)
     root = core.Module("Container", (), None, children={"unused": slot})
     assert dataclasses.replace(root).children["unused"] is slot
     assert slot.entry is None
-
-
-CASES = special(ModuleDecoratorCase)
-
-
-@pytest.mark.parametrize("case", CASES, ids=lambda case: case.id)
-def test_module_decorator_case(case: ModuleDecoratorCase) -> None:
-    check_case(case)

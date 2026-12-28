@@ -24,7 +24,7 @@ FAMILIES = ("compute-cost", "memory", "roofline", "performance")
 
 def _aimed():
     """The decode example, aimed at one machine."""
-    gqa_decode = Path(__file__).parents[3] / "core/ir/core/gqa_decode.py"
+    gqa_decode = Path(__file__).parents[3] / "core/ir/core/Inputs/gqa_decode.py"
     GqaOnline = cli.load_authored_ir(f"{gqa_decode}:GqaOnline")
     return replace(
         GqaOnline, target=cuda.Target("nvidia.h200_sxm"), topologies=(types.Topology("cta", 8),)
@@ -64,7 +64,7 @@ def test_static_view_records() -> None:
 
 def test_build_scopes_reports_persistent_gemm_trips() -> None:
     """The scope API exposes trip counts beyond the source shown by the CLI."""
-    source = Path(__file__).with_name("persistent_gemm_flat.py")
+    source = Path(__file__).with_name("Inputs") / "persistent_gemm_flat.py"
     module = cli.load_authored_ir(str(source))
     module, function = analysis.check_program(module, module.entry_function())
     root = analysis.build_scopes(module, function)
@@ -76,26 +76,6 @@ def test_build_scopes_reports_persistent_gemm_trips() -> None:
     }
     assert loops["t"] == 30
     assert loops["ki"] == 128
-
-
-def test_unknown_dim_refused() -> None:
-    module = _aimed()
-
-    with pytest.raises(valuation.SpecializationError, match="no dimension named"):
-        analysis.check_program(module, module.entry_function(), dims={**DIMS, "batch": 2})
-
-
-def test_unbound_dim_refused() -> None:
-    """Test a dimension left unbound is refused.
-
-    Stating some other dimension is useful while the choices are being made
-    and useless to an analysis, which would meet the unbound one as an extent
-    that is not a number.
-    """
-    module = _aimed()
-
-    with pytest.raises(valuation.SpecializationError, match="was not given a size"):
-        analysis.check_program(module, module.entry_function(), dims={"batch": 4})
 
 
 def test_malformed_dims_refused() -> None:

@@ -1,5 +1,7 @@
 # RUN: canonical %s
 # RUN: verify %s
+# RUN: not build %s 2>&1 | filecheck %s --check-prefix=HOST
+# HOST: ValueError: {{.*}}no Launch states geometry for
 
 from __future__ import annotations
 

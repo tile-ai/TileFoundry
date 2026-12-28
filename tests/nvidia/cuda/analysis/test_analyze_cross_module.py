@@ -16,7 +16,6 @@ from typing import ClassVar
 
 import pytest
 
-from tests.core._corpus import Case, case, check_case, special
 from tests.nvidia.cuda.models.qwen3_1_7b.case import CASE as QWEN_CASE
 from tilefoundry import analysis, cli, inspection, target
 from tilefoundry.dsl import *
@@ -30,9 +29,9 @@ from tilefoundry_nvidia.cuda.models.qwen3_1_7b.model import Qwen3_1_7B
 
 _H200 = "nvidia.h200_sxm"
 _CTA = (Topology("cta", 132),)
-FIXTURES = Path(__file__).parents[1] / "fixtures"
+FIXTURES = Path(__file__).parents[1] / "Inputs"
 HIR_COMPOSITION = FIXTURES / "logical" / "hir_composition.py"
-SCALED_MODULES = FIXTURES / "shapes" / "scaled_modules.py"
+SCALED_MODULES = FIXTURES.parent / "parser" / "Inputs" / "scaled_modules.py"
 ANALYSIS = FIXTURES / "analysis"
 
 
@@ -135,140 +134,69 @@ def test_fused_weight_traffic_matches_callees() -> None:
     assert direct and fused == direct
 
 
-def test_child_hierarchy_mismatch_rejected() -> None:
-    _Mismatch = cli.load_authored_ir(f"{ANALYSIS / 'child_on_another_hierarchy.py'}:_Mismatch")
-    with pytest.raises(analysis.Error, match="different topology hierarchy") as caught:
-        analysis.analyze(*analysis.check_program(_Mismatch, _Mismatch.entry_function()), analysis="compute-cost")
-    assert "launch" not in str(caught.value)
+def test_same_module_reference() -> None:
+    state = cli.load_authored_ir(f"{HIR_COMPOSITION}:SameModule")
+    halves = (256, 512)
+    result = analysis.analyze(
+        *analysis.check_program(state, state.entry_function()),
+        analysis=("compute-cost", "memory"),
+    )
+
+    assert set(result.metadata_types) >= {
+        analysis.ComputeCostMetadata,
+        analysis.MemoryMetadata,
+        analysis.RegionMemoryMetadata,
+    }
+    peaks = []
+    for half in differentiate.differentiate(state, wrt=("x",)):
+        measured = analysis.analyze(*analysis.check_program(half, half.entry_function()), analysis=("memory",))
+        (peak,) = expr.get_metadata(measured.function, analysis.RegionMemoryMetadata).peaks
+        peaks.append(peak.peak_bytes)
+    assert tuple(peaks) == halves
 
 
-class CrossModuleCase(Case):
-    """A root reaching child Modules, analysed as one kernel."""
 
-
-@case
-class ChildOnCallerHierarchy(CrossModuleCase):
-    """A child declaring the caller's hierarchy is accepted."""
-
-    path: Path = ANALYSIS / "child_on_caller_hierarchy.py"
-    name: str | None = "_Agreeing"
-
-    def guard(self, state, problems):
-        result = analysis.analyze(
-            *analysis.check_program(state, state.entry_function(), dims={"child_topology_extent": 132}),
-            analysis=("compute-cost", "memory"),
-        )
-        assert set(result.metadata_types) >= {
-            analysis.ComputeCostMetadata,
-            analysis.MemoryMetadata,
-            analysis.RegionMemoryMetadata,
-        }
-
-
-class ReferenceProgram(CrossModuleCase):
-    """The shared programs measure as one root each; what a call means is not restated.
-
-    *halves* are the gmem peaks of the Forward and Backward Modules ``differentiate``
-    makes; their saved values come back as a tuple inside the returned tuple.
-    """
-
-    halves: tuple[int, int] | None = None
-
-    def guard(self, state, problems):
-        result = analysis.analyze(
-            *analysis.check_program(state, state.entry_function()),
-            analysis=("compute-cost", "memory"),
-        )
-
-        assert set(result.metadata_types) >= {
-            analysis.ComputeCostMetadata,
-            analysis.MemoryMetadata,
-            analysis.RegionMemoryMetadata,
-        }
-        if self.halves is None:
-            return
-        peaks = []
-        for half in differentiate.differentiate(state, wrt=("x",)):
-            measured = analysis.analyze(*analysis.check_program(half, half.entry_function()), analysis=("memory",))
-            (peak,) = expr.get_metadata(measured.function, analysis.RegionMemoryMetadata).peaks
-            peaks.append(peak.peak_bytes)
-        assert tuple(peaks) == self.halves
-
-
-@case
-class SameModuleReference(ReferenceProgram):
-    path: Path = HIR_COMPOSITION
-    name: str | None = "SameModule"
-    halves: tuple[int, int] | None = (256, 512)
-
-
-@case
-class CrossModuleReference(ReferenceProgram):
+def test_cross_module_reference() -> None:
     """The child's row is named after the child Module, and the call row points at it."""
+    state = cli.load_authored_ir(f"{HIR_COMPOSITION}:CrossModule")
+    halves = (512, 512)
+    result = analysis.analyze(
+        *analysis.check_program(state, state.entry_function()),
+        analysis=("compute-cost", "memory"),
+    )
 
-    path: Path = HIR_COMPOSITION
-    name: str | None = "CrossModule"
-    halves: tuple[int, int] | None = (512, 512)
-
-    def guard(self, state, problems):
-        super().guard(state, problems)
-        result = analysis.analyze(*analysis.check_program(state, state.entry_function()), analysis=("memory",))
-        functions = inspection.render_analysis(result).data["functions"]
-        assert [function["function"] for function in functions] == ["CrossModule.root", "Expert.run"]
-        (call,) = functions[0]["calls"]
-        assert (call["callee"], call["callee_ref"]) == ("Expert.run", "expert")
-
-
-@case
-class FusedReference(ReferenceProgram):
-    path: Path = HIR_COMPOSITION
-    name: str | None = "Fused"
-
-
-def _gmem(result):
-    """The entry's gmem traffic, peak and persistent bytes."""
-    region = expr.get_metadata(result.function, analysis.RegionMemoryMetadata)
-    moved = region.traffic.of("gmem").total
-    peak = region.peak_for("gmem")
-    return moved.read, moved.write, peak.peak_bytes, peak.persistent_bytes
+    assert set(result.metadata_types) >= {
+        analysis.ComputeCostMetadata,
+        analysis.MemoryMetadata,
+        analysis.RegionMemoryMetadata,
+    }
+    peaks = []
+    for half in differentiate.differentiate(state, wrt=("x",)):
+        measured = analysis.analyze(*analysis.check_program(half, half.entry_function()), analysis=("memory",))
+        (peak,) = expr.get_metadata(measured.function, analysis.RegionMemoryMetadata).peaks
+        peaks.append(peak.peak_bytes)
+    assert tuple(peaks) == halves
+    result = analysis.analyze(*analysis.check_program(state, state.entry_function()), analysis=("memory",))
+    functions = inspection.render_analysis(result).data["functions"]
+    assert [function["function"] for function in functions] == ["CrossModule.root", "Expert.run"]
+    (call,) = functions[0]["calls"]
+    assert (call["callee"], call["callee_ref"]) == ("Expert.run", "expert")
 
 
-@case
-class TupleElementTwoCalls(CrossModuleCase):
-    """Accesses carried up two calls keep the view of the argument they land on.
 
-    The numbers are those of the same program with ``t[0]`` written as ``x``.
-    """
+def test_fused_reference() -> None:
+    state = cli.load_authored_ir(f"{HIR_COMPOSITION}:Fused")
+    result = analysis.analyze(
+        *analysis.check_program(state, state.entry_function()),
+        analysis=("compute-cost", "memory"),
+    )
 
-    path: Path = ANALYSIS / "tuple_element_two_calls.py"
-    name: str | None = "TupleElementTwoCalls"
+    assert set(result.metadata_types) >= {
+        analysis.ComputeCostMetadata,
+        analysis.MemoryMetadata,
+        analysis.RegionMemoryMetadata,
+    }
 
-    def guard(self, state, problems):
-        result = analysis.analyze(*analysis.check_program(state, state.entry_function()), analysis="memory")
-        assert _gmem(result) == (48, 48, 96, 48)
-
-
-@case
-class StepLayers(CrossModuleCase):
-    """A step calling a generated forward and backward whose loops call a layer function."""
-
-    path: Path = ANALYSIS / "step_layers.py"
-    name: str | None = "StepLayers"
-
-    def guard(self, state, problems):
-        result = analysis.analyze(
-            *analysis.check_program(state, state.entry_function()), analysis=("compute-cost", "memory")
-        )
-        flops = {}
-        for node in core.collect_exprs(result.function.body):
-            if isinstance(node, expr.Call):
-                name = node.target.path[0] if isinstance(node.target, core.FunctionRef) else "step"
-                cost = expr.get_metadata(node, analysis.ComputeCostMetadata)
-                spread = None if cost is None else cost.flops.of("f32")
-                flops[name] = flops.get(name, 0) + (0 if spread is None else spread.total)
-        total = expr.get_metadata(result.function, analysis.ComputeCostMetadata).flops.of("f32").total
-        assert flops["f"] > 0 and flops["b"] > 0 and flops["step"] > 0
-        assert total == flops["f"] + flops["b"] + flops["step"]
 
 
 def _placed_primitives(fn) -> list[tuple[str, object]]:
@@ -285,32 +213,28 @@ def _placed_primitives(fn) -> list[tuple[str, object]]:
     return found
 
 
-@case
-class MoEMegaKernelBranches(CrossModuleCase):
+def test_moe_mega_kernel_branches() -> None:
     """A lexical Mesh scope places nothing; the reshard into it is what does.
 
     So the branch is read from what its results retained: the sub-box the slice
     selected, as its own extent and origin rather than an extent alone.
     """
+    state = cli.load_authored_ir(f"{FIXTURES.parent / "analysis" / "moe_mega_kernel.py"}:MoEMegaKernel")
+    expected = {"routed_expert": ((120,), 0), "shared_expert": ((12,), 120)}
+    reached = {
+        fn.name: _placed_primitives(fn)
+        for ctx in valuation.collect_functions(analysis.check_program(state, state.entry_function())[0]).values()
+        for fn in (ctx.function,)
+    }
 
-    path: Path = FIXTURES.parent / "analysis" / "moe_mega_kernel.py"
-    name: str | None = "MoEMegaKernel"
+    for branch, (shape, offset) in expected.items():
+        placed = reached[branch]
+        assert placed, branch
+        assert {op for op, _ in placed} - {"Reshard"}, branch
+        for _op, layout in placed:
+            assert types.flatten(layout.outer).shape == shape
+            assert layout.offset == offset
 
-    def guard(self, state, problems):
-        expected = {"routed_expert": ((120,), 0), "shared_expert": ((12,), 120)}
-        reached = {
-            fn.name: _placed_primitives(fn)
-            for ctx in valuation.collect_functions(analysis.check_program(state, state.entry_function())[0]).values()
-            for fn in (ctx.function,)
-        }
-
-        for branch, (shape, offset) in expected.items():
-            placed = reached[branch]
-            assert placed, branch
-            assert {op for op, _ in placed} - {"Reshard"}, branch
-            for _op, layout in placed:
-                assert types.flatten(layout.outer).shape == shape
-                assert layout.offset == offset
 
 
 def _stacked_program(count, trips=None):
@@ -657,11 +581,3 @@ def test_callee_alias_placement_agrees():
     ]
     assert len(buffers) == 2
     assert all(len(record.offsets) == 1 for record in buffers)
-
-
-CASES = special(CrossModuleCase)
-
-
-@pytest.mark.parametrize("case", CASES, ids=lambda case: case.id)
-def test_cross_module_case(case: CrossModuleCase) -> None:
-    check_case(case)

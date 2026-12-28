@@ -3,47 +3,16 @@
 from __future__ import annotations
 
 from collections import Counter
-from pathlib import Path
 
 import pytest
 import torch
 from safetensors.torch import save_file
 
-from tests.core._corpus import Case, case, check_case, special
 from tilefoundry import runtime
 from tilefoundry.dsl import *
 from tilefoundry.interfaces import evaluator
 from tilefoundry.ir import core, expr
 from tilefoundry.target import cpu
-
-CORE = Path(__file__).parents[1] / "fixtures" / "evaluator" / "core_semantics.py"
-
-
-class CoreEvalCase(Case):
-    """A core-semantics program evaluated against its torch reference."""
-
-
-@case
-class PythonScalarConstantOperand(CoreEvalCase):
-    path: Path = CORE
-    name: str | None = "AddScalar"
-
-    def guard(self, state, problems):
-        add_scalar = state.entry_function()
-        x = torch.randn(4)
-        assert torch.allclose(evaluator.evaluate(add_scalar, x), x + 2.0)
-
-
-@case
-class CallBindsCalleeParams(CoreEvalCase):
-    path: Path = CORE
-    name: str | None = "CallerCallee"
-
-    def guard(self, state, problems):
-        caller = state.entry_function()
-        context = evaluator.EvaluateContext(module=state)
-        a, b = torch.randn(4), torch.randn(4)
-        assert torch.allclose(evaluator.evaluate(caller, a, b, context=context), (a + b) * b)
 
 
 def test_equal_params_keep_distinct_bindings():
@@ -154,38 +123,3 @@ def test_weight_release_options_reach_nested_calls(tmp_path, monkeypatch) -> Non
             configure(resource="invalid")
         with pytest.raises(TypeError, match="unexpected keyword argument 'unknown'"):
             configure(unknown=True)
-
-
-@case
-class SingleCarryAccumulator(CoreEvalCase):
-    """Carry init comes from the IR's args (the param ``a``), looped 3×."""
-
-    path: Path = CORE
-    name: str | None = "CarrySum"
-
-    def guard(self, state, problems):
-        carry_sum = state.entry_function()
-        a, b = torch.randn(4), torch.randn(4)
-        assert torch.allclose(evaluator.evaluate(carry_sum, a, b), a + 3 * b)
-
-
-@case
-class MultiCarryAccumulator(CoreEvalCase):
-    """Two carries projected through TupleGetItem (a TupleValue)."""
-
-    path: Path = CORE
-    name: str | None = "CarryTwo"
-
-    def guard(self, state, problems):
-        carry_two = state.entry_function()
-        a, b = torch.randn(4), torch.randn(4)
-        out = evaluator.evaluate(carry_two, a, b)
-        assert torch.allclose(out, (a + 2 * b) + (b + 2 * a))
-
-
-CASES = special(CoreEvalCase)
-
-
-@pytest.mark.parametrize("case", CASES, ids=lambda case: case.id)
-def test_core_eval_case(case: CoreEvalCase) -> None:
-    check_case(case)

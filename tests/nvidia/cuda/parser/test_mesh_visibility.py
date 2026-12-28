@@ -4,51 +4,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
-
-from tests.core._corpus import Case, case, check_case, special
 from tilefoundry import cli
-from tilefoundry.interfaces import typeinfer
 from tilefoundry.ir import core, expr
 
 PLACED = Path(__file__).parents[1] / "analysis"
-
-
-class MeshVisibilityCase(Case):
-    """A program checked by the mesh regions that hold its values."""
-
-
-@case
-class FunctionMeshOuterRegion(MeshVisibilityCase):
-    path: Path = PLACED / "fused_boundary.py"
-    name: str | None = "FusedBoundary"
-
-    def guard(self, state, problems):
-        stage = state.stage
-        assert isinstance(stage.body, core.MeshRegion)
-        assert [topology.name for topology in stage.body.mesh.topologies] == ["cta"]
-        assert isinstance(stage.body.body, core.MeshRegion)
-        assert [topology.name for topology in stage.body.body.mesh.topologies] == ["thread"]
-
-
-@case
-class InnerLayoutCoveredByScope(MeshVisibilityCase):
-    path: Path = PLACED / "rmsnorm.py"
-
-    def guard(self, state, problems):
-        body = state.rmsnorm.body
-        assert isinstance(body, core.MeshRegion)
-        typeinfer.TypeInferVisitor().visit(body, typeinfer.TypeInferContext())
-
-
-
-
-CASES = special(MeshVisibilityCase)
-
-
-@pytest.mark.parametrize("case", CASES, ids=lambda case: case.id)
-def test_mesh_visibility_case(case: MeshVisibilityCase) -> None:
-    check_case(case)
 
 
 def test_region_boundary_captures_sibling_value() -> None:

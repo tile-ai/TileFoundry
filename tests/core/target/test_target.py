@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.core.fixtures.target_plugins.vendor_npu import VendorNpuTarget
+from tests.core.target.Inputs.vendor_npu import VendorNpuTarget
 from tilefoundry import cli, codegen, target
 from tilefoundry.dsl import *
 from tilefoundry.ir import core

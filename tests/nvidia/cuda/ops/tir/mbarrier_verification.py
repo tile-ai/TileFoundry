@@ -1,22 +1,22 @@
-# RUN: verify %s:ExpectTxAcceptsPositiveBytes0
-# RUN: not verify %s:ExpectTxRefusesNonpositiveBytes00 2>&1 | filecheck %s --check-prefix=REFUSED1
-# RUN: not verify %s:ExpectTxRefusesNonpositiveBytes160 2>&1 | filecheck %s --check-prefix=REFUSED2
-# RUN: verify %s:MbarrierInitAcceptsSharedBarrier0
-# RUN: not verify %s:MbarrierInitRefusesNonpositiveCount00 2>&1 | filecheck %s --check-prefix=REFUSED4
-# RUN: not verify %s:MbarrierInitRefusesNonpositiveCount10 2>&1 | filecheck %s --check-prefix=REFUSED5
-# RUN: verify %s:MbarrierInvalidateAcceptsSharedBarrier0
-# RUN: not verify %s:MbarrierRefusesGmemBarrierArriveExpectTx0 2>&1 | filecheck %s --check-prefix=REFUSED7
-# RUN: not verify %s:MbarrierRefusesGmemBarrierInit0 2>&1 | filecheck %s --check-prefix=REFUSED8
-# RUN: not verify %s:MbarrierRefusesGmemBarrierInvalidate0 2>&1 | filecheck %s --check-prefix=REFUSED9
-# RUN: not verify %s:MbarrierRefusesGmemBarrierWaitParity0 2>&1 | filecheck %s --check-prefix=REFUSED10
-# RUN: verify %s:WaitParityAcceptsConstantParity0Type00
-# RUN: verify %s:WaitParityAcceptsConstantParity1Type10
-# RUN: verify %s:WaitParityAcceptsConstantParityTrueType20
-# RUN: verify %s:WaitParityAcceptsSharedBarrier0
-# RUN: not verify %s:WaitParityRefusesConstantOutsideParity10Type20 2>&1 | filecheck %s --check-prefix=REFUSED15
-# RUN: not verify %s:WaitParityRefusesConstantOutsideParity1Type10 2>&1 | filecheck %s --check-prefix=REFUSED16
-# RUN: not verify %s:WaitParityRefusesConstantOutsideParity2Type00 2>&1 | filecheck %s --check-prefix=REFUSED17
-# RUN: not verify %s:WaitParityRefusesIntegerComputedAtRunTime0 2>&1 | filecheck %s --check-prefix=REFUSED18
+# RUN: verify %s:ExpectTxAcceptsPositiveBytes
+# RUN: not verify %s:ExpectTxRefusesZeroBytes 2>&1 | filecheck %s --check-prefix=REFUSED1
+# RUN: not verify %s:ExpectTxRefusesNegativeBytes 2>&1 | filecheck %s --check-prefix=REFUSED2
+# RUN: verify %s:MbarrierInitAcceptsSharedBarrier
+# RUN: not verify %s:MbarrierInitRefusesZeroCount 2>&1 | filecheck %s --check-prefix=REFUSED4
+# RUN: not verify %s:MbarrierInitRefusesNegativeCount 2>&1 | filecheck %s --check-prefix=REFUSED5
+# RUN: verify %s:MbarrierInvalidateAcceptsSharedBarrier
+# RUN: not verify %s:MbarrierRefusesGmemBarrierArriveExpectTx 2>&1 | filecheck %s --check-prefix=REFUSED7
+# RUN: not verify %s:MbarrierRefusesGmemBarrierInit 2>&1 | filecheck %s --check-prefix=REFUSED8
+# RUN: not verify %s:MbarrierRefusesGmemBarrierInvalidate 2>&1 | filecheck %s --check-prefix=REFUSED9
+# RUN: not verify %s:MbarrierRefusesGmemBarrierWaitParity 2>&1 | filecheck %s --check-prefix=REFUSED10
+# RUN: verify %s:WaitParityAcceptsIntegerZero
+# RUN: verify %s:WaitParityAcceptsIntegerOne
+# RUN: verify %s:WaitParityAcceptsBooleanTrue
+# RUN: verify %s:WaitParityAcceptsSharedBarrier
+# RUN: not verify %s:WaitParityRefusesFloatPhase 2>&1 | filecheck %s --check-prefix=REFUSED15
+# RUN: not verify %s:WaitParityRefusesNegativePhase 2>&1 | filecheck %s --check-prefix=REFUSED16
+# RUN: not verify %s:WaitParityRefusesPhaseTwo 2>&1 | filecheck %s --check-prefix=REFUSED17
+# RUN: not verify %s:WaitParityRefusesIntegerComputedAtRunTime 2>&1 | filecheck %s --check-prefix=REFUSED18
 
 # REFUSED1: {{^}}VerifyError:
 # REFUSED1: {{tx_bytes: could not satisfy tx_bytes > 0}}
@@ -50,7 +50,7 @@ from tilefoundry_nvidia import cuda
 
 
 @module(entry="fn", target=cuda.Target("nvidia.h200_sxm"))
-class ExpectTxAcceptsPositiveBytes0:
+class ExpectTxAcceptsPositiveBytes:
     @prim_func(target=cuda.Target("nvidia.h200_sxm"))
     def fn(a0: Tensor[(1,), "i64", "smem"]):
         with Mesh((Topology("thread", 32),), layout=(32,)) as thread:
@@ -59,7 +59,7 @@ class ExpectTxAcceptsPositiveBytes0:
 
 
 @module(entry="fn", target=cuda.Target("nvidia.h200_sxm"))
-class ExpectTxRefusesNonpositiveBytes00:
+class ExpectTxRefusesZeroBytes:
     @prim_func(target=cuda.Target("nvidia.h200_sxm"))
     def fn(a0: Tensor[(1,), "i64", "smem"]):
         with Mesh((Topology("thread", 32),), layout=(32,)) as thread:
@@ -68,7 +68,7 @@ class ExpectTxRefusesNonpositiveBytes00:
 
 
 @module(entry="fn", target=cuda.Target("nvidia.h200_sxm"))
-class ExpectTxRefusesNonpositiveBytes160:
+class ExpectTxRefusesNegativeBytes:
     @prim_func(target=cuda.Target("nvidia.h200_sxm"))
     def fn(a0: Tensor[(1,), "i64", "smem"]):
         with Mesh((Topology("thread", 32),), layout=(32,)) as thread:
@@ -77,7 +77,7 @@ class ExpectTxRefusesNonpositiveBytes160:
 
 
 @module(entry="fn", target=cuda.Target("nvidia.h200_sxm"))
-class MbarrierInitAcceptsSharedBarrier0:
+class MbarrierInitAcceptsSharedBarrier:
     @prim_func(target=cuda.Target("nvidia.h200_sxm"))
     def fn(a0: Tensor[(1,), "i64", "smem"]):
         with Mesh((Topology("thread", 32),), layout=(32,)) as thread:
@@ -86,7 +86,7 @@ class MbarrierInitAcceptsSharedBarrier0:
 
 
 @module(entry="fn", target=cuda.Target("nvidia.h200_sxm"))
-class MbarrierInitRefusesNonpositiveCount00:
+class MbarrierInitRefusesZeroCount:
     @prim_func(target=cuda.Target("nvidia.h200_sxm"))
     def fn(a0: Tensor[(1,), "i64", "smem"]):
         with Mesh((Topology("thread", 32),), layout=(32,)) as thread:
@@ -95,7 +95,7 @@ class MbarrierInitRefusesNonpositiveCount00:
 
 
 @module(entry="fn", target=cuda.Target("nvidia.h200_sxm"))
-class MbarrierInitRefusesNonpositiveCount10:
+class MbarrierInitRefusesNegativeCount:
     @prim_func(target=cuda.Target("nvidia.h200_sxm"))
     def fn(a0: Tensor[(1,), "i64", "smem"]):
         with Mesh((Topology("thread", 32),), layout=(32,)) as thread:
@@ -104,7 +104,7 @@ class MbarrierInitRefusesNonpositiveCount10:
 
 
 @module(entry="fn", target=cuda.Target("nvidia.h200_sxm"))
-class MbarrierInvalidateAcceptsSharedBarrier0:
+class MbarrierInvalidateAcceptsSharedBarrier:
     @prim_func(target=cuda.Target("nvidia.h200_sxm"))
     def fn(a0: Tensor[(1,), "i64", "smem"]):
         with Mesh((Topology("thread", 32),), layout=(32,)) as thread:
@@ -113,7 +113,7 @@ class MbarrierInvalidateAcceptsSharedBarrier0:
 
 
 @module(entry="fn", target=cuda.Target("nvidia.h200_sxm"))
-class MbarrierRefusesGmemBarrierArriveExpectTx0:
+class MbarrierRefusesGmemBarrierArriveExpectTx:
     @prim_func(target=cuda.Target("nvidia.h200_sxm"))
     def fn(a0: Tensor[(1,), "i64"]):
         with Mesh((Topology("thread", 32),), layout=(32,)) as thread:
@@ -122,7 +122,7 @@ class MbarrierRefusesGmemBarrierArriveExpectTx0:
 
 
 @module(entry="fn", target=cuda.Target("nvidia.h200_sxm"))
-class MbarrierRefusesGmemBarrierInit0:
+class MbarrierRefusesGmemBarrierInit:
     @prim_func(target=cuda.Target("nvidia.h200_sxm"))
     def fn(a0: Tensor[(1,), "i64"]):
         with Mesh((Topology("thread", 32),), layout=(32,)) as thread:
@@ -131,7 +131,7 @@ class MbarrierRefusesGmemBarrierInit0:
 
 
 @module(entry="fn", target=cuda.Target("nvidia.h200_sxm"))
-class MbarrierRefusesGmemBarrierInvalidate0:
+class MbarrierRefusesGmemBarrierInvalidate:
     @prim_func(target=cuda.Target("nvidia.h200_sxm"))
     def fn(a0: Tensor[(1,), "i64"]):
         with Mesh((Topology("thread", 32),), layout=(32,)) as thread:
@@ -140,7 +140,7 @@ class MbarrierRefusesGmemBarrierInvalidate0:
 
 
 @module(entry="fn", target=cuda.Target("nvidia.h200_sxm"))
-class MbarrierRefusesGmemBarrierWaitParity0:
+class MbarrierRefusesGmemBarrierWaitParity:
     @prim_func(target=cuda.Target("nvidia.h200_sxm"))
     def fn(a0: Tensor[(1,), "i64"], a1: Tensor[(), "bool", "rmem"]):
         with Mesh((Topology("thread", 32),), layout=(32,)) as thread:
@@ -149,7 +149,7 @@ class MbarrierRefusesGmemBarrierWaitParity0:
 
 
 @module(entry="fn", target=cuda.Target("nvidia.h200_sxm"))
-class WaitParityAcceptsConstantParity0Type00:
+class WaitParityAcceptsIntegerZero:
     @prim_func(target=cuda.Target("nvidia.h200_sxm"))
     def fn(a0: Tensor[(1,), "i64", "smem"]):
         with Mesh((Topology("thread", 32),), layout=(32,)) as thread:
@@ -158,7 +158,7 @@ class WaitParityAcceptsConstantParity0Type00:
 
 
 @module(entry="fn", target=cuda.Target("nvidia.h200_sxm"))
-class WaitParityAcceptsConstantParity1Type10:
+class WaitParityAcceptsIntegerOne:
     @prim_func(target=cuda.Target("nvidia.h200_sxm"))
     def fn(a0: Tensor[(1,), "i64", "smem"]):
         with Mesh((Topology("thread", 32),), layout=(32,)) as thread:
@@ -167,7 +167,7 @@ class WaitParityAcceptsConstantParity1Type10:
 
 
 @module(entry="fn", target=cuda.Target("nvidia.h200_sxm"))
-class WaitParityAcceptsConstantParityTrueType20:
+class WaitParityAcceptsBooleanTrue:
     @prim_func(target=cuda.Target("nvidia.h200_sxm"))
     def fn(a0: Tensor[(1,), "i64", "smem"]):
         with Mesh((Topology("thread", 32),), layout=(32,)) as thread:
@@ -176,7 +176,7 @@ class WaitParityAcceptsConstantParityTrueType20:
 
 
 @module(entry="fn", target=cuda.Target("nvidia.h200_sxm"))
-class WaitParityAcceptsSharedBarrier0:
+class WaitParityAcceptsSharedBarrier:
     @prim_func(target=cuda.Target("nvidia.h200_sxm"))
     def fn(a0: Tensor[(1,), "i64", "smem"], a1: Tensor[(), "bool", "rmem"]):
         with Mesh((Topology("thread", 32),), layout=(32,)) as thread:
@@ -185,7 +185,7 @@ class WaitParityAcceptsSharedBarrier0:
 
 
 @module(entry="fn", target=cuda.Target("nvidia.h200_sxm"))
-class WaitParityRefusesConstantOutsideParity10Type20:
+class WaitParityRefusesFloatPhase:
     @prim_func(target=cuda.Target("nvidia.h200_sxm"))
     def fn(a0: Tensor[(1,), "i64", "smem"]):
         with Mesh((Topology("thread", 32),), layout=(32,)) as thread:
@@ -194,7 +194,7 @@ class WaitParityRefusesConstantOutsideParity10Type20:
 
 
 @module(entry="fn", target=cuda.Target("nvidia.h200_sxm"))
-class WaitParityRefusesConstantOutsideParity1Type10:
+class WaitParityRefusesNegativePhase:
     @prim_func(target=cuda.Target("nvidia.h200_sxm"))
     def fn(a0: Tensor[(1,), "i64", "smem"]):
         with Mesh((Topology("thread", 32),), layout=(32,)) as thread:
@@ -203,7 +203,7 @@ class WaitParityRefusesConstantOutsideParity1Type10:
 
 
 @module(entry="fn", target=cuda.Target("nvidia.h200_sxm"))
-class WaitParityRefusesConstantOutsideParity2Type00:
+class WaitParityRefusesPhaseTwo:
     @prim_func(target=cuda.Target("nvidia.h200_sxm"))
     def fn(a0: Tensor[(1,), "i64", "smem"]):
         with Mesh((Topology("thread", 32),), layout=(32,)) as thread:
@@ -212,7 +212,7 @@ class WaitParityRefusesConstantOutsideParity2Type00:
 
 
 @module(entry="fn", target=cuda.Target("nvidia.h200_sxm"))
-class WaitParityRefusesIntegerComputedAtRunTime0:
+class WaitParityRefusesIntegerComputedAtRunTime:
     @prim_func(target=cuda.Target("nvidia.h200_sxm"))
     def fn(a0: Tensor[(1,), "i64", "smem"], a1: Tensor[(), "i32", "rmem"]):
         with Mesh((Topology("thread", 32),), layout=(32,)) as thread:

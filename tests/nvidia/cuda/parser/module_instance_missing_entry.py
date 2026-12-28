@@ -1,6 +1,6 @@
 from dataclasses import replace
 
-from tests.nvidia.cuda.fixtures.shapes.scaled_modules import ScaledChild
+from tests.nvidia.cuda.parser.Inputs.scaled_modules import ScaledChild
 from tilefoundry.dsl import *
 from tilefoundry_nvidia import cuda
 

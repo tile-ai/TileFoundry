@@ -10,7 +10,7 @@ that -- or by two axes of one level, which is the same cut written as a grid.
 
 from __future__ import annotations
 
-from tests.core.fixtures.tir.layouts import bcast
+from tests.core.ir.Inputs.layouts import bcast
 from tilefoundry.dsl import *
 from tilefoundry.ir import expr
 from tilefoundry.target import cpu

@@ -8,6 +8,7 @@ from collections import Counter
 from collections.abc import Mapping
 from contextlib import nullcontext
 from dataclasses import fields, is_dataclass
+from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -122,6 +123,15 @@ def _compile(module, dims=None, *, reload=False):
 def build(module: core.Module, dims: Mapping[str, int] | None = None, *, reload: bool = False) -> None:
     """Compile lowered code, optionally after printing and reloading it, without execution."""
     _compile(module, dims, reload=reload)
+
+
+def image_sha256(module: core.Module) -> str:
+    """Fingerprint the complete ANE image assembled with default coefficients."""
+    from tilefoundry_apple.ane.codegen import module as ane_codegen
+
+    if not isinstance(module.entry_function(), core.PrimFunction):
+        module = _lower_for_build(module)
+    return sha256(ane_codegen.function_image(module.entry_function()).to_bytes()).hexdigest() + "\n"
 
 
 def canonical(source: str) -> None:
@@ -591,6 +601,7 @@ __all__ = [
     "evaluate",
     "execute",
     "gradients",
+    "image_sha256",
     "json_facts",
     "roundtrip",
     "verify",

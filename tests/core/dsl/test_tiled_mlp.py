@@ -14,7 +14,7 @@ from tests.core.models.decode_oracle import agrees_to_one_rounding
 from tilefoundry import cli, runtime
 from tilefoundry.interfaces import evaluator
 
-TILED_MLP = Path(__file__).parents[1] / "fixtures" / "dsl" / "tiled_mlp.py"
+TILED_MLP = Path(__file__).parents[1] / "Inputs" / "dsl" / "tiled_mlp.py"
 _TORCH_DT = torch.bfloat16
 
 

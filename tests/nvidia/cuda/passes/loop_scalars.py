@@ -1,9 +1,19 @@
+# REQUIRES: sm89
+# RUN: execute %s:CountDown %s:Identity
+# RUN: execute %s:SwapTwice %s:Identity
+# RUN: execute %s:StepAlongside %s:Identity
+# RUN: execute %s:StepPastFloat %s:FirstFourRows
+# RUN: execute %s:ResetPastFloat %s:FirstFourRows
+# RUN: not tilefoundry schedule finalize %s:DoubleTwice %t.refused.py 2>&1 | filecheck %s
 # RUN: tilefoundry schedule finalize %s:CountDown %t.first.py
 # RUN: verify %t.first.py
 # RUN: as_script %t.first.py:CountDown > %t.second.py
 # RUN: as_script %t.second.py:CountDown > %t.third.py
 # RUN: diff %t.second.py %t.third.py
 # RUN: diff %t.first.py %t.second.py
+# CHECK: cannot carry the f32 scalar 'scale'
+# CHECK: at {{.*}}loop_scalars.py:[[# @LINE + 138]]
+
 """Scalars a loop carries, read as the row a copy takes from ``x``.
 
 Round ``i`` of the outermost loop copies a row of ``x`` into row ``i`` of the
@@ -13,6 +23,7 @@ result, so the result equals ``x`` only when the carried scalars name row ``i``.
 """
 
 from tilefoundry.dsl import *
+from tilefoundry.target import cpu
 from tilefoundry_nvidia import cuda
 
 TARGET = cuda.Target("nvidia.rtx_6000_ada")
@@ -142,3 +153,18 @@ class DoubleTwice:
                 for _ in range(2):
                     scale = scale * 2.0
                 return tf.schedule((held * scale, tf.empty(Tensor[(4, 8), "f32"])), op=T.copy())
+
+
+
+@module(entry="run", target=cpu.Target())
+class Identity:
+    @func
+    def run(x: Tensor[(4, 8), "f32"]):
+        return x
+
+
+@module(entry="run", target=cpu.Target())
+class FirstFourRows:
+    @func
+    def run(x: Tensor[(5, 8), "f32"]):
+        return x[:4, :]

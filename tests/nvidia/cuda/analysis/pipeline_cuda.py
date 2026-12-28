@@ -32,6 +32,8 @@
 # CASE1: $.functions[0].function_records.memory.peaks[0].memory_level = "gmem"
 # CASE1: $.functions[0].function_records.memory.peaks[0].peak_bytes = 512
 
+# CASE2: $.functions[0].calls[0].memory.offsets length = 1
+# CASE2: $.functions[0].calls[0].memory.offsets[0] = 384
 # CASE2: $.functions[0].calls[1].memory.communication keys = ["gpu"]
 # CASE2: $.functions[0].calls[1].memory.communication.gpu keys = ["logical", "per_unit", "total"]
 # CASE2: $.functions[0].calls[1].memory.communication.gpu.logical keys = ["read", "write"]
@@ -47,6 +49,8 @@
 # CASE2: $.functions[0].calls[1].memory.communication.gpu.total keys = ["read", "write"]
 # CASE2: $.functions[0].calls[1].memory.communication.gpu.total.read = 128
 # CASE2: $.functions[0].calls[1].memory.communication.gpu.total.write = 128
+# CASE2: $.functions[0].calls[1].memory.offsets length = 1
+# CASE2: $.functions[0].calls[1].memory.offsets[0] = 384
 # CASE2: $.functions[0].calls[1].memory.traffic keys = ["gmem"]
 # CASE2: $.functions[0].calls[1].memory.traffic.gmem keys = ["logical", "per_unit", "total"]
 # CASE2: $.functions[0].calls[1].memory.traffic.gmem.logical keys = ["read", "write"]

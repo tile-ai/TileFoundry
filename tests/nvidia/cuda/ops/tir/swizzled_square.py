@@ -1,6 +1,4 @@
-# RUN: as_script %s:SwizzledSquare > %t.first.py
-# RUN: as_script %t.first.py:SwizzledSquare > %t.second.py
-# RUN: diff %t.first.py %t.second.py
+# RUN: roundtrip %s:SwizzledSquare > %t.first.py
 # RUN: emit %t.first.py:SwizzledSquare | filecheck %s
 # RUN: execute %t.first.py:SwizzledSquare %s:Reference --writes dst
 

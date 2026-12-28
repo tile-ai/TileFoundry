@@ -8,7 +8,7 @@ import pytest
 
 from tilefoundry import cli, target
 
-FIXTURES = Path(__file__).parents[1] / "fixtures"
+FIXTURES = Path(__file__).parents[1] / "Inputs"
 
 
 def test_parse_dims_reads_extents() -> None:
@@ -130,7 +130,7 @@ def test_analyze_json_requires_analysis_flag(capsys, tmp_path) -> None:
 
 
 def test_reload_keeps_one_target_registration() -> None:
-    source = FIXTURES / "cli/reload_target/model.py"
+    source = FIXTURES.parent / "cli/Inputs/reload_target/model.py"
 
     first = cli.load_authored_ir(f"{source}:Model")
     second = cli.load_authored_ir(f"{source}:Model")
@@ -143,7 +143,7 @@ def test_provider_registers_decorated_targets(
     tmp_path, monkeypatch, capsys
 ) -> None:
     provider_name = "decorated_target_provider"
-    monkeypatch.syspath_prepend(str(FIXTURES / "target_plugins"))
+    monkeypatch.syspath_prepend(str(FIXTURES.parent / "target" / "Inputs"))
     registry = tmp_path / "registry.toml"
     prefix = ["--registry", str(registry), "target"]
 

@@ -15,7 +15,7 @@ from tilefoundry.ir import expr, types
 from tilefoundry.target import hardware
 from tilefoundry_apple import ane
 
-FFN_TILE = Path(__file__).parents[1] / "fixtures" / "scheduled" / "ffn_tile.py"
+FFN_TILE = Path(__file__).parents[1] / "schedule" / "Inputs" / "ffn_tile.py"
 
 
 def test_target_constructs_and_reads_back():

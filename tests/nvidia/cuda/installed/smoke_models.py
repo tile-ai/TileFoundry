@@ -162,7 +162,7 @@ def test_models_source_reads_target_resources(
     model = root / "models" / "added"
     model.mkdir(parents=True)
     for name in ("model.py", "hf_alias.py"):
-        shutil.copyfile(Path(__file__).parents[1] / "fixtures/cli/unimportable_model" / name, model / name)
+        shutil.copyfile(Path(__file__).parents[1] / "cli/Inputs/unimportable_model" / name, model / name)
     (model / "config.json").write_text("{}\n", encoding="utf-8")
     (model.parent / "catalog.json").write_text(
         '{"models": [{"name": "added"}]}\n', encoding="utf-8"
