@@ -32,6 +32,8 @@
 # CASE1: $.functions[0].function_records.memory.peaks[0].memory_level = "gmem"
 # CASE1: $.functions[0].function_records.memory.peaks[0].peak_bytes = 512
 
+# CASE2: $.functions[0].calls[0].memory.offsets length = 1
+# CASE2: $.functions[0].calls[0].memory.offsets[0] = 384
 # CASE2: $.functions[0].calls[1].memory.communication keys = ["gpu"]
 # CASE2: $.functions[0].calls[1].memory.communication.gpu keys = ["logical", "per_unit", "total"]
 # CASE2: $.functions[0].calls[1].memory.communication.gpu.logical keys = ["read", "write"]
@@ -47,6 +49,8 @@
 # CASE2: $.functions[0].calls[1].memory.communication.gpu.total keys = ["read", "write"]
 # CASE2: $.functions[0].calls[1].memory.communication.gpu.total.read = 128
 # CASE2: $.functions[0].calls[1].memory.communication.gpu.total.write = 128
+# CASE2: $.functions[0].calls[1].memory.offsets length = 1
+# CASE2: $.functions[0].calls[1].memory.offsets[0] = 384
 # CASE2: $.functions[0].calls[1].memory.traffic keys = ["gmem"]
 # CASE2: $.functions[0].calls[1].memory.traffic.gmem keys = ["logical", "per_unit", "total"]
 # CASE2: $.functions[0].calls[1].memory.traffic.gmem.logical keys = ["read", "write"]
@@ -85,4 +89,16 @@
 # CASE2: $.functions[0].meshes[2].memory.peaks length = 1
 # CASE2: $.functions[0].meshes[2].memory.peaks[0].peak_bytes = 512
 
-from tests.nvidia.cuda.analysis.Inputs.pipeline_cuda import Pipeline as Pipeline
+"""The two-stage pipeline of the core fixtures, declared for a two-GPU CUDA target."""
+
+from dataclasses import replace
+
+from tests.core.autodiff.pipeline import Pipeline
+from tilefoundry.dsl import Topology
+from tilefoundry_nvidia import cuda
+
+Pipeline = replace(
+    Pipeline,
+    target=cuda.Target("nvidia.h200_sxm", device_count=2),
+    topologies=(*Pipeline.topologies, Topology("cta", 1)),
+)

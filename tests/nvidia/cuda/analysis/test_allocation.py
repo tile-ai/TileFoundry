@@ -6,7 +6,7 @@ import pytest
 
 from tilefoundry import analysis, cli, verifier
 from tilefoundry.ir import core, expr
-from tilefoundry.ir.hir import nn, sharding, tensor
+from tilefoundry.ir.hir import tensor
 from tilefoundry.schedule import finalize
 
 ANALYSIS = Path(__file__).parents[1] / "Inputs" / "analysis"
@@ -37,19 +37,6 @@ def test_sequential_carries() -> None:
         assert link.target.expr is insert.args[0]
         assert memory.buffer_bytes is None and memory.offsets == ()
     verifier.verify_module(finalize(result))
-
-
-
-def test_stages_share_addresses() -> None:
-    """Values on different GPUs do not contend: the Reshard's source and result share an address."""
-    state = cli.load_authored_ir(f"{Path(__file__).parents[1] / "analysis/Inputs/pipeline_cuda.py"}:Pipeline")
-    result = analysis.analyze(*analysis.check_program(state, state.entry_function()), analysis=("memory",))
-    calls = [value for value in core.collect_exprs(result.function.body) if isinstance(value, expr.Call)]
-    first_stage = next(value for value in calls if isinstance(value.target, nn.MatMul))
-    reshard = next(value for value in calls if isinstance(value.target, sharding.Reshard))
-    held, moved = (expr.get_metadata(value, analysis.MemoryMetadata) for value in (first_stage, reshard))
-    assert held.offsets == moved.offsets == (384,)
-
 
 
 @pytest.mark.parametrize("later_use", (False, True), ids=("dead-actual", "live-actual"))
