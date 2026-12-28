@@ -98,7 +98,7 @@ jobs:
         run: |
           pytest tests/ -n 48 --dist worksteal \
             --cov \
-            --cov-report=xml:test_results/coverage-source.xml --cov-report=
+            --cov-report=xml:test_results/coverage-source.xml --cov-report= --durations=60 --durations-min=2
       - name: Report compile cache use
         if: always()
         env:
