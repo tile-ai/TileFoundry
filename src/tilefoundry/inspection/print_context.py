@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import ast
+import itertools
 import keyword
 import re
+import unicodedata
+from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 
@@ -12,6 +16,23 @@ from tilefoundry.ir import types
 from tilefoundry.ir import utils as ir_utils
 
 from .mesh_utils import selection_layout
+
+RESERVED_NAMES = frozenset((*keyword.kwlist, "_", "D", "__class__"))
+"""No dimension or mesh takes one: keywords, `_` and `D`, which a layout reads by spelling,
+and `__class__`, which a method body reads as its class."""
+
+DSL_NAMES = frozenset((
+    *("func", "module", "prim_func"),
+    *("Tensor", "ConstTensor", "Object"),
+    *("Mesh", "Topology", "Layout", "ComposedLayout", "ShardLayout", "Swizzle", "DimVar"),
+    *("PointerType", "ModuleList", "B", "P", "S", "V", "ceildiv", "shape_of"),
+    *("tf", "T", "pattern", "DType", "StorageKind"),
+    *("BinaryKind", "PoolKind", "ReduceKind", "UnaryKind"),
+))
+"""The names of ``from tilefoundry.dsl import *`` that the printers write, by role: decorators;
+subscripted types; constructors and functions they call; and the heads of attributes they read,
+the `tf` and `T` dialects, `pattern`, `DType`, `StorageKind` and the operation kinds an enum
+attribute prints by its class. A printer that writes another name of that import adds it here."""
 
 
 @dataclass(frozen=True)
@@ -55,30 +76,93 @@ def identifier(name: str) -> str:
     return name
 
 
+def read_as(name: str) -> str:
+    """The identifier Python reads *name* as: its NFKC form, so `\u212a` (Kelvin) reads as `K`."""
+    return unicodedata.normalize("NFKC", name)
+
+
+def candidates(preferred: str) -> Iterator[str]:
+    """*preferred*, then its `_2`, `_3`, … suffixes.
+
+    No suffix starts with `__`, which a class body would rewrite as `_Class__…`: `_` and `__`
+    go on as `_2`, `__class__` as `_class_2`, and `__x` as `_x_2`.
+    """
+    yield preferred
+    stem = preferred
+    if f"{preferred}_2".startswith("__"):
+        stem = f"_{preferred.strip('_')}" if preferred.strip("_") else ""
+    for suffix in itertools.count(2):
+        yield f"{stem}_{suffix}"
+
+
+def def_and_call_names(source: str) -> tuple[set[str], set[str]]:
+    """Names *source* defines, and those it calls, decorates with, or reads an attribute or item of.
+
+    A dimension is only ever a value, so each is something else the file binds or refers to:
+    a ``def``, a ``class`` or an import. Source that does not parse cannot load back, so no
+    name in it hides a dimension.
+    """
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return set(), set()
+    defined: set[str] = set()
+    referred: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.ClassDef)):
+            defined.add(node.name)
+            heads = node.decorator_list
+        elif isinstance(node, ast.Call):
+            heads = [node.func]
+        elif isinstance(node, (ast.Attribute, ast.Subscript)):
+            heads = [node.value]
+        else:
+            continue
+        referred.update(head.id for head in heads if isinstance(head, ast.Name))
+    return defined, referred
+
+
 class DimNames:
     """The names a file writes its dimensions as, each declared once, in the order first reached.
 
-    A name is asked for by the name a printer prefers for a `DimVar`, `N` in HIR or `_N`
-    in TIR, so one `DimVar` printed by both has two names. A variable gets the name it
-    prefers unless the file binds that name to another variable, as a same-name one with
-    other bounds; it then takes the first free `_2`, `_3`, … suffix. No suffix is one of
-    the *reserved* names.
+    A `DimVar` asks for the name a printer prefers, `N` in HIR or `_N` in TIR, so one printed
+    by both has two names. It gets that name unless the file binds it to another variable,
+    one of `RESERVED_NAMES` or a name in *taken*; else the first free suffix of its
+    `candidates` that is not *reserved*. Names compare as Python reads them (`read_as`). A
+    class mesh takes no name in *members*. While the file renders, *bound* collects value and
+    slot names, *meshes* mesh names, and *class_meshes* those of the meshes a class declares.
     """
 
-    def __init__(self, reserved: frozenset[str] = frozenset()) -> None:
-        self.reserved = reserved
+    def __init__(
+        self,
+        reserved: frozenset[str] = frozenset(),
+        taken: frozenset[str] = frozenset(),
+        members: frozenset[str] = frozenset(),
+    ) -> None:
+        self.reserved = frozenset(map(read_as, reserved))
+        self.taken = frozenset(map(read_as, taken))
+        self.members = members
+        self.bound: set[str] = set()
+        self.meshes: set[str] = set()
+        self.class_meshes: set[str] = set()
         self.names: dict[tuple[str, str, int, int], str] = {}
         self.variables: dict[str, object] = {}
+        self.read: set[str] = set()
 
     def name(self, preferred: str, var) -> str:
         key = (preferred, var.name, var.lo, var.hi)
         if key not in self.names:
-            name, suffix = preferred, 2
-            while name in self.variables or (name != preferred and name in self.reserved):
-                name = f"{preferred}_{suffix}"
-                suffix += 1
+            name = next(
+                name
+                for name in candidates(preferred)
+                if (read := read_as(name)) not in self.read
+                and read not in self.taken
+                and read not in RESERVED_NAMES
+                and (name == preferred or read not in self.reserved)
+            )
             self.names[key] = name
             self.variables[name] = var
+            self.read.add(read_as(name))
         return self.names[key]
 
     def declarations(self) -> list[str]:
@@ -91,13 +175,37 @@ class DimNames:
 def with_dim_names(render, *args):
     """``render(*args, names)`` for one file, where *names* is the file's `DimNames`.
 
-    When a variable took a suffix, it renders again with every preferred name reserved:
-    a suffix chosen before the file was read through could be a name a later variable prefers.
+    A render names each dimension and class mesh before it has read the file through. So the
+    file renders again, knowing every name the renders so far bound, while a dimension holds a
+    name the file assigns, defines or calls, or a class mesh one of its members: the two would
+    hide each other. After the first render a suffix, which a later variable could prefer,
+    also renders it again with every preferred name reserved. Members do not depend on
+    dimension or mesh names, so class meshes keep their names from the second render, and a
+    third is the last.
     """
     names = DimNames()
     rendered = render(*args, names)
-    if any(name != preferred for (preferred, *_), name in names.names.items()):
-        rendered = render(*args, DimNames(frozenset(preferred for preferred, *_ in names.names)))
+    reserved = taken = members = frozenset()
+    while names.variables or names.class_meshes:
+        source = rendered if isinstance(rendered, str) else rendered.source
+        defined, referred = def_and_call_names(source)
+        known = (
+            reserved | {preferred for preferred, *_ in names.names},
+            taken | set(map(read_as, names.bound | names.meshes | defined | referred)),
+            members | set(map(read_as, names.bound | defined)),
+        )
+        renamed = not reserved and any(name != preferred for (preferred, *_), name in names.names.items())
+        held = (
+            not known[1].isdisjoint(names.read)
+            or not known[2].isdisjoint(map(read_as, names.class_meshes))
+        )
+        settled = known == (reserved, taken, members)
+        assert not (held and settled), "a dimension or class mesh holds a name it was told to avoid"
+        if settled or not (renamed or held):
+            break
+        reserved, taken, members = known
+        names = DimNames(reserved, taken, members)
+        rendered = render(*args, names)
     return rendered
 
 
@@ -154,15 +262,30 @@ class PrintContext:
             lines.extend((*declarations, ""))
         return lines
 
-    def mesh_name(self, mesh: types.Mesh, preferred: str | None = None) -> str:
+    def bind_names(self, names) -> None:
+        """Record value and slot *names* the file assigns: no dimension or class mesh takes one."""
+        if self.dims is not None:
+            self.dims.bound.update(names)
+
+    def mesh_name(self, mesh: types.Mesh, preferred: str | None = None, avoid=frozenset()) -> str:
+        """A fresh name for *mesh*, outside *avoid*, `RESERVED_NAMES` and `DSL_NAMES`.
+
+        Names compare as Python reads them (`read_as`); the one returned keeps its spelling.
+        """
         base = preferred or (mesh.topologies[0].name if mesh.topologies else "mesh")
         base = base if base.isidentifier() else "mesh"
-        name = base
-        suffix = 2
-        while name in self.used_mesh_names:
-            name = f"{base}_{suffix}"
-            suffix += 1
+        used = set(map(read_as, (*self.used_mesh_names, *avoid, *RESERVED_NAMES, *DSL_NAMES)))
+        name = next(name for name in candidates(base) if read_as(name) not in used)
         self.used_mesh_names.add(name)
+        if self.dims is not None:
+            self.dims.meshes.add(name)
+        return name
+
+    def class_mesh_name(self, mesh: types.Mesh) -> str:
+        """A fresh name for a mesh the class body declares: as `mesh_name`, outside the members."""
+        name = self.mesh_name(mesh, avoid=frozenset() if self.dims is None else self.dims.members)
+        if self.dims is not None:
+            self.dims.class_meshes.add(name)
         return name
 
     def push_mesh(self, mesh: types.Mesh, name: str, *, sliced: bool = False) -> None:
@@ -321,6 +444,7 @@ class TirPrintContext(PrintContext):
             name = f"{base}_{suffix}"
             suffix += 1
         self.used_mesh_names.add(name)
+        self.bind_names((name,))
         self.binding_names[id(binding)] = name
         return name
 
@@ -332,5 +456,6 @@ __all__ = [
     "HirPrintContext",
     "TirPrintContext",
     "identifier",
+    "read_as",
     "with_dim_names",
 ]

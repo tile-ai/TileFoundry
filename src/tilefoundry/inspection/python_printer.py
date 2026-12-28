@@ -7,8 +7,9 @@ otherwise the verbose ``ShardLayout(...)`` form is used.
 
 from __future__ import annotations
 
+import keyword
 import re
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 
 from tilefoundry import services, utils
@@ -19,7 +20,7 @@ from tilefoundry.ir.expr import op_registry
 from tilefoundry.ir.hir import tensor
 
 from .module_names import definition_names, slot_binding
-from .print_context import HirPrintContext, MeshBinding, with_dim_names
+from .print_context import HirPrintContext, MeshBinding, read_as, with_dim_names
 from .printer_base import PARTS, PythonPrinter, call_head
 from .tir_printer import function_block, tir_function_to_python, tir_module_to_python
 
@@ -304,14 +305,17 @@ def sanitize_name(name: str) -> str:
 
 
 def constraint_value_str(value: object) -> str:
-    if clause.is_layout_wildcard(value):
-        return "_"
-    if isinstance(value, str) and re.fullmatch(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*", value):
+    """A topology a ``where(layout=...)`` names, bare only where Python reads it as written."""
+    if (
+        isinstance(value, str)
+        and read_as(value) == value
+        and all(part.isidentifier() and not keyword.iskeyword(part) for part in value.split("."))
+    ):
         return value
     return repr(value)
 
 
-def layout_constraint_str(constraint: clause.Layout) -> str:
+def layout_constraint_str(constraint: clause.Layout, printer: PythonPrinter, ctx: HirPrintContext) -> str:
     split_bindings = {
         attr.axis: (topology, attr)
         for topology, attr in constraint.bindings
@@ -319,11 +323,12 @@ def layout_constraint_str(constraint: clause.Layout) -> str:
     }
     dims: list[str] = []
     for index, extent in enumerate(constraint.layout.shape):
+        text = "_" if clause.is_layout_wildcard(extent) else printer.dim_entry(extent, ctx)
         if index in split_bindings:
             topology, _ = split_bindings[index]
-            dims.append(f"{constraint_value_str(extent)} @ {constraint_value_str(topology)}")
+            dims.append(f"{text} @ {constraint_value_str(topology)}")
         else:
-            dims.append(constraint_value_str(extent))
+            dims.append(text)
     dims_str = "(" + ", ".join(dims) + ("," if len(dims) == 1 else "") + ")"
     bindings = [
         (topology, attr) for topology, attr in constraint.bindings if not isinstance(attr, types.Split)
@@ -341,27 +346,69 @@ def layout_constraint_str(constraint: clause.Layout) -> str:
     return f"{dims_str} @ {{{', '.join(binding_str)}}}"
 
 
-def where_str(metadata: clause.WhereMetadata) -> str:
-    layout = next(
-        (item for item in metadata.constraints if isinstance(item, clause.Layout)),
-        None,
-    )
+def where_str(
+    metadata: clause.WhereMetadata, printer: PythonPrinter, ctx: HirPrintContext, meshes: list[MeshBinding]
+) -> str:
+    """The ``where(...)`` for *metadata*, one field per constraint in the order it holds them.
+
+    The parser builds each record from one ``where(...)``, which takes each field once. A mesh
+    takes the name of the innermost ``with`` on it around the line, else of the class body,
+    else the one *meshes* gives it. A region reads outside values through its parameters, so
+    one of the three applies. The assertion fails only for a mesh none of them names, which a
+    region that reads an outer value directly can leave; it does not check that rule otherwise.
+    """
     fields: list[str] = []
-    if layout is not None:
-        fields.append(f"layout={layout_constraint_str(layout)}")
     for item in metadata.constraints:
-        if isinstance(item, clause.Mesh):
-            fields.append(f"mesh={PythonPrinter().visit(item.mesh, HirPrintContext())}")
+        if isinstance(item, clause.Layout):
+            fields.append(f"layout={layout_constraint_str(item, printer, ctx)}")
+        elif isinstance(item, clause.Mesh):
+            name = ctx.mesh_alias(item.mesh)
+            if name is None:
+                name = next((binding.name for binding in meshes if binding.mesh == item.mesh), None)
+            assert name is not None, "a where mesh has no with around the line and no binding"
+            fields.append(f"mesh={name}")
         elif isinstance(item, clause.Storage):
             fields.append(f'storage="{item.storage.name.lower()}"')
+        else:
+            raise TypeError(f"unsupported where constraint {type(item).__name__}")
     return "where(" + ", ".join(fields) + ")"
 
 
-def constraint_line(node: expr.Expr, indent: str, name: str) -> str | None:
-    metadata = clause.metadata(node)
-    if metadata is None:
-        return None
-    return f"{indent}{name}: {where_str(metadata)}"
+def where_meshes(
+    nodes: Iterable[expr.Expr],
+    ctx: HirPrintContext,
+    taken: set[str],
+    printer: PythonPrinter,
+    scopes: dict[int, list[types.Mesh]],
+) -> tuple[list[MeshBinding], list[str]]:
+    """Name each mesh a ``where(mesh=...)`` of *nodes* names, and the lines that bind the new names.
+
+    ``mesh=`` takes a name, and *taken* holds the names the function binds or calls. A node
+    prints inside a ``with`` on each mesh *scopes* lists for it, and names that mesh by the
+    ``with``; a parameter prints before the body, so *scopes* lists nothing for it. A mesh the
+    class body declares keeps its name, which no name the file binds hides.
+    Any other is bound once at the top of the function body, named as a class mesh is and
+    outside *taken*. A composed layout, as a slice's, is written out in full there: the short
+    form joins its offset with ``+``, which only a tensor layout reads.
+    """
+    bindings: list[MeshBinding] = []
+    lines: list[str] = []
+    for node in nodes:
+        metadata = clause.metadata(node)
+        for item in metadata.constraints if metadata is not None else ():
+            if (
+                not isinstance(item, clause.Mesh)
+                or item.mesh in scopes.get(id(node), ())
+                or ctx.mesh_alias(item.mesh) is not None
+                or any(binding.mesh == item.mesh for binding in bindings)
+            ):
+                continue
+            mesh = item.mesh
+            name = ctx.mesh_name(mesh, avoid=taken)
+            short = len(mesh.topologies) == 1 and not isinstance(mesh.layout, types.ComposedLayout)
+            lines.append(f"{name} = {printer.mesh_text(mesh, ctx, layout_position=short)}")
+            bindings.append(MeshBinding(mesh, name))
+    return bindings, lines
 
 
 def iter_exprs(root: expr.Expr | None, seen: set[int] | None = None) -> Iterator[expr.Expr]:
@@ -503,7 +550,6 @@ def emit_def(
     }
 
     grid_internal_ids: set[int] = set()
-    mesh_region_internal_ids: set[int] = set()
     nested_grid_ids: set[int] = set()
     for node2 in order:
         if not isinstance(node2, core.LoopRegion):
@@ -561,11 +607,6 @@ def emit_def(
                 root_grid_init_ids.add(id(value))
                 pending.extend(value.args if isinstance(value, region_types) else core.expr_children(value))
     grid_internal_ids.difference_update(root_grid_init_ids)
-
-    for node2 in order:
-        if isinstance(node2, core.MeshRegion):
-            for _ in iter_exprs(node2.body, mesh_region_internal_ids):
-                pass
 
     def moved_window(start, size, stride):
         """The tile window and offset *start* moves it by, else ``None``."""
@@ -685,10 +726,33 @@ def emit_def(
         lines.extend((text + suffix).split("\n"))
     lines.append(f"){arrow}:")
 
+    callees = {
+        head
+        for node2 in order
+        if isinstance(node2, expr.Call) and isinstance(node2.target, core.FunctionRef)
+        and isinstance(head := (node2.target.path or (node2.target.name,))[0], str)
+    }
+    ctx.bind_names(names.values())
+    local_names = {*names.values(), *callees}
+    scopes: dict[int, list[types.Mesh]] = {}
+    for region in order:
+        if isinstance(region, core.MeshRegion):
+            for inner in iter_exprs(region.body, set()):
+                scopes.setdefault(id(inner), []).append(region.mesh)
     for param in fn.params:
-        line = constraint_line(param, indent, names[id(param)])
-        if line is not None:
-            lines.append(line)
+        scopes.pop(id(param), None)
+    meshes, mesh_lines = where_meshes(order, ctx, local_names, printer, scopes)
+    lines.extend(f"{indent}{line}" for line in mesh_lines)
+
+    def binding(node: expr.Expr, name: str) -> str:
+        """The target of the line defining *node*: *name*, annotated with its ``where(...)``."""
+        metadata = clause.metadata(node)
+        return name if metadata is None else f"{name}: {where_str(metadata, printer, ctx, meshes)}"
+
+    for param in fn.params:
+        name = names[id(param)]
+        if clause.metadata(param) is not None:
+            lines.append(f"{indent}{binding(param, name)} = {name}")
     if fn.body is None:
         lines.append(f"{indent}pass")
         return lines
@@ -704,7 +768,8 @@ def emit_def(
             )
         with printer.type_surface(indent=prefix):
             rendered = printer.visit(node, ctx)
-        lines.append(f"{prefix}{name} = {rendered}{metadata_comments(node, options, printer, ctx)}")
+        comments = metadata_comments(node, options, printer, ctx)
+        lines.append(f"{prefix}{binding(node, name)} = {rendered}{comments}")
         printed.add(id(node))
 
     def emit_expr(node: expr.Expr, prefix: str) -> None:
@@ -719,7 +784,7 @@ def emit_def(
             return
         if isinstance(node, expr.Constant):
             lines.append(
-                f"{prefix}{names[id(node)]} = {printer.print(node.value, ctx)}"
+                f"{prefix}{binding(node, names[id(node)])} = {printer.print(node.value, ctx)}"
                 f"{metadata_comments(node, options, printer, ctx)}"
             )
             printed.add(key)
@@ -808,7 +873,7 @@ def emit_def(
             lines.append(f"{prefix}with {bound}:{comments}")
         else:
             mesh_text = printer.mesh_context(region.mesh, ctx)
-            bound = ctx.mesh_name(region.mesh)
+            bound = ctx.mesh_name(region.mesh, avoid=local_names)
             lines.append(f"{prefix}with {mesh_text} as {bound}:{comments}")
         printed.add(key)
         inner = prefix + "    "
@@ -827,7 +892,7 @@ def emit_def(
         if (
             isinstance(node2, expr.Var)
             or id(node2) in grid_internal_ids
-            or id(node2) in mesh_region_internal_ids
+            or id(node2) in scopes
         ):
             continue
         if id(node2) in inlined_start_ids:
@@ -843,31 +908,16 @@ def emit_def(
             printed.add(id(node2))
             continue
         if isinstance(node2, expr.Constant):
-            name = names[id(node2)]
+            target = binding(node2, names[id(node2)])
             lines.append(
-                f"{indent}{name} = {printer.print(node2.value, ctx)}{metadata_comments(node2, options, printer, ctx)}"
+                f"{indent}{target} = {printer.print(node2.value, ctx)}{metadata_comments(node2, options, printer, ctx)}"
             )
-            line = constraint_line(node2, indent, name)
-            if line is not None:
-                lines.append(line)
             printed.add(id(node2))
             continue
         if isinstance(node2, expr.Tuple):
             continue
         if isinstance(node2, expr.Call):
-            name = names[id(node2)]
-            if statements is not None:
-                statements[id(node2)] = PrintedStatement(
-                    value=name,
-                    line=line_offset + physical_line_count(lines) + 1,
-                )
-            with printer.type_surface(indent=indent):
-                rendered = printer.visit(node2, ctx)
-            lines.append(f"{indent}{name} = {rendered}{metadata_comments(node2, options, printer, ctx)}")
-            line = constraint_line(node2, indent, name)
-            if line is not None:
-                lines.append(line)
-            printed.add(id(node2))
+            emit_inline_call(node2, indent)
 
     if not isinstance(fn.body, core.MeshRegion):
         if isinstance(fn.body, expr.Tuple):
@@ -1102,6 +1152,7 @@ def emit_module_class(
     lines = [module_decorator_line(mod, mod.entry, ctx), f"class {module_name}:"]
     ordered = emission_order(mod)
     bindings = [slot_binding(key, slot, names_by_id) for key, slot in mod.children.items()]
+    ctx.bind_names(mod.children)
     blocks: list[list[str]] = [bindings] if bindings else []
     meshes = class_meshes(ordered)
     if meshes:
@@ -1128,7 +1179,7 @@ def declare_meshes(meshes, ctx) -> list[str]:
     """One ``name = Mesh(...)`` line per class mesh, each bound in *ctx* for the class body."""
     lines = []
     for mesh in meshes:
-        name = ctx.mesh_name(mesh)
+        name = ctx.class_mesh_name(mesh)
         lines.append(f"{name} = {HirPrinter().mesh_text(mesh, ctx, layout_position=len(mesh.topologies) == 1)}")
         ctx.class_bindings.append(MeshBinding(mesh, name))
     return lines
