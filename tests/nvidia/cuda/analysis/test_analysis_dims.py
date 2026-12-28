@@ -68,6 +68,7 @@ def test_build_scopes_reports_persistent_gemm_trips() -> None:
     module = cli.load_authored_ir(str(source))
     module, function = analysis.check_program(module, module.entry_function())
     root = analysis.build_scopes(module, function)
+    assert root.counted() == (1, analysis.Precision.EXACT)
     loops = {
         scope.owner.induction_var.name: scope.trips()
         for scope in root.snapshot.definition.locations.values()
