@@ -1,4 +1,4 @@
-# RUN: evaluate %s:DimExprHalfSum %s:Reference --dim m=8 --rtol 1e-5 --atol 1e-08
+# RUN: evaluate %s:Reference %s:DimExprHalfSum --rtol 1e-5 --atol 1e-08
 
 """Loops over ``range`` with a start and step, nested, and bounded by dim expressions."""
 from __future__ import annotations
@@ -8,9 +8,7 @@ from tilefoundry.ir import expr
 from tilefoundry.target import cpu
 
 _M = DimVar('m', 1, 63)
-_K = DimVar('k', 1, 63)
 _SUM = expr.ReduceKind.SUM
-_NSPLIT = 2
 
 @module(entry='dim_expr_half_sum', target=cpu.Target())
 class DimExprHalfSum:
@@ -28,5 +26,5 @@ class DimExprHalfSum:
 class Reference:
 
     @func
-    def dim_expr_half_sum(x: Tensor[(_M,), 'f32']) -> Tensor[(), 'f32']:
-        return tf.reduce(x[:_M // 2], axes=(0,), keepdim=False, kind=_SUM)
+    def dim_expr_half_sum(x: Tensor[(8,), 'f32']) -> Tensor[(), 'f32']:
+        return tf.reduce(x[:4], axes=(0,), keepdim=False, kind=_SUM)

@@ -1,4 +1,4 @@
-# RUN: evaluate %s:NestedSum %s:Reference --dim m=4 --dim k=5 --rtol 1e-5 --atol 0.0001
+# RUN: evaluate %s:Reference %s:NestedSum --rtol 1e-5 --atol 0.0001
 
 """Loops over ``range`` with a start and step, nested, and bounded by dim expressions."""
 from __future__ import annotations
@@ -10,7 +10,6 @@ from tilefoundry.target import cpu
 _M = DimVar('m', 1, 63)
 _K = DimVar('k', 1, 63)
 _SUM = expr.ReduceKind.SUM
-_NSPLIT = 2
 
 @module(entry='nested_sum', target=cpu.Target())
 class NestedSum:
@@ -31,5 +30,5 @@ class NestedSum:
 class Reference:
 
     @func
-    def nested_sum(x: Tensor[(_M, _K), 'f32']) -> Tensor[(), 'f32']:
+    def nested_sum(x: Tensor[(4, 5), 'f32']) -> Tensor[(), 'f32']:
         return tf.reduce(x, axes=(0, 1), keepdim=False, kind=_SUM)

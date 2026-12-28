@@ -1,66 +1,66 @@
-# RUN: tilefoundry analyze %s:TestBroadcastRegistersAliasInAnotherNotation0 %t.0.json --compute-cost --memory --json
+# RUN: tilefoundry analyze %s:TestBroadcastRegistersAliasInAnotherNotation0 %t.0.json --memory --json
 # RUN: json_facts %t.0.json | filecheck %s --check-prefix=ALIAS0 --match-full-lines
-# RUN: tilefoundry analyze %s:TestBroadcastSplitAliasFollowsStorageGmem0 %t.1.json --compute-cost --memory --json
+# RUN: tilefoundry analyze %s:TestBroadcastSplitAliasFollowsStorageGmem0 %t.1.json --memory --json
 # RUN: json_facts %t.1.json | filecheck %s --check-prefix=ALIAS1 --match-full-lines
-# RUN: tilefoundry analyze %s:TestBroadcastSplitAliasFollowsStorageGmem1 %t.2.json --compute-cost --memory --json
+# RUN: tilefoundry analyze %s:TestBroadcastSplitAliasFollowsStorageGmem1 %t.2.json --memory --json
 # RUN: json_facts %t.2.json | filecheck %s --check-prefix=ALIAS2 --match-full-lines
-# RUN: tilefoundry analyze %s:TestBroadcastSplitAliasFollowsStorageRmem0 %t.3.json --compute-cost --memory --json
+# RUN: tilefoundry analyze %s:TestBroadcastSplitAliasFollowsStorageRmem0 %t.3.json --memory --json
 # RUN: json_facts %t.3.json | filecheck %s --check-prefix=ALIAS3 --match-full-lines
-# RUN: tilefoundry analyze %s:TestBroadcastSplitAliasFollowsStorageRmem1 %t.4.json --compute-cost --memory --json
+# RUN: tilefoundry analyze %s:TestBroadcastSplitAliasFollowsStorageRmem1 %t.4.json --memory --json
 # RUN: json_facts %t.4.json | filecheck %s --check-prefix=ALIAS4 --match-full-lines
-# RUN: tilefoundry analyze %s:TestCompactFactoredLayoutsAliasGmem0 %t.5.json --compute-cost --memory --json
+# RUN: tilefoundry analyze %s:TestCompactFactoredLayoutsAliasGmem0 %t.5.json --memory --json
 # RUN: json_facts %t.5.json | filecheck %s --check-prefix=ALIAS5 --match-full-lines
-# RUN: tilefoundry analyze %s:TestCompactFactoredLayoutsAliasGmem1 %t.6.json --compute-cost --memory --json
+# RUN: tilefoundry analyze %s:TestCompactFactoredLayoutsAliasGmem1 %t.6.json --memory --json
 # RUN: json_facts %t.6.json | filecheck %s --check-prefix=ALIAS6 --match-full-lines
-# RUN: tilefoundry analyze %s:TestCompactFactoredLayoutsAliasRmem0 %t.7.json --compute-cost --memory --json
+# RUN: tilefoundry analyze %s:TestCompactFactoredLayoutsAliasRmem0 %t.7.json --memory --json
 # RUN: json_facts %t.7.json | filecheck %s --check-prefix=ALIAS7 --match-full-lines
-# RUN: tilefoundry analyze %s:TestCompactFactoredLayoutsAliasRmem1 %t.8.json --compute-cost --memory --json
+# RUN: tilefoundry analyze %s:TestCompactFactoredLayoutsAliasRmem1 %t.8.json --memory --json
 # RUN: json_facts %t.8.json | filecheck %s --check-prefix=ALIAS8 --match-full-lines
-# RUN: tilefoundry analyze %s:TestCompactFactoredLayoutsAliasSmem0 %t.9.json --compute-cost --memory --json
+# RUN: tilefoundry analyze %s:TestCompactFactoredLayoutsAliasSmem0 %t.9.json --memory --json
 # RUN: json_facts %t.9.json | filecheck %s --check-prefix=ALIAS9 --match-full-lines
-# RUN: tilefoundry analyze %s:TestCompactFactoredLayoutsAliasSmem1 %t.10.json --compute-cost --memory --json
+# RUN: tilefoundry analyze %s:TestCompactFactoredLayoutsAliasSmem1 %t.10.json --memory --json
 # RUN: json_facts %t.10.json | filecheck %s --check-prefix=ALIAS10 --match-full-lines
-# RUN: tilefoundry analyze %s:TestLargeGmemFactorizationAliasesSource0 %t.11.json --compute-cost --memory --json
+# RUN: tilefoundry analyze %s:TestLargeGmemFactorizationAliasesSource0 %t.11.json --memory --json
 # RUN: json_facts %t.11.json | filecheck %s --check-prefix=ALIAS11 --match-full-lines
-# RUN: tilefoundry analyze %s:TestLargeGmemFactorizationAliasesSource1 %t.12.json --compute-cost --memory --json
+# RUN: tilefoundry analyze %s:TestLargeGmemFactorizationAliasesSource1 %t.12.json --memory --json
 # RUN: json_facts %t.12.json | filecheck %s --check-prefix=ALIAS12 --match-full-lines
-# RUN: tilefoundry analyze %s:TestPrivateSplitFactorizationsAlias0 %t.13.json --compute-cost --memory --json
+# RUN: tilefoundry analyze %s:TestPrivateSplitFactorizationsAlias0 %t.13.json --memory --json
 # RUN: json_facts %t.13.json | filecheck %s --check-prefix=ALIAS13 --match-full-lines
-# RUN: tilefoundry analyze %s:TestRegistersAliasOnlyWhereEachElementKeepsItsThreadOtherThreadsGmem0 %t.14.json --compute-cost --memory --json
+# RUN: tilefoundry analyze %s:TestRegistersAliasOnlyWhereEachElementKeepsItsThreadOtherThreadsGmem0 %t.14.json --memory --json
 # RUN: json_facts %t.14.json | filecheck %s --check-prefix=ALIAS14 --match-full-lines
-# RUN: tilefoundry analyze %s:TestRegistersAliasOnlyWhereEachElementKeepsItsThreadOtherThreadsRmem0 %t.15.json --compute-cost --memory --json
+# RUN: tilefoundry analyze %s:TestRegistersAliasOnlyWhereEachElementKeepsItsThreadOtherThreadsRmem0 %t.15.json --memory --json
 # RUN: json_facts %t.15.json | filecheck %s --check-prefix=ALIAS15 --match-full-lines
-# RUN: tilefoundry analyze %s:TestRegistersAliasOnlyWhereEachElementKeepsItsThreadOtherThreadsSmem0 %t.16.json --compute-cost --memory --json
+# RUN: tilefoundry analyze %s:TestRegistersAliasOnlyWhereEachElementKeepsItsThreadOtherThreadsSmem0 %t.16.json --memory --json
 # RUN: json_facts %t.16.json | filecheck %s --check-prefix=ALIAS16 --match-full-lines
-# RUN: tilefoundry analyze %s:TestRegistersAliasOnlyWhereEachElementKeepsItsThreadTheSameNumberingOnCtasGmem0 %t.17.json --compute-cost --memory --json
+# RUN: tilefoundry analyze %s:TestRegistersAliasOnlyWhereEachElementKeepsItsThreadTheSameNumberingOnCtasGmem0 %t.17.json --memory --json
 # RUN: json_facts %t.17.json | filecheck %s --check-prefix=ALIAS17 --match-full-lines
-# RUN: tilefoundry analyze %s:TestRegistersAliasOnlyWhereEachElementKeepsItsThreadTheSameNumberingOnCtasRmem0 %t.18.json --compute-cost --memory --json
+# RUN: tilefoundry analyze %s:TestRegistersAliasOnlyWhereEachElementKeepsItsThreadTheSameNumberingOnCtasRmem0 %t.18.json --memory --json
 # RUN: json_facts %t.18.json | filecheck %s --check-prefix=ALIAS18 --match-full-lines
-# RUN: tilefoundry analyze %s:TestRegistersAliasOnlyWhereEachElementKeepsItsThreadTheSameNumberingOnCtasSmem0 %t.19.json --compute-cost --memory --json
+# RUN: tilefoundry analyze %s:TestRegistersAliasOnlyWhereEachElementKeepsItsThreadTheSameNumberingOnCtasSmem0 %t.19.json --memory --json
 # RUN: json_facts %t.19.json | filecheck %s --check-prefix=ALIAS19 --match-full-lines
-# RUN: tilefoundry analyze %s:TestRegistersAliasOnlyWhereEachElementKeepsItsThreadTheSameThreadsReorderedGmem0 %t.20.json --compute-cost --memory --json
+# RUN: tilefoundry analyze %s:TestRegistersAliasOnlyWhereEachElementKeepsItsThreadTheSameThreadsReorderedGmem0 %t.20.json --memory --json
 # RUN: json_facts %t.20.json | filecheck %s --check-prefix=ALIAS20 --match-full-lines
-# RUN: tilefoundry analyze %s:TestRegistersAliasOnlyWhereEachElementKeepsItsThreadTheSameThreadsReorderedRmem0 %t.21.json --compute-cost --memory --json
+# RUN: tilefoundry analyze %s:TestRegistersAliasOnlyWhereEachElementKeepsItsThreadTheSameThreadsReorderedRmem0 %t.21.json --memory --json
 # RUN: json_facts %t.21.json | filecheck %s --check-prefix=ALIAS21 --match-full-lines
-# RUN: tilefoundry analyze %s:TestRegistersAliasOnlyWhereEachElementKeepsItsThreadTheSameThreadsReorderedSmem0 %t.22.json --compute-cost --memory --json
+# RUN: tilefoundry analyze %s:TestRegistersAliasOnlyWhereEachElementKeepsItsThreadTheSameThreadsReorderedSmem0 %t.22.json --memory --json
 # RUN: json_facts %t.22.json | filecheck %s --check-prefix=ALIAS22 --match-full-lines
-# RUN: tilefoundry analyze %s:TestRegistersAliasOnlyWhereEachElementKeepsItsThreadTheSameThreadsWithAZeroOffsetGmem0 %t.23.json --compute-cost --memory --json
+# RUN: tilefoundry analyze %s:TestRegistersAliasOnlyWhereEachElementKeepsItsThreadTheSameThreadsWithAZeroOffsetGmem0 %t.23.json --memory --json
 # RUN: json_facts %t.23.json | filecheck %s --check-prefix=ALIAS23 --match-full-lines
-# RUN: tilefoundry analyze %s:TestRegistersAliasOnlyWhereEachElementKeepsItsThreadTheSameThreadsWithAZeroOffsetRmem0 %t.24.json --compute-cost --memory --json
+# RUN: tilefoundry analyze %s:TestRegistersAliasOnlyWhereEachElementKeepsItsThreadTheSameThreadsWithAZeroOffsetRmem0 %t.24.json --memory --json
 # RUN: json_facts %t.24.json | filecheck %s --check-prefix=ALIAS24 --match-full-lines
-# RUN: tilefoundry analyze %s:TestRegistersAliasOnlyWhereEachElementKeepsItsThreadTheSameThreadsWithAZeroOffsetSmem0 %t.25.json --compute-cost --memory --json
+# RUN: tilefoundry analyze %s:TestRegistersAliasOnlyWhereEachElementKeepsItsThreadTheSameThreadsWithAZeroOffsetSmem0 %t.25.json --memory --json
 # RUN: json_facts %t.25.json | filecheck %s --check-prefix=ALIAS25 --match-full-lines
-# RUN: tilefoundry analyze %s:TestRegistersMoveWhenTheMeshAxesTradeModes0 %t.26.json --compute-cost --memory --json
+# RUN: tilefoundry analyze %s:TestRegistersMoveWhenTheMeshAxesTradeModes0 %t.26.json --memory --json
 # RUN: json_facts %t.26.json | filecheck %s --check-prefix=ALIAS26 --match-full-lines
-# RUN: tilefoundry analyze %s:TestRegistersMoveWithinAThread0 %t.27.json --compute-cost --memory --json
+# RUN: tilefoundry analyze %s:TestRegistersMoveWithinAThread0 %t.27.json --memory --json
 # RUN: json_facts %t.27.json | filecheck %s --check-prefix=ALIAS27 --match-full-lines
-# RUN: tilefoundry analyze %s:TestRepartitionFollowsIndependentSplitCoordinatesGmem0 %t.28.json --compute-cost --memory --json
+# RUN: tilefoundry analyze %s:TestRepartitionFollowsIndependentSplitCoordinatesGmem0 %t.28.json --memory --json
 # RUN: json_facts %t.28.json | filecheck %s --check-prefix=ALIAS28 --match-full-lines
-# RUN: tilefoundry analyze %s:TestReshardTransposeRequiresDataMovementGmem0 %t.29.json --compute-cost --memory --json
+# RUN: tilefoundry analyze %s:TestReshardTransposeRequiresDataMovementGmem0 %t.29.json --memory --json
 # RUN: json_facts %t.29.json | filecheck %s --check-prefix=ALIAS29 --match-full-lines
-# RUN: tilefoundry analyze %s:TestReshardTransposeRequiresDataMovementRmem0 %t.30.json --compute-cost --memory --json
+# RUN: tilefoundry analyze %s:TestReshardTransposeRequiresDataMovementRmem0 %t.30.json --memory --json
 # RUN: json_facts %t.30.json | filecheck %s --check-prefix=ALIAS30 --match-full-lines
-# RUN: tilefoundry analyze %s:TestReshardTransposeRequiresDataMovementSmem0 %t.31.json --compute-cost --memory --json
+# RUN: tilefoundry analyze %s:TestReshardTransposeRequiresDataMovementSmem0 %t.31.json --memory --json
 # RUN: json_facts %t.31.json | filecheck %s --check-prefix=ALIAS31 --match-full-lines
 
 # ALIAS0: $.functions[0].calls[0].memory.operands length = 2

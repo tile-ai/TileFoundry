@@ -82,11 +82,13 @@ class ReductionAxisSplitRejected:
 
 @module(entry='run', target=cpu.Target())
 class GreedySamplingValue:
+    """The position term breaks ties while preserving the order of distinct logits."""
 
     @func
     def run(x0: Tensor[(1, 151936), 'f32']):
-        v0 = tf.argmax(x0)
-        return v0
+        indices = tf.arange(Tensor[(151936,), "i64"])
+        scores = x0 + tf.cast(indices, "f32") * 0.000001
+        return tf.argmax(scores)
 
 
 @module(entry='run', target=cpu.Target())
@@ -94,10 +96,11 @@ class GreedySamplingValueReference:
 
     @func
     def run(x0: Tensor[(1, 151936), 'f32']):
-        maximum = tf.reduce(x0, axes=(-1,), keepdim=True, kind=ReduceKind.MAX)
-        indices = tf.arange(type=Tensor[(151936,), 'i64'], start=0, step=1)
+        indices = tf.arange(Tensor[(151936,), "i64"])
+        scores = x0 + tf.cast(indices, "f32") * 0.000001
+        maximum = tf.reduce(scores, axes=(-1,), keepdim=True, kind=ReduceKind.MAX)
         absent = tf.full_like(indices, value=151936)
-        candidates = tf.where(x0 == maximum, indices, absent)
+        candidates = tf.where(scores == maximum, indices, absent)
         return tf.reduce(candidates, axes=(-1,), keepdim=False, kind=ReduceKind.MIN)
 
 

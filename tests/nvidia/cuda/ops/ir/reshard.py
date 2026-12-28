@@ -6,33 +6,39 @@
 
 # RUN: tilefoundry analyze %s:HighToLowSugarMaterializesPerInstance | filecheck %s --check-prefix=TYPE1
 
-
+# TYPE1: with Mesh((Topology("thread", 4),), layout=(4,), names=("t",)) as [[MESH:[a-z_][a-z0-9_]*]]:
 # TYPE1: result =
-# TYPE1: # Tensor[(2, 4, 128), "f32", ShardLayout( layout=Layout((2, 4, 128), (128, 0, 1)), attrs=(S(1),), mesh=Mesh((Topology("thread", 4),), layout=(4,), names=("t",)), ), "rmem"]{{$}}
+# TYPE1: # Tensor[(2, 4, 128), "f32", ((2, 4 @ [[MESH]].t, 128), (128, 0, 1)), "rmem"]{{$}}
 # TYPE1-NEXT: return result
-
 
 from __future__ import annotations
 
 from tilefoundry.dsl import *
 from tilefoundry_nvidia import cuda
 
-HighToLowDynamicBareAxisMaterializesPerInstance_seq_len = DimVar('seq_len', 1, 3)
+_N = DimVar("seq_len", 1, 3)
 
 
-@module(entry='run', target=cuda.Target('nvidia.h200_sxm'))
+@module(entry="run", target=cuda.Target("nvidia.h200_sxm"))
 class HighToLowDynamicBareAxisMaterializesPerInstance:
-
     @func
-    def run(x0: Tensor[(1, HighToLowDynamicBareAxisMaterializesPerInstance_seq_len, 32, 128), 'f32']):
-        result = tf.reshard(x0, layout=ShardLayout(layout=Layout((1, HighToLowDynamicBareAxisMaterializesPerInstance_seq_len, 32, 128), (0, 512, 0, 1)), attrs=(S(2),), mesh=Mesh((Topology('cta', 8),), layout=(8,))), storage='rmem')
+    def run(x0: Tensor[(1, _N, 32, 128), "f32"]):
+        result = tf.reshard(
+            x0,
+            layout=ShardLayout(
+                layout=Layout((1, _N, 32, 128)),
+                attrs=(S(2),),
+                mesh=Mesh((Topology("cta", 8),), layout=(8,)),
+            ),
+            storage="rmem",
+        )
         return result
 
 
-@module(entry='run', target=cuda.Target('nvidia.h200_sxm'))
+@module(entry="run", target=cuda.Target("nvidia.h200_sxm"))
 class HighToLowSugarMaterializesPerInstance:
-
     @func
-    def run(x0: Tensor[(2, 4, 128), 'f32']):
-        result = tf.reshard(x0, layout=ShardLayout(layout=Layout((2, 4, 128), (128, 0, 1)), attrs=(S(1),), mesh=Mesh((Topology('thread', 4),), layout=(4,), names=('t',))), storage='rmem')
-        return result
+    def run(x0: Tensor[(2, 4, 128), "f32"]):
+        with Mesh((Topology("thread", 4),), layout=(4,), names=("t",)) as m:
+            result = tf.reshard(x0, (2, 4 @ m.t, 128), "rmem")
+            return result

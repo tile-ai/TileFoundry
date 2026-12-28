@@ -6,7 +6,7 @@
 # LAYOUT0: # Tensor[(2, 2, 3), "{{[^"\n]+}}"]{{$}}
 # LAYOUT0-NEXT: return result
 # LAYOUT1: result =
-# LAYOUT1: # Tensor[{{.*}}layout=Layout((2, 2, 4, 2), {{.*}}), attrs=(S(2),),{{.*}}]{{$}}
+# LAYOUT1: # Tensor[(2, 2, 8), {{.*}}layout=Layout((2, 2, 4, 2), {{.*}}), attrs=(S(2),),{{.*}}]{{$}}
 # LAYOUT1-NEXT: return result
 # LAYOUT2: result =
 # LAYOUT2: # Tensor[(2, 2, 8), {{.*}}layout=Layout((2, 2, 8), {{.*}}), attrs=(P("sum"),),{{.*}}]{{$}}

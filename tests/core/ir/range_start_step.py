@@ -1,4 +1,4 @@
-# RUN: evaluate %s:RangeStartStep %s:Reference --dim m=7 --rtol 1e-5 --atol 1e-08
+# RUN: evaluate %s:Reference %s:RangeStartStep --rtol 1e-5 --atol 1e-08
 
 """Loops over ``range`` with a start and step, nested, and bounded by dim expressions."""
 from __future__ import annotations
@@ -8,9 +8,7 @@ from tilefoundry.ir import expr
 from tilefoundry.target import cpu
 
 _M = DimVar('m', 1, 63)
-_K = DimVar('k', 1, 63)
 _SUM = expr.ReduceKind.SUM
-_NSPLIT = 2
 
 @module(entry='range_start_step', target=cpu.Target())
 class RangeStartStep:
@@ -28,5 +26,5 @@ class RangeStartStep:
 class Reference:
 
     @func
-    def range_start_step(x: Tensor[(_M,), 'f32']) -> Tensor[(), 'f32']:
-        return tf.reduce(x[1:_M:2], axes=(0,), keepdim=False, kind=_SUM)
+    def range_start_step(x: Tensor[(7,), 'f32']) -> Tensor[(), 'f32']:
+        return tf.reduce(x[1::2], axes=(0,), keepdim=False, kind=_SUM)

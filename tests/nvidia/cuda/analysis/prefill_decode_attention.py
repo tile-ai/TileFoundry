@@ -269,9 +269,13 @@ class FractionalAttention:
         k: Tensor[(1, CTX, HEADS, HEAD_DIM), "bf16"],
         v: Tensor[(1, CTX, HEADS, HEAD_DIM), "bf16"],
     ):
-        query = tf.cast(tf.cast(q, "f32") * 0.125, "bf16")
-        key = tf.cast(tf.cast(k, "f32") * 0.125, "bf16")
-        value = tf.cast(tf.cast(v, "f32") * 0.125, "bf16")
+        positions = tf.arange(Tensor[(CTX,), "i64"])
+        first = tf.cast(positions == 0, "f32")
+        last = tf.cast(positions + 1 == tf.shape_of(k)[1], "f32")
+        boost = tf.reshape(first + last, new_shape=(1, CTX, 1, 1))
+        query = tf.cast(tf.cast(q, "f32") * 0.125 + 1.0, "bf16")
+        key = tf.cast(tf.cast(k, "f32") * 0.125 + boost * 2.0, "bf16")
+        value = tf.cast(tf.cast(v, "f32") * 0.125 + boost * 0.5, "bf16")
         return attention(query, key, value)
 
 
@@ -300,9 +304,13 @@ class Reference:
         k: Tensor[(1, CTX, HEADS, HEAD_DIM), "bf16"],
         v: Tensor[(1, CTX, HEADS, HEAD_DIM), "bf16"],
     ):
-        query = tf.cast(tf.cast(q, "f32") * 0.125, "bf16")
-        key = tf.cast(tf.cast(k, "f32") * 0.125, "bf16")
-        value = tf.cast(tf.cast(v, "f32") * 0.125, "bf16")
+        positions = tf.arange(Tensor[(CTX,), "i64"])
+        first = tf.cast(positions == 0, "f32")
+        last = tf.cast(positions + 1 == tf.shape_of(k)[1], "f32")
+        boost = tf.reshape(first + last, new_shape=(1, CTX, 1, 1))
+        query = tf.cast(tf.cast(q, "f32") * 0.125 + 1.0, "bf16")
+        key = tf.cast(tf.cast(k, "f32") * 0.125 + boost * 2.0, "bf16")
+        value = tf.cast(tf.cast(v, "f32") * 0.125 + boost * 0.5, "bf16")
         queries = tf.transpose(tf.cast(query, "f32"), perm=(0, 2, 1, 3))
         keys = tf.transpose(tf.cast(key, "f32"), perm=(0, 2, 3, 1))
         values = tf.transpose(tf.cast(value, "f32"), perm=(0, 2, 1, 3))

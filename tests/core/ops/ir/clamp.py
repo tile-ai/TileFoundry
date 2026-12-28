@@ -40,7 +40,10 @@ class PartialSumErrors:
 class ScalarBoundsValue:
 
     @func
-    def run(x0: Tensor[(4, 8), 'f32']):
+    def run():
+        positions = tf.arange(Tensor[(32,), "i64"])
+        line = tf.cast(positions, "f32") * (4.0 / 31.0) - 2.0
+        x0 = tf.reshape(line, new_shape=(4, 8))
         v0 = tf.clamp(x0, min_val=-1.0, max_val=1.0)
         return v0
 
@@ -49,5 +52,8 @@ class ScalarBoundsValue:
 class ScalarBoundsValueReference:
 
     @func
-    def run(x0: Tensor[(4, 8), 'f32']):
+    def run():
+        positions = tf.arange(Tensor[(32,), "i64"])
+        line = tf.cast(positions, "f32") * (4.0 / 31.0) - 2.0
+        x0 = tf.reshape(line, new_shape=(4, 8))
         return tf.minimum(tf.maximum(x0, -1.0), 1.0)

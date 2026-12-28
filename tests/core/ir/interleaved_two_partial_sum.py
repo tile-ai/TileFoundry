@@ -1,4 +1,4 @@
-# RUN: evaluate %s:InterleavedTwoPartialSum %s:Reference --dim m=6 --rtol 1e-5 --atol 0.0001
+# RUN: evaluate %s:Reference %s:InterleavedTwoPartialSum --rtol 1e-5 --atol 0.0001
 
 """Loops over ``range`` with a start and step, nested, and bounded by dim expressions."""
 from __future__ import annotations
@@ -8,7 +8,6 @@ from tilefoundry.ir import expr
 from tilefoundry.target import cpu
 
 _M = DimVar('m', 1, 63)
-_K = DimVar('k', 1, 63)
 _SUM = expr.ReduceKind.SUM
 _NSPLIT = 2
 
@@ -33,5 +32,5 @@ class InterleavedTwoPartialSum:
 class Reference:
 
     @func
-    def interleaved_two_partial_sum(x: Tensor[(_M,), 'f32']) -> Tensor[(), 'f32']:
+    def interleaved_two_partial_sum(x: Tensor[(6,), 'f32']) -> Tensor[(), 'f32']:
         return tf.reduce(x, axes=(0,), keepdim=False, kind=_SUM)

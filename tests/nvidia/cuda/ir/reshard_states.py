@@ -299,25 +299,25 @@
 # RUN: not as_script %s:TestReshardPartialAdmissionBefore9After9Cta40 2>&1 | filecheck %s --check-prefix=API40
 # RUN: not as_script %s:TestReshardPartialAdmissionBefore9After9Gpu40 2>&1 | filecheck %s --check-prefix=API41
 
-# API0: {{^}}VerifyError:
-# API1: {{^}}VerifyError:
-# API2: {{^}}VerifyError:
-# API3: {{^}}VerifyError:
-# API4: {{^}}VerifyError:
-# API5: {{^}}VerifyError:
-# API6: {{^}}VerifyError:
-# API7: {{^}}VerifyError:
-# API8: {{^}}VerifyError:
-# API9: {{^}}VerifyError:
-# API10: {{^}}VerifyError:
-# API11: {{^}}VerifyError:
-# API12: {{^}}VerifyError:
-# API13: {{^}}VerifyError:
-# API14: {{^}}VerifyError:
-# API15: {{^}}VerifyError:
-# API16: {{^}}VerifyError:
-# API17: {{^}}VerifyError:
-# API18: {{^}}VerifyError:
+# API0: {{^}}VerifyError: {{.*}}Bitcast: sharded bitcast requires rmem storage
+# API1: {{^}}VerifyError: {{.*}}Bitcast: sharded bitcast requires rmem storage
+# API2: {{^}}VerifyError: {{.*}}Bitcast: sharded bitcast requires rmem storage
+# API3: {{^}}VerifyError: {{.*}}Bitcast: sharded bitcast requires rmem storage
+# API4: {{^}}VerifyError: {{.*}}Bitcast: sharded bitcast requires rmem storage
+# API5: {{^}}VerifyError: {{.*}}Bitcast: sharded bitcast requires rmem storage
+# API6: {{^}}VerifyError: {{.*}}Bitcast: sharded bitcast requires rmem storage
+# API7: {{^}}VerifyError: {{.*}}Bitcast: sharded bitcast requires rmem storage
+# API8: {{^}}VerifyError: {{.*}}Bitcast: sharded bitcast requires rmem storage
+# API9: {{^}}VerifyError: {{.*}}Bitcast: sharded bitcast requires rmem storage
+# API10: {{^}}VerifyError: {{.*}}Bitcast: sharded bitcast requires rmem storage
+# API11: {{^}}VerifyError: {{.*}}Bitcast: sharded bitcast requires rmem storage
+# API12: {{^}}VerifyError: {{.*}}Bitcast: sharded bitcast requires rmem storage
+# API13: {{^}}VerifyError: {{.*}}Bitcast: sharded bitcast requires rmem storage
+# API14: {{^}}VerifyError: {{.*}}Bitcast: sharded bitcast requires rmem storage
+# API15: {{^}}VerifyError: {{.*}}Bitcast: sharded bitcast requires rmem storage
+# API16: {{^}}VerifyError: {{.*}}Bitcast: sharded bitcast requires rmem storage
+# API17: {{^}}VerifyError: {{.*}}Bitcast: sharded bitcast requires rmem storage
+# API18: {{^}}VerifyError: {{.*}}Bitcast: sharded bitcast requires rmem storage
 # API19: {{^}}VerifyError: {{.*}}{{cannot become}}
 # API20: {{^}}VerifyError: {{.*}}{{cannot become}}
 # API21: {{^}}VerifyError: {{.*}}{{cannot become}}
