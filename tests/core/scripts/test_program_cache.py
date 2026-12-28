@@ -106,3 +106,67 @@ def test_analysis_keeps_dimensions_even_when_renderings_match(monkeypatch):
         repeated = common._analyzed((subject, None), ("memory",), dims={"n": 4})
     assert (first.ordinal, other.ordinal, repeated.ordinal) == (1, 2, 1)
     assert len(calls) == 2
+
+
+def test_argument_load_invalidates_rewritten_temporary_file(tmp_path, monkeypatch):
+    path = tmp_path / "raw_cache_input.py"
+    path.write_text("first")
+    calls = []
+
+    def load(uri):
+        calls.append(uri)
+        return [path.read_text()]
+
+    monkeypatch.setattr(_program_cache.cli, "load_authored_ir", load)
+    uri = f"{path}:Root"
+    with common._program_scope((f"as_script {uri}", f"verify {uri}")):
+        assert _program_cache.load_argument(uri) == ["first"]
+        assert _program_cache.load_argument(uri) == ["first"]
+        assert len(calls) == 1
+        path.write_text("second")
+        assert _program_cache.load_argument(uri) == ["second"]
+        assert len(calls) == 2
+        assert _program_cache.load_argument(f"{path}:Other") == ["second"]
+        assert len(calls) == 3
+
+
+def test_argument_load_does_not_cache_failures(tmp_path, monkeypatch):
+    path = tmp_path / "raw_cache_input.py"
+    path.write_text("input")
+    calls = []
+
+    def load(_uri):
+        calls.append(True)
+        if len(calls) == 1:
+            raise ValueError("authoring failed")
+        return ["valid"]
+
+    monkeypatch.setattr(_program_cache.cli, "load_authored_ir", load)
+    with _program_cache.scope(load_only=True):
+        with pytest.raises(ValueError, match="authoring failed"):
+            _program_cache.load_argument(str(path))
+        assert _program_cache.load_argument(str(path)) == ["valid"]
+    assert len(calls) == 2
+
+
+def test_argument_load_hits_return_independent_graphs(tmp_path, monkeypatch):
+    path = tmp_path / "raw_cache_input.py"
+    path.write_text("input")
+    calls = []
+
+    def load(_uri):
+        calls.append(True)
+        values = ["clean"]
+        return _Graph(values, (values,), MappingProxyType({"values": values}))
+
+    monkeypatch.setattr(_program_cache.cli, "load_authored_ir", load)
+    with _program_cache.scope(load_only=True):
+        first = _program_cache.load_argument(str(path))
+        first.values.append("changed")
+        second = _program_cache.load_argument(str(path))
+        assert second.values == ["clean"]
+        second.values.clear()
+        third = _program_cache.load_argument(str(path))
+        assert third.values == ["clean"]
+        assert third.values is third.aliases[0] is third.attributes["values"]
+        assert len(calls) == 1

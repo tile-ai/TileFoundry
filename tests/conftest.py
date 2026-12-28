@@ -262,8 +262,8 @@ class Program(pytest.Item):
                     text = self.call(command.strip(), text, temporary)
 
     def call(self, command: str, text: str, temporary: Path) -> str:
-        from tests import common
-        from tilefoundry import cli, inspection
+        from tests import _program_cache, common
+        from tilefoundry import inspection
         from tilefoundry.cli import source
         from tilefoundry.ir import core
 
@@ -326,7 +326,7 @@ class Program(pytest.Item):
                             index += 2
                         else:
                             parameter = parameters[min(len(positional), len(parameters) - 1)]
-                            positional.append(argument if parameter.annotation is str else cli.load_authored_ir(argument))
+                            positional.append(argument if parameter.annotation is str else _program_cache.load_argument(argument))
                             index += 1
                     if dims:
                         keywords["dims"] = source.bind_dims(dims)

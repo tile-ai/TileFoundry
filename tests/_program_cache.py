@@ -4,19 +4,27 @@ import copyreg
 from contextlib import contextmanager
 from contextvars import ContextVar
 from copy import deepcopy
+from pathlib import Path
 from types import MappingProxyType
 
 import isl
 
+from tilefoundry import cli
 from tilefoundry.ir import expr
 
 _CURRENT = ContextVar("program_results", default=None)
 
 
+class _Entries(dict):
+    def __init__(self, *, load_only):
+        super().__init__()
+        self.load_only = load_only
+
+
 @contextmanager
-def scope():
+def scope(*, load_only=False):
     """Discard all cached work at the end of this Program item."""
-    token = _CURRENT.set({})
+    token = _CURRENT.set(_Entries(load_only=load_only))
     try:
         yield
     finally:
@@ -44,10 +52,10 @@ def _clone(value):
                 copyreg.dispatch_table.pop(cls, None)
 
 
-def reuse(key, compute):
+def reuse(key, compute, *, kind="result"):
     """Retain a private snapshot; callers never receive the retained object."""
     cache = _CURRENT.get()
-    if cache is None:
+    if cache is None or (cache.load_only and kind != "load"):
         return compute()
     key = key()
     if key in cache:
@@ -55,3 +63,14 @@ def reuse(key, compute):
     result = compute()
     cache[key] = _clone(result)
     return result
+
+
+def load_argument(uri):
+    """Load a common-function argument, invalidating it when its authored file changes."""
+    def key():
+        path_text, separator, selector = uri.partition(":")
+        path = Path(path_text).expanduser().resolve()
+        content = path.read_bytes() if path.is_file() else None
+        return "load", str(path), selector if separator else None, content
+
+    return reuse(key, lambda: cli.load_authored_ir(uri), kind="load")
