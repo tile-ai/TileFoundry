@@ -26,9 +26,7 @@ class PlacedRows:
         a: Tensor[(128, 4), "f32"],
         out: Tensor[(128, 4), "f32", ((2 @ m.g, 4 @ m.c, 16 @ m.t, 4), (0, 64, 4, 1))],
     ):
-        with Mesh(
-            (Topology("gpu", 2), Topology("cta", 4), Topology("thread", 16)), layout=(2, 4, 16), names=("g", "c", "t")
-        ) as m:
+        with m:
             rows = T.tensor_view(
                 T.ptr_of(a[m.g * 64 : m.g * 64 + 1, 0:1]),
                 layout=((64 @ m.c @ m.t, 4), (4, 1)), shape=(64, 4),

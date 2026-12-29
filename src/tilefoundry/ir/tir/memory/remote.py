@@ -18,7 +18,8 @@ from tilefoundry.ir.types import int_tuple
 class Remote(expr.Op):
     """The part of a tensor that the units at the named mesh coords hold.
 
-    ``source.remote(g=u)`` names mesh axes that split ``source``, with one coord for each.
+    ``T.remote(source, (u,), axes=("g",))`` names mesh axes that split ``source``, with one
+    coord for each.
     The result has no mode for a named axis and stays distributed on the other axes.
     """
 
@@ -58,10 +59,14 @@ def _(call: "expr.Call", ctx: "TypeInferContext") -> types.TensorType:
     source, coords = map(ctx.type_of, call.args)
     if not isinstance(source.layout, types.ShardLayout) or not isinstance(source.layout.layout, types.Layout):
         ctx.error(call, f"remote takes a tensor with a strided shard layout, got {source}")
-    for axis, coord in zip(call.target.axes, coords.fields, strict=True):
+    axes = call.target.axes
+    fields = coords.fields if isinstance(coords, types.TupleType) else ()
+    if not isinstance(axes, tuple) or not axes or not len(fields) == len(axes) == len(set(axes)):
+        ctx.error(call, f"remote takes one coord for each mesh axis that it names, got {len(fields)} for axes={axes!r}")
+    for axis, coord in zip(axes, fields, strict=True):
         if not isinstance(coord, types.TensorType) or coord.shape != () or not isinstance(coord.dtype, expr.IntegerDType):
             ctx.error(call, f"the coord on mesh axis {axis!r} must be an integer, got {coord}")
-    selected = [selected_mode(call, axis, source, ctx) for axis in call.target.axes]
+    selected = [selected_mode(call, axis, source, ctx) for axis in axes]
     shard, modes = source.layout, types.flatten(source.layout.layout)
     kept = [mode for mode in range(len(modes.shape)) if mode not in selected]
     tensor_axes = int_tuple.mode_axes(int_tuple.compatible_profile(modes.shape, source.shape))

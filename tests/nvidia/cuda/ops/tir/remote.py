@@ -1,8 +1,15 @@
 # RUN: execute %s:Rotate %s:Reference --writes out
 # RUN: roundtrip %s:Remote | filecheck %s
-# CHECK: part = a.remote(g=u)
-# CHECK: row = part.remote(c=1, t=(m.t + 3) % 16)
+# RUN: not tilefoundry analyze %s:Unpaired 2>&1 | filecheck %s --check-prefix=UNPAIRED
+# CHECK: part = T.remote(a, (
+# CHECK-NEXT: u,
+# CHECK-NEXT: ), axes=("g",))
+# CHECK: row = T.remote(
+# CHECK: 1,
+# CHECK-NEXT: (_with{{.*}}.t + 3) % 16,
+# CHECK: axes=("c", "t"),
 # CHECK: tf.reshape(starts[u:u + 1], new_shape=())
+# UNPAIRED: remote takes one coord for each mesh axis that it names, got 1 for axes=('c', 't')
 
 """A unit reads the part of a different unit, and the forms print as programs that parse."""
 
@@ -29,9 +36,9 @@ class Rotate:
         a: Tensor[(32, 4), "f32", ((2 @ m.c, 16 @ m.t, 4), (64, 4, 1))],
         out: Tensor[(32, 4), "f32", ((2 @ m.c, 16 @ m.t, 4), (64, 4, 1))],
     ):
-        with Mesh((Topology("cta", 2), Topology("thread", 16)), layout=(2, 16), names=("c", "t")) as m:
-            row = a.remote(c=1 - m.c, t=(m.t + 3) % 16)
-            own = out.remote(c=m.c, t=m.t)
+        with m:
+            row = T.remote(a, (1 - m.c, (m.t + 3) % 16), axes=("c", "t"))
+            own = T.remote(out, (m.c, m.t), axes=("c", "t"))
             T.copy(row, own)
 
     @prim_func(target=cpu.Target())
@@ -59,12 +66,21 @@ class Remote:
         starts: Tensor[(2,), "i64"],
         out: Tensor[(4,), "f32"],
     ):
-        with Mesh(
-            (Topology("gpu", 2), Topology("cta", 4), Topology("thread", 16)), layout=(2, 4, 16), names=("g", "c", "t")
-        ) as m:
+        with m:
             for u in range(0, 2):
-                part = a.remote(g=u)
-                row = part.remote(c=1, t=(m.t + 3) % 16)
+                part = T.remote(a, (u,), axes=("g",))
+                row = T.remote(part, (1, (m.t + 3) % 16), axes=("c", "t"))
                 third = T.tensor_view(starts[u], dtype="f32", storage="gmem", layout=((4,), (1,)), shape=(4,))
                 T.copy(row, out)
                 T.copy(third, out)
+
+
+@module(entry="device", target=_CUDA, topologies=(Topology("cta", 2), Topology("thread", 16)))
+class Unpaired:
+    m = Mesh((Topology("cta", 2), Topology("thread", 16)), layout=(2, 16), names=("c", "t"))
+
+    @prim_func(target=_CUDA)
+    def device(a: Tensor[(32, 4), "f32", ((2 @ m.c, 16 @ m.t, 4), (64, 4, 1))], out: Tensor[(4,), "f32"]):
+        with m:
+            row = T.remote(a, (0,), axes=("c", "t"))
+            T.copy(row, out)

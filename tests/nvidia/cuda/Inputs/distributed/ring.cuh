@@ -30,7 +30,7 @@ CUTE_DEVICE void pull_columns(A const &a, Out const &out) {
 
 /// Write the address of the part of each card to ``starts``.
 template <class A, class Starts>
-CUTE_DEVICE void addresses(A const &a, Starts const &starts) {
+CUTE_DEVICE void addresses(A const &a, Starts &starts) {
     for (int u = 0; u < 2; ++u)
         starts(u) = reinterpret_cast<long long>(
             a.remote(cute::make_tuple(cute::Int<0>{}, u)).data().get());

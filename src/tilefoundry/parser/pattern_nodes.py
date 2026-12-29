@@ -3503,83 +3503,6 @@ class CallPattern(ElementPattern):
     )
 
 
-def is_tensor_remote(node: object, context: MatchContext) -> bool:
-    """Whether the callee is ``remote`` of a tensor expression, not a function with that name."""
-    func = getattr(node, "func", None)
-    if not isinstance(func, ast.Attribute) or func.attr != "remote":
-        return False
-    if context.function is None or context.function.dialect != "tir" or slot_reference(func, context):
-        return False
-    if not isinstance(func.value, (ast.Name, ast.Attribute)):
-        return True
-    try:
-        return isinstance(resolve_reference(func.value, context), runtime.Expr)
-    except ParseError:
-        return False
-
-
-@dataclass(frozen=True)
-class RemoteAxesRule:
-    STATEMENT: ClassVar[str] = (
-        "`a.remote(g=u)` takes one keyword for each mesh axis that it names, and no other argument."
-    )
-
-    def apply(self, value, *, match, context):
-        axes = value.target.axes
-        if match.node.args or not axes or None in axes:
-            raise ParseError.from_node(
-                match.node, context, "remote takes one keyword for each mesh axis that it names"
-            )
-        return value
-
-
-class RemotePattern(ElementPattern):
-    element_name = "remote"
-    syntax = LazyPattern(
-        lambda: ConditionPattern(
-            "remote of a tensor in a prim_func",
-            is_tensor_remote,
-            BranchPattern(
-                "remote",
-                AstNodePattern(
-                    ast.Call,
-                    FieldPattern(
-                        "func",
-                        AstNodePattern(
-                            ast.Attribute,
-                            FieldPattern("value", ChildPattern("source", ExpressionPattern(), "expression")),
-                            FieldPattern("attr", LiteralPattern("remote")),
-                        ),
-                    ),
-                    FieldPattern(
-                        "keywords",
-                        RepeatPattern(
-                            AstNodePattern(
-                                ast.keyword,
-                                FieldPattern(
-                                    "value", ChildPattern("coord_{index}", ExpressionPattern(), "expression")
-                                ),
-                            )
-                        ),
-                    ),
-                ),
-                pattern_id="expression.remote",
-            ),
-        )
-    )
-
-    def construct(self, match, children, context):
-        source, *coords = children.values()
-        fields = tuple(coord.type for coord in coords)
-        return runtime.Call(
-            type=runtime.TensorType.from_scalar(runtime.DType.f32),
-            target=runtime.Remote(axes=tuple(keyword.arg for keyword in match.node.keywords)),
-            args=(source, runtime.IrTuple(type=runtime.TupleType(fields=fields), elements=tuple(coords))),
-        )
-
-    RULES: ClassVar[tuple[AstRule[Any], ...]] = (RemoteAxesRule(), CallTypeInferenceRule())
-
-
 EXPR_BINARY_KINDS: Mapping[type[ast.AST], str] = MappingProxyType(
     {
         ast.Add: "ADD",
@@ -4197,7 +4120,6 @@ class ExpressionPattern(ElementPattern):
     syntax = LazyPattern(
         lambda: ChoicePattern(
             CeildivExpressionPattern(),
-            RemotePattern(),
             CallPattern(),
             LaunchPattern(),
             SubscriptExpressionPattern(),
@@ -6430,8 +6352,6 @@ __all__ = [
     "NamePattern",
     "PlacedLayoutPattern",
     "PlainLayoutPattern",
-    "RemoteAxesRule",
-    "RemotePattern",
     "ReturnTypePattern",
     "ScalarTypePattern",
     "ShapePattern",

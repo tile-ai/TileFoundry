@@ -218,7 +218,6 @@ runtime = SimpleNamespace(
     PrimFunction=core.PrimFunction,
     Reshard=sharding.Reshard,
     TensorView=memory.TensorView,
-    Remote=memory.Remote,
     Bitcast=tensor.Bitcast,
     Reshape=tensor.Reshape,
     Return=core.Return,

@@ -532,8 +532,8 @@ class Remote(Op):
     axes: tuple[str, ...]
 ```
 
-`source.remote(g=u)` is the part of the unit at coord `u` on mesh axis `g`. `s` is the stride of
-the mode that the axis splits. `p` is the pointer that this unit holds, and `own` is its coord on
+`T.remote(source, (u,), axes=("g",))` is the part of the unit at coord `u` on mesh axis `g`. `s`
+is the stride of the mode that the axis splits. `p` is the pointer that this unit holds, and `own` is its coord on
 the axis. The part at coord 0 starts at `base`, and the part at `u` starts at `base + u * s`. The
 owner of the storage decides `s` and `p` ([terms §3](./terms.md#3-data)).
 
@@ -557,7 +557,7 @@ What a unit holds selects the form that reads the part of a different unit.
 ```python
 # example
 # 3 cards; each card holds a part of shape (H, W); m.g is the coord of this card
-a.remote(g=u)  # a: shape (3 @ m.g, H, W), strides (s, W, 1)
+T.remote(a, (u,), axes=("g",))  # a: shape (3 @ m.g, H, W), strides (s, W, 1)
 
 cards = T.tensor_view(T.ptr_of(b), layout=((3, H, W), (s, W, 1)), shape=(3, H, W))
 T.ptr_of(cards[k : k + 1, 0:1, 0:1])  # the part of card u
@@ -569,7 +569,7 @@ T.tensor_view(starts[u], dtype="f32", storage="gmem", layout=((H, W), (W, 1)), s
 ```
 
 - constraints:
-  - Only a `@prim_func` can use `remote`. It has one keyword for each mesh axis that it names.
+  - `coords` MUST have one integer for each axis in `axes`. `axes` MUST name each axis only once.
   - Each named axis MUST split `source`, MUST be the only axis that splits its mode, and MUST
     have the extent of the mode. The storage MUST be accessible on the axis.
   - A storage MUST be accessible on each axis that is finer than its owner.

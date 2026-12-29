@@ -13,6 +13,6 @@ class RemoteSharedMemory:
     def device(x: Tensor[(4, 32), "f32"], out: Tensor[(32,), "f32"]):
         with Mesh((Topology("cta", 4), Topology("thread", 32)), layout=(4, 32), names=("c", "t")) as m:
             held = T.alloc_tensor(Tensor[(4, 32), "f32", (4 @ m.c, 32 @ m.t), "smem"])
-            part = held.remote(c=0)
+            part = T.remote(held, (0,), axes=("c",))
             written = T.tensor_view(T.ptr_of(out), layout=(32 @ m.t,))
             T.copy(part, written)

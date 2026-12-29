@@ -53,7 +53,7 @@ class Called:
 
     @prim_func(target=_CUDA)
     def called(a: Tensor[(16, 4), "f32", (16 @ m.t, 4)], out: Tensor[(16, 4), "f32", (16 @ m.t, 4)]):
-        with Mesh((Topology("thread", 16),), layout=(16,), names=("t",)):
+        with m:
             T.copy(a, out)
             scale(a, out)
 
