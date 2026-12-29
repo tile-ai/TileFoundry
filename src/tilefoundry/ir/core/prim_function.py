@@ -18,6 +18,8 @@ class PrimFunction(Stmt, expr.Annotated):
 
     The body is ``Sequential``. ``output_count`` records trailing output tensor
     parameters (opaque objects are omitted) for callable type construction.
+    ``source_file`` is the absolute path of the C++ file whose function of this
+    name is the body; ``body`` is then empty.
 
     See [tir §2](docs/spec/tir.md#2-tir-expr-and-callable-constructs).
     """
@@ -29,6 +31,7 @@ class PrimFunction(Stmt, expr.Annotated):
     target: target.Target = field(default_factory=cpu.Target)
     specializations: tuple[pattern.Pattern, ...] = ()
     variants: tuple["PrimFunction", ...] = ()
+    source_file: str | None = None
     metadata: tuple[expr.IRMetadata, ...] = field(
         default=(), kw_only=True, compare=False, hash=False, repr=False
     )

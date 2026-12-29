@@ -172,6 +172,7 @@ class PrimFunction(Stmt):
         target: attribute; Compilation target for this function.
         specializations: attribute; Shape patterns a variant is specialized for.
         variants: attribute; Specialization variants of this base function.
+        source_file: attribute; Absolute path of the C++ file that holds the body.
         metadata: attribute; Non-semantic function-level analysis records.
         sealed: attribute; Whether `add_variant` is closed; excluded from equality.
         display_name: attribute; Optional display label; excluded from equality.
@@ -184,6 +185,7 @@ class PrimFunction(Stmt):
     target: Target = field(default_factory=cpu.Target)
     specializations: tuple[pattern.Pattern, ...] = ()
     variants: tuple[PrimFunction, ...] = ()
+    source_file: str | None = None
     metadata: tuple[IRMetadata, ...] = ()
     sealed: bool = False
     display_name: str | None = None
@@ -191,6 +193,8 @@ class PrimFunction(Stmt):
 
 The DSL spelling `prim_func(output_count=N)` records the trailing output tensor
 parameters, omitting opaque object parameters; omitting it means one output.
+`prim_func(source_file="f.cuh")` takes the body from a C++ function template that has
+the name of the function. The path is relative to the Python file.
 
 - constraints:
   - itself a `Stmt`, not a separate top-level node; returns no value.
@@ -198,6 +202,9 @@ parameters, omitting opaque object parameters; omitting it means one output.
     exactly one `pattern.Range` in `specializations`. Its dimension variable
     MUST be derivable from the base parameters. `verify_prim_function` checks
     each variant with the rules below.
+  - A function with `source_file` MUST have the DSL body `...`, an empty `body`, and no
+    variants. The C++ function receives the parameters in order, each as its typed tensor
+    view. A host can launch the function, and a kernel can call it.
 
 `verifier.verify_prim_function(fn, *, ctx=None)` enforces (`ctx` is the
 `valuation.Context` of the Module declaring `fn`; without it no reference is

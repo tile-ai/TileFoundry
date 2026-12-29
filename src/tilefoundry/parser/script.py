@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import sys
 from dataclasses import dataclass, replace
+from pathlib import Path
 from types import FunctionType
 from typing import Any, Literal, Mapping
 
@@ -102,6 +103,7 @@ def parse_authored(
     target: object | None = None,
     topologies: tuple | None = None,
     output_count: int = 1,
+    source_file: str | None = None,
     module_context=None,
     closure: Mapping[str, Any] | None = None,
 ):
@@ -128,6 +130,7 @@ def parse_authored(
             base=base,
             key=key,
             output_count=output_count,
+            source_file=source_file,
         )
         if dialect == "tir" and target is not None:
             context = replace(context, target=target, hardware_context=target_hardware_context(target))
@@ -146,6 +149,7 @@ def parse_authored(
             key=key,
             target=target,
             output_count=output_count,
+            source_file=source_file,
             hardware_context=target_hardware_context(target),
             binding_name=binding_name,
         )
@@ -176,6 +180,7 @@ class DeferredFunction:
     base: object | None = None
     key: object | None = None
     output_count: int = 1
+    source_file: str | None = None
     parsed: object | None = None
     is_deferred: bool = True
 
@@ -191,6 +196,7 @@ class DeferredFunction:
             base=base,
             key=self.key,
             output_count=self.output_count,
+            source_file=self.source_file,
             target=self.target,
             module_context=self.module_context,
             closure=self.closure,
@@ -367,19 +373,29 @@ def convert_function(self: core.Function, weight_name: str):
 services.registry.register(services.converter, convert_function)
 
 
-def prim_func(fn=None, *, target=None, output_count=1):
+def beside_source(fn_inner: FunctionType, source_file: str) -> str:
+    """The absolute path of *source_file*, which is relative to the file that defines *fn_inner*."""
+    path = (Path(fn_inner.__code__.co_filename).parent / source_file).resolve()
+    if not path.is_file():
+        raise FileNotFoundError(f"prim_func {fn_inner.__name__!r}: source_file {path} does not exist")
+    return str(path)
+
+
+def prim_func(fn=None, *, target=None, output_count=1, source_file=None):
     """Decorator: parse a ``@prim_func`` function into a ``tir.PrimFunction``.
 
     The decorated name binds to the resulting IR node. ``target`` (a Target
     object) selects the compilation target; omitted, it uses the
     normal compile-entry default. ``output_count`` identifies the trailing
-    output parameters and defaults to one.
+    output parameters and defaults to one. ``source_file`` names a C++ file, relative
+    to the Python file, that holds the body as a function of the same name.
     """
     if target is not None:
         tilefoundry_target.instance(target)
     resolved_target = target
 
     def wrap(fn_inner):
+        source = None if source_file is None else beside_source(fn_inner, source_file)
         module_context = enclosing_declaration()
         if module_context is not None:
             declaration = DeferredFunction(
@@ -390,6 +406,7 @@ def prim_func(fn=None, *, target=None, output_count=1):
                 fn_inner.__name__,
                 capture_function_closure(fn_inner),
                 output_count=output_count,
+                source_file=source,
                 target=resolved_target,
             )
             module_context.declarations.append(declaration)
@@ -401,6 +418,7 @@ def prim_func(fn=None, *, target=None, output_count=1):
             binding_name=fn_inner.__name__,
             target=resolved_target,
             output_count=output_count,
+            source_file=source,
         )
         if module_context is None:
             verifier.verify_prim_function(ir)

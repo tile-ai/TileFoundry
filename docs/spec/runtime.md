@@ -498,7 +498,8 @@ A bare `Function` input is wrapped into a single-function `Module` that
 declares no execution context.
 
 **Cache**: in-process dict cache, held by the `jit` object, keyed by
-`sha256(canonical_module_text + "\0" + repr(options))`; the `repr` of the frozen
+the `sha256` of `canonical_module_text`, `repr(options)`, and the text of each
+`source_file`, joined by `"\0"`; the `repr` of the frozen
 `compiler.Options` names the Target and every stage's option.
 `canonical_module_text` includes functions, declared topology hierarchies, and
 `with Mesh` scopes. Independently compiled Modules declare their execution

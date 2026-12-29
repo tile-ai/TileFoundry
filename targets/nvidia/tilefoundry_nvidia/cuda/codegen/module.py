@@ -22,10 +22,11 @@ from .launcher import CudaLauncherEmitter
 Geometry = tuple[tuple[int | None, ...], tuple[int | None, ...]]
 
 
-def preamble(launches, topologies, grid_barrier_state) -> str:
+def preamble(launches, topologies, grid_barrier_state, includes=()) -> str:
     """Specialize the source file for the geometry every Launch of its kernels states.
 
-    *launches* holds the Launch statements of each kernel, by kernel name.
+    *launches* holds the Launch statements of each kernel, by kernel name. *includes* are the
+    C++ files that hold function bodies; they come last, so they can use the whole runtime.
     """
     missing = [name for name, stmts in launches.items() if not stmts]
     if missing:
@@ -46,6 +47,7 @@ def preamble(launches, topologies, grid_barrier_state) -> str:
         topology_sizes=topology_sizes(geometry),
         dynamic_cta=geometry[0][0] is None,
         grid_barrier_state=grid_barrier_state,
+        includes=includes,
     )
 
 
@@ -100,6 +102,7 @@ class CudaLinkableFunction(codegen.LinkableFunction):
 
     topologies: tuple[types.Topology, ...]
     grid_barrier: bool
+    includes: tuple[str, ...] = ()
 
     @classmethod
     def create(cls, tgt, ctx, name, symbol, written) -> CudaLinkableFunction:
@@ -119,6 +122,7 @@ class CudaLinkableFunction(codegen.LinkableFunction):
             signature=codegen.callable_signature(f"{symbol}_launch", fn, kernel.unit_ids),
             topologies=ctx.topologies,
             grid_barrier=kernel.grid_barrier,
+            includes=tuple(sorted(kernel.includes)),
         )
 
 
@@ -143,6 +147,7 @@ class CudaLinkableModule(codegen.LinkableModule):
                 {function.name: launches[id(function.function)] for function in functions},
                 functions[0].topologies,
                 any(function.grid_barrier for function in functions),
+                sorted({path for function in functions for path in function.includes}),
             ),
             functions=functions,
             gpu_architecture=tgt.architecture.gpu_architecture,

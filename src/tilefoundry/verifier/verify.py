@@ -271,6 +271,10 @@ def verify_prim_function(fn: core.PrimFunction, *, ctx: valuation.Context | None
     """
     for param in fn.params:
         verify_value_layouts(param)
+    if fn.source_file is not None and (fn.variants or fn.body.body):
+        raise expr.VerifyError(
+            f"PrimFunction {fn.name!r}: a function with source_file has no statements and no variants"
+        )
     for variant in fn.variants:
         if len(variant.specializations) != 1 or not isinstance(
             variant.specializations[0], pattern.Range

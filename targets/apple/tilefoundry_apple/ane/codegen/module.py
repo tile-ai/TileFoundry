@@ -99,6 +99,8 @@ class AneLinkableFunction(codegen.LinkableFunction):
     @classmethod
     def create(cls, tgt, ctx, name, symbol, written) -> "AneLinkableFunction":
         fn = ctx.function
+        if fn.source_file is not None:
+            raise NotImplementedError(f"{name}: an ANE function cannot have a source_file")
         params = tuple(param for param in fn.params if not getattr(param, "is_const", False))
         sig = codegen.CallableSignature(symbol, tuple(map(codegen.tensor_signature_of, params)), fn.output_count)
         image_ctx = tir.build_context(fn, defer_sparse=True)

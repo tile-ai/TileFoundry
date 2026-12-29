@@ -13,6 +13,8 @@ class HostEmitter(emitter.CppEmitter):
         return Context(self, **state)
 
     def visit_PrimFunction(self, node: core.PrimFunction, ctx: Context) -> None:
+        if node.source_file is not None:
+            raise NotImplementedError(f"entry {node.name!r}: a CPU function cannot have a source_file")
         if not isinstance(node.body, core.Sequential) or not node.body.body:
             raise ValueError(f"entry {node.name!r} body must contain statements")
         for stmt in node.body.body:

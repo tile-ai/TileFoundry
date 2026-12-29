@@ -16,12 +16,14 @@ class Context(codegen.EmitContext):
     ``mesh_scopes`` holds open mesh scopes that emit a C++ object, innermost last.
     Dynamic meshes emit no object and are omitted. ``barriers`` counts the named
     barriers taken, and ``grid_barrier`` records whether the kernel uses a grid barrier.
+    ``includes`` holds the C++ files whose functions the kernel calls.
     """
 
     dynamic_extents: dict[str, str] = field(default_factory=dict)
     mesh_scopes: list[core.MeshScope] = field(default_factory=list)
     barriers: int = 0
     grid_barrier: bool = False
+    includes: set[str] = field(default_factory=set)
 
     def bind_extents(self, params: Iterable[expr.Var]) -> None:
         """Say where the kernel reads the extent of every dimension its types leave open.
@@ -38,6 +40,11 @@ class Context(codegen.EmitContext):
     def name_parameter(self, param: expr.Var) -> None:
         """Name the tensor the body reads through the pointer parameter."""
         self.names[id(param)] = param.name if isinstance(param.type, types.ObjectType) else f"{param.name}_tensor"
+
+    def call_source(self, fn: core.PrimFunction, args: Iterable[expr.Expr]) -> None:
+        """Call the C++ function that is the body of *fn* and include its file."""
+        self.includes.add(fn.source_file)
+        self.emit_call(f"::{fn.name}", *args)
 
     def require_grid_barrier(self) -> None:
         self.grid_barrier = True
