@@ -3297,6 +3297,30 @@ def declared_prototype(callee, node, context: MatchContext):
     )
 
 
+def enter_remote(node: ast.Call, context: MatchContext, matched: AstMatch[Any]) -> AstMatch[Any] | None:
+    """Match ``a.remote(g=u)`` on a tensor of a prim_func: one coord for each named mesh axis."""
+    func = node.func
+    if not isinstance(func, ast.Attribute) or func.attr != "remote" or context.function.dialect != "tir":
+        return None
+    if not isinstance(resolve_reference(func.value, context), runtime.Expr):
+        return None
+    if node.args or not node.keywords or any(keyword.arg is None for keyword in node.keywords):
+        raise ParseError.from_node(node, context, "remote takes a keyword for each mesh axis that it selects")
+    return dataclasses.replace(
+        matched,
+        pattern_id="call.remote",
+        branch_id="remote_call",
+        captures={**matched.captures, "axes": tuple(keyword.arg for keyword in node.keywords)},
+        children=(
+            AstChild("source", ExpressionPattern(), func.value, "call_argument", "argument"),
+            *(
+                AstChild(f"coord_{index}", ExpressionPattern(), keyword.value, "call_argument", "argument")
+                for index, keyword in enumerate(node.keywords)
+            ),
+        ),
+    )
+
+
 def enter_call(
     node: object, context: MatchContext, matched: AstMatch[Any]
 ) -> AstMatch[Any] | MatchFailure | None:
@@ -3331,7 +3355,7 @@ def enter_call(
     except DeclarationOrderError:
         raise
     except ParseError:
-        return None
+        return enter_remote(node, context, matched)
     if is_slot_value(callee):
         return PatternFailure(
             "op_call",
@@ -3481,6 +3505,14 @@ class CallPattern(ElementPattern):
                 type=runtime.TensorType.from_scalar(runtime.DType.f32),
                 target=operation,
                 args=inputs,
+            )
+        elif match.branch_id == "remote_call":
+            source, *coords = children.values()
+            fields = tuple(coord.type for coord in coords)
+            return runtime.Call(
+                type=runtime.TensorType.from_scalar(runtime.DType.f32),
+                target=runtime.Remote(axes=match.captures["axes"]),
+                args=(source, runtime.IrTuple(type=runtime.TupleType(fields=fields), elements=tuple(coords))),
             )
         elif match.branch_id == "function_ref_call":
             reference, operands, _ = build_slot_reference(match, children, context)

@@ -122,6 +122,10 @@ class TirPrinter(PythonPrinter, core.StmtVisitor[list[str]], core.ExprVisitor[st
         target = node.target
         if isinstance(target, tensor.Slice):
             return self.window_subscript(node, ctx)
+        if isinstance(target, tir.memory.Remote):
+            source, coords = node.args
+            named = zip(target.axes, coords.elements, strict=True)
+            return f"{self.visit(source)}.remote({', '.join(f'{axis}={self.visit(coord)}' for axis, coord in named)})"
         kind = infix_kind(node)
         if kind is not None:
             args = []

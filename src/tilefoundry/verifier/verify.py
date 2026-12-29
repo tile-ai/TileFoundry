@@ -21,7 +21,7 @@ PRIM_FUNCTION = "[tir §1.3](docs/spec/tir.md#13-primfunction)"
 BOUND_ONLY = (tensor.TupleGetItem,)
 """Ops whose Call MAY only be a whole ``LetStmt.value``."""
 
-VIEWS = (memory.PtrOf, memory.TensorView, tensor.Slice)
+VIEWS = (memory.PtrOf, memory.Remote, memory.TensorView, tensor.Slice)
 """Ops whose Call MAY NOT be an ``Evaluate`` argument."""
 
 

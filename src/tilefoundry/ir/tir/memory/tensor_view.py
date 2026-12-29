@@ -18,8 +18,9 @@ class TensorView(expr.Op):
 
     ``layout`` updates the ``ShardLayout`` / cute ``Layout``; the optional
     ``shape`` overrides the logical shape. When omitted, it is inherited only
-    from a syntactic ``PtrOf(tensor)`` input. Integer inputs are byte offsets
-    from the dynamic shared-memory base and require dtype, storage, and shape.
+    from a syntactic ``PtrOf(tensor)`` input. A constant integer is a byte offset from
+    the dynamic shared-memory base; an ``i64`` scalar value is an address in gmem.
+    Both require dtype, storage, and shape.
     """
 
     pointer = expr.ParamDef(kind="input")
@@ -46,25 +47,27 @@ def _(call: "expr.Call", ctx: "TypeInferContext") -> types.TensorType:
 
     if not isinstance(pointer, types.PointerType):
         address = call.args[0]
+        offset = isinstance(address, expr.Constant)
         if (
-            not isinstance(address, expr.Constant)
-            or isinstance(address.value, bool)
-            or not isinstance(address.value, int)
+            isinstance(address.value, bool) or not isinstance(address.value, int)
+            if offset
+            else pointer.shape != () or pointer.dtype is not expr.DType.i64
         ):
             ctx.error(call, "tensor_view input must be a pointer")
         if op.dtype is None or op.storage is None or op.shape is None:
-            ctx.error(
-                call,
-                "shared-memory byte offset requires dtype, storage, and shape",
-            )
+            kind = "shared-memory byte offset" if offset else "gmem address"
+            ctx.error(call, f"{kind} requires dtype, storage, and shape")
         try:
             storage = expr.resolve_storage(op.storage)
             pointer = types.PointerType(expr.DType.from_name(op.dtype), storage)
         except (TypeError, ValueError) as error:
             ctx.error(call, str(error))
-        if pointer.storage is not expr.StorageKind.SMEM:
+        if offset and pointer.storage is not expr.StorageKind.SMEM:
             ctx.error(call, "integer tensor_view address requires storage='smem'")
-        address.retype(pointer)
+        if not offset and pointer.storage is not expr.StorageKind.GMEM:
+            ctx.error(call, "i64 tensor_view address requires storage='gmem'")
+        if offset:
+            address.retype(pointer)
     elif op.dtype is not None or op.storage is not None:
         try:
             stated = types.PointerType(
