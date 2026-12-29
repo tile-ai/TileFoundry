@@ -5,18 +5,15 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
-from fractions import Fraction
-from math import ceil, prod
-
-import isl
+from math import prod
 
 from tilefoundry import target, utils
 from tilefoundry.interfaces import access, cost, valuation
-from tilefoundry.ir import core, dim, expr, types
+from tilefoundry.ir import core, expr, types
 from tilefoundry.ir import utils as ir_utils
 from tilefoundry.ir.hir import sharding
 
-from .access import Access, AliasKind
+from .access import AliasKind
 from .allocation import (
     AllocationConstraintVisitor,
     AllocationSummaryMetadata,
@@ -194,84 +191,6 @@ def movement(
     return by_memory_level, traffic
 
 
-def peer_share(item: Access, axes: tuple[int, ...], units: types.Mesh) -> Fraction | None:
-    """The share of the elements *item* reaches that are in the part of another unit.
-
-    *axes* are the mesh axes that split the root over units that each own a part. Every unit
-    of *units* counts, at each step of the loops and each coord that *item* depends on. None
-    when an address depends on a value that no loop and no mesh states.
-    """
-    root = item.target.leaf()
-    shard = types.shard_layout_of(root.layout)
-    modes = types.flatten(types.plain_layout(shard.layout))
-    placed = dim.layout_to_isl_map(tuple(root.shape), modes, {}, divided=lambda _: ())
-    reached = item.relation.relation.apply_range(placed).range()
-    total = own = 0
-    for unit in types.Placement.from_mesh(units):
-        held = reached
-        for name, value in item.relation.values.items():
-            at = held.find_dim_by_name(isl.dim_type.PARAM, name)
-            if at < 0 or isinstance(value, expr.Var):
-                continue
-            if not isinstance(value, expr.Call) or not isinstance(value.target, dim.MeshCoord):
-                return None
-            coord = unit.coords(value.target.mesh)[expr.static_dim_value(value.args[0])]
-            if coord is not None:
-                held = held.fix_si(isl.dim_type.PARAM, at, coord)
-        held = held.move_dims(isl.dim_type.SET, 0, isl.dim_type.PARAM, 0, held.dim(isl.dim_type.PARAM))
-        first = held.dim(isl.dim_type.SET) - len(modes.shape)
-        mine = held
-        for axis in axes:
-            mine = mine.fix_si(isl.dim_type.SET, first + shard.attrs[axis].axis, unit.coords(shard.mesh)[axis])
-        counts = utils.cardinality(held), utils.cardinality(mine)
-        if None in counts:
-            return None
-        total, own = total + counts[0], own + counts[1]
-    return Fraction(total - own, total) if total else Fraction(0)
-
-
-def read_from_peers(
-    call: expr.Call, operands: tuple[cost.TrafficBytes, ...], finest: str, scope: IterationScope, owners
-) -> dict[str, int]:
-    """The bytes one unit reads from the parts of its peers, by the topology of the peers.
-
-    A view of the parts of several units reads them where they are, so the instruction that
-    reads the view makes the crossing. *operands* states what one *finest* unit reads. Every
-    read counts, also when two units inside the boundary read one element.
-    """
-    crossed: dict[str, int] = {}
-    _, items = scope.access.accesses.get("device", {}).get((core.SSAValue(call),), (call, ()))
-    for item in items:
-        operand = call.args[item.input_index]
-        read = operands[item.input_index].read
-        if not read or not isinstance(operand.type, types.TensorType):
-            continue
-        root = item.target.leaf()
-        axes = sharding.joined_axes(root, operand.type, owners)
-        if not axes:
-            strides = types.flatten(types.plain_layout(ir_utils.address_layout(root.layout))).strides
-            if types.shard_layout_of(root.layout) is None and any(isinstance(step, expr.DimVar) for step in strides):
-                raise Error(
-                    f"{expr.describe_value(call)}: operand {item.input_index} is a view of the parts of several units "
-                    "that its function gets as a parameter, so nothing here says which part is the own one; read the "
-                    "view in the function that makes it"
-                )
-            continue
-        mesh = types.shard_layout_of(root.layout).mesh
-        names = {ir_utils.axis_keys(mesh)[axis][0] for axis in axes}
-        boundary = next(iter(names))
-        units = scope.mesh if scope.mesh is not None and boundary in ir_utils.topology_names(scope.mesh) else mesh
-        share = peer_share(item, axes, ir_utils.topology_mesh(units, boundary)) if len(names) == 1 else None
-        if share is None:
-            raise Error(
-                f"{expr.describe_value(call)}: nothing here counts how much of operand {item.input_index} "
-                "is in the part of another unit"
-            )
-        readers = scope.mesh_units(finest) // scope.mesh_units(boundary)
-        crossed[boundary] = crossed.get(boundary, 0) + ceil(read * readers * share)
-    return crossed
-
-
 def call_traffic(
     node: expr.Call,
     whole: cost.Context,
@@ -287,7 +206,7 @@ def call_traffic(
     boundary's own relation reaches, in whichever window is being asked about.
     The Type of the leaf it reached names the level those bytes are charged at,
     and an allocation does not correct either answer. A Reshard onto new units
-    counts one copy per added unit. A read of the parts of other units crosses too.
+    counts one copy per added unit.
     """
     storage_whole: dict[str, cost.TrafficBytes] = {}
     storage_per_unit: dict[str, dict[str, cost.TrafficBytes]] = {}
@@ -318,12 +237,6 @@ def call_traffic(
                 crossing_per_unit.setdefault(boundary, {})[topology] = moved
         if topology is None:
             operands = positional
-    if scope is not None:
-        crossed = read_from_peers(node, positional, topology, scope, whole.target.storage_owners)
-        for boundary, size in crossed.items():
-            moved = cost.TrafficBytes(size, size)
-            crossing_whole[boundary] = moved
-            crossing_per_unit[boundary] = {boundary: moved}
     added = (
         sharding.added_units(node, whole.target.storage_owners)
         if isinstance(node.target, sharding.Reshard)

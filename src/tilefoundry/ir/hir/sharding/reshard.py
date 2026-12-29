@@ -49,31 +49,6 @@ def added_units(call: expr.Call, owners: "StorageOwners") -> int:
     return 0 if change is None else change.added
 
 
-def joined_axes(source: types.TensorType, result: types.TensorType, owners: "StorageOwners") -> tuple[int, ...]:
-    """The mesh axes of *source* whose units' parts *result* addresses as one tensor.
-
-    *source* splits such an axis across units that each own their storage and states the
-    distance between two parts. *result* does not split it.
-    """
-    held, stated = (types.shard_layout_of(end.layout) for end in (source, result))
-    if held is None:
-        return ()
-    private = tuple(name for name in utils.topology_names(held.mesh) if owners.private(source.storage, name))
-    kept = () if stated is None else tuple(
-        key for key, attr in zip(utils.axis_keys(stated.mesh), stated.attrs) if isinstance(attr, types.Split)
-    )
-    split = tuple(
-        (mesh_axis, key)
-        for mesh_axis, (key, attr) in enumerate(zip(utils.axis_keys(held.mesh), held.attrs))
-        if isinstance(attr, types.Split) and key[0] in private
-    )
-    return tuple(
-        mesh_axis
-        for (mesh_axis, key), distance in zip(split, utils.split_strides(source, private), strict=True)
-        if expr.static_dim_value(distance) != 0 and key not in kept
-    )
-
-
 @access.register_alias(Reshard)
 def buffer_alias(call: expr.Call, owners: "StorageOwners") -> int | None:
     """0 when both sides' structural boxes agree, so the result is a view; None for a copy.
@@ -361,8 +336,6 @@ def sent_traffic(
 @cost.register(Reshard)
 def reshard_cost(call: expr.Call, ctx: cost.Context) -> cost.Cost:
     owners = ctx.target.storage_owners
-    if access.aliased_operand(call, owners) is not None:
-        return cost.Cost({}, cost.idle(call))
     source = cost.input_types(call, ctx)[0]
     destination = cost.output_type(call, ctx)
     communication = sent_traffic(
@@ -371,10 +344,11 @@ def reshard_cost(call: expr.Call, ctx: cost.Context) -> cost.Cost:
         whole=ctx.topology is None,
         owners=owners,
     )
-    return cost.Cost({}, (
+    operands = cost.idle(call) if access.aliased_operand(call, owners) is not None else (
         cost.TrafficBytes(read=utils.tensor_bytes(source)),
         cost.TrafficBytes(write=utils.tensor_bytes(destination)),
-    ), communication=communication)
+    )
+    return cost.Cost({}, operands, communication=communication)
 
 
 @autodiff.register(Reshard)
@@ -392,4 +366,4 @@ def _(call: expr.Call, cotangent: expr.Expr, ctx: autodiff.Context) -> tuple:
     return (ctx.call("reshard", cotangent, layout=types.normalize_layout(wanted), storage=source.storage),)
 
 
-__all__ = ["Reshard", "added_units", "joined_axes"]
+__all__ = ["Reshard", "added_units"]

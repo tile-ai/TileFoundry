@@ -27,29 +27,6 @@ def level_value(held: Breakdown[int], topologies: tuple[str, ...], topology: str
     return tuple(shares(held, topologies, topology).items())
 
 
-def is_structural_occurrence(
-    cost_value: ComputeCostMetadata,
-    moved: MemoryMetadata | None = None,
-    *,
-    topology: str,
-) -> bool:
-    """Whether an occurrence asks for nothing this model puts on a clock."""
-    return (
-        all(not value for _, value in level_value(cost_value.flops, cost_value.topologies, topology))
-        and all(
-            not value for _, value in level_value(cost_value.other_ops, cost_value.topologies, topology)
-        )
-        and not any(
-            traffic.total_bytes
-            for traffic in (
-                shares(moved.traffic, moved.topologies, topology).values()
-                if moved is not None
-                else ()
-            )
-        )
-    )
-
-
 def local_duration_ns(
     cost_value: ComputeCostMetadata,
     facts: target.ThroughputFacts,
@@ -72,8 +49,6 @@ def local_duration_ns(
             f"performance: selected topology {topology!r}, but the "
             f"target's one-unit throughputs are stated for {services.topology!r}"
         )
-    if is_structural_occurrence(cost_value, moved, topology=topology):
-        return 0
 
     compute_ns = 0
     for name, value in level_value(cost_value.flops, cost_value.topologies, topology):
