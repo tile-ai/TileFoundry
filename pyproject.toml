@@ -279,6 +279,7 @@ legacy = [
     "tests/nvidia/cuda/codegen/test_shard_layout_value.py",
     "tests/nvidia/cuda/codegen/test_tir_statements.py",
     "tests/nvidia/cuda/distributed/test_placed_launch.py",
+    "tests/nvidia/cuda/distributed/test_remote.py",
     "tests/nvidia/cuda/distributed/test_weight_loading.py",
     "tests/nvidia/cuda/evaluator/test_fsdp_training.py",
     "tests/nvidia/cuda/inspection/test_viewer.py",

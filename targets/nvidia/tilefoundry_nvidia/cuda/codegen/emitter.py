@@ -19,6 +19,7 @@ class CudaEmitter(codegen.CppEmitter):
 
     def visit_PrimFunction(self, node: core.PrimFunction, ctx: Context) -> None:
         declared = [f"{PLACEMENT_CTYPE} {PLACEMENT}"] if ctx.unit_ids else []
+        declared.extend(f"long long {stride}" for stride in ctx.strides)
         for param in node.params:
             if isinstance(param.type, types.ObjectType):
                 declared.append(f"const __grid_constant__ {OBJECT_CPP[param.type.kind]} {param.name}")

@@ -372,6 +372,7 @@ class CallableSignature:
     params: tuple[TensorSignature, ...] = ()
     output_count: int = 0
     leading: tuple[UnitIdSignature, ...] = ()
+    strides: tuple[str, ...] = ()
 ```
 
 - constraints:
@@ -385,6 +386,10 @@ class CallableSignature:
   - A `TensorSignature` retains its IR `TensorType`. Source emitters read
     the `DimVar` axes directly from each parameter's type and pass those
     extents beside the pointer in the launcher ABI.
+  - `strides` names each `DimVar` that is the whole stride of a mode that one mesh axis of a
+    topology in `leading` splits, and that is in no parameter shape. A call passes one 64-bit
+    integer for each name, after the unit ids. A host entry takes the strides of each function
+    that it launches.
   - `mangle(root, ref)` MUST be the unique source of generated function-symbol
     roots: `tilefoundry_` followed by the encoded root Module name, path segments
     and function name of the `FunctionRef`. Functions of different Modules may

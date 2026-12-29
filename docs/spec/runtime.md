@@ -26,7 +26,7 @@ class Module:
     name: str
     entry: str | None
     children: dict[str, Module | tuple[Module, ...]]
-    module: "core.Module | None" = None
+    module: "ir_core.Module | None" = None
 
     def __init__(
         self,
@@ -101,6 +101,10 @@ class CompiledModule(Module):
 
     def unit_ids(self) -> tuple: ...
 
+    def stride_variables(self, param: codegen.TensorSignature) -> "tuple[expr.DimVar, ...]": ...
+
+    def piece(self, param: codegen.TensorSignature, arg, strides: dict[str, int]): ...
+
     def forward(self, *args): ...
 
     def alloc_outputs(self, args) -> tuple: ...
@@ -118,6 +122,12 @@ trailing params are outputs):
 - **Return**: single output → bare tensor; multiple outputs → `tuple`.
 - **Unit ids**: when `type.leading` is non-empty, the call passes the unit ids of those topologies
   ahead of the arguments. It reads them from the `Placement` given to `load`. With no `Placement` the call raises `ValueError`.
+- **`ShardTensor`**: the call passes the piece that the `Placement` holds. It reads each value of
+  `type.strides` from the type of the `ShardTensor`. The shape, the dtype, the layout of the piece, and
+  the split and stride of each unit of `type.leading` MUST be equal to those of the parameter. The
+  parameter MUST have a static extent on each axis that `type.leading` splits. A parameter whose type
+  has a stride of `type.strides` takes only a `ShardTensor`, also when it is an output. Else the call
+  raises `ValueError`.
 
 Output shape and dtype come from `CallableSignature.output_params` (set by
 codegen from lowered IR, never guessed at runtime). This convention is specific
@@ -854,6 +864,29 @@ tensor, or a local view, one piece per `Placement`. The evaluator holds its valu
 <!-- generated: py-tensor -->
 ```python
 # src/tilefoundry/core/tensor.py
+TORCH_DTYPE = MappingProxyType(
+    {
+        expr.DType.f64: "float64",
+        expr.DType.f32: "float32",
+        expr.DType.f16: "float16",
+        expr.DType.bf16: "bfloat16",
+        expr.DType.fp8e4m3: "float8_e4m3fn",
+        expr.DType.f8e8m0: "float8_e8m0fnu",
+        expr.DType.i8: "int8",
+        expr.DType.u8: "uint8",
+        expr.DType.i16: "int16",
+        expr.DType.u16: "uint16",
+        expr.DType.i32: "int32",
+        expr.DType.u32: "uint32",
+        expr.DType.i64: "int64",
+        expr.DType.bool: "bool",
+    }
+)
+
+
+def from_torch_dtype(dtype: "utils.torch.dtype") -> expr.DType: ...
+
+
 def local_type(type: types.TensorType) -> types.TensorType: ...
 
 
@@ -861,6 +894,9 @@ def local_type(type: types.TensorType) -> types.TensorType: ...
 class ShardTensor:
     type: types.TensorType
     tensor: "utils.torch.Tensor | tuple[tuple[types.Placement, utils.torch.Tensor], ...]"
+
+    @classmethod
+    def from_dtensor(cls, value, *, strides: tuple[int, ...]) -> "ShardTensor": ...
 
     @property
     def is_global(self) -> bool: ...
@@ -886,6 +922,10 @@ class ShardTensor:
   - a `type` with no `ShardLayout` is every unit's whole tensor, and so is
     a mesh axis the mesh only broadcasts over. A global `Partial` value is its
     reduced value, so `to_local` MUST refuse it: no unit's own part is left.
+  - `from_dtensor` takes the units and the split axes from the `DTensor`. `strides` has one element
+    distance for each entry of `DTensor.placements`; zero for `Replicate`. It does not allocate or map
+    memory. It raises `ValueError` for a `Partial`, an uneven split, a piece that is not contiguous, and
+    a device mesh whose ranks are not `0` to `n - 1` at constant steps.
   - `to_local` on a global view is the host side of the CUDA runtime's
     `local_tensor`. It applies `mesh_coords` to the placement's unit ids. Then it applies
     `local_layout_and_offset` ([shard §7.6](shard.md#76-local_layout)) to the

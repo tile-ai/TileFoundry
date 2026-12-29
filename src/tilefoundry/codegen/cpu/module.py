@@ -28,6 +28,7 @@ class HostLinkableFunction(linkable_function.LinkableFunction):
         emitted = HostEmitter(target).write(fn, symbol=symbol, module=ctx.module, written=written)
         params = ", ".join((
             *(f"long long {unit_id.name}" for unit_id in emitted.unit_ids),
+            *(f"long long {stride}" for stride in emitted.strides),
             *(f"tvm::ffi::Tensor {param.name}" for param in fn.params),
         ))
         definition = template.render(
@@ -43,7 +44,7 @@ class HostLinkableFunction(linkable_function.LinkableFunction):
             declaration=f"void {symbol}({params});",
             definition=definition,
             function=fn,
-            signature=signature.callable_signature(symbol, fn, emitted.unit_ids),
+            signature=signature.callable_signature(symbol, fn, emitted.unit_ids, emitted.strides),
             exported=True,
             includes=tuple(sorted(emitted.includes)),
             launchers=tuple(launcher.declaration.rstrip("\n") for launcher in emitted.launchers),

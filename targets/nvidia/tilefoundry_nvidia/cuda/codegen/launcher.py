@@ -46,7 +46,7 @@ class CudaLauncherEmitter(codegen.LauncherEmitter):
             ctx.emit(f"{PLACEMENT}.unit_id[int({enumerator})] = static_cast<int>({unit_id.name});")
 
     def kernel_arguments(self, fn: core.PrimFunction, ctx: codegen.EmitContext) -> str:
-        args = [PLACEMENT] if ctx.unit_ids else []
+        args = [PLACEMENT, *ctx.strides] if ctx.unit_ids else []
         for param in fn.params:
             if isinstance(param.type, types.ObjectType):
                 args.append(f"*static_cast<const {OBJECT_CPP[param.type.kind]}*>({param.name})")

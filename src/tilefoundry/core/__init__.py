@@ -2,4 +2,4 @@
 
 from __future__ import annotations
 
-from .tensor import ShardTensor, local_type
+from .tensor import TORCH_DTYPE, ShardTensor, from_torch_dtype, local_type

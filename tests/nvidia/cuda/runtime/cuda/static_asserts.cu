@@ -688,3 +688,56 @@ __global__ void k(float *p, float *q, uint64_t *bar) {
 }
 }
 #endif
+
+#if CASE == 32 || CASE == ALL
+namespace case_32 {
+/// remote: shared memory that CTAs split. No pointer addresses another CTA's.
+template <class D = void> __global__ void k(float *s, float *q) {
+    auto ctas = make_mesh<TopologyLevel::cta>(cute::make_shape(cute::Int<8>{}));
+    dep_t<decltype(ctas), D> mesh = ctas;
+    auto layout = cute::make_layout(
+        cute::make_shape(cute::Int<8>{}, cute::Int<4>{}), cute::GenRowMajor{});
+    auto t = make_shard_tensor(
+        cute::make_tensor(cute::make_smem_ptr(s), layout), layout,
+        make_shard_layout(layout, mesh, cute::make_tuple(shard::S<0>{})));
+    q[0] = tilefoundry::local_tensor(t.remote(cute::make_coord(1, cute::_)))(0);
+}
+void use() { (void)&k<>; }
+}
+#endif
+
+#if CASE == 33 || CASE == ALL
+namespace case_33 {
+/// remote: a card axis with stride zero, which would read the own part.
+template <class D = void> __global__ void k(float *p, float *q) {
+    using cards =
+        cute::Layout<cute::Shape<cute::Int<2>>, cute::Stride<cute::Int<1>>>;
+    auto layout =
+        cute::make_layout(cute::make_shape(cute::Int<2>{}, cute::Int<4>{}),
+                          cute::make_stride(cute::Int<0>{}, cute::Int<1>{}));
+    auto t = make_shard_tensor(
+        cute::make_tensor(cute::make_gmem_ptr(p), layout), layout,
+        make_shard_layout(layout,
+                          dep_t<Mesh<cards, TopologyLevel::gpu>, D>{cards{}},
+                          cute::make_tuple(shard::S<0>{})));
+    q[0] = tilefoundry::local_tensor(t.remote(cute::make_coord(1, cute::_)))(0);
+}
+void use() { (void)&k<>; }
+}
+#endif
+
+#if CASE == 34 || CASE == ALL
+namespace case_34 {
+/// remote: a mode that two mesh axes split. One coord names no part of it.
+template <class D = void> __global__ void k(float *p, float *q) {
+    dep_t<decltype(tmesh<8, 32>()), D> mesh = tmesh<8, 32>();
+    auto layout = cute::make_layout(cute::make_shape(cute::Int<256>{}));
+    auto t = make_shard_tensor(
+        cute::make_tensor(cute::make_gmem_ptr(p), layout), layout,
+        make_shard_layout(layout, mesh,
+                          cute::make_tuple(shard::S<0>{}, shard::S<0>{})));
+    q[0] = tilefoundry::local_tensor(t.remote(cute::make_coord(1)))(0);
+}
+void use() { (void)&k<>; }
+}
+#endif

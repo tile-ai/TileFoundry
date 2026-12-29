@@ -63,7 +63,7 @@ def emit_launch(node: core.Evaluate, ctx: Context) -> None:
     reject_unsupported_config(node.callable)
     launcher = ctx.launcher(callee)
     forwarded = node.args[7:]
-    arguments = [unit_id.name for unit_id in launcher.signature.leading]
+    arguments = [*(unit_id.name for unit_id in launcher.signature.leading), *launcher.signature.strides]
     for arg, param in zip(forwarded, callee.params, strict=True):
         if isinstance(param.type, types.ObjectType):
             arguments.append(f"&{ctx.expr(arg)}")

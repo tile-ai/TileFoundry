@@ -34,8 +34,16 @@ class GpuPlacedRows:
             layout=(GPUS, CTAS, THREADS),
             names=("g", "c", "t"),
         ) as m:
-            source = T.tensor_view(T.ptr_of(a), layout=((ROWS @ m.g @ m.c @ m.t, COLS), (COLS, 1)))
-            written = T.tensor_view(T.ptr_of(out), layout=((ROWS @ m.g @ m.c @ m.t, COLS), (COLS, 1)))
+            source = T.tensor_view(
+                T.ptr_of(a[m.g * ROWS_PER_CARD : m.g * ROWS_PER_CARD + 1, 0:1]),
+                layout=((ROWS_PER_CARD @ m.c @ m.t, COLS), (COLS, 1)),
+                shape=(ROWS_PER_CARD, COLS),
+            )
+            written = T.tensor_view(
+                T.ptr_of(out[m.g * ROWS_PER_CARD : m.g * ROWS_PER_CARD + 1, 0:1]),
+                layout=((ROWS_PER_CARD @ m.c @ m.t, COLS), (COLS, 1)),
+                shape=(ROWS_PER_CARD, COLS),
+            )
             T.copy(source, written)
 
     @prim_func(target=cpu.Target())

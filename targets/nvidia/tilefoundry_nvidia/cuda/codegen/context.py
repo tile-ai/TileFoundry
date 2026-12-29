@@ -26,12 +26,13 @@ class Context(codegen.EmitContext):
     includes: set[str] = field(default_factory=set)
 
     def bind_extents(self, params: Iterable[expr.Var]) -> None:
-        """Say where the kernel reads the extent of every dimension its types leave open.
+        """Say where the kernel reads every dimension its types leave open.
 
         The type is the only record of an open dimension, so the extent beside
         the pointer is where a body reads it; the first parameter naming a
-        dimension is the one it is read from.
+        dimension is the one it is read from. A stride has a parameter of its own name.
         """
+        self.dynamic_extents.update(zip(self.strides, self.strides))
         for param in params:
             for axis in codegen.dynamic_axes(param):
                 dim = param.type.shape[axis]

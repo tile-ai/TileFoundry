@@ -109,6 +109,8 @@ The names `gpu`, `cta`, `thread`, `sm`, `group` and `lane` above are examples of
 | shard layout | Binds the modes of a layout to a mesh. | existing | — | `ShardLayout` |
 | shard attr | How data is distributed on one mesh axis: `Split`, `Broadcast`, `Varying`, `Partial`. | existing; `Varying` as in JAX | "placement sugar", "placement semantics" | `ShardAttr` |
 | local | The part that one unit of the specified topology holds. | CuTe `local_tile`, PyTorch `to_local` | — | `to_local`, `local_type_of`, `Local` |
+| owner | The topology in which each unit has its own allocation of a storage. The owner `target` means that all units share one allocation. | own | — | `StorageOwners.owner` |
+| accessible | A storage is accessible on a mesh axis when a pointer can address the storage of the other units on that axis. | CUDA `device_accessible` | "reach", "address space" | — |
 
 ## 4. Layout
 

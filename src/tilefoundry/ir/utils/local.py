@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Optional
 
+from tilefoundry import services
 from tilefoundry.ir import expr, types
 from tilefoundry.ir.types import int_tuple
 
@@ -15,6 +16,7 @@ from .mesh_scope import (
     from_meshes,
     topology_mesh,
     topology_names,
+    unit_layout,
 )
 
 __all__ = [
@@ -25,6 +27,7 @@ __all__ = [
     "make_shard_tensor_type",
     "physical_layout",
     "topology_level",
+    "unit_part",
 ]
 
 
@@ -233,6 +236,44 @@ def local_type_of(
         f"local_type_of: {type!r} has unresolved layout {layout!r}; local "
         "projection requires a concrete layout"
     )
+
+
+def unit_part(type: types.TensorType, topologies: tuple[str, ...]) -> tuple[dict, types.LayoutBase]:
+    """How the units of *topologies* divide *type*: the address step of each split, and one part.
+
+    The key of a split is the tensor axis, the step along that axis, the number of units,
+    and the step of their ids. For a ``Partial``, the reduction replaces the first two and
+    the step is zero. A mesh axis of extent one divides nothing and has no entry.
+    """
+    shard = types.shard_layout_of(type.layout)
+    if shard is None:
+        return {}, types.normalize_layout(type.layout or types.Layout(type.shape))
+    modes = types.flatten(types.plain_layout(shard.layout))
+    tensor_axes = int_tuple.mode_axes(int_tuple.compatible_profile(modes.shape, type.shape))
+    ids = [
+        types.flatten(types.plain_layout(unit_layout(shard.mesh, t))) for t in range(len(shard.mesh.topologies))
+    ]
+    units = [unit for layout in ids for unit in zip(layout.shape, layout.strides, strict=True)]
+    names = [name for name, _ in axis_keys(shard.mesh)]
+    steps = {}
+    rest = list(modes.shape)
+    for name, attr, (count, id_step) in zip(names, shard.attrs, units, strict=True):
+        if isinstance(attr, types.Split):
+            rest[attr.axis] = int_tuple.shape_div(rest[attr.axis], count)
+        if name not in topologies or count == 1:
+            continue
+        if isinstance(attr, types.Partial):
+            steps[attr.reduction, count, id_step] = 0
+        elif isinstance(attr, types.Split):
+            axis = tensor_axes[attr.axis]
+            inner = [size for size, at in zip(modes.shape[attr.axis + 1 :], tensor_axes[attr.axis + 1 :]) if at == axis]
+            step = rest[attr.axis]
+            steps[axis, int_tuple.product((step, *inner)), count, id_step] = services.normalize_dim(
+                services.simplify_dim("mul", (step, modes.strides[attr.axis]))
+            )
+    first = tuple(0 if name in topologies else None for name in names)
+    part = types.local_readback(types.local_layout(shard, type.shape, first)[0])
+    return steps, types.normalize_layout(part)
 
 
 def topology_level(topology: str, topologies: tuple[types.Topology, ...]) -> int:

@@ -1004,6 +1004,28 @@ def local_layout_and_offset(shard, tensor_shape, coord) -> tuple[Layout, int]: .
     `local_layout_and_offset`). Both compute `coord x local_extent x inner`.
     So "which part is mine" is one rule. It is not two implementations that can disagree.
 
+### 7.7 Address of the part of each unit
+
+A mesh axis splits a tensor. The part of the unit at coord `u` starts at `base + u * s`.
+`base` is the start of the part at coord 0. `s` is the stride of the mode that the axis splits.
+A tensor that several mesh axes split adds one `u * s` for each axis.
+
+The owner of the storage and the topology of the axis decide `s` and the pointer `p` that a unit
+holds. `own` is the coord of that unit. The terms are in [terms §3](./terms.md#3-data).
+
+| Topology of the axis | `s` | `p` | Start of the part at `u` |
+|---|---|---|---|
+| finer than the owner | The distance in one allocation | `base` | `p + u * s` |
+| the owner or coarser, accessible | The distance between two adjacent allocations | `base + own * s` | `p + (u - own) * s` |
+| the owner or coarser, not accessible | None | The start of the own part | None |
+
+- constraints:
+  - A storage MUST be accessible on each axis that is finer than its owner.
+  - The default of `s` is zero when the topology of the axis is the owner or coarser. Each unit
+    then sees only its own part.
+  - The caller MUST put adjacent allocations at equal distances. An element MUST have the same
+    offset in each allocation. The compiler does not check these two conditions.
+
 ---
 
 ## 8. Layout propagation
@@ -1116,12 +1138,10 @@ def shard_layout_local_shape(
     `types.get` and `types.domain_offset` are the CuTe functions of `layout.py`. A caller
     that holds a coord per tensor axis groups the layout by that shape before `domain_offset`.
   - Default strides come from `Layout(shape)` (above). A Split whose topology is
-    private under `target.storage_owners` gets stride zero. Compacting the
+    the owner or coarser gets stride zero ([§7.7](#77-address-of-the-part-of-each-unit)). Compacting the
     remaining modes drops only its mesh factor. It keeps its local residual
-    (extent one for a fully factored Split). So one unit has no holes. The
-    target supplies the storage owner and the coarse-to-fine topology order. The
-    owner topology and every coarser one are private. The owner `target` is
-    shared. Absent memory facts mean an empty owner table
+    (extent one for a fully factored Split). So one unit has no holes.
+    Absent memory facts mean an empty owner table
     ([target §11](./target.md#11-target-facts-projection)).
   - `ShardLayout.from_logical` MUST factor each logical axis split by one or more
     mesh axes in mesh-axis order. It MUST remap each `Split` to its factor. It MUST append

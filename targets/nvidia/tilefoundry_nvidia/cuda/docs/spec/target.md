@@ -52,6 +52,16 @@ class Target(target.Target):
     `Device` supplied directly carries no document, so it MUST be given an
     architecture as well.
   - `arch` MUST equal `architecture.name`.
+  - The storages MUST have these owners and accessible axes ([shard
+    §7.7](../../../../../../docs/spec/shard.md#77-address-of-the-part-of-each-unit)):
+
+    | Storage | Owner | Accessible on the axes of |
+    |---|---|---|
+    | RMEM | `thread` | None |
+    | TMEM | `cta` | `thread` |
+    | SMEM | `cta` | `thread`, and `cta` in one cluster |
+    | GMEM | `gpu` | `thread`, `cta`, and `gpu` for the cards that the caller maps |
+
   - A pair selected by ID MUST be checked for declared compatibility. A value
     supplied directly carries no document. It has no ID or digest. It is exempt
     from that check. It is a distinct hardware value, not a revision of an
@@ -369,9 +379,8 @@ class Device(target.Device):
   - `l2_capacity_bytes` MUST be `None` when the installed document records no
     value for it. A recorded absence and a number are both statements about the
     product. A substituted figure would not be.
-  - `gmem_owner` MUST be `gpu`. Each card's global memory belongs to that card.
-    A `gpu`-level `Split` on gmem is therefore private. Moving it between cards
-    is communication. The topologies below `gpu` share the card's allocation.
+  - `gmem_owner` MUST be `gpu`. Moving a `gpu`-level `Split` between cards is
+    communication.
   - The `memory.hbm.*` facts and the `hbm_*` fields describe the device's global
     memory, whatever its technology. A product whose global memory is not HBM
     records its figures there. It names the technology in `conditions`.

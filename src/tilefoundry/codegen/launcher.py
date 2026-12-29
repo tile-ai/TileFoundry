@@ -10,7 +10,7 @@ class LauncherEmitter(CppEmitter):
     """Write an external launcher declaration for a resolved device function."""
 
     def parameters(self, fn: core.PrimFunction, ctx: EmitContext) -> str:
-        declared = [f"long long {unit_id.name}" for unit_id in ctx.unit_ids]
+        declared = [f"long long {name}" for name in (*(unit_id.name for unit_id in ctx.unit_ids), *ctx.strides)]
         for param in fn.params:
             pointer = "const void*" if isinstance(param.type, types.ObjectType) else "void*"
             declared.append(f"{pointer} {param.name}")

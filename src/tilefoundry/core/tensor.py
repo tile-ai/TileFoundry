@@ -12,15 +12,42 @@ See [runtime §1.10](docs/spec/runtime.md#110-shardtensor).
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from itertools import product
+from math import prod, sumprod
 from types import MappingProxyType
 
 from tilefoundry import utils
-from tilefoundry.ir import types
+from tilefoundry.ir import expr, types
 from tilefoundry.ir import utils as ir_utils
 
-__all__ = ["ShardTensor", "local_type"]
+__all__ = ["TORCH_DTYPE", "ShardTensor", "from_torch_dtype", "local_type"]
 
 COMBINE_METHODS = MappingProxyType({"sum": "sum", "max": "amax", "min": "amin"})
+
+TORCH_DTYPE = MappingProxyType({
+    expr.DType.f64: "float64",
+    expr.DType.f32: "float32",
+    expr.DType.f16: "float16",
+    expr.DType.bf16: "bfloat16",
+    expr.DType.fp8e4m3: "float8_e4m3fn",
+    expr.DType.f8e8m0: "float8_e8m0fnu",
+    expr.DType.i8: "int8",
+    expr.DType.u8: "uint8",
+    expr.DType.i16: "int16",
+    expr.DType.u16: "uint16",
+    expr.DType.i32: "int32",
+    expr.DType.u32: "uint32",
+    expr.DType.i64: "int64",
+    expr.DType.bool: "bool",
+})
+
+
+def from_torch_dtype(dtype: "utils.torch.dtype") -> expr.DType:
+    """The direct representation of a torch dtype, independent of any storage declaration."""
+    for declared, name in TORCH_DTYPE.items():
+        if getattr(utils.torch, name) == dtype:
+            return declared
+    raise ValueError(f"no declared dtype for {dtype}")
 
 
 def local_type(type: types.TensorType) -> types.TensorType:
@@ -38,6 +65,41 @@ class ShardTensor:
 
     type: types.TensorType
     tensor: "utils.torch.Tensor | tuple[tuple[types.Placement, utils.torch.Tensor], ...]"
+
+    @classmethod
+    def from_dtensor(cls, value, *, strides: tuple[int, ...]) -> "ShardTensor":
+        """A local view of the piece of the ``DTensor`` *value* that this process holds.
+
+        ``strides[i]`` is the element distance of one step along mesh dimension ``i``, in
+        the order of ``value.placements``; zero for ``Replicate``.
+        """
+        if len(strides) != len(value.placements):
+            raise ValueError(f"from_dtensor: {len(strides)} strides for {len(value.placements)} placements")
+        attrs = []
+        for placement, stride in zip(value.placements, strides, strict=True):
+            if not placement.is_shard() and not placement.is_replicate():
+                raise ValueError(f"from_dtensor: {placement} is neither Shard nor Replicate")
+            if placement.is_replicate() and stride != 0:
+                raise ValueError(f"from_dtensor: stride {stride} for {placement}; its stride is 0")
+            attrs.append(types.Split(placement.dim) if placement.is_shard() else types.Broadcast())
+        mesh = card_mesh(value.device_mesh)
+        shape = tuple(value.shape)
+        modes = types.ShardLayout.from_logical(shape, mesh, tuple(attrs), storage="gmem", owners=None)
+        steps = {attr.axis: stride for attr, stride in zip(modes.attrs, strides) if isinstance(attr, types.Split)}
+        held = types.Layout(tuple(1 if mode in steps else size for mode, size in enumerate(modes.shape)))
+        layout = types.Layout(
+            modes.shape, tuple(steps.get(mode, stride) for mode, stride in enumerate(held.strides))
+        )
+        type = types.TensorType(
+            shape, from_torch_dtype(value.dtype), replace(modes, layout=layout), expr.StorageKind.GMEM
+        )
+        local = value.to_local()
+        if tuple(local.shape) != local_type(type).shape or not local.is_contiguous():
+            raise ValueError(
+                f"from_dtensor: this process holds {tuple(local.shape)} with strides {local.stride()}, "
+                f"not a contiguous {local_type(type).shape}"
+            )
+        return cls(type, ((types.Placement({"gpu": value.device_mesh.get_rank()}), local),))
 
     @property
     def is_global(self) -> bool:
@@ -136,6 +198,23 @@ class ShardTensor:
         a placement's part is, since a private Split has stride zero.
         """
         return window_at(whole, shard, tuple(self.type.shape), placement.coords(shard.mesh))
+
+
+def card_mesh(cards) -> types.Mesh:
+    """The mesh of a torch ``DeviceMesh`` whose ranks are ``0`` to ``n - 1`` at constant steps."""
+    ranks = cards.mesh.flatten().tolist()
+    shape = tuple(cards.mesh.shape)
+    steps = tuple(
+        ranks[prod(shape[axis + 1 :])] - ranks[0] if extent > 1 else 0 for axis, extent in enumerate(shape)
+    )
+    stepped = [sumprod(coord, steps) for coord in product(*map(range, shape))]
+    if stepped != ranks or sorted(ranks) != list(range(len(ranks))):
+        raise ValueError(
+            f"from_dtensor: device mesh {cards.mesh.tolist()} is not ranks 0 to {len(ranks) - 1} at constant steps"
+        )
+    return types.Mesh(
+        (types.Topology("gpu", len(ranks)),), types.Layout(shape, steps), tuple(cards.mesh_dim_names or ())
+    )
 
 
 def window_at(whole, shard: types.ShardLayout, shape: tuple, coord: tuple):

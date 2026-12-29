@@ -29,6 +29,7 @@ from .local import (
     make_shard_tensor_type,
     physical_layout,
     topology_level,
+    unit_part,
 )
 from .mesh_scope import (
     UnitChange,

@@ -29,6 +29,8 @@ from .signature import (
     callable_signature,
     export_name,
     mangle,
+    stride_params,
+    stride_variables,
     tensor_signature_of,
     unit_id_params,
 )
