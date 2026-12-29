@@ -14,7 +14,8 @@ import dataclasses
 import typing
 from collections.abc import Mapping
 
-from tilefoundry.ir import core, dim, expr, pattern, types
+from tilefoundry import target as tilefoundry_target
+from tilefoundry.ir import core, dim, expr, pattern, types, utils
 
 from .context import Context
 
@@ -327,11 +328,14 @@ def dim_vars_reached(fn: core.Function, ctx=None) -> dict[str, object]:
     """The declarations behind `residual_dims`, by name.
 
     Same traversal, keeping the `DimVar` rather than only its name, for a caller
-    that has to restate the bounds a dimension was declared with.
+    that has to restate the bounds a dimension was declared with. A `DimVar` that is only
+    the distance between the parts of two units is left out: a Tensor states it at run time,
+    and no size depends on it ([codegen §4.4](docs/spec/codegen.md#44-signatures)).
     """
     found: dict[str, object] = {}
-    DimVarCollector(found).visit_function(fn, ctx)
-    return found
+    collector = DimVarCollector(found)
+    collector.visit_function(fn, ctx)
+    return {name: var for name, var in found.items() if name not in collector.distances - collector.sizes}
 
 
 class DimVarCollector(core.ExprVisitor[None]):
@@ -342,6 +346,8 @@ class DimVarCollector(core.ExprVisitor[None]):
         self.found = found
         self.dims = dims
         self.declared_by: dict[str, str] = {}
+        self.distances: set[str] = set()
+        self.sizes: set[str] = set()
         self.seen_functions = set()
         self.active_functions = set()
         self.functions = []
@@ -362,14 +368,23 @@ class DimVarCollector(core.ExprVisitor[None]):
         self.found.update(found)
 
     def collect_expr(self, node: expr.Expr, ctx=None) -> None:
-        staging: dict[str, object] = {}
-        dim.collect_vars(node.type, staging)
-        self.record(staging)
+        self.collect_type(node.type, ctx)
+
+    def collect_type(self, type_, ctx) -> None:
+        """Note the dimensions of *type_*, and which of them are sizes and which are distances."""
+        self.record(dim.vars_by_name(type_))
+        owners = tilefoundry_target.StorageOwners() if ctx is None or ctx.target is None else ctx.target.storage_owners
+        for leaf in utils.leaves_of(type_):
+            self.sizes.update(dim.var_names(leaf.shape))
+            private = tuple(name for name in owners.order if owners.private(leaf.storage, name))
+            steps = utils.split_strides(leaf, private)
+            self.distances.update(step.name for step in steps if isinstance(step, expr.DimVar))
 
     def collect_bounds(self, node: expr.Expr) -> None:
         staging: dict[str, object] = {}
         for bound in ("extent", "step", "start"):
             collect_entries(getattr(node, bound, None), staging)
+        self.sizes.update(staging)
         self.record(staging)
 
     def visit_children(self, node: expr.Expr, ctx=None) -> None:
@@ -400,8 +415,8 @@ class DimVarCollector(core.ExprVisitor[None]):
             if ctx is not None:
                 self.record(dim.vars_by_name(ctx.topologies))
             for param in fn.params:
-                self.record(dim.vars_by_name(param.type))
-            self.record(dim.vars_by_name(fn.return_type))
+                self.collect_type(param.type, ctx)
+            self.collect_type(fn.return_type, ctx)
             if self.dims is None:
                 for variant in fn.variants:
                     self.visit_function(variant, ctx)

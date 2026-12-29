@@ -295,7 +295,7 @@ def _mapped(declared, part, handles):
         return part
     shard = types.shard_layout_of(declared.layout)
     _symmetric_memory.set_backend("NCCL")
-    memory = _symmetric_memory.empty(*part.shape, dtype=part.dtype, device="cuda")
+    memory = _symmetric_memory.empty(*part.shape, dtype=part.dtype, device=part.device)
     handle = _symmetric_memory.rendezvous(memory, torch.distributed.group.WORLD)
     handles.append(handle)
     distance = (handle.buffer_ptrs[1] - handle.buffer_ptrs[0]) // memory.element_size()

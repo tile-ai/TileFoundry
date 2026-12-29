@@ -236,7 +236,7 @@ resolved and an `Evaluate(FunctionRef)` is rejected):
   `TensorView` and `Slice` MAY still nest in the pointer of a `TensorView`.
 - **`MeshScope` mesh in scope**. Any embedded `ShardLayout` MUST
   reference one of three meshes. The first is a mesh on the active TIR `MeshScope` traversal cache.
-  The second is the composition of that stack. The third is a parameter's `ShardLayout.mesh`.
+  The second is the composition of consecutive meshes of that stack. The third is a parameter's `ShardLayout.mesh`.
 - **`For` bound coordinates**. A `MeshCoord` in `For.start`, `.stop`, or
   `.step` MUST name a literal in-range mesh axis. The mesh MUST be bound by an enclosing
   `MeshScope`.

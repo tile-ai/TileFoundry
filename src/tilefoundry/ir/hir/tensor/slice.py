@@ -67,7 +67,12 @@ def slice_view(call: "expr.Call", ctx, *, affine_starts=False) -> tuple:
 
 
 def refuse_window(call, ctx, axis, source):
-    mesh_axis = next((i for i, attr in enumerate(source.attrs) if isinstance(attr, types.Split)), 0) if isinstance(source, types.ShardLayout) else 0
+    if not isinstance(source, types.ShardLayout):
+        axes = int_tuple.mode_axes(int_tuple.compatible_profile(source.shape, ctx.type_of(call.args[0]).shape))
+        rows = [extent for mode, extent in enumerate(types.flatten_to_tuple(source.shape)) if axes[mode] == axis][-1]
+        ctx.error(call, f"Slice narrows axis {axis}, and the window can cross a boundary there: the layout "
+                  f"holds axis {axis} in runs of {rows}. Keep each window inside one run.")
+    mesh_axis = next((i for i, attr in enumerate(source.attrs) if isinstance(attr, types.Split)), 0)
     ctx.error(call, f"Slice narrows axis {axis}, which mesh axis {mesh_axis} splits; "
               "a window need not align with the mesh division. Slice before placing, "
               f"or reshard to a layout that leaves axis {axis} whole.")

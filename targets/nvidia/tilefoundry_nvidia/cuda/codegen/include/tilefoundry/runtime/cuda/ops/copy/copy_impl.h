@@ -372,12 +372,34 @@ template <class T> __device__ auto const &whole(T const &t) {
         return t;
 }
 
+/// Whether a mesh names the thread topology.
+template <class L, TopologyLevel... Topos>
+CUTE_HOST_DEVICE constexpr bool names_threads(Mesh<L, Topos...> const &) {
+    return (false || ... || (Topos == TopologyLevel::thread));
+}
+
+/// Whether every thread of a CTA holds the whole of ``T``, as its mesh names no
+/// threads and splits nothing: a thread then reads ``T`` as a plain tensor.
+template <class T> CUTE_HOST_DEVICE constexpr bool threads_share_whole() {
+    if constexpr (tilefoundry::ShardTensorLike<T>) {
+        using SL = typename cute::remove_cvref_t<T>::shard_layout_type;
+        return tilefoundry::detail::shard_layout_is_full_broadcast<SL>() &&
+               !names_threads(typename SL::mesh{});
+    } else {
+        return false;
+    }
+}
+
 /// ``copy`` is ``move_slice`` with the operands resolved to this slice first.
 struct Copy {
     template <class TSrc, class TDst>
     __device__ void operator()(TSrc const &src, TDst &dst) const {
-        if constexpr (tilefoundry::ShardTensorLike<TSrc> &&
-                      !tilefoundry::ShardTensorLike<TDst>) {
+        if constexpr (threads_share_whole<TSrc>()) {
+            (*this)(src.engine, dst);
+        } else if constexpr (threads_share_whole<TDst>()) {
+            (*this)(src, dst.engine);
+        } else if constexpr (tilefoundry::ShardTensorLike<TSrc> &&
+                             !tilefoundry::ShardTensorLike<TDst>) {
             auto &&s = tilefoundry::local_tensor(src);
             auto d = local_as(dst, src.shard_layout);
             using SL = typename cute::remove_cvref_t<TSrc>::shard_layout_type;
