@@ -14,8 +14,7 @@ import dataclasses
 import typing
 from collections.abc import Mapping
 
-from tilefoundry import target as tilefoundry_target
-from tilefoundry.ir import core, dim, expr, pattern, types, utils
+from tilefoundry.ir import core, dim, expr, pattern, types
 
 from .context import Context
 
@@ -328,14 +327,14 @@ def dim_vars_reached(fn: core.Function, ctx=None) -> dict[str, object]:
     """The declarations behind `residual_dims`, by name.
 
     Same traversal, keeping the `DimVar` rather than only its name, for a caller
-    that has to restate the bounds a dimension was declared with. A `DimVar` that is only
-    the distance between the parts of two units is left out: a Tensor states it at run time,
-    and no size depends on it ([codegen §4.4](docs/spec/codegen.md#44-signatures)).
+    that has to restate the bounds a dimension was declared with. A `DimVar` that only
+    strides read is left out: no size depends on it, and a Tensor states its strides at
+    run time ([codegen §4.4](docs/spec/codegen.md#44-signatures)).
     """
     found: dict[str, object] = {}
     collector = DimVarCollector(found)
     collector.visit_function(fn, ctx)
-    return {name: var for name, var in found.items() if name not in collector.distances - collector.sizes}
+    return {name: var for name, var in found.items() if name in collector.sizes}
 
 
 class DimVarCollector(core.ExprVisitor[None]):
@@ -346,7 +345,6 @@ class DimVarCollector(core.ExprVisitor[None]):
         self.found = found
         self.dims = dims
         self.declared_by: dict[str, str] = {}
-        self.distances: set[str] = set()
         self.sizes: set[str] = set()
         self.seen_functions = set()
         self.active_functions = set()
@@ -359,8 +357,10 @@ class DimVarCollector(core.ExprVisitor[None]):
     def default_visit_leaf(self, node, operands, ctx):
         return None
 
-    def record(self, found: dict[str, object]) -> None:
-        """Note declarations, remembering which function stated each name first."""
+    def record(self, value: object) -> None:
+        """Note the declarations in *value*, remembering which function stated each name first."""
+        found = dim.vars_by_name(value)
+        self.sizes.update(dim.vars_by_name(value, strides=False))
         owner = self.path[-1] if self.path else None
         for name in found:
             if name not in self.found and owner is not None:
@@ -368,24 +368,10 @@ class DimVarCollector(core.ExprVisitor[None]):
         self.found.update(found)
 
     def collect_expr(self, node: expr.Expr, ctx=None) -> None:
-        self.collect_type(node.type, ctx)
-
-    def collect_type(self, type_, ctx) -> None:
-        """Note the dimensions of *type_*, and which of them are sizes and which are distances."""
-        self.record(dim.vars_by_name(type_))
-        owners = tilefoundry_target.StorageOwners() if ctx is None or ctx.target is None else ctx.target.storage_owners
-        for leaf in utils.leaves_of(type_):
-            self.sizes.update(dim.var_names(leaf.shape))
-            private = tuple(name for name in owners.order if owners.private(leaf.storage, name))
-            steps = utils.split_strides(leaf, private)
-            self.distances.update(step.name for step in steps if isinstance(step, expr.DimVar))
+        self.record(node.type)
 
     def collect_bounds(self, node: expr.Expr) -> None:
-        staging: dict[str, object] = {}
-        for bound in ("extent", "step", "start"):
-            collect_entries(getattr(node, bound, None), staging)
-        self.sizes.update(staging)
-        self.record(staging)
+        self.record(tuple(getattr(node, bound, None) for bound in ("extent", "step", "start")))
 
     def visit_children(self, node: expr.Expr, ctx=None) -> None:
         for child in (
@@ -413,10 +399,10 @@ class DimVarCollector(core.ExprVisitor[None]):
         previous_memo, self.memo = self.memo, {}
         try:
             if ctx is not None:
-                self.record(dim.vars_by_name(ctx.topologies))
+                self.record(ctx.topologies)
             for param in fn.params:
-                self.collect_type(param.type, ctx)
-            self.collect_type(fn.return_type, ctx)
+                self.record(param.type)
+            self.record(fn.return_type)
             if self.dims is None:
                 for variant in fn.variants:
                     self.visit_function(variant, ctx)
@@ -441,11 +427,9 @@ class DimVarCollector(core.ExprVisitor[None]):
             inner = (Context() if ctx is None else ctx).callee_context(node)
             self.visit_function(inner.function, inner)
         else:
-            staging: dict[str, object] = {}
             for attribute in getattr(type(target), "params", lambda: ())():
                 if attribute.kind == "attribute":
-                    collect_entries(getattr(target, attribute.name, None), staging)
-            self.record(staging)
+                    self.record(getattr(target, attribute.name, None))
 
     def visit_Tuple(self, node: expr.Tuple, ctx=None) -> None:
         self.collect_expr(node, ctx)
@@ -470,14 +454,6 @@ class DimVarCollector(core.ExprVisitor[None]):
 
     def visit_ShapeOf(self, node: expr.Expr, ctx=None) -> None:
         self.collect_expr(node, ctx)
-
-
-def collect_entries(value: object, found: dict[str, object]) -> None:
-    if isinstance(value, tuple):
-        for entry in value:
-            dim.collect_vars(entry, found)
-        return
-    dim.collect_vars(value, found)
 
 
 __all__ = [

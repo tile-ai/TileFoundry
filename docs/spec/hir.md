@@ -1792,8 +1792,8 @@ class InstantiateDimensionCloner(ExprCloner):
 def residual_dims(fn: Function, ctx: valuation.Context | None = None) -> tuple[str, ...]:
     """Return every dimension still stated as a range.
 
-    A dimension that is only the distance between the parts of two units is not in the result.
-    A Tensor states it at run time.
+    A dimension that only strides read is not in the result. No size depends on it, and a
+    Tensor states its strides at run time.
 
     Args:
         fn: Function to inspect recursively.
