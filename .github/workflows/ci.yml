@@ -99,6 +99,14 @@ jobs:
           pytest tests/ -n 48 --dist worksteal \
             --cov \
             --cov-report=xml:test_results/coverage-source.xml --cov-report=
+      - name: Run the multi-card tests
+        env:
+          COVERAGE_FILE: test_results/.coverage
+        run: |
+          torchrun --nproc-per-node 2 --tee 3 -m \
+            coverage run --parallel-mode -m pytest tests/*/*/distributed -x -q
+          coverage combine --append
+          coverage xml -o test_results/coverage-source.xml
       - name: Report compile cache use
         if: always()
         env:
