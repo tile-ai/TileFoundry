@@ -23,9 +23,9 @@ from tilefoundry.interfaces import access, schedule, typeinfer, valuation
 from tilefoundry.ir import core, expr, hir, tir, types
 from tilefoundry.ir import dim as ir_dim
 from tilefoundry.ir import utils as ir_utils
-from tilefoundry.ir.hir import math, sharding, tensor
+from tilefoundry.ir.hir import math, tensor
 from tilefoundry.ir.tir import memory
-from tilefoundry.ir.types import layout_algebra
+from tilefoundry.ir.types import int_tuple, layout_algebra
 from tilefoundry.passes import options as passes_options
 from tilefoundry.passes import pass_base
 from tilefoundry.target import cpu
@@ -49,7 +49,9 @@ class LoweringError(ValueError):
 class View:
     """An address recipe, materialized only in its consuming scope.
 
-    With ``mesh_axes`` it is the part of *base* that coord 0 on those mesh axes holds.
+    With ``mesh_axes``, *base* is split across units on those mesh axes, and *starts* is the coord
+    of the unit whose part this is. Without *starts* the parts of all the units are one tensor,
+    which has no address: a ``Slice`` selects the part.
     """
 
     base: expr.Expr | View
@@ -62,7 +64,7 @@ class View:
 
 
 def reads_other_units(value) -> bool:
-    """Whether the address of *value* is in the parts of several units."""
+    """Whether the address of *value* is in the part of a unit that a coord selects."""
     while isinstance(value, View):
         if value.mesh_axes:
             return True
@@ -70,10 +72,24 @@ def reads_other_units(value) -> bool:
     return False
 
 
-def has_open_stride(type_: types.TensorType) -> bool:
-    """Whether a stride of *type_* has no value at compile time."""
-    flat = types.flatten(types.plain_layout(ir_utils.address_layout(type_.layout)))
-    return any(expr.static_dim_value(stride) is None for stride in flat.strides)
+def joined_modes(source: types.TensorType, result: types.TensorType, owners) -> dict[int, str]:
+    """The layout modes of *source* that units with their own storage split and *result* does not.
+
+    The value is the mesh axis that splits the mode.
+    """
+    shard = types.shard_layout_of(source.layout)
+    if shard is None:
+        return {}
+    before, after = (ir_utils.attrs_by_axis(held) for held in (source, result))
+    units = zip(ir_utils.axis_keys(shard.mesh), shard.mesh.shape, before.items(), strict=True)
+    return {
+        attr.axis: name
+        for (topology, name), extent, (key, attr) in units
+        if isinstance(attr, types.Split)
+        and not isinstance(after.get(key), types.Split)
+        and extent != 1
+        and owners.private(source.storage, topology)
+    }
 
 
 def covers(starts, sizes, shape) -> bool:
@@ -99,11 +115,6 @@ def typed_call(op, base, indices, loops=()) -> expr.Call:
 def cut(base, starts, sizes, loops=()) -> expr.Call:
     """*base* windowed at *starts* to *sizes*, with the type Slice infers for it."""
     return typed_call(tensor.Slice(sizes=tuple(sizes), strides=(1,) * len(sizes)), base, starts, loops)
-
-
-def first_part(base, mesh_axes) -> expr.Call:
-    """The part of *base* that coord 0 on each of the mesh axes *mesh_axes* holds."""
-    return typed_call(memory.Remote(axes=mesh_axes), base, tuple(ir_dim.i64_const(0) for _ in mesh_axes))
 
 
 def tensor_view(pointer, type_: types.TensorType, **attrs) -> expr.Call:
@@ -974,58 +985,43 @@ class StoragePlan:
         if alias is None:
             raise LoweringError(self.answers[core.SSAValue(call)].refusal)
         target = operands[access.aliased_operand(call, region.target.storage_owners)]
-        if isinstance(call.target, tensor.Slice) and (reads_other_units(target) or has_open_stride(target.type)):
-            return self.part_window(target, alias.relation, call.type, values)
+        if isinstance(call.target, tensor.Slice) and isinstance(target, View):
+            if target.mesh_axes and not target.starts:
+                joined = joined_modes(target.base.type, target.type, region.target.storage_owners)
+                return self.part_window(target.base, joined, operands[1].elements, call.type)
         return self.view(target, alias.relation, call.type, values=values)
 
-    def joined_parts(self, view, source, owners):
-        """*view*, the result of a Reshard of *source*, started at the part of coord 0.
+    def part_window(self, source, joined, starts, desired):
+        """The window *desired* at *starts* of the parts of *source*, in the part that holds it.
 
-        The pointer of a tensor split across units starts at the own part. The result
-        addresses every part, so it starts where the part of the first unit does.
+        *joined* names the mesh axis of each mode that splits *source* into the parts. Type
+        inference proves that a ``Slice`` does not carry from one mode into the next. So the shape
+        alone gives the coord of the unit and the start in its part.
         """
-        if sharding.joined_axes(view.type, source.type, owners):
-            raise LoweringError(
-                "a Reshard cannot split the parts of several units again; read the own part before "
-                "the Reshard that joins them"
-            )
-        mesh_axes = sharding.joined_axes(source.type, view.type, owners)
-        if not mesh_axes:
-            return view
-        names = tuple(source.type.layout.mesh.names[mesh_axis] for mesh_axis in mesh_axes)
-        type_ = first_part(source, names).type
-        zeros = tuple(ir_dim.i64_const(0) for _ in type_.shape)
-        base = View(source, (), (), type_, "first", mesh_axes=names)
-        return replace(view, base=base, starts=zeros, sizes=tuple(type_.shape))
+        modes = types.flatten(source.type.layout.layout).shape
+        axes = int_tuple.mode_axes(int_tuple.compatible_profile(modes, source.type.shape))
+        values, units = {}, {}
+        at = [ir_dim.dimension_to_isl_pw_aff(start, values) for start in starts]
+        for mode, name in sorted(joined.items()):
+            axis, extent = axes[mode], modes[mode]
+            run = prod(size for size, other in zip(modes[mode + 1:], axes[mode + 1:]) if other == axis)
+            units[name] = at[axis].scale_down(run).floor().mod(extent)
+            at[axis] = at[axis].scale_down(run * extent).floor().scale(run).add(at[axis].mod(run))
 
-    def part_window(self, target, address, desired, values):
-        """A window of a tensor that states a distance between parts, with one start for each mode.
+        def index(value):
+            return ir_dim.as_dimension(ir_dim.isl_to_dimension(value.gist_params(value.params()), values))
 
-        Type inference proves that a ``Slice`` does not carry from one mode into the next, so
-        the window has the layout that its type states, wherever it starts.
-        """
-        flat = types.flatten(types.plain_layout(ir_utils.address_layout(target.type.layout)))
-        origin = address.relation
-        for axis in range(origin.dim(isl.dim_type.IN)):
-            origin = origin.fix_val(isl.dim_type.IN, axis, isl.val(0))
-        modes = ir_dim.layout_to_isl_map(tuple(target.type.shape), flat, {}, divided=lambda _: ())
-        point, parameters = origin.apply_range(modes).range(), {}
-        for name, value in address.values.items():
-            start = ir_dim.dimension_to_isl_pw_aff(values[id(value)], parameters)
-            point = point.intersect_params(isl.pw_aff(f"[{name}] -> {{ [{name}] }}").eq_set(start).params())
-            point = point.project_out(isl.dim_type.PARAM, point.find_dim_by_name(isl.dim_type.PARAM, name), 1)
-        starts = (
-            ir_dim.isl_to_dimension(point.dim_min(mode).gist_params(point.params()), parameters)
-            for mode in range(len(flat.shape))
-        )
-        starts = tuple(ir_dim.i64_const(start) if isinstance(start, int) else start for start in starts)
-        type_ = replace(target.type, shape=tuple(flat.shape), layout=flat)
-        if isinstance(target, View):
-            parts = replace(target, type=type_, stem="parts")
-        else:
-            zeros = tuple(ir_dim.i64_const(0) for _ in target.type.shape)
-            parts = View(target, zeros, tuple(target.type.shape), type_, "parts", whole_tensor=True)
-        return View(parts, starts, (1,) * len(starts), desired, "value")
+        names, coords = tuple(units), tuple(map(index, units.values()))
+        type_ = typed_call(memory.Remote(axes=names), source, coords).type
+        part = View(source, coords, (), type_, "part", mesh_axes=names)
+        if any(isinstance(attr, types.Split) for attr in type_.layout.attrs):
+            zeros, held = tuple(ir_dim.i64_const(0) for _ in type_.shape), type_.layout.layout
+            held = types.unflatten(held, int_tuple.compatible_profile(held.shape, type_.shape))
+            plain = replace(type_, layout=types.local_readback(held))
+            part = View(part, zeros, type_.shape, plain, "part", whole_tensor=True)
+        kept = sorted({axis for mode, axis in enumerate(axes) if mode not in joined})
+        inside, sizes = (index(at[axis]) for axis in kept), (desired.shape[axis] for axis in kept)
+        return View(part, tuple(inside), tuple(sizes), desired, "value")
 
     def source(self, leaf, memo):
         """Read a storage binding; HIR evaluation remains exclusively in Visit."""
@@ -1095,7 +1091,12 @@ class StoragePlan:
         if isinstance(base, expr.Call) and isinstance(base.target, tensor.TupleGetItem):
             return base
         if view.mesh_axes:
-            return first_part(base, view.mesh_axes)
+            if not view.starts:
+                raise LoweringError(
+                    "the parts of several units have no address as one tensor; read a Slice of the "
+                    "tensor that the Reshard joins"
+                )
+            return typed_call(memory.Remote(axes=view.mesh_axes), base, view.starts)
         held = base.type
         if len(view.starts) != len(held.shape):
             raise LoweringError(
@@ -1155,6 +1156,10 @@ class StoragePlan:
             if isinstance(target.type.layout, types.ShardLayout)
             else target.type.layout
         )
+        if unknown := ir_dim.var_names(layout):
+            raise LoweringError(
+                f"the address of a window needs a value for {', '.join(unknown)}; give it with --dim"
+            )
         placed = relation.apply_range(addresses(tuple(target.type.shape), layout))
         try:
             affine = utils.as_multi_aff(placed).get_at(0)
@@ -1679,8 +1684,10 @@ class Lowering(valuation.Visitor[expr.Expr | View]):
         if leaf in ctx.storage.answers and any(
             alias.kind is analysis.AliasKind.VIEW for alias in ctx.storage.aliases_of(leaf)
         ):
-            view = self.view_of(call, operands, ctx)
-            return ctx.storage.joined_parts(view, operands[0], ctx.target.storage_owners)
+            joined = joined_modes(operands[0].type, call.type, ctx.target.storage_owners)
+            if joined:
+                return View(operands[0], (), (), call.type, "whole", mesh_axes=tuple(joined.values()))
+            return self.view_of(call, operands, ctx)
         return self.visit_T(call, operands, ctx)
 
     def visit_Empty(self, call: expr.Call, operands, ctx) -> expr.Expr | View:
@@ -1697,7 +1704,8 @@ class Lowering(valuation.Visitor[expr.Expr | View]):
     def visit_T(self, call: expr.Call, operands, ctx) -> expr.Expr | View:
         """Issue the TIR op selected for *call* through ``visit_T_<Name>``."""
         op = ctx.issues.op(call, target=ctx.target)
-        if not isinstance(op, (memory.Copy, tir.async_copy.CopyAsync)) and any(map(reads_other_units, operands)):
+        copies = isinstance(op, (memory.Copy, tir.async_copy.CopyAsync))
+        if not copies and any(map(reads_other_units, operands)):
             raise LoweringError(
                 f"{label(call)} reads the part of another unit with {type(op).__name__}; "
                 "only T.copy and T.copy_async can read it"
