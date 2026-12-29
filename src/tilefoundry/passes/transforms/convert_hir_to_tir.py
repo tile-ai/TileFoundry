@@ -1132,16 +1132,12 @@ class StoragePlan:
         if isinstance(layout, types.ComposedLayout):
             candidate = leaf_layout(desired.layout)
             if isinstance(candidate, types.ComposedLayout) or whole:
-                if not isinstance(candidate, types.ComposedLayout):
-                    outer = (
-                        types.Layout(tuple(desired.shape), strides)
-                        if strides is not None
-                        else base_layout.outer
+                if strides is not None:
+                    candidate = replace(
+                        base_layout,
+                        outer=types.Layout(tuple(desired.shape), strides),
                     )
-                    candidate = replace(base_layout, outer=outer)
                 else:
-                    candidate = replace(candidate, offset=0)
-                if strides is None:
                     linear = relation.apply_range(
                         addresses(
                             tuple(target.type.shape),
