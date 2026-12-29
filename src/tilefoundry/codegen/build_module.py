@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from tilefoundry.interfaces import valuation
-from tilefoundry.ir import core
+from tilefoundry.ir import core, tir
 from tilefoundry.target import cpu
 
 from .linkable_function import LinkableFunction
@@ -27,15 +27,27 @@ def build_module(root: core.Module) -> tuple[LinkableModule, ...]:
     """Build the functions of the program: one linkable per Module of kernels, then the host's.
 
     Device functions are built first, so a host entry finds every kernel it launches.
+    A device function with a ``source_file`` that no Launch names is not a kernel: its callers
+    include it.
     ``Module.entry`` comes first in its group so the loader binds it as the first export.
     """
     device, host = {}, []
     entry = core.FunctionRef((), root.entry)
     collected = valuation.collect_functions(root)
+    launched = {
+        id(core.resolve(ctx.module, launch.args[0])[1])
+        for ctx in collected.values()
+        for launch in tir.launch.launches(ctx.function)
+    }
     for ref, ctx in sorted(collected.items(), key=lambda item: item[0] != entry):
         if not isinstance(ctx.function, core.PrimFunction):
             raise ValueError(f"codegen: lower HIR function {root.name}.{ref.qualified_name} to TIR first")
         on_host = isinstance(ctx.function.target, cpu.Target)
+        if ctx.function.source_file is not None:
+            if on_host:
+                raise NotImplementedError(f"{root.name}.{ref.qualified_name}: a CPU function cannot have a source_file")
+            if ref != entry and id(ctx.function) not in launched:
+                continue
         (host if on_host else device.setdefault(id(ctx.module), [])).append((ref, ctx))
     targets = {ctx.function.target for held in device.values() for _, ctx in held}
     if len(targets) != 1:

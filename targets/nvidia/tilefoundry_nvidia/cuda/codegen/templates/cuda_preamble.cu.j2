@@ -28,3 +28,7 @@ CUTE_HOST_DEVICE auto topology_size<tilefoundry::TopologyLevel::cta>() noexcept 
 // self-resets so relaunches and CUDA-graph replays are safe.
 static __device__ unsigned int tilefoundry_grid_bar_state[2];
 {%- endif %}
+{%- for path in includes %}
+
+#include "{{ path }}"
+{%- endfor %}

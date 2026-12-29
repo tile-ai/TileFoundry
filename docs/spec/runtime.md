@@ -26,7 +26,7 @@ class Module:
     name: str
     entry: str | None
     children: dict[str, Module | tuple[Module, ...]]
-    module: "core.Module | None" = None
+    module: "ir_core.Module | None" = None
 
     def __init__(
         self,
@@ -118,6 +118,11 @@ trailing params are outputs):
 - **Return**: single output → bare tensor; multiple outputs → `tuple`.
 - **Unit ids**: when `type.leading` is non-empty, the call passes the unit ids of those topologies
   ahead of the arguments. It reads them from the `Placement` given to `load`. With no `Placement` the call raises `ValueError`.
+- **`ShardTensor`**: the call passes the piece that the `Placement` holds. The Tensor of the piece
+  carries the distances to the other pieces ([codegen §4.4](./codegen.md#44-signatures)). The dtype, the shape, the
+  layout of the piece, and the split on each unit of `type.leading` MUST be equal to those of the
+  parameter. Else the call raises `ValueError`. A parameter whose type has a `DimVar` stride for such
+  a split takes only a `ShardTensor`, also when it is an output.
 
 Output shape and dtype come from `CallableSignature.output_params` (set by
 codegen from lowered IR, never guessed at runtime). This convention is specific
@@ -498,7 +503,8 @@ A bare `Function` input is wrapped into a single-function `Module` that
 declares no execution context.
 
 **Cache**: in-process dict cache, held by the `jit` object, keyed by
-`sha256(canonical_module_text + "\0" + repr(options))`; the `repr` of the frozen
+the `sha256` of `canonical_module_text`, `repr(options)`, and the text of each
+`source_file`, joined by `"\0"`; the `repr` of the frozen
 `compiler.Options` names the Target and every stage's option.
 `canonical_module_text` includes functions, declared topology hierarchies, and
 `with Mesh` scopes. Independently compiled Modules declare their execution
@@ -853,6 +859,29 @@ tensor, or a local view, one piece per `Placement`. The evaluator holds its valu
 <!-- generated: py-tensor -->
 ```python
 # src/tilefoundry/core/tensor.py
+TORCH_DTYPE = MappingProxyType(
+    {
+        expr.DType.f64: "float64",
+        expr.DType.f32: "float32",
+        expr.DType.f16: "float16",
+        expr.DType.bf16: "bfloat16",
+        expr.DType.fp8e4m3: "float8_e4m3fn",
+        expr.DType.f8e8m0: "float8_e8m0fnu",
+        expr.DType.i8: "int8",
+        expr.DType.u8: "uint8",
+        expr.DType.i16: "int16",
+        expr.DType.u16: "uint16",
+        expr.DType.i32: "int32",
+        expr.DType.u32: "uint32",
+        expr.DType.i64: "int64",
+        expr.DType.bool: "bool",
+    }
+)
+
+
+def from_torch_dtype(dtype: "utils.torch.dtype") -> expr.DType: ...
+
+
 def local_type(type: types.TensorType) -> types.TensorType: ...
 
 
@@ -860,6 +889,9 @@ def local_type(type: types.TensorType) -> types.TensorType: ...
 class ShardTensor:
     type: types.TensorType
     tensor: "utils.torch.Tensor | tuple[tuple[types.Placement, utils.torch.Tensor], ...]"
+
+    @classmethod
+    def from_dtensor(cls, value, *, strides: tuple[int, ...]) -> "ShardTensor": ...
 
     @property
     def is_global(self) -> bool: ...
@@ -874,6 +906,11 @@ class ShardTensor:
     def reshard(self, type: types.TensorType) -> "ShardTensor": ...
 
     def window(self, whole, shard: types.ShardLayout, placement: types.Placement): ...
+
+
+def as_arguments(
+    params, values, topologies: tuple[str, ...], placement: "types.Placement | None"
+) -> tuple: ...
 ```
 <!-- /generated -->
 
@@ -885,6 +922,10 @@ class ShardTensor:
   - a `type` with no `ShardLayout` is every unit's whole tensor, and so is
     a mesh axis the mesh only broadcasts over. A global `Partial` value is its
     reduced value, so `to_local` MUST refuse it: no unit's own part is left.
+  - `from_dtensor` takes the units and the split axes from the `DTensor`. `strides` has one element
+    distance for each entry of `DTensor.placements`; zero for `Replicate`. It does not allocate or map
+    memory. It raises `ValueError` for a `Partial`, an uneven split, a piece that is not contiguous, and
+    a device mesh whose ranks are not `0` to `n - 1` at constant steps.
   - `to_local` on a global view is the host side of the CUDA runtime's
     `local_tensor`. It applies `mesh_coords` to the placement's unit ids. Then it applies
     `local_layout_and_offset` ([shard §7.6](shard.md#76-local_layout)) to the

@@ -832,6 +832,7 @@ class FuncContext:
     target: object | None = None
     meshes: Mapping[str, object] = field(default_factory=dict)
     output_count: int = 1
+    source_file: str | None = None
     hardware_context: Mapping[str, object] = field(default_factory=dict)
     binding_name: str | None = None
     base_name: str | None = None
@@ -971,6 +972,7 @@ class ModuleBuildContext:
         base: object | None = None,
         key: object | None = None,
         output_count: int = 1,
+        source_file: str | None = None,
     ) -> FuncContext:
         topology_scope = {
             types.topology_name(topology): topology
@@ -989,6 +991,7 @@ class ModuleBuildContext:
             target=self.target,
             meshes=self.meshes,
             output_count=output_count,
+            source_file=source_file,
             hardware_context=target_hardware_context(self.target),
             binding_name=binding_name,
         )

@@ -460,9 +460,8 @@ class AddressAlignmentFacts:
     `TopologyFacts.topologies`. An empty list admits no memory execution scope.
     Shared instruction matching MUST specialize the memory mesh wildcard from
     this projection before checking operands.
-  - `storage_owners` projects `MemoryHierarchyFacts` once: each storage's
-    owner topology, and `TopologyFacts` order. Storage is private to a unit of
-    its owner topology and of each coarser one; the owner `target` is shared.
+  - `storage_owners` projects `MemoryHierarchyFacts` once: the owner of each
+    storage, and the `TopologyFacts` order ([terms §3](./terms.md#3-data)).
     `StorageOwners()` is the value for no target: no storage is private.
   - `max_logical_units` is the program-side declaration limit.
     `max_physical_units` is the machine-side count of units the topology

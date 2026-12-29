@@ -6035,6 +6035,21 @@ class FunctionDialectRule:
 
 
 @dataclass(frozen=True)
+class FunctionSourceFileRule:
+    STATEMENT: ClassVar[str] = "A prim_func with a source_file must have the body `...`."
+
+    def apply(self, value, *, match, context):
+        if context.function.source_file is None:
+            return value
+        body = body_as_ast_module(match.node.body, strip_docstring=True).body
+        if [ast.unparse(statement) for statement in body] != ["..."]:
+            raise ParseError.from_node(
+                match.node, context, "a prim_func with source_file takes its body from that file; write `...`"
+            )
+        return value
+
+
+@dataclass(frozen=True)
 class FunctionReturnCompatibilityRule:
     STATEMENT: ClassVar[str] = (
         "A HIR body with a return annotation must satisfy that annotation; a "
@@ -6171,6 +6186,11 @@ def enter_function(
         pattern_id="function",
         branch_id="function",
         construct_context=active_context,
+        children=tuple(
+            child
+            for child in matched.children
+            if child.name != "body" or function_context.source_file is None
+        ),
     )
 
 
@@ -6215,7 +6235,7 @@ class FunctionPattern(ElementPattern):
         if context.function is None:
             raise ParseError.from_node(match.node, context, "function lacks context")
         params = children["signature"]
-        body = children["body"]
+        body = children.get("body", runtime.Sequential(body=()))
         declared_return = children.get("return")
         specializations = context.function.specializations
         converter = context.function.converter
@@ -6269,6 +6289,7 @@ class FunctionPattern(ElementPattern):
             output_count=context.function.output_count,
             **kwargs,
             specializations=specializations,
+            source_file=context.function.source_file,
             display_name=match.captures["name"],
         )
         define = getattr(context.function.module_scope, "define", None)
@@ -6279,6 +6300,7 @@ class FunctionPattern(ElementPattern):
     RULES: ClassVar[tuple[AstRule[Any], ...]] = (
         FunctionSignatureRule(),
         FunctionDialectRule(),
+        FunctionSourceFileRule(),
         FunctionReturnCompatibilityRule(),
         FunctionRoleValidationRule(),
         FunctionRegistrationRule(),
@@ -6316,6 +6338,7 @@ __all__ = [
     "FunctionReturnCompatibilityRule",
     "FunctionRoleValidationRule",
     "FunctionSignatureRule",
+    "FunctionSourceFileRule",
     "IndexEndpointPattern",
     "IndexSlicePattern",
     "LayoutPattern",

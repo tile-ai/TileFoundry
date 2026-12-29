@@ -6,6 +6,7 @@ from dataclasses import replace
 
 from tilefoundry import codegen
 from tilefoundry.ir import expr, types, utils
+from tilefoundry.ir.hir import tensor
 from tilefoundry.ir.tir import memory
 from tilefoundry_nvidia.cuda import target
 from tilefoundry_nvidia.cuda.codegen import abi, context
@@ -163,7 +164,21 @@ def register_start(window) -> int | None:
 
 @codegen.register(target.Target, memory.TensorView)
 def emit(node: expr.Call, ctx: context.Context) -> str:
-    return tensor_value(ctx.expr(node.args[0]), node.type, node.target.layout, ctx)
+    pointer = node.args[0]
+    if isinstance(pointer.type, types.TensorType):
+        written = f"cute::make_gmem_ptr(reinterpret_cast<{abi.dtype_to_cpp(node.type.dtype.name)} *>({address(pointer, ctx)}))"
+    else:
+        written = ctx.expr(pointer)
+    return tensor_value(written, node.type, node.target.layout, ctx)
+
+
+def address(value: expr.Expr, ctx: context.Context) -> str:
+    """The integer *value*; an element ``starts[u]`` is read through its pointer."""
+    if not isinstance(value, expr.Call) or not isinstance(value.target, tensor.Reshape):
+        return ctx.scalar(value)
+    window = value.args[0]
+    held = types.PointerType(window.type.dtype, window.type.storage)
+    return f"*{ctx.expr(expr.Call(memory.PtrOf(), (window,), type=held))}"
 
 
 def tensor_value(pointer: str, type_: types.TensorType, layout, ctx: context.Context) -> str:

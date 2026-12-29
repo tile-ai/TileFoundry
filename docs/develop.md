@@ -66,6 +66,12 @@ pytest tests/nvidia/cuda/codegen tests/nvidia/cuda/runtime -q  # codegen-text ed
 pytest tests/nvidia/cuda/integration -q  # runtime header / host wrapper edits
 ```
 
+The tests in a `distributed/` directory need one process for each card. `pytest tests/` skips them:
+
+```sh
+torchrun --nproc-per-node 2 -m pytest tests/*/*/distributed -x -q
+```
+
 Before running the installed smoke tests, build the core and target wheels and
 install them with their runtime dependencies in a separate environment. Set
 `TF_SMOKE_VENV` to its absolute path and run pytest from the development

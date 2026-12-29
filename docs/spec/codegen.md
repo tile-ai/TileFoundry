@@ -385,6 +385,10 @@ class CallableSignature:
   - A `TensorSignature` retains its IR `TensorType`. Source emitters read
     the `DimVar` axes directly from each parameter's type and pass those
     extents beside the pointer in the launcher ABI.
+  - A mode that a mesh axis of a topology in `leading` splits can have a `DimVar` stride. The
+    Tensor argument carries the value. After the axes of its shape, it has one axis of extent one
+    for each such mesh axis, in mesh axis order, and its stride is the value. Source emitters pass
+    the value beside the pointer, as they pass an extent.
   - `mangle(root, ref)` MUST be the unique source of generated function-symbol
     roots: `tilefoundry_` followed by the encoded root Module name, path segments
     and function name of the `FunctionRef`. Functions of different Modules may

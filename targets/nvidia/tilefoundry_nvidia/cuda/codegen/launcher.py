@@ -54,6 +54,7 @@ class CudaLauncherEmitter(codegen.LauncherEmitter):
             element = dtype_to_cpp(param.type.dtype.name)
             args.append(f"static_cast<{element}*>({param.name})")
             args.extend(f"static_cast<int>({codegen.extent_name(param, axis)})" for axis in codegen.dynamic_axes(param))
+            args.extend(codegen.stride_name(param, axis) for axis in codegen.dynamic_strides(param, ctx.unit_ids))
         return ", ".join(args)
 
 

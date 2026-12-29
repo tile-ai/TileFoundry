@@ -880,6 +880,9 @@ relevant mesh axis.
 - `S[k] > 0` ⇒ mesh axis `a` contributes `i · S[k]` elements to
   intra-engine offset on dim `k`. Typical: `engine(i)` shares one
   base ptr across units.
+  When the topology of `a` is the storage owner or coarser, `engine(i)` starts at the own part
+  and the axis contributes `0`. `S[k]` is then the distance that `remote` uses
+  ([tir §2.3](./tir.md#23-tir-ops)).
 - For layout dims `k` with no `Split` binding, `S[k]` follows [§3](#3-layout-pure-primitive)
   semantics, evaluated on the engine's physical storage.
 - `ShardLayout` construction MUST reject layouts that require more than one

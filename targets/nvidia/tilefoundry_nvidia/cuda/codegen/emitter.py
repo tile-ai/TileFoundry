@@ -25,6 +25,10 @@ class CudaEmitter(codegen.CppEmitter):
                 continue
             declared.append(f"{dtype_to_cpp(param.type.dtype.name)}* {param.name}")
             declared.extend(f"int {codegen.extent_name(param, axis)}" for axis in codegen.dynamic_axes(param))
+            declared.extend(
+                f"long long {codegen.stride_name(param, axis)}"
+                for axis in codegen.dynamic_strides(param, ctx.unit_ids)
+            )
         with ctx.cpp_scope(f"__global__ void {ctx.symbol}_kernel({', '.join(declared)})"):
             if ctx.unit_ids:
                 ctx.emit(f"tilefoundry::placement({PLACEMENT});")
@@ -42,7 +46,9 @@ class CudaEmitter(codegen.CppEmitter):
                 continue
             pointer = f"cute::make_gmem_ptr({param.name})"
             ctx.emit_declaration(param, memory.tensor_view.tensor_value(pointer, param.type, param.type.layout, ctx))
-        if fn.body.body:
+        if fn.source_file is not None:
+            ctx.call_source(fn, fn.params)
+        elif fn.body.body:
             self.visit(fn.body, ctx)
         else:
             ctx.emit(f"// TODO: {fn.name}")
@@ -57,6 +63,15 @@ class CudaEmitter(codegen.CppEmitter):
                 self.visit_body(variant, ctx)
         with ctx.cpp_scope("else"):
             ctx.emit("__trap();")
+
+    def visit_Evaluate(self, node: core.Evaluate, ctx: Context) -> None:
+        """Write an op, or a call of a function whose body is C++."""
+        if ctx.module is not None and isinstance(node.callable, core.FunctionRef):
+            callee = core.resolve(ctx.module, node.callable)[1]
+            if callee.source_file is not None:
+                ctx.call_source(callee, node.callable.arguments(node.args))
+                return
+        super().visit_Evaluate(node, ctx)
 
     def visit_MeshScope(self, node: core.MeshScope, ctx: Context) -> None:
         name = f"{ctx.name_for(node.binding)}_mesh"

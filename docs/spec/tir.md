@@ -172,6 +172,7 @@ class PrimFunction(Stmt):
         target: attribute; Compilation target for this function.
         specializations: attribute; Shape patterns a variant is specialized for.
         variants: attribute; Specialization variants of this base function.
+        source_file: attribute; Absolute path of the C++ file that holds the body.
         metadata: attribute; Non-semantic function-level analysis records.
         sealed: attribute; Whether `add_variant` is closed; excluded from equality.
         display_name: attribute; Optional display label; excluded from equality.
@@ -184,6 +185,7 @@ class PrimFunction(Stmt):
     target: Target = field(default_factory=cpu.Target)
     specializations: tuple[pattern.Pattern, ...] = ()
     variants: tuple[PrimFunction, ...] = ()
+    source_file: str | None = None
     metadata: tuple[IRMetadata, ...] = ()
     sealed: bool = False
     display_name: str | None = None
@@ -191,6 +193,8 @@ class PrimFunction(Stmt):
 
 The DSL spelling `prim_func(output_count=N)` records the trailing output tensor
 parameters, omitting opaque object parameters; omitting it means one output.
+`prim_func(source_file="f.cuh")` takes the body from a C++ function template that has
+the name of the function. The path is relative to the Python file.
 
 - constraints:
   - itself a `Stmt`, not a separate top-level node; returns no value.
@@ -198,6 +202,9 @@ parameters, omitting opaque object parameters; omitting it means one output.
     exactly one `pattern.Range` in `specializations`. Its dimension variable
     MUST be derivable from the base parameters. `verify_prim_function` checks
     each variant with the rules below.
+  - A function with `source_file` MUST have the DSL body `...`, an empty `body`, and no
+    variants. The C++ function receives the parameters in order, each as its typed tensor
+    view. A host can launch the function, and a kernel can call it.
 
 `verifier.verify_prim_function(fn, *, ctx=None)` enforces (`ctx` is the
 `valuation.Context` of the Module declaring `fn`; without it no reference is
@@ -480,7 +487,7 @@ class TensorView(Op):
     """Value form; construct a logical tensor over a typed pointer.
 
     Attributes:
-        pointer: input; a ``PointerType`` value or an smem byte offset.
+        pointer: input; a ``PointerType`` value, an smem byte offset or a gmem address.
         dtype: optional attribute; element type stated for a numeric address.
         storage: optional attribute; storage stated for a numeric address.
         layout: attribute; the view descriptor.
@@ -498,14 +505,79 @@ class TensorView(Op):
     when the input syntax is exactly `T.ptr_of(tensor)`, from that tensor's
     `TensorType.shape`. No other pointer provenance and no layout is inspected
     to guess a shape.
-  - An integer input is a byte offset from the kernel's dynamic shared-memory
+  - A constant integer input is a byte offset from the kernel's dynamic shared-memory
     base. It MUST state `dtype`, `storage="smem"`, and `shape`; booleans and
     non-integer numeric addresses are invalid.
+  - An `i64` scalar input that is not a constant is an address in gmem. It MUST state
+    `dtype`, `storage="gmem"`, and `shape`.
   - A `PointerType` input MAY restate `dtype` or `storage`, but any stated value
     MUST equal the pointer descriptor.
   - Trailing coordinate inputs are not supported on pointer views.
   - `T.ptr_of` MAY point at an allocated `ShardTensor`. The view rebuilds over
     the engine pointer. It does not reuse the existing shard layout.
+
+##### Remote
+```python
+class Remote(Op):
+    """Value form; the part of a tensor that the units at the named mesh coords hold.
+
+    Attributes:
+        source: input; a tensor with a strided `ShardLayout`.
+        coords: input; one integer for each entry of `axes`.
+        axes: attribute; the names of the mesh axes.
+    """
+
+    source: Tensor
+    coords: tuple
+    axes: tuple[str, ...]
+```
+
+`T.remote(source, (u,), axes=("g",))` is the part of the unit at coord `u` on mesh axis `g`. `s`
+is the stride of the mode that the axis splits. `p` is the pointer that this unit holds, and `own` is its coord on
+the axis. The part at coord 0 starts at `base`, and the part at `u` starts at `base + u * s`. The
+owner of the storage decides `s` and `p` ([terms §3](./terms.md#3-data)).
+
+| Topology of the axis | `s` | `p` | Start of the part at `u` |
+|---|---|---|---|
+| finer than the owner | The distance in one allocation | `base` | `p + u * s` |
+| the owner or coarser, accessible | The distance between two adjacent allocations | `base + own * s` | `p + (u - own) * s` |
+| the owner or coarser, not accessible | None | The start of the own part | None |
+
+When `remote` names more than one axis, each axis adds its own distance.
+
+What a unit holds selects the form that reads the part of a different unit.
+
+| The unit holds | Form |
+|---|---|
+| A tensor whose type states `s` | `remote` |
+| One pointer, and `s` as a value | A `TensorView` with one more mode of stride `s`, then a slice |
+| One pointer for each part, at unequal distances | A `TensorView` over the pointer of that part |
+| Storage that is not accessible on the axis | A copy to storage that is accessible, then one of the forms above |
+
+```python
+# example
+# 3 cards; each card holds a part of shape (H, W); m.g is the coord of this card
+T.remote(a, (u,), axes=("g",))  # a: shape (3 @ m.g, H, W), strides (s, W, 1)
+
+cards = T.tensor_view(T.ptr_of(b), layout=((3, H, W), (s, W, 1)), shape=(3, H, W))
+T.ptr_of(cards[k : k + 1, 0:1, 0:1])  # the part of card u
+# k = u                    b starts at the part of card 0
+# k = u - m.g              b starts at the own part
+# k = (u - m.g + 3) % 3    b starts at the own part, and the cards are in ring order
+
+T.tensor_view(starts[u], dtype="f32", storage="gmem", layout=((H, W), (W, 1)), shape=(H, W))
+```
+
+- constraints:
+  - `coords` MUST have one integer for each axis in `axes`. `axes` MUST name each axis only once.
+  - Each named axis MUST split `source`, MUST be the only axis that splits its mode, and MUST
+    have the extent of the mode. The storage MUST be accessible on the axis.
+  - A storage MUST be accessible on each axis that is finer than its owner.
+  - On an axis of the owner or of a coarser topology, the storage MUST be gmem and `s` MUST NOT
+    be zero. The default of `s` is zero on such an axis: each unit then sees only its own part.
+  - The caller MUST put adjacent allocations at equal distances. An element MUST have the same
+    offset in each allocation. The compiler does not check these two conditions.
+  - The result has no mode for a named axis. It stays distributed on the other axes.
 
 Mesh-scoped Copy and Fill use a shared mesh wildcard, specialized from the Target's
 `MemoryExecutionFacts`. They require a contiguous run and sharded register

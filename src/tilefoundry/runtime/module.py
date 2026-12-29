@@ -12,9 +12,10 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Callable
 
-from tilefoundry import codegen, utils
+from tilefoundry import codegen, core, utils
 from tilefoundry.interfaces import evaluator
-from tilefoundry.ir import core, types
+from tilefoundry.ir import core as ir_core
+from tilefoundry.ir import types
 
 from .resource import Resource
 
@@ -39,7 +40,7 @@ class Module:
     children: dict[str, Module | tuple[Module, ...]]
     """Instance slots, registered explicitly in ``__init__``."""
 
-    module: "core.Module | None" = None
+    module: "ir_core.Module | None" = None
     """The authored ``Module`` this twin stands for, or ``None`` when there is
     no such thing to name -- a compiled entry or a hand-written subclass."""
 
@@ -81,7 +82,8 @@ class CompiledModule(Module):
     One compiled entry as a ``Module``: ``load`` is the inherited
     no-op and ``children`` is empty (weights are ordinary entry args).
     ``forward``: ``rm(x)`` allocates the trailing ``output_count`` outputs;
-    ``rm(x, out)`` writes into the ones given.
+    ``rm(x, out)`` writes into the ones given. A ``ShardTensor`` argument is
+    the piece this unit holds.
     """
 
     def __init__(self, type: codegen.CallableSignature, fn: Callable, library_path: Path) -> None:
@@ -149,12 +151,14 @@ class CompiledModule(Module):
     def forward(self, *args):
         leading = self.unit_ids()
         n_in = self.type.input_count
+        topologies = tuple(unit_id.topology for unit_id in self.type.leading)
+        data = core.as_arguments(self.type.params, args, topologies, self.placement)
         if len(args) == len(self.type.params):
             outs = args[n_in:]
-            self.fn(*leading, *args)
+            self.fn(*leading, *data)
         elif len(args) == n_in:
-            outs = self.alloc_outputs(args)
-            self.fn(*leading, *args, *outs)
+            outs = self.alloc_outputs(data)
+            self.fn(*leading, *data, *outs)
         else:
             raise TypeError(
                 f"{self.type.name}: expected {n_in} inputs (auto-alloc) or "

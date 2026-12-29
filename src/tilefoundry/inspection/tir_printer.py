@@ -393,7 +393,7 @@ def definition_lines(fn: core.PrimFunction, name: str, ctx: TirPrintContext) -> 
             else [f"def {name}(", f"    {params}", "):"]
         )
         body = TirPrinter(context=ctx, indent="    ").visit(fn.body)
-        lines.extend(body or ["    pass"])
+        lines.extend(body or ["    pass" if fn.source_file is None else "    ..."])
         return lines
 
 
@@ -405,6 +405,8 @@ def function_block(fn: core.PrimFunction, dims: DimNames, *, ctx=None) -> list[s
     attrs = [f"target={target}"]
     if fn.output_count != 1:
         attrs.append(f"output_count={fn.output_count}")
+    if fn.source_file is not None:
+        attrs.append(f"source_file={fn.source_file!r}")
     lines = [f"@prim_func({', '.join(attrs)})"]
     lines.extend(definition_lines(fn, identifier(fn.name), print_ctx))
     for variant in fn.variants:

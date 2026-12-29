@@ -24,6 +24,7 @@ __all__ = [
     "local_type_of",
     "make_shard_tensor_type",
     "physical_layout",
+    "split_strides",
     "topology_level",
 ]
 
@@ -232,6 +233,19 @@ def local_type_of(
     raise ValueError(
         f"local_type_of: {type!r} has unresolved layout {layout!r}; local "
         "projection requires a concrete layout"
+    )
+
+
+def split_strides(type: types.Type, topologies: tuple[str, ...]) -> tuple:
+    """The stride of the mode that each ``Split`` of *topologies* names, in mesh axis order."""
+    shard = types.shard_layout_of(getattr(type, "layout", None))
+    if shard is None:
+        return ()
+    strides = types.flatten(types.plain_layout(shard.layout)).strides
+    return tuple(
+        strides[attr.axis]
+        for attr, (topology, _) in zip(shard.attrs, axis_keys(shard.mesh), strict=True)
+        if topology in topologies and isinstance(attr, types.Split)
     )
 
 

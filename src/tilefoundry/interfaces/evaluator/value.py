@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from types import MappingProxyType
 
 from tilefoundry import core, utils
 from tilefoundry.ir import expr, types
@@ -47,37 +46,14 @@ class TupleValue(Value):
         return types.TupleType(tuple(element.type for element in self.elements))
 
 
-TORCH_DTYPE = MappingProxyType({
-    expr.DType.f64: "float64",
-    expr.DType.f32: "float32",
-    expr.DType.f16: "float16",
-    expr.DType.bf16: "bfloat16",
-    expr.DType.fp8e4m3: "float8_e4m3fn",
-    expr.DType.f8e8m0: "float8_e8m0fnu",
-    expr.DType.i8: "int8",
-    expr.DType.u8: "uint8",
-    expr.DType.i16: "int16",
-    expr.DType.u16: "uint16",
-    expr.DType.i32: "int32",
-    expr.DType.u32: "uint32",
-    expr.DType.i64: "int64",
-    expr.DType.bool: "bool",
-})
-
-
 def to_torch_dtype(dtype: expr.DType) -> utils.torch.dtype:
     try:
-        return getattr(utils.torch, TORCH_DTYPE[dtype.value_dtype])
+        return getattr(utils.torch, core.TORCH_DTYPE[dtype.value_dtype])
     except KeyError:
         raise EvalError(f"evaluator: unsupported dtype {dtype}") from None
 
 
-def from_torch_dtype(dtype: utils.torch.dtype) -> expr.DType:
-    """The direct representation of a torch dtype, independent of any storage declaration."""
-    for declared, name in TORCH_DTYPE.items():
-        if getattr(utils.torch, name) == dtype:
-            return declared
-    raise EvalError(f"evaluator: no declared dtype for {dtype}")
+from_torch_dtype = core.from_torch_dtype
 
 
 def tensor_type_of(data: utils.torch.Tensor, *, like: types.TensorType) -> types.TensorType:

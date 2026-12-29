@@ -57,6 +57,15 @@ _RESULTS_ROOT = Path(__file__).resolve().parents[1] / "test_results"
 _SANITIZE = re.compile(r"[^A-Za-z0-9._-]+")
 _BUILTIN_TARGETS = pytest.StashKey()
 
+collect_ignore_glob = [] if "LOCAL_RANK" in os.environ else ["*/*/distributed"]
+
+
+def _worker_id() -> str:
+    """The xdist worker, or the card of a torchrun process, that owns this process's dumps."""
+    if rank := os.environ.get("LOCAL_RANK"):
+        return f"card{rank}"
+    return os.environ.get("PYTEST_XDIST_WORKER", "master")
+
 
 def pytest_configure(config) -> None:
     cache = os.environ.get("TILEFOUNDRY_CACHE_DIR")
@@ -145,8 +154,7 @@ def _tilefoundry_dump_scope(request: pytest.FixtureRequest):
             yield scope
         return
 
-    worker_id = os.environ.get("PYTEST_XDIST_WORKER", "master")
-    test_root = _RESULTS_ROOT / _dump_relpath(request.node.nodeid, worker_id)
+    test_root = _RESULTS_ROOT / _dump_relpath(request.node.nodeid, _worker_id())
     dumper = dump.FileDumper(test_root)
     with dump.Scope(dumper=dumper, flags=dump.Flags.ALL) as scope:
         yield scope
@@ -262,8 +270,7 @@ class Program(pytest.Item):
         from tests import common
         from tilefoundry import dump
 
-        worker = os.environ.get("PYTEST_XDIST_WORKER", "master")
-        dumper = dump.FileDumper(_RESULTS_ROOT / _dump_relpath(self.nodeid, worker))
+        dumper = dump.FileDumper(_RESULTS_ROOT / _dump_relpath(self.nodeid, _worker_id()))
         with (
             tempfile.TemporaryDirectory() as directory,
             _preserve_targets(),

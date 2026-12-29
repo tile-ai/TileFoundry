@@ -8,6 +8,7 @@ from . import (
     fill,
     ldmatrix,
     ptr_of,
+    remote,
     tensor_view,
 )
 from .tensor_view import render_attr, render_shard_layout_value

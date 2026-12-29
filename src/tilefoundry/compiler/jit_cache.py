@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import hashlib
+from pathlib import Path
 
 from tilefoundry import inspection, runtime
+from tilefoundry.interfaces import valuation
 from tilefoundry.ir import core
 
 from .compilation import compile, normalize_to_module, resolve_options
@@ -18,7 +20,9 @@ def canonical_module_text(mod: core.Module) -> str:
 
 def cache_key(mod: core.Module, options: Options) -> str:
     """The key of *mod* compiled with *options*."""
-    payload = canonical_module_text(mod) + "\0" + repr(options)
+    sources = (getattr(ctx.function, "source_file", None) for ctx in valuation.collect_functions(mod).values())
+    texts = (Path(source).read_text() for source in sources if source is not None)
+    payload = "\0".join((canonical_module_text(mod), repr(options), *texts))
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
