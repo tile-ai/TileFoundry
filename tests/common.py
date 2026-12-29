@@ -414,7 +414,10 @@ def _compare(module, reference, prepare, *, device, dims, writes=None, rtol=0, a
                 candidate,
                 lambda *_: expected,
                 inputs,
-                expect={path: (predicate,) for path, _ in runtime.flatten_outputs(expected)},
+                expect={
+                    path: (predicate if value.dtype.is_floating_point else runtime.Equal(),)
+                    for path, value in runtime.flatten_outputs(expected)
+                },
             )
             assert report.passed, report
             for index, (value, original) in enumerate(zip(inputs, originals, strict=True)):
