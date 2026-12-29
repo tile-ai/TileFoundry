@@ -354,7 +354,7 @@ def _compiled_candidate(module, inputs, *, reload=False):
     return lambda *args: compiled(*args, *trailing)
 
 
-def _compare(module, reference, prepare, *, device, dims, writes=None, rtol=0, atol=0, copies=1):
+def _compare(module, reference, prepare, *, device, dims, writes=None, rtol=0, atol=0, copies=1, launches=1):
     if dims is not None:
         if isinstance(module.entry_function(), core.Function):
             module, _ = valuation.instantiate(module, module.entry_function(), dims)
@@ -399,6 +399,7 @@ def _compare(module, reference, prepare, *, device, dims, writes=None, rtol=0, a
             if copies > 1:
                 raise AssertionError(f"copy {ordinal}/{copies} compilation: {error}") from error
             raise
+    runs *= launches
     for ordinal, run in enumerate(runs, 1):
         def candidate(*args):
             actual = run(*args)
@@ -424,8 +425,8 @@ def _compare(module, reference, prepare, *, device, dims, writes=None, rtol=0, a
                 if index not in written:
                     torch.testing.assert_close(value, original, rtol=0, atol=0)
         except Exception as error:
-            if copies > 1:
-                raise AssertionError(f"copy {ordinal}/{copies}: {error}") from error
+            if len(runs) > 1:
+                raise AssertionError(f"launch {ordinal}/{len(runs)}: {error}") from error
             raise
 
 
@@ -438,18 +439,23 @@ def execute(
     rtol: float = 0,
     atol: float = 0,
     copies: int = 1,
+    launches: int = 1,
     reload: bool = False,
 ) -> None:
-    """Compile and compare returns or named written parameters; preserve other inputs."""
+    """Compile and compare returns or named written parameters; preserve other inputs.
+
+    The module is built *copies* times. Each build runs *launches* times, on the same inputs.
+    """
     copies = int(copies)
-    if copies < 1:
-        raise ValueError("copies must be at least 1")
+    launches = int(launches)
+    if copies < 1 or launches < 1:
+        raise ValueError("copies and launches must be at least 1")
     if writes and reference is None:
         raise ValueError("written parameters require an explicit reference")
     _compare(
         module, module if reference is None else reference,
         lambda held, inputs, _: _compiled_candidate(held, inputs, reload=reload),
-        device="cuda", dims=dims, writes=writes, rtol=rtol, atol=atol, copies=copies,
+        device="cuda", dims=dims, writes=writes, rtol=rtol, atol=atol, copies=copies, launches=launches,
     )
 
 
