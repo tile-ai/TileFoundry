@@ -364,6 +364,14 @@ counts one slice per index as an upper bound.
   - `traffic` is movement between a unit and storage it can address.
     `communication` is movement between two units of one topology that hold
     separate storage. Communicated bytes MUST also count in `traffic`.
+  - An instruction that reads a view of the parts of several units
+    ([passes §7.1](./passes.md#71-converthirtotir)) MUST also count under `communication`
+    the bytes that are in the parts of other units. The count is the mean of one occurrence
+    over the units, the loops and the mesh coordinates that the address depends on. When two
+    units inside the boundary read one element, both reads count. The `Reshard` that makes
+    the view counts none. An address that depends on another value MUST raise
+    `analysis.Error`. A function that gets such a view as a parameter and reads it MUST
+    raise it too.
   - Under `communication`, `read` and `write` are the unit's own view: what it
     received and what it sent. A unit finer than the boundary MUST state no
     share of it. Crossing is what the units on either side do. Dividing
