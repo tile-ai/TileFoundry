@@ -10,7 +10,7 @@ from __future__ import annotations
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field, replace
 from functools import cached_property
-from itertools import pairwise, product
+from itertools import product
 from math import prod
 from types import MappingProxyType
 from typing import ClassVar
@@ -25,7 +25,7 @@ from tilefoundry.ir import dim as ir_dim
 from tilefoundry.ir import utils as ir_utils
 from tilefoundry.ir.hir import math, sharding, tensor
 from tilefoundry.ir.tir import memory
-from tilefoundry.ir.types import int_tuple, layout_algebra
+from tilefoundry.ir.types import layout_algebra
 from tilefoundry.passes import options as passes_options
 from tilefoundry.passes import pass_base
 from tilefoundry.target import cpu
@@ -70,20 +70,10 @@ def reads_other_units(value) -> bool:
     return False
 
 
-def lies_apart(type_: types.TensorType) -> bool:
-    """Whether a mode of *type_* steps past the modes inside it on the same axis.
-
-    A distance with no value at compile time also does.
-    """
+def has_open_stride(type_: types.TensorType) -> bool:
+    """Whether a stride of *type_* has no value at compile time."""
     flat = types.flatten(types.plain_layout(ir_utils.address_layout(type_.layout)))
-    if any(expr.static_dim_value(stride) is None for stride in flat.strides):
-        return True
-    axes = int_tuple.mode_axes(int_tuple.compatible_profile(flat.shape, type_.shape))
-    modes = [mode for mode in zip(axes, flat.shape, flat.strides, strict=True) if mode[1] != 1 and mode[2] != 0]
-    return any(
-        axis == inner_axis and stride != extent * step
-        for (axis, _, stride), (inner_axis, extent, step) in pairwise(modes)
-    )
+    return any(expr.static_dim_value(stride) is None for stride in flat.strides)
 
 
 def covers(starts, sizes, shape) -> bool:
@@ -984,7 +974,7 @@ class StoragePlan:
         if alias is None:
             raise LoweringError(self.answers[core.SSAValue(call)].refusal)
         target = operands[access.aliased_operand(call, region.target.storage_owners)]
-        if isinstance(call.target, tensor.Slice) and lies_apart(target.type):
+        if isinstance(call.target, tensor.Slice) and (reads_other_units(target) or has_open_stride(target.type)):
             return self.part_window(target, alias.relation, call.type, values)
         return self.view(target, alias.relation, call.type, values=values)
 
@@ -1009,7 +999,7 @@ class StoragePlan:
         return replace(view, base=base, starts=zeros, sizes=tuple(type_.shape))
 
     def part_window(self, target, address, desired, values):
-        """A window of a tensor whose modes lie apart, with one start for each mode.
+        """A window of a tensor that states a distance between parts, with one start for each mode.
 
         Type inference proves that a ``Slice`` does not carry from one mode into the next, so
         the window has the layout that its type states, wherever it starts.
