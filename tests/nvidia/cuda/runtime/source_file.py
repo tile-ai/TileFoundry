@@ -3,6 +3,7 @@
 # RUN: roundtrip %s:Launched | filecheck %s --check-prefix=PRINTED
 # RUN: emit %s:Called | filecheck %s --check-prefix=CALLED
 # RUN: not tilefoundry analyze %s:Stated 2>&1 | filecheck %s --check-prefix=STATED
+# RUN: not emit %s:OnHost 2>&1 | filecheck %s --check-prefix=HOST
 
 # PRINTED: @prim_func(target={{.*}}, source_file='{{/.*}}/Inputs/runtime/scale.cuh')
 # PRINTED-NEXT: def scale(
@@ -14,6 +15,8 @@
 # CALLED: ::scale(a_tensor, out_tensor);
 
 # STATED: a prim_func with source_file takes its body from that file; write `...`
+
+# HOST: OnHost.host: a CPU function cannot have a source_file
 
 """A prim_func whose body is a C++ function, launched by a host or called by a kernel."""
 
@@ -64,6 +67,12 @@ class Stated:
     @prim_func(target=_CUDA, source_file="../Inputs/runtime/scale.cuh")
     def scale(a: Tensor[(16, 4), "f32"], out: Tensor[(16, 4), "f32"]):
         T.copy(a, out)
+
+
+@module(entry="host", target=_CUDA)
+class OnHost:
+    @prim_func(target=cpu.Target(), source_file="../Inputs/runtime/scale.cuh")
+    def host(a: Tensor[(16, 4), "f32"], out: Tensor[(16, 4), "f32"]): ...
 
 
 @module(entry="run", target=cpu.Target())

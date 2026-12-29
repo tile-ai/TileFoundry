@@ -27,7 +27,8 @@ def build_module(root: core.Module) -> tuple[LinkableModule, ...]:
     """Build the functions of the program: one linkable per Module of kernels, then the host's.
 
     Device functions are built first, so a host entry finds every kernel it launches.
-    A function with a ``source_file`` that no Launch names is not a kernel: its callers include it.
+    A device function with a ``source_file`` that no Launch names is not a kernel: its callers
+    include it.
     ``Module.entry`` comes first in its group so the loader binds it as the first export.
     """
     device, host = {}, []
@@ -41,9 +42,12 @@ def build_module(root: core.Module) -> tuple[LinkableModule, ...]:
     for ref, ctx in sorted(collected.items(), key=lambda item: item[0] != entry):
         if not isinstance(ctx.function, core.PrimFunction):
             raise ValueError(f"codegen: lower HIR function {root.name}.{ref.qualified_name} to TIR first")
-        if ctx.function.source_file is not None and id(ctx.function) not in launched:
-            continue
         on_host = isinstance(ctx.function.target, cpu.Target)
+        if ctx.function.source_file is not None:
+            if on_host:
+                raise NotImplementedError(f"{root.name}.{ref.qualified_name}: a CPU function cannot have a source_file")
+            if ref != entry and id(ctx.function) not in launched:
+                continue
         (host if on_host else device.setdefault(id(ctx.module), [])).append((ref, ctx))
     targets = {ctx.function.target for held in device.values() for _, ctx in held}
     if len(targets) != 1:
