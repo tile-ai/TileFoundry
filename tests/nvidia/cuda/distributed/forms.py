@@ -1,6 +1,6 @@
-# RUN: execute %s:Forms %s:Reference --writes type_out,view_out,table_out
+# RUN: execute %s:Forms %s:Reference --writes type_out,base_out,own_out,ring_out,table_out
 
-"""Three forms read the part of every card: the type, a view with the distance, and a table.
+"""Five forms that read the part of every card. They differ in what a card holds.
 
 Each kernel writes the part of card ``u`` to ``out[u]``.
 """
@@ -44,11 +44,35 @@ class Forms:
                 T.copy(part, mine)
 
     @prim_func(target=_CUDA)
-    def from_view(
+    def from_base(
         a: Tensor[(128, 4), "f32", ((2 @ m.g, 4 @ m.c, 16 @ m.t, 4), (S, 64, 4, 1))],
         out: Tensor[(2, 64, 4), "f32"],
     ):
-        """A view with one more mode. The pointer of ``a`` is at the own part."""
+        """``cards`` starts at the part of card 0."""
+        with Mesh(
+            (Topology("gpu", 2), Topology("cta", 4), Topology("thread", 16)), layout=(2, 4, 16), names=("g", "c", "t")
+        ) as m:
+            own = T.tensor_view(T.ptr_of(a), layout=((2, 64, 4), (S, 4, 1)), shape=(2, 64, 4))
+            cards = T.tensor_view(
+                T.ptr_of(own[(0 - m.g) : (0 - m.g) + 1, 0:1, 0:1]), layout=((2, 64, 4), (S, 4, 1)), shape=(2, 64, 4)
+            )
+            for u in range(0, 2):
+                part = T.tensor_view(
+                    T.ptr_of(cards[u : u + 1, 0:1, 0:1]),
+                    layout=((4 @ m.c, 16 @ m.t, 4), (64, 4, 1)), shape=(64, 4),
+                )
+                mine = T.tensor_view(
+                    T.ptr_of(out[u : u + 1, 0:1, 0:1]),
+                    layout=((4 @ m.c, 16 @ m.t, 4), (64, 4, 1)), shape=(64, 4),
+                )
+                T.copy(part, mine)
+
+    @prim_func(target=_CUDA)
+    def from_own(
+        a: Tensor[(128, 4), "f32", ((2 @ m.g, 4 @ m.c, 16 @ m.t, 4), (S, 64, 4, 1))],
+        out: Tensor[(2, 64, 4), "f32"],
+    ):
+        """``cards`` starts at the own part, where the pointer of ``a`` is."""
         with Mesh(
             (Topology("gpu", 2), Topology("cta", 4), Topology("thread", 16)), layout=(2, 4, 16), names=("g", "c", "t")
         ) as m:
@@ -56,6 +80,35 @@ class Forms:
             for u in range(0, 2):
                 part = T.tensor_view(
                     T.ptr_of(cards[(u - m.g) : (u - m.g) + 1, 0:1, 0:1]),
+                    layout=((4 @ m.c, 16 @ m.t, 4), (64, 4, 1)), shape=(64, 4),
+                )
+                mine = T.tensor_view(
+                    T.ptr_of(out[u : u + 1, 0:1, 0:1]),
+                    layout=((4 @ m.c, 16 @ m.t, 4), (64, 4, 1)), shape=(64, 4),
+                )
+                T.copy(part, mine)
+
+    @prim_func(target=_CUDA, source_file="../Inputs/distributed/ring.cuh")
+    def distance_to_next(
+        a: Tensor[(128, 4), "f32", ((2 @ m.g, 4 @ m.c, 16 @ m.t, 4), (S, 64, 4, 1))],
+        s: Tensor[(), "i64", "rmem"],
+    ): ...
+
+    @prim_func(target=_CUDA)
+    def from_ring(
+        a: Tensor[(128, 4), "f32", ((2 @ m.g, 4 @ m.c, 16 @ m.t, 4), (S, 64, 4, 1))],
+        out: Tensor[(2, 64, 4), "f32"],
+    ):
+        """``cards`` starts at the own part, and ``s`` goes to the next card of the ring."""
+        with Mesh(
+            (Topology("gpu", 2), Topology("cta", 4), Topology("thread", 16)), layout=(2, 4, 16), names=("g", "c", "t")
+        ) as m:
+            s = T.alloc_tensor(tensor_type=Tensor[(), "i64", "rmem"])
+            distance_to_next(a, s)
+            cards = T.tensor_view(T.ptr_of(a), layout=((2, 64, 4), (s, 4, 1)), shape=(2, 64, 4))
+            for u in range(0, 2):
+                part = T.tensor_view(
+                    T.ptr_of(cards[((u - m.g + 2) % 2) : ((u - m.g + 2) % 2) + 1, 0:1, 0:1]),
                     layout=((4 @ m.c, 16 @ m.t, 4), (64, 4, 1)), shape=(64, 4),
                 )
                 mine = T.tensor_view(
@@ -87,15 +140,19 @@ class Forms:
                     )
                     T.copy(part, mine)
 
-    @prim_func(target=cpu.Target(), output_count=3)
+    @prim_func(target=cpu.Target(), output_count=5)
     def host(
         a: Tensor[(128, 4), "f32", ((2 @ m.g, 4 @ m.c, 16 @ m.t, 4), (S, 64, 4, 1))],
         type_out: Tensor[(2, 64, 4), "f32"],
-        view_out: Tensor[(2, 64, 4), "f32"],
+        base_out: Tensor[(2, 64, 4), "f32"],
+        own_out: Tensor[(2, 64, 4), "f32"],
+        ring_out: Tensor[(2, 64, 4), "f32"],
         table_out: Tensor[(2, 64, 4), "f32"],
     ):
         launch(from_type, a, type_out, grid=(4, 1, 1), block=(16, 1, 1))
-        launch(from_view, a, view_out, grid=(4, 1, 1), block=(16, 1, 1))
+        launch(from_base, a, base_out, grid=(4, 1, 1), block=(16, 1, 1))
+        launch(from_own, a, own_out, grid=(4, 1, 1), block=(16, 1, 1))
+        launch(from_ring, a, ring_out, grid=(4, 1, 1), block=(16, 1, 1))
         launch(from_table, a, table_out, grid=(4, 1, 1), block=(16, 1, 1), dynamic_smem=16)
 
 
@@ -104,4 +161,4 @@ class Reference:
     @func
     def run(a: Tensor[(128, 4), "f32"]):
         parts = tf.reshape(a, new_shape=(2, 64, 4))
-        return (parts, parts, parts)
+        return (parts, parts, parts, parts, parts)

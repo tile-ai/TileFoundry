@@ -52,8 +52,8 @@ class Target(target.Target):
     `Device` supplied directly carries no document, so it MUST be given an
     architecture as well.
   - `arch` MUST equal `architecture.name`.
-  - The storages MUST have these owners and accessible axes ([shard
-    §7.7](../../../../../../docs/spec/shard.md#77-address-of-the-part-of-each-unit)):
+  - The storages MUST have these owners and accessible axes ([tir
+    §2.3](../../../../../../docs/spec/tir.md#23-tir-ops)):
 
     | Storage | Owner | Accessible on the axes of |
     |---|---|---|

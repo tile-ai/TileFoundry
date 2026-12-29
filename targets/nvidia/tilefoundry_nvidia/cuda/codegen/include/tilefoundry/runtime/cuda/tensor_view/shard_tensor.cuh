@@ -44,7 +44,7 @@ struct is_shard_tensor<ShardTensor<E, GL, SL>> : std::true_type {};
 
 /// The topology that owns the storage ``View`` points to: each of its units
 /// has its own allocation.
-/// [shard §7.7](docs/spec/shard.md#77-address-of-the-part-of-each-unit)
+/// [tir §2.3](docs/spec/tir.md#23-tir-ops)
 template <class View> CUTE_HOST_DEVICE constexpr TopologyLevel storage_owner() {
     if constexpr (cute::is_gmem<View>::value)
         return TopologyLevel::gpu;

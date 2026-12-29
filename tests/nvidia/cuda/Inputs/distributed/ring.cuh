@@ -35,3 +35,11 @@ CUTE_DEVICE void addresses(A const &a, Starts const &starts) {
         starts(u) = reinterpret_cast<long long>(
             a.remote(cute::make_tuple(cute::Int<0>{}, u)).data().get());
 }
+
+/// Write the distance from the own part to the part of the next card, in
+/// elements. It is negative on the last card.
+template <class A, class Distance>
+CUTE_DEVICE void distance_to_next(A const &a, Distance &s) {
+    auto next = a.remote(cute::make_tuple(cute::Int<0>{}, peer()));
+    *s.data() = next.data().get() - a.data().get();
+}

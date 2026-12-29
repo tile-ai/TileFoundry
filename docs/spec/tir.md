@@ -515,18 +515,6 @@ class TensorView(Op):
   - Trailing coordinate inputs are not supported on pointer views.
   - `T.ptr_of` MAY point at an allocated `ShardTensor`. The view rebuilds over
     the engine pointer. It does not reuse the existing shard layout.
-  - A view can address the parts of other units without a `ShardLayout`. When the parts are at
-    equal distances, the view has one more mode, whose stride is the distance. When they are
-    not, each part has its own address.
-
-```python
-# example
-# 3 cards; each card holds a part of shape (H, W) in gmem
-cards = T.tensor_view(T.ptr_of(first), layout=((3, H, W), (S, W, 1)), shape=(3, H, W))
-T.ptr_of(cards[u : u + 1, 0:1, 0:1])  # the part of card u; `first` is the part of card 0
-
-T.tensor_view(starts[u], dtype="f32", storage="gmem", layout=((H, W), (W, 1)), shape=(H, W))
-```
 
 ##### Remote
 ```python
@@ -543,23 +531,53 @@ class Remote(Op):
     coords: tuple
     axes: tuple[str, ...]
 ```
-- constraints:
-  - The surface form is `source.remote(g=u)`, with one keyword for each mesh axis that it names.
-    Only a `@prim_func` can use it.
-  - `coords` are mesh coords. The distances are the strides in the type of `source`
-    ([shard §7.7](./shard.md#77-address-of-the-part-of-each-unit)).
-  - Each named axis MUST split `source`, MUST be the only axis that splits its mode, and MUST
-    have the extent of the mode. The storage MUST be accessible on the axis.
-  - On an axis of the owner or of a coarser topology, the storage MUST be gmem and the stride
-    of the mode MUST NOT be zero.
-  - The result has no mode for a named axis. It stays distributed on the other axes.
-  - A tensor whose storage is not accessible on the axis needs a copy to one that is.
+
+`source.remote(g=u)` is the part of the unit at coord `u` on mesh axis `g`. `s` is the stride of
+the mode that the axis splits. `p` is the pointer that this unit holds, and `own` is its coord on
+the axis. The part at coord 0 starts at `base`, and the part at `u` starts at `base + u * s`. The
+owner of the storage decides `s` and `p` ([terms §3](./terms.md#3-data)).
+
+| Topology of the axis | `s` | `p` | Start of the part at `u` |
+|---|---|---|---|
+| finer than the owner | The distance in one allocation | `base` | `p + u * s` |
+| the owner or coarser, accessible | The distance between two adjacent allocations | `base + own * s` | `p + (u - own) * s` |
+| the owner or coarser, not accessible | None | The start of the own part | None |
+
+When `remote` names more than one axis, each axis adds its own distance.
+
+What a unit holds selects the form that reads the part of a different unit.
+
+| The unit holds | Form |
+|---|---|
+| A tensor whose type states `s` | `remote` |
+| One pointer, and `s` as a value | A `TensorView` with one more mode of stride `s`, then a slice |
+| One pointer for each part, at unequal distances | A `TensorView` over the pointer of that part |
+| Storage that is not accessible on the axis | A copy to storage that is accessible, then one of the forms above |
 
 ```python
 # example
-# 3 cards; a: shape (3 @ m.g, H, W), strides (S, W, 1)
-T.copy(a.remote(g=u), out)  # the part of card u
+# 3 cards; each card holds a part of shape (H, W); m.g is the coord of this card
+a.remote(g=u)  # a: shape (3 @ m.g, H, W), strides (s, W, 1)
+
+cards = T.tensor_view(T.ptr_of(b), layout=((3, H, W), (s, W, 1)), shape=(3, H, W))
+T.ptr_of(cards[k : k + 1, 0:1, 0:1])  # the part of card u
+# k = u                    b starts at the part of card 0
+# k = u - m.g              b starts at the own part
+# k = (u - m.g + 3) % 3    b starts at the own part, and the cards are in ring order
+
+T.tensor_view(starts[u], dtype="f32", storage="gmem", layout=((H, W), (W, 1)), shape=(H, W))
 ```
+
+- constraints:
+  - Only a `@prim_func` can use `remote`. It has one keyword for each mesh axis that it names.
+  - Each named axis MUST split `source`, MUST be the only axis that splits its mode, and MUST
+    have the extent of the mode. The storage MUST be accessible on the axis.
+  - A storage MUST be accessible on each axis that is finer than its owner.
+  - On an axis of the owner or of a coarser topology, the storage MUST be gmem and `s` MUST NOT
+    be zero. The default of `s` is zero on such an axis: each unit then sees only its own part.
+  - The caller MUST put adjacent allocations at equal distances. An element MUST have the same
+    offset in each allocation. The compiler does not check these two conditions.
+  - The result has no mode for a named axis. It stays distributed on the other axes.
 
 Mesh-scoped Copy and Fill use a shared mesh wildcard, specialized from the Target's
 `MemoryExecutionFacts`. They require a contiguous run and sharded register
