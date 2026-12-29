@@ -28,11 +28,10 @@ class Context(context.EmitContext):
             super().emit_declaration(var, text)
 
     def launcher(self, callee: core.PrimFunction) -> linkable_function.LinkableFunction:
-        """The launcher written for *callee*, whose unit ids and strides this entry takes too."""
+        """The launcher written for *callee*, whose leading unit ids this entry then takes too."""
         launcher = self.written[id(callee)]
         self.launchers.append(launcher)
         self.unit_ids = tuple(dict.fromkeys((*self.unit_ids, *launcher.signature.leading)))
-        self.strides = tuple(dict.fromkeys((*self.strides, *launcher.signature.strides)))
         return launcher
 
 

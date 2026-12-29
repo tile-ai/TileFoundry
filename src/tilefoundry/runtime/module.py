@@ -15,8 +15,7 @@ from typing import Callable
 from tilefoundry import codegen, core, utils
 from tilefoundry.interfaces import evaluator
 from tilefoundry.ir import core as ir_core
-from tilefoundry.ir import dim, expr, types
-from tilefoundry.ir import utils as ir_utils
+from tilefoundry.ir import types
 
 from .resource import Resource
 
@@ -149,78 +148,25 @@ class CompiledModule(Module):
             )
         return tuple(int(self.placement.ids[topology]) for topology in topologies)
 
-    def stride_variables(self, param: codegen.TensorSignature) -> "tuple[expr.DimVar, ...]":
-        """The strides of *param* that a call passes."""
-        topologies = tuple(p.topology for p in self.type.leading)
-        return tuple(v for v in codegen.stride_variables(param.type, topologies) if v.name in self.type.strides)
-
-    def piece(self, param: codegen.TensorSignature, arg, strides: dict[str, int]):
-        """The data the entry takes for *arg*; the strides its type states go into *strides*."""
-        where = f"{self.type.name}: parameter {param.name!r}"
-        variables = self.stride_variables(param)
-        if not isinstance(arg, core.ShardTensor):
-            if variables:
-                raise ValueError(
-                    f"{where}: only a ShardTensor states {[v.name for v in variables]}, got {type(arg).__name__}"
-                )
-            return arg
-        if arg.is_global:
-            raise ValueError(f"{where}: takes a local view of a ShardTensor, got a global view")
-        shard = types.shard_layout_of(arg.type.layout)
-        held_on = ir_utils.topology_names(shard.mesh) if shard is not None else ()
-        topologies = (*(p.topology for p in self.type.leading), *held_on)
-        differs = f"{where} is {param.type}, got {arg.type}"
-        if len(param.type.shape) != len(arg.type.shape):
-            raise ValueError(differs)
-        extents = {
-            declared.name: extent
-            for declared, extent in zip(param.type.shape, arg.type.shape)
-            if isinstance(declared, expr.DimVar)
-        }
-        wanted = dim.substitute_dims(param.type, extents)
-        wanted_steps, wanted_part = ir_utils.unit_part(wanted, topologies)
-        steps, part = ir_utils.unit_part(arg.type, topologies)
-        if (wanted.shape, wanted.dtype, wanted_part, wanted_steps.keys()) != (
-            arg.type.shape, arg.type.dtype, part, steps.keys()
-        ):
-            raise ValueError(differs)
-        for split, step in wanted_steps.items():
-            if isinstance(split[0], int) and not isinstance(param.type.shape[split[0]], int):
-                raise ValueError(f"{where}: axis {split[0]} is split and must have a static extent")
-            if step in variables:
-                dim.substitute_shape_entry(step, {step.name: steps[split]})
-                if strides.setdefault(step.name, steps[split]) != steps[split]:
-                    raise ValueError(f"{where}: {step.name} is {steps[split]} here and {strides[step.name]} before")
-            elif step != steps[split]:
-                raise ValueError(differs)
-        return arg.to_local(self.placement)
-
     def forward(self, *args):
         leading = self.unit_ids()
         n_in = self.type.input_count
-        if len(args) not in (n_in, len(self.type.params)):
+        topologies = tuple(unit_id.topology for unit_id in self.type.leading)
+        data = core.as_arguments(self.type.params, args, topologies, self.placement)
+        if len(args) == len(self.type.params):
+            outs = args[n_in:]
+            self.fn(*leading, *data)
+        elif len(args) == n_in:
+            outs = self.alloc_outputs(data)
+            self.fn(*leading, *data, *outs)
+        else:
             raise TypeError(
                 f"{self.type.name}: expected {n_in} inputs (auto-alloc) or "
                 f"{len(self.type.params)} inputs+outputs (pre-alloc), got {len(args)}"
             )
-        strides: dict[str, int] = {}
-        data = tuple(self.piece(param, arg, strides) for param, arg in zip(self.type.params, args))
-        outs = args[n_in:]
-        if len(args) == n_in:
-            outs = self.alloc_outputs(data)
-            data += outs
-        if missing := [name for name in self.type.strides if name not in strides]:
-            raise ValueError(f"{self.type.name}: no argument states the strides {missing}")
-        self.fn(*leading, *(strides[name] for name in self.type.strides), *data)
         return outs[0] if len(outs) == 1 else tuple(outs)
 
     def alloc_outputs(self, args) -> tuple:
-        for param in self.type.output_params:
-            if variables := self.stride_variables(param):
-                raise ValueError(
-                    f"{self.type.name}: output {param.name!r} has the strides "
-                    f"{[v.name for v in variables]}; pass it as a ShardTensor"
-                )
         device = next((a.device for a in args if isinstance(a, utils.torch.Tensor)), None)
         if device is None:
             raise TypeError(

@@ -207,19 +207,23 @@ struct ShardTensor {
     /// unit's slice is projected out of it.
     CUTE_HOST_DEVICE auto data();
     CUTE_HOST_DEVICE auto data() const;
-    /// The part that the units at ``coord`` hold, still distributed on the
-    /// other mesh axes. ``coord`` has one entry per layout mode: a mesh coord
-    /// selects the mode its mesh axis splits, ``cute::_`` keeps a mode.
-    template <class Coord>
-    CUTE_HOST_DEVICE auto remote(Coord const &coord) const;
+    /// The part that a different unit holds. ``units`` is ``((axes),
+    /// (coords))``: the mesh axes to set, in the order of the shard attrs, and
+    /// the coord of that unit on each. The layout of this tensor states the
+    /// distances.
+    ///
+    /// When each axis is a compile-time constant, the result has no mode for
+    /// it. Else the result keeps its type and only the pointer moves.
+    template <class Units>
+    CUTE_HOST_DEVICE auto remote(Units const &units) const;
 };
 
 template <class T, class GL, class SL>
 CUTE_HOST_DEVICE auto make_shard_tensor(T const &tensor, GL, SL shard_layout);
 
-template <class Coord>
+template <class Units>
 CUTE_HOST_DEVICE auto ShardTensor<TEngine, TGlobalLayout, TShardLayout>::remote(
-    Coord const &coord) const;
+    Units const &units) const;
 
 template <class T>
 concept ShardTensorLike =
@@ -245,7 +249,9 @@ template <class T> CUTE_HOST_DEVICE constexpr int shard_mesh_units();
   - A [`Swizzle`](../../../../../../docs/spec/shard.md#41-swizzle) reaches the device as a shard layout whose layout is a `cute::ComposedLayout`. Projection keeps the function of such a layout. `shard_layout_is_composed_v` picks that path. `local_tensor` returns a tensor over the own pointer of the engine. Its layout is the same composition, with the origin of this unit folded into its offset. The offset MUST NOT move to the engine. Advancing the pointer would run the function on a slice-relative index and give two units one address.
   - A composed layout takes that path even when no mesh axis splits it. The composed path reconstructs the declared function and the unit offset over the engine pointer, including when every mesh attribute broadcasts.
   - The pointer of a storage starts at the own part on each mesh axis of its owner or of a coarser topology. `local_tensor` adds no offset for these axes ([shard §7.7](../../../../../../docs/spec/shard.md#77-address-of-the-part-of-each-unit)).
-  - `remote(coord)` is the part of the units at `coord`, still split over the other mesh axes. `coord` has one entry per layout mode: a mesh coord, or `cute::_` to keep the mode. One mesh axis MUST split each selected mode, and MUST have the extent of the mode. On a mesh axis of the owner or of a coarser topology, the engine MUST be gmem and the stride MUST NOT be a compile-time zero. The offset has 64 bits. A selected mesh axis broadcasts in the result.
+  - `remote(units)` is the part that a different unit holds. `units` is `((axes), (coords))`: the indices of the mesh axes to set, counted as the shard attrs are, and the coord of that unit on each. One axis needs no inner tuple. The layout of the tensor gives the distances, and the offset has 64 bits.
+  - When each axis of `remote` is a compile-time constant, the result has no mode for the axis, and the axis broadcasts. The axis MUST be the only axis that splits its mode, and MUST have the extent of the mode. On an axis of the owner or of a coarser topology, the engine MUST be gmem and the stride MUST NOT be a compile-time zero.
+  - When an axis of `remote` is a run-time value, the result keeps its type, and only the pointer moves. `local_tensor` of the two results gives the same elements. The caller MUST obey the conditions above.
   - `local_tensor`, `local_view_t` and `ShardTensorLike` are public. A step that every op takes is not an implementation detail. The word that an op writes its constraints in is not one either. `is_shard_tensor` decides `ShardTensorLike`. Nothing outside needs it, so it stays in `detail`.
   - A tensor whose layout is a `ShardLayout` has distributed semantics. It is the whole tensor. Each unit owns the slice that its shard layout gives it.
   - A shard layout has one attr per mesh axis, counted over the flattened mesh axes. A mesh that names several topologies groups its mesh axes, one nest per topology. The rank of that mesh is the number of topologies it names, not the number of mesh axes that the attrs cover.

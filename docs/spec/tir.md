@@ -515,6 +515,18 @@ class TensorView(Op):
   - Trailing coordinate inputs are not supported on pointer views.
   - `T.ptr_of` MAY point at an allocated `ShardTensor`. The view rebuilds over
     the engine pointer. It does not reuse the existing shard layout.
+  - A view can address the parts of other units without a `ShardLayout`. When the parts are at
+    equal distances, the view has one more mode, whose stride is the distance. When they are
+    not, each part has its own address.
+
+```python
+# example
+# 3 cards; each card holds a part of shape (H, W) in gmem
+cards = T.tensor_view(T.ptr_of(first), layout=((3, H, W), (S, W, 1)), shape=(3, H, W))
+T.ptr_of(cards[u : u + 1, 0:1, 0:1])  # the part of card u; `first` is the part of card 0
+
+T.tensor_view(starts[u], dtype="f32", storage="gmem", layout=((H, W), (W, 1)), shape=(H, W))
+```
 
 ##### Remote
 ```python
@@ -532,8 +544,22 @@ class Remote(Op):
     axes: tuple[str, ...]
 ```
 - constraints:
-  - The surface form is `source.remote(g=u)`, with one keyword for each mesh axis. Only a
-    `@prim_func` can use it. [§2.4](#24-access-to-the-part-of-a-different-unit) gives the rules.
+  - The surface form is `source.remote(g=u)`, with one keyword for each mesh axis that it names.
+    Only a `@prim_func` can use it.
+  - `coords` are mesh coords. The distances are the strides in the type of `source`
+    ([shard §7.7](./shard.md#77-address-of-the-part-of-each-unit)).
+  - Each named axis MUST split `source`, MUST be the only axis that splits its mode, and MUST
+    have the extent of the mode. The storage MUST be accessible on the axis.
+  - On an axis of the owner or of a coarser topology, the storage MUST be gmem and the stride
+    of the mode MUST NOT be zero.
+  - The result has no mode for a named axis. It stays distributed on the other axes.
+  - A tensor whose storage is not accessible on the axis needs a copy to one that is.
+
+```python
+# example
+# 3 cards; a: shape (3 @ m.g, H, W), strides (S, W, 1)
+T.copy(a.remote(g=u), out)  # the part of card u
+```
 
 Mesh-scoped Copy and Fill use a shared mesh wildcard, specialized from the Target's
 `MemoryExecutionFacts`. They require a contiguous run and sharded register
@@ -997,39 +1023,3 @@ class CpAsyncWait(Op):
 - constraints:
   - `n` is a non-negative compile-time count.
   - `n = 0` drains every outstanding committed group.
-
-### 2.4 Access to the part of a different unit
-
-[shard §7.7](./shard.md#77-address-of-the-part-of-each-unit) gives the address of each part.
-The pointers that a unit holds select the form.
-
-| The unit holds | Form |
-|---|---|
-| A tensor whose type states `s` | `remote` |
-| One pointer, and `s` as a value | A `TensorView` with one more mode of stride `s`, then a slice |
-| One pointer for each part, at unequal distances | A `TensorView` over the pointer of that part |
-| Storage that is not accessible on the axis | A copy to storage that is accessible, then one of the forms above |
-
-```python
-# example
-# 3 cards; each card holds a part of shape (H, W); m.g is the coord of this card
-a.remote(g=u)  # a: shape (3 @ m.g, H, W), strides (s, W, 1)
-
-cards = T.tensor_view(T.ptr_of(b), layout=((3, H, W), (s, W, 1)), shape=(3, H, W))
-T.ptr_of(cards[k : k + 1, 0:1, 0:1])  # the part of card u
-# k = u                    b starts at the part of card 0
-# k = u - m.g              b starts at the own part
-# k = (u - m.g + 3) % 3    b starts at the own part, and the cards are in ring order
-
-T.tensor_view(starts[u], dtype="f32", storage="gmem", layout=((H, W), (W, 1)), shape=(H, W))
-```
-
-- constraints:
-  - `remote` takes one coord for each mesh axis that it names. It uses the strides in the
-    type of the tensor. When the topology of the axis is the owner or coarser, it subtracts
-    the coord of the unit.
-  - `remote` MUST name only mesh axes that split the tensor and on which its storage is
-    accessible. A named axis MUST be the only axis that splits its mode, and MUST have the
-    extent of the mode. On an axis of the owner or of a coarser topology, the storage MUST be
-    gmem and the stride of the mode MUST NOT be zero.
-  - The result of `remote` has no mode for a named axis. It stays distributed on the other axes.

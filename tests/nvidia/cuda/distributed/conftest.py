@@ -1,20 +1,16 @@
 """One NCCL process group over the cards that torchrun starts."""
 
 import os
-from collections.abc import Iterator
 from datetime import timedelta
 
 import pytest
 import torch
 
 
-@pytest.fixture(scope="session", autouse=True)
-def card(request: pytest.FixtureRequest) -> Iterator[int]:
-    """The card of this process, with the NCCL group of all cards open.
-
-    A card that failed does not close the group. Closing waits for the other cards, which may
-    wait for this one, so only its exit lets torchrun stop them.
-    """
+def pytest_runtest_setup() -> None:
+    """Open the group of all cards before the first test."""
+    if torch.distributed.is_initialized():
+        return
     rank = os.environ.get("LOCAL_RANK")
     if rank is None:
         pytest.fail(
@@ -24,6 +20,19 @@ def card(request: pytest.FixtureRequest) -> Iterator[int]:
     device = torch.device("cuda", int(rank))
     torch.cuda.set_device(device)
     torch.distributed.init_process_group("nccl", device_id=device, timeout=timedelta(seconds=40))
-    yield device.index
-    if not request.session.testsfailed:
+
+
+def pytest_sessionfinish(session: pytest.Session) -> None:
+    """Close the group when no test failed.
+
+    Closing waits for the other cards, which may wait for a card that failed, so only its
+    exit lets torchrun stop them.
+    """
+    if torch.distributed.is_initialized() and not session.testsfailed:
         torch.distributed.destroy_process_group()
+
+
+@pytest.fixture
+def card() -> int:
+    """The card of this process."""
+    return torch.cuda.current_device()

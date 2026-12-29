@@ -17,10 +17,10 @@ from math import prod, sumprod
 from types import MappingProxyType
 
 from tilefoundry import utils
-from tilefoundry.ir import expr, types
+from tilefoundry.ir import dim, expr, types
 from tilefoundry.ir import utils as ir_utils
 
-__all__ = ["TORCH_DTYPE", "ShardTensor", "from_torch_dtype", "local_type"]
+__all__ = ["TORCH_DTYPE", "ShardTensor", "as_arguments", "from_torch_dtype", "local_type"]
 
 COMBINE_METHODS = MappingProxyType({"sum": "sum", "max": "amax", "min": "amin"})
 
@@ -198,6 +198,60 @@ class ShardTensor:
         a placement's part is, since a private Split has stride zero.
         """
         return window_at(whole, shard, tuple(self.type.shape), placement.coords(shard.mesh))
+
+
+def as_arguments(params, values, topologies: tuple[str, ...], placement: "types.Placement | None") -> tuple:
+    """The Tensors that an entry with *params* takes for *values*.
+
+    A ShardTensor becomes the piece that *placement* holds. After the axes of the piece, its
+    Tensor has one axis of extent one for each mesh axis of *topologies* that splits the type.
+    The stride of that axis is the distance between two pieces.
+    """
+    placement = placement or types.Placement({})
+    bound: dict[expr.DimVar, int] = {}
+    arguments = []
+    for param, value in zip(params, values):
+        if not isinstance(value, ShardTensor):
+            arguments.append(value)
+            continue
+        differs = f"parameter {param.name!r} is {param.type}, got {value.type}"
+        if value.is_global:
+            raise ValueError(f"parameter {param.name!r} takes a local view of a ShardTensor, got a global view")
+        shape = value.type.shape
+        if distribution(param.type, shape, placement) != distribution(value.type, shape, placement):
+            raise ValueError(differs)
+        steps = ir_utils.split_strides(value.type, topologies)
+        for declared, step in zip(ir_utils.split_strides(param.type, topologies), steps, strict=True):
+            if isinstance(declared, expr.DimVar):
+                dim.substitute_shape_entry(declared, {declared.name: step})
+                declared = bound.setdefault(declared, step)
+            if declared != step:
+                raise ValueError(f"{differs}: the distance between two pieces is {step}, not {declared}")
+        data = value.to_local(placement)
+        arguments.append(data.as_strided((*data.shape, *(1,) * len(steps)), (*data.stride(), *steps)))
+    return tuple(arguments)
+
+
+def distribution(type: types.TensorType, shape: tuple, placement: types.Placement) -> tuple:
+    """How *placement* divides *type*, whose variable extents are those of *shape*.
+
+    It gives the dtype, the shape, the layout of one piece, and for each mesh axis that divides
+    the type, the tensor axis and the own coord. An axis that is divided keeps its variable.
+    """
+    shard = types.shard_layout_of(type.layout)
+    coords = placement.coords(shard.mesh) if shard is not None else ()
+    split = types.split_target_axes(shard, type.shape) if shard is not None else ()
+    divided = tuple((axis, coord) for axis, coord in zip(split, coords) if axis is not None and coord is not None)
+    extents = {
+        declared.name: extent
+        for axis, (declared, extent) in enumerate(zip(type.shape, shape))
+        if isinstance(declared, expr.DimVar) and axis not in dict(divided)
+    }
+    bound = dim.substitute_dims(type, extents)
+    layout = bound.layout
+    if shard is not None:
+        layout = types.local_readback(types.local_layout(types.shard_layout_of(layout), bound.shape, coords)[0])
+    return bound.dtype, bound.shape, types.normalize_layout(layout), divided
 
 
 def card_mesh(cards) -> types.Mesh:

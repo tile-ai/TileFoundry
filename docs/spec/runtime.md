@@ -101,10 +101,6 @@ class CompiledModule(Module):
 
     def unit_ids(self) -> tuple: ...
 
-    def stride_variables(self, param: codegen.TensorSignature) -> "tuple[expr.DimVar, ...]": ...
-
-    def piece(self, param: codegen.TensorSignature, arg, strides: dict[str, int]): ...
-
     def forward(self, *args): ...
 
     def alloc_outputs(self, args) -> tuple: ...
@@ -122,12 +118,11 @@ trailing params are outputs):
 - **Return**: single output → bare tensor; multiple outputs → `tuple`.
 - **Unit ids**: when `type.leading` is non-empty, the call passes the unit ids of those topologies
   ahead of the arguments. It reads them from the `Placement` given to `load`. With no `Placement` the call raises `ValueError`.
-- **`ShardTensor`**: the call passes the piece that the `Placement` holds. It reads each value of
-  `type.strides` from the type of the `ShardTensor`. The shape, the dtype, the layout of the piece, and
-  the split and stride of each unit of `type.leading` MUST be equal to those of the parameter. The
-  parameter MUST have a static extent on each axis that `type.leading` splits. A parameter whose type
-  has a stride of `type.strides` takes only a `ShardTensor`, also when it is an output. Else the call
-  raises `ValueError`.
+- **`ShardTensor`**: the call passes the piece that the `Placement` holds. The Tensor of the piece
+  carries the distances to the other pieces ([codegen §4.4](./codegen.md#44-signatures)). The dtype, the shape, the
+  layout of the piece, and the split on each unit of `type.leading` MUST be equal to those of the
+  parameter. Else the call raises `ValueError`. A parameter whose type has a `DimVar` stride for such
+  a split takes only a `ShardTensor`, also when it is an output.
 
 Output shape and dtype come from `CallableSignature.output_params` (set by
 codegen from lowered IR, never guessed at runtime). This convention is specific
@@ -911,6 +906,11 @@ class ShardTensor:
     def reshard(self, type: types.TensorType) -> "ShardTensor": ...
 
     def window(self, whole, shard: types.ShardLayout, placement: types.Placement): ...
+
+
+def as_arguments(
+    params, values, topologies: tuple[str, ...], placement: "types.Placement | None"
+) -> tuple: ...
 ```
 <!-- /generated -->
 

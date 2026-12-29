@@ -700,7 +700,8 @@ template <class D = void> __global__ void k(float *s, float *q) {
     auto t = make_shard_tensor(
         cute::make_tensor(cute::make_smem_ptr(s), layout), layout,
         make_shard_layout(layout, mesh, cute::make_tuple(shard::S<0>{})));
-    q[0] = tilefoundry::local_tensor(t.remote(cute::make_coord(1, cute::_)))(0);
+    q[0] = tilefoundry::local_tensor(
+        t.remote(cute::make_tuple(cute::Int<0>{}, 1)))(0);
 }
 void use() { (void)&k<>; }
 }
@@ -720,7 +721,8 @@ template <class D = void> __global__ void k(float *p, float *q) {
         make_shard_layout(layout,
                           dep_t<Mesh<cards, TopologyLevel::gpu>, D>{cards{}},
                           cute::make_tuple(shard::S<0>{})));
-    q[0] = tilefoundry::local_tensor(t.remote(cute::make_coord(1, cute::_)))(0);
+    q[0] = tilefoundry::local_tensor(
+        t.remote(cute::make_tuple(cute::Int<0>{}, 1)))(0);
 }
 void use() { (void)&k<>; }
 }
@@ -736,7 +738,8 @@ template <class D = void> __global__ void k(float *p, float *q) {
         cute::make_tensor(cute::make_gmem_ptr(p), layout), layout,
         make_shard_layout(layout, mesh,
                           cute::make_tuple(shard::S<0>{}, shard::S<0>{})));
-    q[0] = tilefoundry::local_tensor(t.remote(cute::make_coord(1)))(0);
+    q[0] = tilefoundry::local_tensor(
+        t.remote(cute::make_tuple(cute::Int<0>{}, 1)))(0);
 }
 void use() { (void)&k<>; }
 }

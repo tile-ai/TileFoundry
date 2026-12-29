@@ -22,14 +22,13 @@ class EmitContext:
     """Write one function's C++ text.
 
     ``symbol`` is the root of its C++ names, ``module`` the Module that holds it, and
-    ``unit_ids`` and ``strides`` the ids and the distances a call has to carry.
+    ``unit_ids`` the ids a call has to carry.
     """
 
     emitter: ExpressionVisitor
     symbol: str = ""
     module: core.Module | None = None
     unit_ids: tuple[UnitIdSignature, ...] = ()
-    strides: tuple[str, ...] = ()
     lines: list[str] = field(default_factory=list)
     depth: int = 0
     names: dict[int, str] = field(default_factory=dict)

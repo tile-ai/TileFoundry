@@ -86,19 +86,20 @@ CPP_KEYWORDS = frozenset(
 )
 
 
-def check_parameter_names(path, params, strides: tuple[str, ...] = ()) -> None:
-    """Check parameter and stride spellings and collisions with every generated view name."""
+def check_parameter_names(path, params, unit_ids=()) -> None:
+    """Check parameter spellings and collisions with every generated view name."""
     occupied = {}
-    for name, param in (*((stride, None) for stride in strides), *((param.name, param) for param in params)):
+    for param in params:
+        name = param.name
         if (
             re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", name) is None
             or name in CPP_KEYWORDS
             or name.startswith("tilefoundry_")
         ):
             raise ValueError(f"codegen: invalid parameter {name!r} in {path!r}")
-        generated = []
-        if param is not None and not isinstance(param.type, types.ObjectType):
-            generated = [f"{name}_tensor", *(codegen.extent_name(param, axis) for axis in codegen.dynamic_axes(param))]
+        generated = [] if isinstance(param.type, types.ObjectType) else [f"{name}_tensor"]
+        generated += [codegen.extent_name(param, axis) for axis in codegen.dynamic_axes(param)]
+        generated += [codegen.stride_name(param, axis) for axis in codegen.dynamic_strides(param, unit_ids)]
         for spelling in (name, *generated):
             if spelling in occupied:
                 raise ValueError(

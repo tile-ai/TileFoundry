@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass
 
 from tilefoundry import target as tilefoundry_target
-from tilefoundry.ir import core, expr, types, utils
+from tilefoundry.ir import core, types
 
 
 @dataclass(frozen=True)
@@ -31,13 +31,12 @@ class UnitIdSignature:
 
 @dataclass(frozen=True)
 class CallableSignature:
-    """Runtime entry metadata: the leading unit ids, the strides, and tensors with outputs last."""
+    """Runtime entry metadata: the leading unit ids and tensors, with outputs last."""
 
     name: str
     params: tuple[TensorSignature, ...] = ()
     output_count: int = 0
     leading: tuple[UnitIdSignature, ...] = ()
-    strides: tuple[str, ...] = ()
 
     @property
     def input_count(self) -> int:
@@ -61,46 +60,11 @@ def tensor_signature_of(var) -> TensorSignature:
     return TensorSignature(name=var.name, type=ty)
 
 
-def stride_variables(type: types.Type, topologies: tuple[str, ...]) -> tuple[expr.DimVar, ...]:
-    """The variables of *type* that are the distance between the parts of two units.
-
-    Each is the whole stride of a mode that one mesh axis of *topologies* splits.
-    """
-    shard = types.shard_layout_of(getattr(type, "layout", None))
-    if shard is None:
-        return ()
-    strides = types.flatten(types.plain_layout(shard.layout)).strides
-    split = [attr.axis if isinstance(attr, types.Split) else None for attr in shard.attrs]
-    return tuple(
-        strides[mode]
-        for mode, (topology, _) in zip(split, utils.axis_keys(shard.mesh), strict=True)
-        if topology in topologies
-        and mode is not None
-        and split.count(mode) == 1
-        and isinstance(strides[mode], expr.DimVar)
-    )
-
-
-def stride_params(fn: core.PrimFunction, unit_ids: tuple[UnitIdSignature, ...]) -> tuple[str, ...]:
-    """The stride variables of the parameters of *fn* that are no extent of a parameter."""
-    topologies = tuple(unit_id.topology for unit_id in unit_ids)
-    extents = {dim for param in fn.params for dim in getattr(param.type, "shape", ())}
-    return tuple(dict.fromkeys(
-        variable.name
-        for param in fn.params
-        for variable in stride_variables(param.type, topologies)
-        if variable not in extents
-    ))
-
-
 def callable_signature(
-    symbol: str,
-    fn: core.PrimFunction,
-    leading: tuple[UnitIdSignature, ...] = (),
-    strides: tuple[str, ...] = (),
+    symbol: str, fn: core.PrimFunction, leading: tuple[UnitIdSignature, ...] = ()
 ) -> CallableSignature:
     """How C++ calls *symbol*, written for *fn*."""
-    return CallableSignature(symbol, tuple(tensor_signature_of(param) for param in fn.params if not isinstance(param.type, types.ObjectType)), fn.output_count, leading, strides)
+    return CallableSignature(symbol, tuple(tensor_signature_of(param) for param in fn.params if not isinstance(param.type, types.ObjectType)), fn.output_count, leading)
 
 
 def mangle(root: core.Module, ref: core.FunctionRef) -> str:
@@ -150,8 +114,6 @@ __all__ = [
     "callable_signature",
     "export_name",
     "mangle",
-    "stride_params",
-    "stride_variables",
     "tensor_signature_of",
     "unit_id_params",
 ]

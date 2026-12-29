@@ -28,15 +28,17 @@ class Context(codegen.EmitContext):
     def bind_extents(self, params: Iterable[expr.Var]) -> None:
         """Say where the kernel reads every dimension its types leave open.
 
-        The type is the only record of an open dimension, so the extent beside
-        the pointer is where a body reads it; the first parameter naming a
-        dimension is the one it is read from. A stride has a parameter of its own name.
+        The type is the only record of an open dimension, so the extent or the stride
+        beside the pointer is where a body reads it; the first parameter naming a
+        dimension is the one it is read from.
         """
-        self.dynamic_extents.update(zip(self.strides, self.strides))
         for param in params:
             for axis in codegen.dynamic_axes(param):
                 dim = param.type.shape[axis]
                 self.dynamic_extents.setdefault(dim.name, codegen.extent_name(param, axis))
+        for param in params:
+            for axis, stride in codegen.dynamic_strides(param, self.unit_ids).items():
+                self.dynamic_extents.setdefault(stride.name, codegen.stride_name(param, axis))
 
     def name_parameter(self, param: expr.Var) -> None:
         """Name the tensor the body reads through the pointer parameter."""

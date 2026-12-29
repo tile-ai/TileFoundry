@@ -28,8 +28,8 @@ from .local import (
     local_type_of,
     make_shard_tensor_type,
     physical_layout,
+    split_strides,
     topology_level,
-    unit_part,
 )
 from .mesh_scope import (
     UnitChange,

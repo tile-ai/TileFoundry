@@ -2,6 +2,7 @@
 
 import ast
 import json
+import os
 import re
 import shlex
 from collections import Counter
@@ -264,7 +265,87 @@ def _evaluated(module, args, weights):
     return evaluator.evaluate(module.load(runtime.DictResource(bound)), *activations)
 
 
+def _names_cards(declared):
+    shard = types.shard_layout_of(declared.layout)
+    return shard is not None and "gpu" in utils.topology_names(shard.mesh)
+
+
+def _card_part(declared, whole):
+    """The part of the tensor *whole* that this card holds, by the type *declared*."""
+    if not _names_cards(declared):
+        return whole
+    return tilefoundry.ShardTensor(declared, whole).to_local(runtime.placement_from_env()).clone()
+
+
+def _wait_for_cards():
+    torch.cuda.synchronize()
+    torch.distributed.barrier()
+
+
+def _mapped(declared, part, handles):
+    """A ShardTensor that holds a copy of *part* in memory that every card maps.
+
+    The mapping lives as long as its handle, which goes into *handles*. When *declared*
+    states no distance on a mesh axis of the cards, the ShardTensor states none.
+    """
+    from torch.distributed import _symmetric_memory
+    from torch.distributed.tensor import DeviceMesh, DTensor, Replicate, Shard
+
+    if not _names_cards(declared):
+        return part
+    shard = types.shard_layout_of(declared.layout)
+    _symmetric_memory.set_backend("NCCL")
+    memory = _symmetric_memory.empty(*part.shape, dtype=part.dtype, device="cuda")
+    handle = _symmetric_memory.rendezvous(memory, torch.distributed.group.WORLD)
+    handles.append(handle)
+    distance = (handle.buffer_ptrs[1] - handle.buffer_ptrs[0]) // memory.element_size()
+    held = handle.get_buffer(torch.distributed.get_rank(), memory.shape, memory.dtype)
+    held.copy_(part)
+    cards = types.flatten(utils.topology_mesh(shard.mesh, "gpu").layout)
+    keys = utils.axis_keys(shard.mesh)
+    axes = [
+        axis for (topology, _), axis in zip(keys, types.split_target_axes(shard, declared.shape)) if topology == "gpu"
+    ]
+    stated = iter(utils.split_strides(declared, ("gpu",)))
+    strides = tuple(
+        distance * step if axis is not None and isinstance(next(stated), expr.DimVar) else 0
+        for axis, step in zip(axes, cards.strides)
+    )
+    return tilefoundry.ShardTensor.from_dtensor(
+        DTensor.from_local(
+            held,
+            DeviceMesh("cuda", torch.arange(types.size(cards)).view(cards.shape)),
+            [Replicate() if axis is None else Shard(axis) for axis in axes],
+        ),
+        strides=strides,
+    )
+
+
+def _on_cards(module, inputs, *, reload=False):
+    """Run the entry on every card, each on its parts, and copy what it wrote back into them."""
+    entry = _compile(module, reload=reload)
+    entry.load(runtime.DictResource({}), placement=runtime.placement_from_env())
+    params = module.entry_function().params
+    handles = []
+    held = [_mapped(param.type, value, handles) for param, value in zip(params, inputs, strict=True)]
+    local = [value.to_local(entry.placement) if isinstance(value, tilefoundry.ShardTensor) else value for value in held]
+
+    def run(*args):
+        for value, given in zip(local, args, strict=True):
+            value.copy_(given)
+        _wait_for_cards()
+        entry(*held)
+        _wait_for_cards()
+        for value, given in zip(local, args, strict=True):
+            given.copy_(value)
+
+    run.handles = handles
+    return run
+
+
 def _compiled_candidate(module, inputs, *, reload=False):
+    if "LOCAL_RANK" in os.environ:
+        return _on_cards(module, inputs, reload=reload)
     compiled = _compile(module, reload=reload)
     trailing = tuple(
         _poisoned(tuple(param.type.shape), evaluator.to_torch_dtype(param.type.dtype), "cuda")
@@ -300,6 +381,14 @@ def _compare(module, reference, prepare, *, device, dims, writes=None, rtol=0, a
         return tuple(snapshot(item) for item in value) if isinstance(value, tuple) else value.to(device).clone()
 
     expected = snapshot(expected)
+    if "LOCAL_RANK" in os.environ:
+        if not written:
+            raise ValueError("a program on several cards compares written parameters")
+        inputs = tuple(_card_part(param.type, value) for param, value in zip(params, inputs, strict=True))
+        originals = tuple(value.clone() for value in inputs)
+        values = expected if isinstance(expected, tuple) else (expected,)
+        values = tuple(_card_part(params[at].type, value) for at, value in zip(written, values, strict=True))
+        expected = values if isinstance(expected, tuple) else values[0]
     rtol, atol = float(rtol), float(atol)
     predicate = runtime.AllClose(rtol=rtol, atol=atol) if rtol or atol else runtime.Equal()
     runs = []

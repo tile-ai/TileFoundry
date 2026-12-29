@@ -1,6 +1,6 @@
 """TIR view Expr Op: `tir.memory.Remote`.
 
-See [tir §2.4](docs/spec/tir.md#24-access-to-the-part-of-a-different-unit).
+See [tir §2.3](docs/spec/tir.md#23-tir-ops).
 """
 
 from __future__ import annotations

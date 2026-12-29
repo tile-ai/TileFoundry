@@ -19,13 +19,16 @@ class CudaEmitter(codegen.CppEmitter):
 
     def visit_PrimFunction(self, node: core.PrimFunction, ctx: Context) -> None:
         declared = [f"{PLACEMENT_CTYPE} {PLACEMENT}"] if ctx.unit_ids else []
-        declared.extend(f"long long {stride}" for stride in ctx.strides)
         for param in node.params:
             if isinstance(param.type, types.ObjectType):
                 declared.append(f"const __grid_constant__ {OBJECT_CPP[param.type.kind]} {param.name}")
                 continue
             declared.append(f"{dtype_to_cpp(param.type.dtype.name)}* {param.name}")
             declared.extend(f"int {codegen.extent_name(param, axis)}" for axis in codegen.dynamic_axes(param))
+            declared.extend(
+                f"long long {codegen.stride_name(param, axis)}"
+                for axis in codegen.dynamic_strides(param, ctx.unit_ids)
+            )
         with ctx.cpp_scope(f"__global__ void {ctx.symbol}_kernel({', '.join(declared)})"):
             if ctx.unit_ids:
                 ctx.emit(f"tilefoundry::placement({PLACEMENT});")

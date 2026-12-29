@@ -108,11 +108,10 @@ class CudaLinkableFunction(codegen.LinkableFunction):
     def create(cls, tgt, ctx, name, symbol, written) -> CudaLinkableFunction:
         fn = ctx.function
         unit_ids = codegen.unit_id_params(ctx.topologies, tgt)
-        strides = codegen.stride_params(fn, unit_ids)
         for each in (fn, *fn.variants):
-            check_parameter_names(name, each.params, strides)
+            check_parameter_names(name, each.params, unit_ids)
         kernel, launcher, declaration = (
-            emitter.write(fn, symbol=symbol, module=ctx.module, unit_ids=unit_ids, strides=strides)
+            emitter.write(fn, symbol=symbol, module=ctx.module, unit_ids=unit_ids)
             for emitter in (CudaEmitter(tgt), CudaLauncherEmitter(tgt), codegen.LauncherEmitter(tgt))
         )
         return cls(
@@ -120,7 +119,7 @@ class CudaLinkableFunction(codegen.LinkableFunction):
             declaration=declaration.source(),
             definition=f"{kernel.source()}\n{launcher.source()}",
             function=fn,
-            signature=codegen.callable_signature(f"{symbol}_launch", fn, unit_ids, strides),
+            signature=codegen.callable_signature(f"{symbol}_launch", fn, unit_ids),
             topologies=ctx.topologies,
             grid_barrier=kernel.grid_barrier,
             includes=tuple(sorted(kernel.includes)),
