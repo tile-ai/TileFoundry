@@ -256,6 +256,12 @@ class ConvertHIRToTIR(ModulePass):
     and the Target. A target visitor overrides the visits it changes and
     implements the rest: loops, `InsertSlice`, `Zeros`, `FullLike` and
     instruction issue.
+  - A `Reshard` that removes the split of a tensor across the units that own its
+    storage, and keeps its modes and strides, is a view. The view starts at the part
+    of coord 0 (`Remote`, [tir §2.3](./tir.md#23-tir-ops)). A window of the view MUST
+    lie in the part of one unit. Only `T.copy` and `T.copy_async` can read it. Any
+    other instruction raises `LoweringError` that names these two. A `Reshard` that
+    splits the view across those units again raises `LoweringError`.
   - A `TupleGetItem` at a constant index of a tuple that lowering holds as a
     `Tuple` is that element. Lowering binds any other selection with a
     `LetStmt` and selects it from a `Var`
