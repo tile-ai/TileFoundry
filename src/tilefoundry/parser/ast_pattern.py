@@ -1016,11 +1016,6 @@ class ModuleBuildContext:
                 raise ValueError(
                     binding_error(role, getattr(function, "name", binding), self.owner_name)
                 )
-            expected = runtime.PrimFunction if context.dialect == "tir" else runtime.Function
-            if not isinstance(function, expected):
-                raise TypeError(
-                    f"root {binding!r} constructed {type(function).__name__}, expected {expected.__name__}"
-                )
             return
         base = context.base
         expected_base = runtime.PrimFunction if context.dialect == "tir" else runtime.Function

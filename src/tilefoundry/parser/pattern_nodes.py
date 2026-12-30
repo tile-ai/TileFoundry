@@ -644,8 +644,6 @@ def shard_layout_meshes(value: ShardLayoutCandidate, context: MatchContext, matc
     referenced_ids = {mesh if mesh.parent is not None else id(mesh) for mesh in referenced}
     if not referenced_ids:
         return ()
-    if context.function is None:
-        raise ParseError.from_node(match.node, context, "placed layout requires function context")
     meshes = tuple(dict.fromkeys(referenced))
     if len(meshes) != len(referenced_ids):
         raise ParseError.from_node(
@@ -4059,8 +4057,6 @@ class MeshCoordinatePattern(ElementPattern):
     )
 
     def construct(self, match, children, context):
-        if context.function is None:
-            raise ParseError.from_node(match.node, context, "mesh coordinate lacks context")
         note_authored_call(match.node, context)
         mesh = match.captures["mesh"]
         mesh_axis = match.captures["mesh_axis"]
@@ -4418,8 +4414,6 @@ class MeshContextPattern(ElementPattern):
     )
 
     def construct(self, match, children, context):
-        if context.function is None:
-            raise ParseError.from_node(match.node, context, "Mesh requires function context")
         if match.branch_id == "mesh_selection":
             shape, strides = children["shape"], children.get("strides")
             layout = types.flatten(
@@ -4817,8 +4811,6 @@ class WithPattern(ElementPattern):
     )
 
     def construct(self, match, children, context):
-        if context.function is None:
-            raise ParseError.from_node(match.node, context, "`with` requires function context")
         mesh = children["mesh"]
         scope = authored_infer_context(context).owner
         frame = context.lexical_scope.pop_frame()
@@ -6006,8 +5998,6 @@ class FunctionReturnCompatibilityRule:
     )
 
     def apply(self, value, *, match, context):
-        if context.function is None:
-            raise ParseError.from_node(match.node, context, "function lacks parser context")
         if context.function.dialect != "hir":
             return value
         declared = value.return_annotation
@@ -6030,10 +6020,6 @@ class FunctionReturnCompatibilityRule:
                 )
             if context.function.role is FunctionRole.VARIANT:
                 base = context.function.base
-                if not isinstance(base, runtime.Function):
-                    raise ParseError.from_node(
-                        match.node, context, "variant lacks a HIR dispatch prototype"
-                    )
                 if not utils.types_compatible(base.return_annotation, body_type):
                     raise ParseError.from_node(
                         match.node,
@@ -6079,8 +6065,6 @@ class FunctionRoleValidationRule:
     )
 
     def apply(self, value, *, match, context):
-        if context.function is None:
-            raise ParseError.from_node(match.node, context, "function lacks parser context")
         if context.function.module is not None:
             context.function.module.validate_function(value, context.function)
         else:
@@ -6107,8 +6091,6 @@ class FunctionRegistrationRule:
     )
 
     def apply(self, value, *, match, context):
-        if context.function is None:
-            raise ParseError.from_node(match.node, context, "function lacks parser context")
         if context.function.module is not None:
             context.function.module.commit_function(value, context.function)
         else:
@@ -6180,8 +6162,6 @@ class FunctionPattern(ElementPattern):
     )
 
     def construct(self, match, children, context):
-        if context.function is None:
-            raise ParseError.from_node(match.node, context, "function lacks context")
         params = children["signature"]
         body = children.get("body", runtime.Sequential(body=()))
         declared_return = children.get("return")

@@ -322,11 +322,6 @@ def specialize_function(self: core.Function, declared: Any):
             key=pat,
             topologies=enclosing_topologies(),
         )
-        if ir.body is None:
-            raise TypeError(
-                "tilefoundry.specialize: a variant must have a real body, not "
-                "`pass` (only the base prototype declares a `pass` body)"
-            )
 
         if dialect == "tir" and hasattr(pat, "dim_var"):
             name = pattern.mangle_variant_name(self.name, (pat,))
@@ -366,8 +361,6 @@ def convert_function(self: core.Function, weight_name: str):
             key=weight_name,
             topologies=enclosing_topologies(),
         )
-        if ir.body is None:
-            raise TypeError("tilefoundry.converter: a converter must have a real body, not `pass`")
 
         ir.relabel(f"{self.name}.converter[{weight_name}]")
         owner = enclosing_declaration()
