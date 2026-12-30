@@ -336,8 +336,6 @@ def sent_traffic(
 @cost.register(Reshard)
 def reshard_cost(call: expr.Call, ctx: cost.Context) -> cost.Cost:
     owners = ctx.target.storage_owners
-    if access.aliased_operand(call, owners) is not None:
-        return cost.Cost({}, cost.idle(call))
     source = cost.input_types(call, ctx)[0]
     destination = cost.output_type(call, ctx)
     communication = sent_traffic(
@@ -346,10 +344,11 @@ def reshard_cost(call: expr.Call, ctx: cost.Context) -> cost.Cost:
         whole=ctx.topology is None,
         owners=owners,
     )
-    return cost.Cost({}, (
+    operands = cost.idle(call) if access.aliased_operand(call, owners) is not None else (
         cost.TrafficBytes(read=utils.tensor_bytes(source)),
         cost.TrafficBytes(write=utils.tensor_bytes(destination)),
-    ), communication=communication)
+    )
+    return cost.Cost({}, operands, communication=communication)
 
 
 @autodiff.register(Reshard)
