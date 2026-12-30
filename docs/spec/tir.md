@@ -414,7 +414,7 @@ expression. The parser MUST accept it, and printing followed by re-import
 MUST preserve it. It is distinct from HIR `tf.shape_of`.
 
 - constraints:
-  - `type` is a rank-0 `i32` `TensorType` (scalar): one runtime tensor extent.
+  - `type` is a rank-0 `i32` `TensorType` (scalar) in `rmem`: one runtime tensor extent.
   - it carries the `RangeMetadata` of the extent `param.type` states at `axis`,
     where `dim_range` gives that extent one.
   - `param` MUST resolve to a parameter `Var` of the enclosing
