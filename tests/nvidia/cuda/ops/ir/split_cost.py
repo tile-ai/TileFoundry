@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:Split
 # RUN: tilefoundry analyze %s:Split %t.0.json --compute-cost --memory --json
 # RUN: json_facts %t.0.json | filecheck %s --check-prefix=COST0 --match-full-lines
 

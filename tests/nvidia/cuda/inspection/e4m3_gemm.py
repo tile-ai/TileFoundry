@@ -1,6 +1,5 @@
-# RUN: verify %s:Fp8Gemm
-# RUN: canonical %s
 # RUN: roundtrip %s:Fp8Gemm
+# RUN: canonical %s
 
 from __future__ import annotations
 

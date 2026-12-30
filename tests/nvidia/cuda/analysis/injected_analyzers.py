@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:Missing
 # RUN: not tilefoundry analyze %s:Missing --roofline 2>&1 | filecheck %s --check-prefix=MISSING
 # MISSING: tilefoundry: error: _Injected (test.injected): no analyzer for 'roofline'
 

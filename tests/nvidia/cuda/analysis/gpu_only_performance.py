@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:_GpuOnlyGemm
 # RUN: tilefoundry analyze %s:_GpuOnlyGemm %t.gpu1.json --performance --json
 # RUN: json_facts %t.gpu1.json --key /functions/0/function_records/performance > %t.gpu1.facts
 # RUN: tilefoundry analyze %s:_GpuOnlyGemm %t.gpu2.json --performance --topology gpu --json

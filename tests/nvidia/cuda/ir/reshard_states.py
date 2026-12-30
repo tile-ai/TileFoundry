@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:TestBitcastKeepingTheLayoutKeepsASourceOffsetOffsetStatedAgain0
 # RUN: tilefoundry analyze %s:TestBitcastKeepingTheLayoutKeepsASourceOffsetOffsetStatedAgain0 | filecheck %s --check-prefix=STATE0
 # RUN: tilefoundry analyze %s:TestBitcastKeepingTheLayoutOnlyDeclaresVaryingCopiesBefore0After00 | filecheck %s --check-prefix=STATE1
 # RUN: tilefoundry analyze %s:TestBitcastKeepingTheLayoutOnlyDeclaresVaryingCopiesBefore1After10 | filecheck %s --check-prefix=STATE2

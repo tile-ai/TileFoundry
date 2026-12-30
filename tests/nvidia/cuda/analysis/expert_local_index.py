@@ -1,11 +1,12 @@
+# RUN: roundtrip %s:ExpertLocalIndex
 # RUN: tilefoundry analyze %s:ExpertLocalIndex %t.analysis1.json --compute-cost --memory --roofline --performance --json
 # RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=CASE0 --match-full-lines
 # RUN: tilefoundry autodiff %s:ExpertLocalIndex %t.py --wrt x
 # RUN: gradients %s:ExpertLocalIndex %t.py:ExpertLocalIndexForward %t.py:ExpertLocalIndexBackward --wrt x --rtol 0.0001 --atol 0.00001
-# RUN: as_script %t.py:ExpertLocalIndexForward
+# RUN: roundtrip %t.py:ExpertLocalIndexForward
 # RUN: tilefoundry analyze %t.py:ExpertLocalIndexForward %t.analysis2.json --compute-cost --memory --roofline --performance --json
 # RUN: json_facts %t.analysis2.json | filecheck %s --check-prefix=CASE0FORWARD --match-full-lines
-# RUN: as_script %t.py:ExpertLocalIndexBackward
+# RUN: roundtrip %t.py:ExpertLocalIndexBackward
 # RUN: tilefoundry analyze %t.py:ExpertLocalIndexBackward %t.analysis3.json --compute-cost --memory --roofline --performance --json
 # RUN: json_facts %t.analysis3.json | filecheck %s --check-prefix=CASE0BACKWARD --match-full-lines
 

@@ -1,4 +1,5 @@
 # REQUIRES: sm89
+# RUN: roundtrip %s:SplitStage
 # RUN: execute %s:SplitStage %s:Reference --writes b
 # RUN: execute %s:SplitStageAda %s:Reference --writes b
 

@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:Root
 """Two different child Modules that are both named Expert, under one root."""
 
 from __future__ import annotations

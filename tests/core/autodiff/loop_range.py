@@ -2,8 +2,7 @@
 # RUN: tilefoundry autodiff %s:LoopRange %t.case24.py --wrt x,w,h0
 # RUN: roundtrip %t.case24.py:LoopRangeForward
 # RUN: roundtrip %t.case24.py:LoopRangeBackward
-# RUN: as_script %t.case24.py:LoopRangeForward %t.case24.py:LoopRangeBackward > %t.printed
-# RUN: diff %t.case24.py %t.printed
+# RUN: roundtrip %t.case24.py:LoopRangeForward %t.case24.py:LoopRangeBackward
 # RUN: not tilefoundry autodiff %s --wrt x --recompute LoopRange.forward:row 2>&1 | filecheck %s --check-prefix=REFUSED7
 
 # REFUSED7: {{^}}tilefoundry: error: {{.*}}'row' is computed inside a loop

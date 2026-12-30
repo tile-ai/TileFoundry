@@ -38,5 +38,5 @@ class SliceLayouts:
 # CHECK-TEXT-DAG: @ gpu[1:].cp
 # CHECK-TEXT-DAG: layout=(4, 8) @ gpu[1:]
 # CHECK-TEXT-DAG: ((8, 8) | Swizzle(1, 2, 3)) @ gpu[1:]]
-# RUN: as_script %s:SliceLayouts | filecheck %s --check-prefix=CHECK-ABSENT
+# RUN: roundtrip %s:SliceLayouts | filecheck %s --check-prefix=CHECK-ABSENT
 # CHECK-ABSENT-NOT: ShardLayout(

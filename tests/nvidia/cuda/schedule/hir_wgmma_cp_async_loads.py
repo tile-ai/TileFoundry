@@ -16,9 +16,9 @@
 
 # RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=SCHEDULE --match-full-lines
 # RUN: tilefoundry schedule finalize %s:WGMMA_CP_ASYNC_LOADS %t.lowered.py
-# RUN: verify %t.lowered.py
+# RUN: roundtrip %t.lowered.py
 # RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
-# RUN: execute %s:WGMMA_CP_ASYNC_LOADS --reload
+# RUN: execute %s:WGMMA_CP_ASYNC_LOADS
 
 """The staged producer written as ``cp.async`` instead of a descriptor copy.
 

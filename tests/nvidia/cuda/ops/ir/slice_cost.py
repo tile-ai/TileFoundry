@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:SliceCoordinates
 # RUN: tilefoundry analyze %s:SliceCoordinates %t.report.json --compute-cost --memory --json
 # RUN: json_facts %t.report.json | filecheck %s --match-full-lines
 

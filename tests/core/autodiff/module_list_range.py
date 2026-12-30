@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:Stack
 # RUN: not tilefoundry autodiff %s:Stack --wrt x --recompute Stack.layers.1:h 2>&1 | filecheck %s --check-prefix=REFUSED30
 
 # REFUSED30: {{^}}tilefoundry: error: {{.*}}loop over 'layers' must be range(a, b) with step 1

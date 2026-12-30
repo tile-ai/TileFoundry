@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:_SplitLastAxis.last_axis
 # RUN: tilefoundry analyze %s:_SplitLastAxis.last_axis %t.last.json --compute-cost --performance --json
 # RUN: json_facts %t.last.json | filecheck %s --check-prefix=SPLIT --match-full-lines
 # RUN: tilefoundry analyze %s:_SplitStripMajor.strip_major %t.strip.json --compute-cost --performance --json

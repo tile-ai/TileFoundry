@@ -1,7 +1,6 @@
 # RUN: emit %s:TirSquare --contracts > %t.cu
-# RUN: verify %s:TirSquare
-# RUN: canonical %s
 # RUN: roundtrip %s:TirSquare
+# RUN: canonical %s
 # RUN: execute %s:TirSquare %s:Reference --writes x --dim S=128
 # RUN: filecheck %s --input-file %t.cu --check-prefix=KERNEL
 # RUN: filecheck %s --input-file %t.cu --check-prefix=DEVICE

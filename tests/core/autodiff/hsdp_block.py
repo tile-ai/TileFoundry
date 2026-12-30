@@ -2,8 +2,7 @@
 # RUN: tilefoundry autodiff %s:HsdpBlock %t.case16.py --wrt x,wq,wk,wv,wo,wu,wd
 # RUN: roundtrip %t.case16.py:HsdpBlockForward
 # RUN: roundtrip %t.case16.py:HsdpBlockBackward
-# RUN: as_script %t.case16.py:HsdpBlockForward %t.case16.py:HsdpBlockBackward > %t.printed
-# RUN: diff %t.case16.py %t.printed
+# RUN: roundtrip %t.case16.py:HsdpBlockForward %t.case16.py:HsdpBlockBackward
 
 """One examples/fsdp_training block on a (replicate, shard) mesh of four GPUs."""
 

@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:Executable
 # RUN: tilefoundry analyze %s:Executable | filecheck %s
 
 # CHECK: [[RESULT:v[0-9]+]] = tf.add(x, x)  # Tensor[(8,), "f32"]{{$}}

@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:IntParam
 # RUN: not tilefoundry autodiff %s --wrt index 2>&1 | filecheck %s --check-prefix=REFUSED2
 
 # REFUSED2: {{^}}tilefoundry: error: {{.*}}wrt 'index' is not a floating point

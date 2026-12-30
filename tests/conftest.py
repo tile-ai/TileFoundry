@@ -22,6 +22,7 @@ from fnmatch import fnmatch
 from inspect import signature
 from io import StringIO
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 
@@ -248,6 +249,21 @@ def tf(outside: Path, request: pytest.FixtureRequest):
     return lambda *arguments: _run_cli(arguments, outside, request.config.stash[_BUILTIN_TARGETS])
 
 
+@contextmanager
+def _authored_imports(modules):
+    """Keep the test's authored Python types importable while reloading its IR."""
+    previous = {name: sys.modules.get(name) for name in modules}
+    sys.modules.update(modules)
+    try:
+        yield
+    finally:
+        for name, module in previous.items():
+            if module is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = module
+
+
 class Program(pytest.Item):
     """Execute a program's RUN pipeline inside its pytest worker."""
 
@@ -273,7 +289,7 @@ class Program(pytest.Item):
 
     def call(self, command: str, text: str, temporary: Path) -> str:
         from tests import common
-        from tilefoundry import cli, inspection
+        from tilefoundry import inspection
         from tilefoundry.cli import source
         from tilefoundry.ir import core
 
@@ -316,6 +332,7 @@ class Program(pytest.Item):
                     if name not in functions:
                         raise ValueError(f"unknown function {name!r}; available: {', '.join(sorted(functions))}")
                     positional, keywords, dims = [], {}, []
+                    modules = {}
                     call_signature = signature(functions[name])
                     parameters = tuple(call_signature.parameters.values())
                     index = 0
@@ -336,11 +353,20 @@ class Program(pytest.Item):
                             index += 2
                         else:
                             parameter = parameters[min(len(positional), len(parameters) - 1)]
-                            positional.append(argument if parameter.annotation is str else cli.load_authored_ir(argument))
+                            if parameter.annotation is str:
+                                positional.append(argument)
+                            else:
+                                namespace, selector = source.load_namespace(argument)
+                                positional.append(source.select_ir(namespace, selector))
+                                module_name = namespace["__name__"]
+                                loaded = modules.setdefault(module_name, ModuleType(module_name))
+                                for symbol, value in namespace.items():
+                                    loaded.__dict__.setdefault(symbol, value)
                             index += 1
                     if dims:
                         keywords["dims"] = source.bind_dims(dims)
-                    result = functions[name](*positional, **keywords)
+                    with _authored_imports(modules):
+                        result = functions[name](*positional, **keywords)
                     if isinstance(result, core.Module):
                         print(inspection.as_script(result), end="")
                     elif isinstance(result, str):

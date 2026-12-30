@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:WideWorkspace
 # RUN: tilefoundry analyze %s:WideWorkspace %t.0.json --memory --json
 # RUN: json_facts %t.0.json | filecheck %s --check-prefix=WIDE --match-full-lines
 # RUN: tilefoundry analyze %s:SplitAxis1 %t.1.json --memory --json

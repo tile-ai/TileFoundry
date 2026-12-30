@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:Load
 # RUN: not emit %s:Load 2>&1 | filecheck %s
 # RUN: not emit %s:ReduceStore 2>&1 | filecheck %s
 # CHECK: HIR TMA instructions require lowering to T.cuda.copy_async_tensor_tx, T.cuda.copy_async_tensor_store or T.cuda.copy_reduce_async_tensor_store

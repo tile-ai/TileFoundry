@@ -1,4 +1,5 @@
 # REQUIRES: sm89
+# RUN: roundtrip %s:Hopper
 # RUN: execute %s:Hopper %s:Reference --writes b_smem,b_rmem,b_bcast,b_wide,b_narrow
 # RUN: execute %s:Ada %s:Reference --writes b_smem,b_rmem,b_bcast,b_wide,b_narrow
 

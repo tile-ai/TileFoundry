@@ -1,4 +1,5 @@
 # REQUIRES: sm89
+# RUN: roundtrip %s:BlocksInMemory
 # RUN: execute %s:BlocksInMemory %s:Reference --writes c
 # RUN: execute %s:BlocksInRegisters %s:Reference --writes c
 # RUN: execute %s:BlocksInSwizzledShared %s:Reference --writes c

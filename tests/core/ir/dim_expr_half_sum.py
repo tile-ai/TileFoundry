@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:Reference
 # RUN: evaluate %s:Reference %s:DimExprHalfSum --rtol 1e-5 --atol 1e-08
 
 """Loops over ``range`` with a start and step, nested, and bounded by dim expressions."""

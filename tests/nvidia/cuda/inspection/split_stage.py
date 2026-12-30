@@ -1,6 +1,5 @@
-# RUN: verify %s:SplitStage
-# RUN: canonical %s
 # RUN: roundtrip %s:SplitStage
+# RUN: canonical %s
 
 from __future__ import annotations
 

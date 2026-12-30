@@ -2,8 +2,7 @@
 # RUN: tilefoundry autodiff %s:SiblingCall %t.case56.py --wrt x,w1,w2
 # RUN: roundtrip %t.case56.py:SiblingCallForward
 # RUN: roundtrip %t.case56.py:SiblingCallBackward
-# RUN: as_script %t.case56.py:SiblingCallForward %t.case56.py:SiblingCallBackward > %t.printed
-# RUN: diff %t.case56.py %t.printed
+# RUN: roundtrip %t.case56.py:SiblingCallForward %t.case56.py:SiblingCallBackward
 # RUN: not tilefoundry autodiff %s --wrt x --recompute SiblingCall.forward:a 2>&1 | filecheck %s --check-prefix=REFUSED18
 
 # REFUSED18: {{^}}tilefoundry: error: {{.*}}result of calling 'layer'

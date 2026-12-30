@@ -2,8 +2,7 @@
 # RUN: tilefoundry autodiff %s:FsdpLayers %t.case13.py --wrt x,up,down
 # RUN: roundtrip %t.case13.py:FsdpLayersForward
 # RUN: roundtrip %t.case13.py:FsdpLayersBackward
-# RUN: as_script %t.case13.py:FsdpLayersForward %t.case13.py:FsdpLayersBackward > %t.printed
-# RUN: diff %t.case13.py %t.printed
+# RUN: roundtrip %t.case13.py:FsdpLayersForward %t.case13.py:FsdpLayersBackward
 
 # CASE13: saved keys = ["down", "h", "layer.saved[1]", "layer.saved[4]", "up", "v5"]
 """FSDP over three layers in a loop: each layer's slice of the split stacked weights is gathered."""

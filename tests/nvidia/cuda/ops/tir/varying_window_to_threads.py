@@ -1,4 +1,5 @@
 # REQUIRES: sm89
+# RUN: roundtrip %s:WindowToThreads
 # RUN: execute %s:WindowToThreads %s:WholeReference --writes out
 # RUN: execute %s:DynamicPlainWindowToColumns %s:ColumnReference --dim rows=5 --writes out
 # RUN: execute %s:DynamicWindowToColumns %s:ColumnReference --dim rows=5 --writes out

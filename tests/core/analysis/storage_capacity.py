@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:PhysicalLayouts
 # RUN: tilefoundry analyze %s:PhysicalLayouts %t.layouts.json --memory --json
 # RUN: json_facts %t.layouts.json | filecheck %s --check-prefix=LAYOUT --match-full-lines
 # RUN: not tilefoundry analyze %s:NegativeAddresses --memory 2>&1 | filecheck %s --check-prefix=NEGATIVE

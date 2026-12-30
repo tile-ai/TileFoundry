@@ -1,4 +1,3 @@
-# RUN: verify %s:DynamicLoop
 # RUN: roundtrip %s:DynamicLoop
 
 

@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:HalfOpenValue
 # RUN: tilefoundry analyze %s:HalfOpenValue | filecheck %s --check-prefix=TYPE
 # RUN: not as_script %s:RankZero 2>&1 | filecheck %s --check-prefix=RANK
 # RUN: not as_script %s:ZeroStep 2>&1 | filecheck %s --check-prefix=STEP

@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:SignedQuant
 # RUN: evaluate %s:SignedQuant %s:SignedReference
 # RUN: evaluate %s:ZeroQuant %s:ZeroReference
 # RUN: tilefoundry analyze %s:SymbolicQuant --dim quant_symbolic_last=12 | filecheck %s --check-prefix=SYMBOLIC

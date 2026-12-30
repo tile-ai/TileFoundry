@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:ArangeI32
 # RUN: evaluate %s:ArangeI32 %s:CoordinatesI32
 # RUN: evaluate %s:ArangeI64 %s:CoordinatesI64
 # RUN: evaluate %s:Copy %s:Identity

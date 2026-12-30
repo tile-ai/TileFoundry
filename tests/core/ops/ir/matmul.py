@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:TestMatmulCarriesOperandShardRhsNSplitBecomesOutputSplit0
 # RUN: tilefoundry analyze %s:TestMatmulCarriesOperandShardRhsNSplitBecomesOutputSplit0 | filecheck %s --check-prefix=LAYOUT0
 # RUN: tilefoundry analyze %s:TestMatmulCarriesOperandShardLhsMSplitBecomesOutputSplit0 | filecheck %s --check-prefix=LAYOUT1
 # RUN: tilefoundry analyze %s:TestMatmulCarriesOperandShardKSplitBothOperandsBecomesPartial0 | filecheck %s --check-prefix=LAYOUT2

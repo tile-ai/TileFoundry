@@ -2,8 +2,7 @@
 # RUN: tilefoundry autodiff %s:RepeatInterleave %t.case51.py --wrt x
 # RUN: roundtrip %t.case51.py:RepeatInterleaveForward
 # RUN: roundtrip %t.case51.py:RepeatInterleaveBackward
-# RUN: as_script %t.case51.py:RepeatInterleaveForward %t.case51.py:RepeatInterleaveBackward > %t.printed
-# RUN: diff %t.case51.py %t.printed
+# RUN: roundtrip %t.case51.py:RepeatInterleaveForward %t.case51.py:RepeatInterleaveBackward
 
 """Each element repeated along an inner axis."""
 

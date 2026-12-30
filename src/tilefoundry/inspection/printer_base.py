@@ -846,9 +846,7 @@ class PythonPrinter(core.PrinterBase, expr.Functor[str], types.TypeFunctor[str])
             attrs += ","
         with self.type_surface(indent=child):
             layout_text = self.visit(value.layout, ctx)
-            mesh_text = (
-                ctx.mesh_alias(value.mesh, units=True) if ctx is not None else None
-            ) or self.visit(value.mesh, ctx)
+            mesh_text = self.visit(value.mesh, ctx)
         return (
             "ShardLayout(\n"
             f"{child}layout={layout_text},\n"

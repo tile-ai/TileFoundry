@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:Program
 # RUN: not tilefoundry schedule finalize %s %t.case0.py 2>&1 | filecheck %s --check-prefix=CASE0
 
 # CASE0: has no lowering for Reduce

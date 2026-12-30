@@ -1,5 +1,5 @@
 # RUN: tilefoundry schedule finalize %s %t.bound.py --dim=rows=128 2>&1 | filecheck %s --check-prefix=CLIQUIET --allow-empty
-# RUN: as_script %t.bound.py | filecheck %s --check-prefix=BOUND
+# RUN: roundtrip %t.bound.py | filecheck %s --check-prefix=BOUND
 # RUN: not tilefoundry schedule finalize %s %t.unbound.py 2>&1 | filecheck %s --check-prefix=UNBOUND
 # RUN: not diff %t.unbound.py %t.unbound.py
 # CLIQUIET-NOT: {{.+}}

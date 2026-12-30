@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:OverAskingLaunch
 # RUN: not execute %s:OverAskingLaunch %s:Reference --writes a 2>&1 | filecheck %s
 # CHECK: {{^}}RuntimeError: {{.*}}tilefoundry: launch of {{\w+}} failed:
 

@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:CastWindowHost
 # RUN: execute %s:CastWindowHost %s:Reference --writes out,filled
 # RUN: as_script %s:FunctionTarget
 

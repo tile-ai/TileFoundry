@@ -14,7 +14,7 @@
 # STDOUT: # memory traffic=
 # TOPOLOGY: topologies=(Topology("cta", 1), Topology("thread", 192),)
 
-# RUN: as_script %s:RmsnormModule | filecheck %s --check-prefix=CANONICAL
+# RUN: roundtrip %s:RmsnormModule | filecheck %s --check-prefix=CANONICAL
 # RUN: tilefoundry analyze %s:RmsnormModule | filecheck %s --check-prefix=TYPES
 
 # CANONICAL-NOT: # Tensor[

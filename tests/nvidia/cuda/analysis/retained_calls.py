@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:SameModule
 # RUN: tilefoundry autodiff %s:SameModule %t.SameModule.py --wrt x
 # RUN: tilefoundry analyze %t.SameModule.py:SameModuleForward %t.SameModuleForward.json --memory --json
 # RUN: json_facts %t.SameModuleForward.json | filecheck %s --check-prefix=SAMEMODULE-FORWARD --match-full-lines

@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:_MovedWindow
 # RUN: evaluate %s:_MovedWindow %s:Reference
 
 """Read the far half of a fused tensor through a window moved by a constant."""

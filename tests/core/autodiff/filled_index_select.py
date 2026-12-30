@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:FilledIndexSelect
 # RUN: not tilefoundry autodiff %s --wrt table 2>&1 | filecheck %s --check-prefix=REFUSED9
 
 # REFUSED9: {{^}}tilefoundry: error: {{.*}}IndexSelect with a fill_value has no autodiff rule

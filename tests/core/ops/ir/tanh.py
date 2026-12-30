@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:Bf16MatchesTorchTanhValue
 # RUN: evaluate %s:Bf16MatchesTorchTanhValue %s:Bf16MatchesTorchTanhValueReference --rtol 0 --atol 0
 # RUN: evaluate %s:F32MatchesTorchTanhValue %s:F32MatchesTorchTanhValueReference --rtol 0 --atol 0
 

@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:BroadcastValue
 # RUN: evaluate %s:BroadcastValue %s:BroadcastValueReference --rtol 1e-05 --atol 1e-05
 
 # RUN: not as_script %s:AllInputsMustBroadcast 2>&1 | filecheck %s --check-prefix=ERROR0

@@ -1,9 +1,9 @@
-# RUN: verify %s:DotAcceptsEqualRuns0
-# RUN: verify %s:DotAcceptsMixedDtypes0
-# RUN: not verify %s:DotRefusesGmemWorkspace0 2>&1 | filecheck %s --check-prefix=REFUSED2
-# RUN: not verify %s:DotRefusesLengthMismatch0 2>&1 | filecheck %s --check-prefix=REFUSED3
-# RUN: not verify %s:DotRefusesUnshardedBlockLhs0 2>&1 | filecheck %s --check-prefix=REFUSED4
-# RUN: not verify %s:DotRefusesWideDestination0 2>&1 | filecheck %s --check-prefix=REFUSED5
+# RUN: roundtrip %s:DotAcceptsEqualRuns0
+# RUN: roundtrip %s:DotAcceptsMixedDtypes0
+# RUN: not as_script %s:DotRefusesGmemWorkspace0 2>&1 | filecheck %s --check-prefix=REFUSED2
+# RUN: not as_script %s:DotRefusesLengthMismatch0 2>&1 | filecheck %s --check-prefix=REFUSED3
+# RUN: not as_script %s:DotRefusesUnshardedBlockLhs0 2>&1 | filecheck %s --check-prefix=REFUSED4
+# RUN: not as_script %s:DotRefusesWideDestination0 2>&1 | filecheck %s --check-prefix=REFUSED5
 
 # REFUSED2: {{^}}VerifyError:
 # REFUSED2: {{workspace: gmem does not match smem}}

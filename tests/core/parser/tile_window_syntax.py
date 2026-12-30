@@ -1,8 +1,7 @@
 # RUN: roundtrip %s:ScanCopy | filecheck %s --check-prefix=SCAN
 # RUN: roundtrip %s:NestedScanCopy | filecheck %s --check-prefix=NESTED
 # RUN: as_script %s:SequentialScanCopy > %t.sequential.py
-# RUN: as_script %t.sequential.py:SequentialScanCopy > %t.printed.py
-# RUN: diff %t.sequential.py %t.printed.py
+# RUN: roundtrip %t.sequential.py:SequentialScanCopy
 # RUN: filecheck %s --check-prefix=SEQUENTIAL --input-file %t.sequential.py
 # RUN: evaluate %t.sequential.py:SequentialScanCopy %s:Reference
 

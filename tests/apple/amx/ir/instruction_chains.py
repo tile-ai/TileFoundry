@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:Axpy
 # RUN: evaluate %s:Axpy %s:AxpyReference
 # RUN: evaluate %s:Interleaved %s:InterleavedReference
 # RUN: evaluate %s:Narrow %s:NarrowReference

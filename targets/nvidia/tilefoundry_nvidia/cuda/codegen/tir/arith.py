@@ -5,7 +5,7 @@ from __future__ import annotations
 from types import MappingProxyType
 
 from tilefoundry import codegen
-from tilefoundry.ir import expr, hir, tir, types
+from tilefoundry.ir import expr, hir, tir, types, utils
 from tilefoundry.ir.types import int_tuple
 from tilefoundry_nvidia.cuda import target
 from tilefoundry_nvidia.cuda.codegen import abi, context
@@ -44,6 +44,7 @@ def local_axes(ty) -> tuple:
     layout = abi.materialised_layout(ty.layout)
     if not isinstance(layout, types.ShardLayout):
         return tuple((dim, ()) for dim in ty.shape)
+    layout = utils.filter_topologies(layout)
     profile = int_tuple.compatible_profile(layout.layout.shape, ty.shape)
     local = int_tuple.unflatten(types.shard_layout_local_shape(layout), profile)
     cuts = [[] for _ in ty.shape]

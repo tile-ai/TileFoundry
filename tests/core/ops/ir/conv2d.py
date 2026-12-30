@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:TestConv2dLayoutDescribesResult0
 # RUN: tilefoundry analyze %s:TestConv2dLayoutDescribesResult0 | filecheck %s --check-prefix=LAYOUT0
 # RUN: tilefoundry analyze %s:TestConv2dRelationPropagatesSurvivingSplitsInputBatchSplit0 | filecheck %s --check-prefix=LAYOUT1
 # RUN: tilefoundry analyze %s:TestConv2dRelationPropagatesSurvivingSplitsWeightAndBiasOutputChannelSplit0 | filecheck %s --check-prefix=LAYOUT2

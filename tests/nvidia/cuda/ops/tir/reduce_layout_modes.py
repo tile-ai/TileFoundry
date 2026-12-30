@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:FactoredAxis1
 # RUN: emit %s:FactoredAxis1 | filecheck %s --check-prefix=MODES0
 # RUN: emit %s:FactoredAxis0 | filecheck %s --check-prefix=MODES1
 # RUN: emit %s:FactoredNegativeDuplicateAxes | filecheck %s --check-prefix=MODES2

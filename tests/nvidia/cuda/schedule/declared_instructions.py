@@ -3,7 +3,7 @@
 # RUN: not tilefoundry analyze %s:Unverified %t.json --memory --json 2>&1 | filecheck %s --check-prefix=TYPE-RULE
 # RUN: not tilefoundry analyze %s:Meshless %t.json --memory --json 2>&1 | filecheck %s --check-prefix=MESH
 # RUN: not tilefoundry analyze %s:NoOperands %t.json --memory --json 2>&1 | filecheck %s --check-prefix=OPERANDS
-# RUN: as_script %s:Whole | filecheck %s --check-prefix=WHOLE
+# RUN: roundtrip %s:Whole | filecheck %s --check-prefix=WHOLE
 # RUN: not evaluate %s:Whole %s:Reference 2>&1 | filecheck %s --check-prefix=EVALUATOR
 # WHOLE: tf.schedule(
 # WHOLE: return held

@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:PlacedRows
 # RUN: execute %s:PlacedRows %s:Reference --writes out
 
 """Each card copies its own rows out of a tensor that every card holds whole.

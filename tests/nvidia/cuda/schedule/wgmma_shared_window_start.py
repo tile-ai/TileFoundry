@@ -1,6 +1,6 @@
 # RUN: not tilefoundry schedule finalize %s:Window4 %t.finalized1.py 2>&1 | filecheck %s --check-prefix=ALIGNMENT
 # RUN: tilefoundry schedule finalize %s:Window8 %t.aligned.py
-# RUN: verify %t.aligned.py
+# RUN: roundtrip %t.aligned.py
 # ALIGNMENT: {{^}}tilefoundry: error: {{.*}}WGMMA shared window element offset 4 requires 16-byte alignment
 
 from tilefoundry.dsl import *

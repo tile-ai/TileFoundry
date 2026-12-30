@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:NoComputeRate
 # RUN: not tilefoundry analyze %s:NoComputeRate --performance 2>&1 | filecheck %s
 # CHECK: {{^}}tilefoundry: error: performance: target states no one-unit throughput for dtype 'f32' at 'cta'{{$}}
 

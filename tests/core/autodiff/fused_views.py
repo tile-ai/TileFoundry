@@ -71,8 +71,7 @@
 # RUN: tilefoundry autodiff %s:Fused %t.case14.py --wrt x,w
 # RUN: roundtrip %t.case14.py:FusedForward
 # RUN: roundtrip %t.case14.py:FusedBackward
-# RUN: as_script %t.case14.py:FusedForward %t.case14.py:FusedBackward > %t.printed
-# RUN: diff %t.case14.py %t.printed
+# RUN: roundtrip %t.case14.py:FusedForward %t.case14.py:FusedBackward
 
 """q, k and v are slices of one fused projection: a saved slice keeps the whole projection."""
 

@@ -1,4 +1,5 @@
 # REQUIRES: sm89
+# RUN: roundtrip %s:OddRows
 # RUN: execute %s:OddRows %s:Reference --writes b3,b6
 # RUN: execute %s:OddRowsAda %s:Reference --writes b3,b6
 

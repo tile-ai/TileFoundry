@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:Coordinate
 # RUN: build %s
 # RUN: emit %s | filecheck %s --check-prefix=SCALAR
 

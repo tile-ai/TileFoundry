@@ -1,14 +1,15 @@
+# RUN: roundtrip %s:Whole
 # RUN: emit %s:Whole | filecheck %s --check-prefix WHOLE
 # RUN: emit %s:Aligned | filecheck %s --check-prefix ALIGNED
 # RUN: emit %s:Unaligned | filecheck %s --check-prefix UNALIGNED
 # RUN: emit %s:LoopWindow | filecheck %s --check-prefix LOOP
 # RUN: emit %s:ChainedLoopWindow | filecheck %s --check-prefix CHAINED
 # RUN: emit %s:ShardedCoordWindow | filecheck %s --check-prefix SHARDED
-# RUN: execute %s:Whole %s:WholeReference --reload
-# RUN: execute %s:Aligned %s:AlignedReference --reload
-# RUN: execute %s:Unaligned %s:UnalignedReference --reload
-# RUN: execute %s:LoopWindow %s:LoopReference --reload
-# RUN: execute %s:ChainedLoopWindow %s:LoopReference --reload
+# RUN: execute %s:Whole %s:WholeReference
+# RUN: execute %s:Aligned %s:AlignedReference
+# RUN: execute %s:Unaligned %s:UnalignedReference
+# RUN: execute %s:LoopWindow %s:LoopReference
+# RUN: execute %s:ChainedLoopWindow %s:LoopReference
 # RUN: execute %s:ShardedCoordWindow %s:ShardedCoordReference
 
 # WHOLE: auto [[TILE:tile_[0-9]+]] = {{.*}}make_composed_layout(cute::Swizzle<3, 3, 3>{}, cute::Int<0>{},

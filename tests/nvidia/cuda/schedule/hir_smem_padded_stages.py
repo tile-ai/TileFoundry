@@ -11,9 +11,9 @@
 
 # RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=SCHEDULE --match-full-lines
 # RUN: tilefoundry schedule finalize %s:PaddedStages %t.lowered.py
-# RUN: verify %t.lowered.py
+# RUN: roundtrip %t.lowered.py
 # RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
-# RUN: build %s:PaddedStages --reload
+# RUN: build %s:PaddedStages
 
 """A staged slot reserves its padded address span and its own alignment."""
 

@@ -2,8 +2,7 @@
 # RUN: tilefoundry autodiff %s:TopkSharded %t.case65.py --wrt x,w
 # RUN: roundtrip %t.case65.py:TopkShardedForward
 # RUN: roundtrip %t.case65.py:TopkShardedBackward
-# RUN: as_script %t.case65.py:TopkShardedForward %t.case65.py:TopkShardedBackward > %t.printed
-# RUN: diff %t.case65.py %t.printed
+# RUN: roundtrip %t.case65.py:TopkShardedForward %t.case65.py:TopkShardedBackward
 
 # CASE65: reshards length = 1
 # CASE65: reshards[0] = "(Partial(reduction='sum'),) -> (Split(axis=0),)"

@@ -4,7 +4,7 @@
 # RUN: not as_script %s:InconsistentParams 2>&1 | filecheck %s --check-prefix=BOUNDS
 # RUN: not as_script %s:InconsistentReturn 2>&1 | filecheck %s --check-prefix=BOUNDS
 # RUN: not as_script %s:InconsistentTupleReturn 2>&1 | filecheck %s --check-prefix=BOUNDS
-# RUN: verify %s:SingletonInterval
+# RUN: roundtrip %s:SingletonInterval
 # RUN: not as_script %s:OverlappingIntervals 2>&1 | filecheck %s --check-prefix=OVERLAP
 # RUN: not as_script %s:GapBetweenIntervals 2>&1 | filecheck %s --check-prefix=GAP
 

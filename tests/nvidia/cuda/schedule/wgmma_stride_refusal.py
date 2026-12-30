@@ -1,5 +1,5 @@
-# RUN: not verify %s:RowStride 2>&1 | filecheck %s --check-prefix=ROW
-# RUN: not verify %s:LeadingStride 2>&1 | filecheck %s --check-prefix=LEADING
+# RUN: not as_script %s:RowStride 2>&1 | filecheck %s --check-prefix=ROW
+# RUN: not as_script %s:LeadingStride 2>&1 | filecheck %s --check-prefix=LEADING
 # ROW: lhs:{{.*}}a_stride_00
 # LEADING: lhs:{{.*}}a_stride_11
 

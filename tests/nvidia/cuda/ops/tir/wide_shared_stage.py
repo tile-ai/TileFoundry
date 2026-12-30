@@ -1,4 +1,5 @@
 # REQUIRES: sm89
+# RUN: roundtrip %s:WideSharedStage
 # RUN: execute %s:WideSharedStage %s:Reference --writes out
 # RUN: execute %s:WideSharedStageAda %s:Reference --writes out
 

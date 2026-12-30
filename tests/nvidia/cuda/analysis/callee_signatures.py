@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:Storage
 # RUN: not tilefoundry analyze %s:Storage --compute-cost 2>&1 | filecheck %s --check-prefix=STORAGE
 # RUN: not tilefoundry analyze %s:Layout --compute-cost 2>&1 | filecheck %s --check-prefix=LAYOUT
 # RUN: not tilefoundry analyze %s:Meshes --compute-cost 2>&1 | filecheck %s --check-prefix=MESH

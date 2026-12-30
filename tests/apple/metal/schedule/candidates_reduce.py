@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:Program
 # RUN: tilefoundry schedule candidates %s %t.json --json
 # RUN: json_facts %t.json | filecheck %s --match-full-lines
 # RUN: json_facts %t.json | filecheck %s --check-prefix=ABSENT --match-full-lines

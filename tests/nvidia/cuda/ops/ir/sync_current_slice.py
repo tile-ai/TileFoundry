@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:SyncCurrentSlice
 # RUN: tilefoundry schedule finalize %s:SyncCurrentSlice %t.finalized1.py
 # RUN: filecheck %s --check-prefix=SYNC0 --strict-whitespace --match-full-lines --input-file %t.finalized1.py
 

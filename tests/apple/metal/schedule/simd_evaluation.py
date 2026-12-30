@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:Ballot
 # RUN: evaluate %s:Ballot %s:BallotReference
 # RUN: evaluate %s:Prefix %s:PrefixReference
 # RUN: evaluate %s:Reduce %s:ReduceReference

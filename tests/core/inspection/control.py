@@ -1,4 +1,4 @@
-# RUN: verify %s:Control
+# RUN: roundtrip %s:Control
 # RUN: roundtrip %s:Control | filecheck %s
 
 # CHECK-DAG: for i in range(0, 2, 1):

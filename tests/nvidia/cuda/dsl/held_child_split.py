@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:Root
 # RUN: tilefoundry analyze %s:Root %t.root.json --memory --json
 # RUN: tilefoundry analyze %s:RootWithTarget %t.stated.json --memory --json
 # RUN: json_facts %t.root.json --key /functions/0/function_records > %t.root.facts

@@ -1,4 +1,4 @@
-# RUN: not verify %s:BinaryRefusesSmemOperand0 2>&1 | filecheck %s --check-prefix=REFUSED0
+# RUN: not as_script %s:BinaryRefusesSmemOperand0 2>&1 | filecheck %s --check-prefix=REFUSED0
 
 # REFUSED0: {{^}}VerifyError:
 # REFUSED0: {{lhs: smem does not match rmem}}

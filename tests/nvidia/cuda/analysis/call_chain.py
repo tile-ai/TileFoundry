@@ -1,8 +1,7 @@
 # RUN: tilefoundry analyze %s:CallChain %t.analysis1.json --compute-cost --memory --roofline --performance --json
 # RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=CASE0 --match-full-lines
 # RUN: tilefoundry autodiff %s:CallChain %t.py --wrt x,w
-# RUN: as_script %t.py:CallChainForward %t.py:CallChainBackward > %t.reprinted.py
-# RUN: diff %t.py %t.reprinted.py
+# RUN: roundtrip %t.py:CallChainForward %t.py:CallChainBackward
 # RUN: gradients %s:CallChain %t.py:CallChainForward %t.py:CallChainBackward --wrt x,w --rtol 0.0001 --atol 0.00001
 # RUN: roundtrip %t.py:CallChainForward
 # RUN: tilefoundry analyze %t.py:CallChainForward %t.analysis2.json --compute-cost --memory --roofline --performance --json

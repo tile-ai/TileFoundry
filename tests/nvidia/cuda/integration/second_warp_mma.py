@@ -1,4 +1,5 @@
 # REQUIRES: sm89
+# RUN: roundtrip %s:SecondWarpMma
 # RUN: execute %s:SecondWarpMma %s:ReferenceSecondWarpMma
 
 """The SM80 warp MMA of ``schedule/hir/sm80_mma_ldmatrix.py``, for an sm_89 card.

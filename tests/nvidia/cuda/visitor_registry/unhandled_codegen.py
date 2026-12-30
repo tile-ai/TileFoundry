@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:Unhandled
 # RUN: not emit %s:Unhandled 2>&1 | filecheck %s
 # CHECK: no codegen handler for SoftMax on cuda.Target
 

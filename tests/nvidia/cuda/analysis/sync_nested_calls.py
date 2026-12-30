@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:Plain
 # RUN: tilefoundry schedule finalize %s:Plain %t.finalized1.py
 # RUN: filecheck %s --check-prefix=SYNC0 --input-file %t.finalized1.py
 # RUN: tilefoundry schedule finalize %s:Staged %t.finalized2.py

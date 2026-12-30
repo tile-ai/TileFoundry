@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:SplitFieldTypes
 # RUN: evaluate %s:SplitFieldTypes %s:SplitFieldReference
 # RUN: tilefoundry analyze %s:TestSplitRebuildsResultLayouts0 | filecheck %s --check-prefix=LAYOUT0
 # RUN: tilefoundry analyze %s:TestSplitRebuildsResultLayouts1 | filecheck %s --check-prefix=LAYOUT1

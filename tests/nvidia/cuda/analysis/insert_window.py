@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:SplitAxis
 # RUN: tilefoundry analyze %s:SplitAxis %t.split.json --memory --json
 # RUN: json_facts %t.split.json --key /functions/0/calls/2/memory | filecheck %s --check-prefix=SPLIT --match-full-lines
 # RUN: tilefoundry analyze %s:NestedThreads %t.nested.json --memory --topology thread --json

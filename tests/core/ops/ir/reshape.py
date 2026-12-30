@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:ReshapeReshardKeepsSplitUnaliased
 # RUN: tilefoundry analyze %s:ReshapeReshardKeepsSplitUnaliased | filecheck %s --check-prefix=UNALIASED
 # RUN: tilefoundry analyze %s:BroadcastReshapeReshardCommute | filecheck %s --check-prefix=COMMUTE
 

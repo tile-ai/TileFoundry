@@ -1,4 +1,4 @@
-# RUN: verify %s:Device
+# RUN: roundtrip %s:Device
 # RUN: roundtrip %s:Device | filecheck %s
 
 # CHECK-DAG: T.sync(thread)

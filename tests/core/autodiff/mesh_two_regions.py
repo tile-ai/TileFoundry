@@ -2,8 +2,7 @@
 # RUN: tilefoundry autodiff %s:MeshTwoRegions %t.case32.py --wrt x,w
 # RUN: roundtrip %t.case32.py:MeshTwoRegionsForward
 # RUN: roundtrip %t.case32.py:MeshTwoRegionsBackward
-# RUN: as_script %t.case32.py:MeshTwoRegionsForward %t.case32.py:MeshTwoRegionsBackward > %t.printed
-# RUN: diff %t.case32.py %t.printed
+# RUN: roundtrip %t.case32.py:MeshTwoRegionsForward %t.case32.py:MeshTwoRegionsBackward
 
 """Two Mesh regions that both read x and w: their gradients are added inside the mesh."""
 

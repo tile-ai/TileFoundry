@@ -1,4 +1,5 @@
-# RUN: execute %s:CopySwizzledSmemRmem %s:Reference --reload
+# RUN: roundtrip %s:CopySwizzledSmemRmem
+# RUN: execute %s:CopySwizzledSmemRmem %s:Reference
 
 """Scheduled swizzled SMEM <-> sharded RMEM copies, verified against TMA."""
 

@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:_MissingCalleeDimension
 # RUN: not tilefoundry check %s:_MissingCalleeDimension --dim call_m=4 --device cpu --inputs random --out output --fn nan_inf 2>&1 | filecheck %s
 
 # CHECK: error: 'pick' selects a variant on 'call_n', which was not given a size

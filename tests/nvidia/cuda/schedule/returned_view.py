@@ -1,14 +1,14 @@
 # RUN: roundtrip %s:Gmem --prepare lower > %t.gmem.py
-# RUN: verify %t.gmem.py
+# RUN: roundtrip %t.gmem.py
 # RUN: filecheck %s --input-file %t.gmem.py --check-prefix=SINGLE --match-full-lines
 # RUN: roundtrip %s:Smem --prepare lower > %t.smem.py
-# RUN: verify %t.smem.py
+# RUN: roundtrip %t.smem.py
 # RUN: filecheck %s --input-file %t.smem.py --check-prefix=SINGLE --match-full-lines
 # RUN: roundtrip %s:GmemChain --prepare lower > %t.gmem-chain.py
-# RUN: verify %t.gmem-chain.py
+# RUN: roundtrip %t.gmem-chain.py
 # RUN: filecheck %s --input-file %t.gmem-chain.py --check-prefix=CHAIN --match-full-lines
 # RUN: roundtrip %s:SmemChain --prepare lower > %t.smem-chain.py
-# RUN: verify %t.smem-chain.py
+# RUN: roundtrip %t.smem-chain.py
 # RUN: filecheck %s --input-file %t.smem-chain.py --check-prefix=CHAIN --match-full-lines
 
 # SINGLE-NOT: {{.*}}T.copy({{.*}}

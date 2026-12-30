@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:ReversedWindow
 # RUN: tilefoundry analyze %s:ReversedWindow | filecheck %s --check-prefix=REVERSED
 # RUN: tilefoundry analyze %s:UnboundAxis | filecheck %s --check-prefix=UNBOUND
 # RUN: tilefoundry analyze %s:ScaledStride | filecheck %s --check-prefix=STEP

@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:TiledQKVProjection
 # RUN: tilefoundry analyze %s:TiledQKVProjection %t.qkv.json --memory --json
 # RUN: json_facts %t.qkv.json | filecheck %s --check-prefix=QKV --match-full-lines
 

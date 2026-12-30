@@ -1,5 +1,5 @@
-# RUN: as_script %s | filecheck %s --check-prefix=PRINT
-# RUN: verify %s
+# RUN: roundtrip %s | filecheck %s --check-prefix=PRINT
+# RUN: roundtrip %s
 # RUN: emit %s | filecheck %s --check-prefix=EMIT
 # PRINT-COUNT-1000: T.alloc_tensor(
 # PRINT-NOT: T.alloc_tensor(

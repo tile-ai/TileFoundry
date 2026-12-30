@@ -1,4 +1,5 @@
 # REQUIRES: sm89
+# RUN: roundtrip %s:SixRows
 # RUN: execute %s:SixRows %s:Reference --writes out
 # RUN: execute %s:PartRow %s:PartRowReference --writes out
 # RUN: execute %s:SixRowsAda %s:Reference --writes out

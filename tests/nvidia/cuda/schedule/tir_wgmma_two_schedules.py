@@ -1,5 +1,5 @@
 # RUN: canonical %s
-# RUN: verify %s
+# RUN: roundtrip %s
 
 from __future__ import annotations
 

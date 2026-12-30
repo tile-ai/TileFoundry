@@ -1,9 +1,9 @@
-# RUN: not verify %s:PlainShapes 2>&1 | filecheck %s --check-prefix=SHAPE
-# RUN: not verify %s:RowsOntoLine 2>&1 | filecheck %s --check-prefix=SHAPE
-# RUN: not verify %s:LineOntoRows 2>&1 | filecheck %s --check-prefix=SHAPE
-# RUN: verify %s:HostSame
-# RUN: not verify %s:HostShape 2>&1 | filecheck %s --check-prefix=SHAPE
-# RUN: not verify %s:HostDtype 2>&1 | filecheck %s --check-prefix=DTYPE
+# RUN: not as_script %s:PlainShapes 2>&1 | filecheck %s --check-prefix=SHAPE
+# RUN: not as_script %s:RowsOntoLine 2>&1 | filecheck %s --check-prefix=SHAPE
+# RUN: not as_script %s:LineOntoRows 2>&1 | filecheck %s --check-prefix=SHAPE
+# RUN: roundtrip %s:HostSame
+# RUN: not as_script %s:HostShape 2>&1 | filecheck %s --check-prefix=SHAPE
+# RUN: not as_script %s:HostDtype 2>&1 | filecheck %s --check-prefix=DTYPE
 # SHAPE: {{^}}VerifyError:
 # SHAPE: reads src.shape = dst.shape
 # DTYPE: {{^}}VerifyError:

@@ -1,5 +1,5 @@
-# RUN: not verify %s:BranchValue 2>&1 | filecheck %s
-# RUN: not verify %s:BranchAllocation 2>&1 | filecheck %s
+# RUN: not as_script %s:BranchValue 2>&1 | filecheck %s
+# RUN: not as_script %s:BranchAllocation 2>&1 | filecheck %s
 
 # CHECK: {{^}}VerifyError: Var: local is used outside the scope that binds it{{$}}
 

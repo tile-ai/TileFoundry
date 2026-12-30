@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:WgmmaDivergent
 # RUN: not tilefoundry schedule finalize %s:WgmmaDivergent %t.finalized1.py 2>&1 | filecheck %s --check-prefix=SYNC0
 
 # SYNC0: collective step is needed inside loop '_j'

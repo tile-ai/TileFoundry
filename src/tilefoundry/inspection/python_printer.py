@@ -659,6 +659,20 @@ def emit_def(
             return window
         return None
 
+    scalar_inductions = set()
+    for node in order:
+        if not isinstance(node, expr.Call) or not isinstance(node.target, tensor.Slice):
+            continue
+        for start, size, stride in zip(node.args[1].elements, node.target.sizes, node.target.strides):
+            if expr.is_dim_op_call(start) and moved_window(start, size, stride) is None:
+                scalar_inductions.update(
+                    id(capture_root(operand, param_alias))
+                    for operand in iter_exprs(start)
+                    if isinstance(operand, expr.Var)
+                )
+    for key in scalar_inductions:
+        tile_window_steps.pop(key, None)
+
     slice_indices = partial(
         slice_arithmetic_indices,
         moved_window=moved_window,
@@ -759,7 +773,7 @@ def emit_def(
     if isinstance(return_type, types.TensorType) or fn.body is None or fn.specializations or return_type == types.TupleType.Void:
         with printer.type_surface(indent=indent):
             arrow = " -> " + printer.visit(return_type, ctx)
-    elif return_type == types.TupleType.Void or not isinstance(return_type, types.TupleType):
+    elif not isinstance(return_type, types.TupleType):
         arrow = " -> None"
 
     lines.append(f"def {def_name}(")

@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:_RuntimeMatMul
 # RUN: not tilefoundry analyze %s:_RuntimeMatMul --compute-cost 2>&1 | filecheck %s --check-prefix=RUNTIME
 # RUN: not tilefoundry analyze %s:_RuntimeConv --compute-cost 2>&1 | filecheck %s --check-prefix=RUNTIME
 # RUN: not tilefoundry analyze %s:_RuntimeRMSNorm --compute-cost 2>&1 | filecheck %s --check-prefix=RUNTIME

@@ -6,11 +6,7 @@
 # RUN: execute %s:ResetPastFloat %s:FirstFourRows
 # RUN: not tilefoundry schedule finalize %s:DoubleTwice %t.refused.py 2>&1 | filecheck %s
 # RUN: tilefoundry schedule finalize %s:CountDown %t.first.py
-# RUN: verify %t.first.py
-# RUN: as_script %t.first.py:CountDown > %t.second.py
-# RUN: as_script %t.second.py:CountDown > %t.third.py
-# RUN: diff %t.second.py %t.third.py
-# RUN: diff %t.first.py %t.second.py
+# RUN: roundtrip %t.first.py:CountDown
 # CHECK: cannot carry the f32 scalar 'scale'
 # CHECK: at {{.*}}loop_scalars.py:[[# @LINE + 138]]
 

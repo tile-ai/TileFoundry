@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:PartialSumQPasses
 # RUN: not as_script %s:MismatchedHeadDims 2>&1 | filecheck %s --check-prefix=ERROR0
 # RUN: not as_script %s:MismatchedRanks 2>&1 | filecheck %s --check-prefix=ERROR1
 # RUN: not as_script %s:OddHeadDim 2>&1 | filecheck %s --check-prefix=ERROR2

@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:Stack
 # RUN: not tilefoundry autodiff %s:Stack --wrt x --recompute Stack.blocks.0.inner:h 2>&1 | filecheck %s --check-prefix=REFUSED23
 # RUN: not tilefoundry autodiff %s:Stack --wrt x --recompute Block.inner:h 2>&1 | filecheck %s --check-prefix=REFUSED24
 

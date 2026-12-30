@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:ExpIsSpecialFunctionWork
 # RUN: tilefoundry analyze %s:ExpIsSpecialFunctionWork %t.0.json --compute-cost --memory --json
 # RUN: json_facts %t.0.json | filecheck %s --check-prefix=COST0 --match-full-lines
 # RUN: tilefoundry analyze %s:NegOverRealsIsFloatingPointWork %t.1.json --compute-cost --memory --json

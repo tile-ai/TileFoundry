@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:_LocalProgram.main
 # RUN: tilefoundry analyze %s:_LocalProgram.main %t.main.json --compute-cost --memory --json
 # RUN: json_facts %t.main.json | filecheck %s --check-prefix=STATIC --match-full-lines
 # RUN: json_facts %t.main.json --key /source | filecheck %s --check-prefix=STATIC-TYPE

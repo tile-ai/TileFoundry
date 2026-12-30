@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:CudaFp8RegisterLhsReadsLikeRs
 # RUN: tilefoundry analyze %s:CudaFp8RegisterLhsReadsLikeRs | filecheck %s --check-prefix=TYPE0
 # RUN: tilefoundry analyze %s:CudaFp8RegistersReadThroughTheSm89Atom | filecheck %s --check-prefix=TYPE1
 # RUN: tilefoundry analyze %s:CudaLogicalOperandsKeepTheNeutralRule | filecheck %s --check-prefix=TYPE2

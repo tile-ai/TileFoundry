@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:AmbiguousHIRHost
 # RUN: not build %s:AmbiguousHIRHost 2>&1 | filecheck %s
 
 # CHECK: LoweringError: {{.*}}host 'host' launches 2 HIR functions; expected exactly one

@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:RmsnormSeq2Module.rmsnorm_seq_2
 # RUN: tilefoundry analyze %s:RmsnormSeq2Module.rmsnorm_seq_2 %t.analysis1.json --compute-cost --memory --roofline --performance --json
 # RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=CASE0 --match-full-lines
 

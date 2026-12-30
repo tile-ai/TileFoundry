@@ -1,4 +1,4 @@
-# RUN: as_script %s:Kda | filecheck %s --check-prefix=SIGNATURE
+# RUN: roundtrip %s:Kda | filecheck %s --check-prefix=SIGNATURE
 # RUN: tilefoundry check %s:Kda.kda_attention --device cpu --inputs random --out output[0] --fn nan_inf --out output[1] --fn nan_inf --out output[2] --fn nan_inf --out output[3] --fn nan_inf --out output[4] --fn nan_inf | filecheck %s --check-prefix=FINITE
 # RUN: tilefoundry check %s:ReferenceTwin.short_conv --device cpu --inputs random --out output[0] --fn nan_inf --out output[1] --fn equal | filecheck %s --check-prefix=WINDOW
 # RUN: not tilefoundry check %s:ReferenceTwin.kda_attention --device cpu --inputs random --out output[0] --fn allclose --atol 1e-3 --rtol 0 --out output[1] --fn allclose --atol 1e-3 --rtol 0 --out output[2] --fn equal --out output[3] --fn equal --out output[4] --fn equal --json %t.state.json

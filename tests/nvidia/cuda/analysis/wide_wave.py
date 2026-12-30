@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:WideWave
 # RUN: tilefoundry analyze %s:WideWave %t.json --memory --roofline --json
 # RUN: json_facts %t.json | filecheck %s --match-full-lines
 # CHECK: $.functions[0].function_records.memory.footprint.buffers.x.gmem.logical = 2048

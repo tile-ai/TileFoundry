@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:OneCardRows
 # RUN: tilefoundry schedule finalize %s:OneCardRows %t.lowered.py
 # RUN: execute %t.lowered.py:OneCardRows %s:RowsReference --writes out
 # RUN: tilefoundry schedule finalize %s:CardColumns %t.columns.py

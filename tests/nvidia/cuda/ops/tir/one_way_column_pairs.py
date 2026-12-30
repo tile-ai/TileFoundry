@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:OneWay
 # RUN: execute %s:OneWay %s:Reference --writes out
 
 """A plain (4, 64) tile copied into a column-pair register shard, one way only."""

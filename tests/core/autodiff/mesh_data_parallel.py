@@ -2,8 +2,7 @@
 # RUN: tilefoundry autodiff %s:MeshDataParallel %t.case30.py --wrt x,w
 # RUN: roundtrip %t.case30.py:MeshDataParallelForward
 # RUN: roundtrip %t.case30.py:MeshDataParallelBackward
-# RUN: as_script %t.case30.py:MeshDataParallelForward %t.case30.py:MeshDataParallelBackward > %t.printed
-# RUN: diff %t.case30.py %t.printed
+# RUN: roundtrip %t.case30.py:MeshDataParallelForward %t.case30.py:MeshDataParallelBackward
 
 # CASE30: reshards[{{[0-9]+}}] = "(Partial(reduction='sum'),) -> (Broadcast(),)"
 """Data parallel with one Mesh region around the whole body: the backward opens the same mesh."""

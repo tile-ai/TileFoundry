@@ -1,4 +1,5 @@
 # REQUIRES: sm89
+# RUN: roundtrip %s:PaddedView
 # RUN: execute %s:PaddedView %s:Reference --writes b
 # RUN: execute %s:PaddedViewAda %s:Reference --writes b
 

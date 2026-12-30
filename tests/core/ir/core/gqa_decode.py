@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:GqaOnline
 # RUN: not tilefoundry analyze %s:GqaOnline --dim ctx_len=32.0 2>&1 | filecheck %s --check-prefix=INVALID_DIM
 
 # INVALID_DIM: tilefoundry: error: --dim ctx_len: every value must be an integer, got '32.0'

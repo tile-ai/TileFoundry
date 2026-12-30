@@ -1,6 +1,5 @@
-# RUN: verify %s:SyncSquare
-# RUN: canonical %s
 # RUN: roundtrip %s:SyncSquare
+# RUN: canonical %s
 
 from __future__ import annotations
 

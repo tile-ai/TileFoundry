@@ -1,4 +1,3 @@
-# RUN: verify %s:ParameterStage
 # RUN: roundtrip %s:ParameterStage
 
 

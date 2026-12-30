@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:ExplicitSharding
 # RUN: tilefoundry analyze %s:ExplicitSharding | filecheck %s --check-prefix=EXPLICIT
 # RUN: tilefoundry analyze %s:BroadcastFormal | filecheck %s --check-prefix=BROADCAST
 # RUN: tilefoundry analyze %s:SymbolicSignature --dim call_seq=13 | filecheck %s --check-prefix=SYMBOLIC

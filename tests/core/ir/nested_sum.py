@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:Reference
 # RUN: evaluate %s:Reference %s:NestedSum --rtol 1e-5 --atol 0.0001
 
 """Loops over ``range`` with a start and step, nested, and bounded by dim expressions."""

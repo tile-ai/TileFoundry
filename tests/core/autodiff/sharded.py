@@ -42,8 +42,7 @@
 # RUN: tilefoundry autodiff %s:Layer %t.case55.py --wrt x,w
 # RUN: roundtrip %t.case55.py:LayerForward
 # RUN: roundtrip %t.case55.py:LayerBackward
-# RUN: as_script %t.case55.py:LayerForward %t.case55.py:LayerBackward > %t.printed
-# RUN: diff %t.case55.py %t.printed
+# RUN: roundtrip %t.case55.py:LayerForward %t.case55.py:LayerBackward
 # RUN: not tilefoundry autodiff %s --wrt w --recompute Nope.forward:full 2>&1 | filecheck %s --check-prefix=REFUSED12
 # RUN: not tilefoundry autodiff %s --wrt w --recompute Layer.nope:full 2>&1 | filecheck %s --check-prefix=REFUSED13
 # RUN: not tilefoundry autodiff %s --wrt w --recompute Layer.forward:nope 2>&1 | filecheck %s --check-prefix=REFUSED14

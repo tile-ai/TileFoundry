@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:ReduceTiers
 # RUN: execute %s:ReduceTiers %s:Reference --writes out_plain,out_warp,out_cta,out_cross
 
 """Every reduce tier in one kernel, each forced there by its layouts alone."""

@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:MixedUnits
 # RUN: build %s:MixedUnits
 
 """A WGMMA unit followed by an ordinary unit in the same CUDA project."""

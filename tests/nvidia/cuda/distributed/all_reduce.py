@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:AllReduce
 # RUN: execute %s:AllReduce %s:Reference --writes out,buf,flag
 
 """A kernel adds the tensors of two cards, and each card gets the sum.

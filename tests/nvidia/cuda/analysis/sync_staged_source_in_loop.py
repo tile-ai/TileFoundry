@@ -1,4 +1,5 @@
 # REQUIRES: sm89
+# RUN: roundtrip %s:SourceInLoop
 # RUN: tilefoundry schedule finalize %s:SourceInLoop %t.finalized1.py
 # RUN: filecheck %s --check-prefix=SYNC5 --strict-whitespace --match-full-lines --input-file %t.finalized1.py
 

@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:GatherMatMul
 # RUN: execute %s:GatherMatMul %s:Reference --writes c,buf,flag --rtol 1e-5
 
 """A kernel multiplies the rows that two cards hold, and each card gets the full product.

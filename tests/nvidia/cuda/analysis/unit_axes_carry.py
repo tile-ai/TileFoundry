@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:UnitAxesCarry
 # RUN: tilefoundry analyze %s | filecheck %s
 
 # CHECK: ) -> Tensor[(1, 1, 64), "f32",

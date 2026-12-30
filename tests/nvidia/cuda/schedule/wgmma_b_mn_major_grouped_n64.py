@@ -8,7 +8,7 @@
 
 # RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=SCHEDULE --match-full-lines
 # RUN: tilefoundry schedule finalize %s:GroupedMnMajorB %t.lowered.py
-# RUN: verify %t.lowered.py
+# RUN: roundtrip %t.lowered.py
 # RUN: filecheck %s --input-file %t.lowered.py --check-prefix=SLOTS
 
 # SLOTS: [[LHS:[a-zA-Z_][a-zA-Z_0-9]*]] = T.tensor_view(
@@ -34,7 +34,13 @@
 # SYNC0:            with Mesh(
 # SYNC0:                ("thread",), layout=(2, 4, 8, 4), names=("group", "warp", "lane8", "lane4")
 # SYNC0:            ) as [[MESH0:[a-zA-Z_][a-zA-Z0-9_]*]]:
-# SYNC0:                [[ACC:[a-zA-Z_][a-zA-Z0-9_]*]] = T.tensor_view({{\n[^\n]*\n}}                    layout={{.*}} @ {[[MESH0]].group @ V()},
+# SYNC0:                rhs_pointer = T.ptr_of({{.*}})
+# SYNC0-NEXT:                [[ACC:[a-zA-Z_][a-zA-Z0-9_]*]] = T.tensor_view({{.*}}
+# SYNC0-NEXT:                    acc_pointer,
+# SYNC0-NEXT:                    layout=ShardLayout(
+# SYNC0-NEXT:                    layout=Layout((4, 2, 8, 8, 4, 2), (16, 8, 1, 512, 128, 64)),
+# SYNC0-NEXT:                    attrs=(V(), S(0), S(2), S(4)),
+# SYNC0-NEXT:                    mesh=[[MESH0]],
 # SYNC0:                T.tiled_mma({{.*}}
 # SYNC0-NEXT:                    [[ACC]],
 

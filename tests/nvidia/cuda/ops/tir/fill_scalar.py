@@ -1,4 +1,5 @@
 # REQUIRES: sm89
+# RUN: roundtrip %s:FillFromParameter
 # RUN: execute %s:FillFromParameter %s:Reference --writes out
 # RUN: execute %s:FillFromParameterAda %s:Reference --writes out
 

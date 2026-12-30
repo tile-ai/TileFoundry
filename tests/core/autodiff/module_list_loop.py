@@ -1,27 +1,28 @@
+# RUN: roundtrip %s:Stack
 # RUN: gradients %s:Stack --wrt x,ws --details | filecheck %s --check-prefix=CASE34 --match-full-lines
 # RUN: tilefoundry autodiff %s:Stack %t.case34.py --wrt x,ws
-# RUN: as_script %t.case34.py:StackForward
-# RUN: as_script %t.case34.py:StackBackward
+# RUN: roundtrip %t.case34.py:StackForward
+# RUN: roundtrip %t.case34.py:StackBackward
 # RUN: gradients %s:Stack --wrt x,ws --recompute Layer,Stack.layers.0:None,Stack.layers.2:None,Stack.layers.2:None --details | filecheck %s --check-prefix=CASE35 --match-full-lines
 # RUN: tilefoundry autodiff %s:Stack %t.case35.py --wrt x,ws --recompute Layer --recompute Stack.layers.0:None --recompute Stack.layers.2:None --recompute Stack.layers.2:None
-# RUN: as_script %t.case35.py:StackForward
-# RUN: as_script %t.case35.py:StackBackward
+# RUN: roundtrip %t.case35.py:StackForward
+# RUN: roundtrip %t.case35.py:StackBackward
 # RUN: gradients %s:Stack --wrt x,ws --recompute Stack.layers.0,Stack.layers.1,Stack.layers.2 --details | filecheck %s --check-prefix=CASE36 --match-full-lines
 # RUN: tilefoundry autodiff %s:Stack %t.case36.py --wrt x,ws --recompute Stack.layers.0 --recompute Stack.layers.1 --recompute Stack.layers.2
-# RUN: as_script %t.case36.py:StackForward
-# RUN: as_script %t.case36.py:StackBackward
+# RUN: roundtrip %t.case36.py:StackForward
+# RUN: roundtrip %t.case36.py:StackBackward
 # RUN: gradients %s:Stack --wrt x,ws --recompute Stack.layers.1:h,Stack.layers.2:h --details | filecheck %s --check-prefix=CASE37 --match-full-lines
 # RUN: tilefoundry autodiff %s:Stack %t.case37.py --wrt x,ws --recompute Stack.layers.1:h --recompute Stack.layers.2:h
-# RUN: as_script %t.case37.py:StackForward
-# RUN: as_script %t.case37.py:StackBackward
+# RUN: roundtrip %t.case37.py:StackForward
+# RUN: roundtrip %t.case37.py:StackBackward
 # RUN: gradients %s:Stack --wrt x,ws --recompute Stack.layers.1:h --details | filecheck %s --check-prefix=CASE38 --match-full-lines
 # RUN: tilefoundry autodiff %s:Stack %t.case38.py --wrt x,ws --recompute Stack.layers.1:h
-# RUN: as_script %t.case38.py:StackForward
-# RUN: as_script %t.case38.py:StackBackward
+# RUN: roundtrip %t.case38.py:StackForward
+# RUN: roundtrip %t.case38.py:StackBackward
 # RUN: gradients %s:Stack --wrt x,ws --recompute Stack.layers.1 --details | filecheck %s --check-prefix=CASE39 --match-full-lines
 # RUN: tilefoundry autodiff %s:Stack %t.case39.py --wrt x,ws --recompute Stack.layers.1
-# RUN: as_script %t.case39.py:StackForward
-# RUN: as_script %t.case39.py:StackBackward
+# RUN: roundtrip %t.case39.py:StackForward
+# RUN: roundtrip %t.case39.py:StackBackward
 
 # CASE34: loops = 1
 # CASE34: saved keys = ["h", "layers.*.saved[0]", "layers.*.saved[1]", "v4", "ws"]

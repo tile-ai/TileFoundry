@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:KvCacheAppend
 # RUN: tilefoundry analyze %s:KvCacheAppend %t.kv.json --compute-cost --memory --topology cta --json
 # RUN: json_facts %t.kv.json | filecheck %s --check-prefix=KV --match-full-lines
 

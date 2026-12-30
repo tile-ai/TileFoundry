@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:CastLoopIndex
 # RUN: tilefoundry schedule finalize %s:CastLoopIndex %t.CastLoopIndex.py
 # RUN: execute %t.CastLoopIndex.py:CastLoopIndex %s:ReferenceLoop --writes out
 # RUN: tilefoundry schedule finalize %s:CastMeshCoordinate %t.CastMeshCoordinate.py

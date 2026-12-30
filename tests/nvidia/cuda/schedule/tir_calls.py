@@ -1,8 +1,8 @@
-# RUN: not verify %s:Count 2>&1 | filecheck %s --check-prefix=COUNT
-# RUN: not verify %s:Typed 2>&1 | filecheck %s --check-prefix=TYPE
-# RUN: not verify %s:DeviceLaunch 2>&1 | filecheck %s --check-prefix=DEVICE
-# RUN: not verify %s:SharedLaunch 2>&1 | filecheck %s --check-prefix=SHARED
-# RUN: not verify %s:NonintegerSlot 2>&1 | filecheck %s --check-prefix=INDEX
+# RUN: not as_script %s:Count 2>&1 | filecheck %s --check-prefix=COUNT
+# RUN: not as_script %s:Typed 2>&1 | filecheck %s --check-prefix=TYPE
+# RUN: not as_script %s:DeviceLaunch 2>&1 | filecheck %s --check-prefix=DEVICE
+# RUN: not as_script %s:SharedLaunch 2>&1 | filecheck %s --check-prefix=SHARED
+# RUN: not roundtrip %s:NonintegerSlot 2>&1 | filecheck %s --check-prefix=INDEX
 # COUNT: arg count
 # TYPE: arg[0] type
 # DEVICE: a launch must be in a CPU function

@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:Mod.leaf
 # RUN: tilefoundry check %s:Mod.leaf --device cpu --inputs random --weights random --out output --fn nan_inf | filecheck %s --check-prefix=LAZY
 # RUN: tilefoundry check %s:Small.leaf --inputs random --out output --fn nan_inf | filecheck %s --check-prefix=LAZY
 # RUN: not tilefoundry check %s:Small --inputs random --out output --fn nan_inf 2>&1 | filecheck %s --check-prefix=MISSING

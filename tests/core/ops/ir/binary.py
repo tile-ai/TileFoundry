@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:TestBroadcastFallbackKeepsShardMismatch0
 # RUN: tilefoundry analyze %s:TestBroadcastFallbackKeepsShardMismatch0 | filecheck %s --check-prefix=LAYOUT0
 # RUN: tilefoundry analyze %s:TestLowerRankSplitRightAligns0 | filecheck %s --check-prefix=LAYOUT2
 # RUN: tilefoundry analyze %s:TestLowerRankSplitRightAligns1 | filecheck %s --check-prefix=LAYOUT3

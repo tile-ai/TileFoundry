@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:InplaceOutputUpdate
 # RUN: tilefoundry analyze %s %t.analysis1.json --memory --json
 # RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=ALIASES --match-full-lines
 # RUN: json_facts %t.analysis1.json --key /source | filecheck %s --check-prefix=ALIASES_SOURCE

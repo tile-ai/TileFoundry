@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:SameStorageDynamicBareAxisSharedEngine
 # RUN: tilefoundry analyze %s:SameStorageDynamicBareAxisSharedEngine --dim seq_len=3 | filecheck %s --check-prefix=TYPE2
 
 # TYPE2: result =
