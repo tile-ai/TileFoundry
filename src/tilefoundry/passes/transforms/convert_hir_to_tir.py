@@ -130,6 +130,20 @@ def tensor_view(pointer, type_: types.TensorType, **attrs) -> expr.Call:
     return expr.Call(view, (pointer,), type=type_)
 
 
+def leaf_layout(value):
+    """*value* unwrapped past any outer ``ShardLayout`` layers."""
+    while isinstance(value, types.ShardLayout):
+        value = value.layout
+    return value
+
+
+def with_leaf_layout(wrapper, leaf):
+    """*wrapper* with its innermost non-``ShardLayout`` replaced by *leaf*."""
+    if isinstance(wrapper, types.ShardLayout):
+        return replace(wrapper, layout=with_leaf_layout(wrapper.layout, leaf))
+    return leaf
+
+
 def addresses(shape, layout):
     """The isl map from coordinates of *shape* to addresses of *layout*."""
     flat = types.flatten(types.plain_layout(layout))
@@ -1140,27 +1154,33 @@ class StoragePlan:
             pointer = expr.Constant(target, type=types.PointerType(desired.dtype, desired.storage))
             return tensor_view(pointer, desired, dtype=desired.dtype.name, storage=desired.storage)
 
+        layout = leaf_layout(target.type.layout)
         relation = address.relation
         if relation.is_identity() and tuple(desired.shape) == tuple(target.type.shape):
-            if not isinstance(desired.layout, types.ShardLayout):
-                layout = target.type.layout
-                desired = replace(
-                    desired, layout=layout.layout if isinstance(layout, types.ShardLayout) else layout
-                )
+            if isinstance(desired.layout, types.ShardLayout):
+                desired_leaf = leaf_layout(desired.layout)
+                if isinstance(layout, types.ComposedLayout) and isinstance(
+                    desired_leaf, types.ComposedLayout
+                ):
+                    desired = replace(
+                        desired,
+                        layout=with_leaf_layout(
+                            desired.layout, replace(desired_leaf, offset=layout.offset)
+                        ),
+                    )
+            else:
+                desired = replace(desired, layout=layout)
             zeros = tuple(ir_dim.i64_const(0) for _ in target.type.shape)
             return View(
                 target, zeros, tuple(target.type.shape), desired, "value", whole_tensor=True
             )
-        layout = (
-            target.type.layout.layout
-            if isinstance(target.type.layout, types.ShardLayout)
-            else target.type.layout
-        )
-        if unknown := ir_dim.var_names(layout):
+        base_layout = replace(layout, offset=0) if isinstance(layout, types.ComposedLayout) else layout
+        if unknown := ir_dim.var_names(base_layout):
             raise LoweringError(
                 f"the address of a window needs a value for {', '.join(unknown)}; give it with --dim"
             )
-        placed = relation.apply_range(addresses(tuple(target.type.shape), layout))
+        base_addresses = addresses(tuple(target.type.shape), base_layout)
+        placed = relation.apply_range(base_addresses)
         try:
             affine = utils.as_multi_aff(placed).get_at(0)
             if isinstance(layout, types.ComposedLayout) and any(
@@ -1191,18 +1211,17 @@ class StoragePlan:
         )
         starts = tuple(ir_dim.i64_const(start) if isinstance(start, int) else start for start in starts)
         whole = all(expr.static_dim_value(start) == 0 for start in starts)
+        origin_range = origin.apply_range(base_addresses).range()
+        offset_map = isl.map.from_domain_and_range(relation.domain(), origin_range)
         if isinstance(layout, types.ComposedLayout):
-            candidate = desired.layout
+            candidate = leaf_layout(desired.layout)
             if isinstance(candidate, types.ComposedLayout) or whole:
-                if not isinstance(candidate, types.ComposedLayout):
-                    candidate = replace(layout, outer=types.Layout(tuple(desired.shape), strides))
-                if strides is not None and not affine.dim(isl.dim_type.PARAM):
+                if strides is not None:
                     candidate = replace(
-                        layout,
-                        offset=int(affine.get_constant_val().num_si()),
+                        base_layout,
                         outer=types.Layout(tuple(desired.shape), strides),
                     )
-                elif strides is None:
+                else:
                     linear = relation.apply_range(
                         addresses(
                             tuple(target.type.shape),
@@ -1217,39 +1236,36 @@ class StoragePlan:
                         int(linear.get_coefficient_val(isl.dim_type.IN, axis).num_si())
                         for axis in range(len(desired.shape))
                     )
-                    offset = (
-                        utils.as_multi_aff(
-                            origin.apply_range(addresses(tuple(target.type.shape), layout))
-                        )
-                        .get_at(0)
-                        .get_constant_val()
-                        .num_si()
-                    )
                     candidate = replace(
-                        layout,
+                        base_layout,
                         outer=layout_algebra.composition(
-                            layout.outer, types.Layout(tuple(desired.shape), steps), major="row"
+                            base_layout.outer, types.Layout(tuple(desired.shape), steps), major="row"
                         ),
-                        offset=int(offset),
                     )
                 candidate = types.normalize_layout(candidate)
-                declared = addresses(tuple(desired.shape), candidate).intersect_domain(
-                    relation.domain()
+                declared = (
+                    addresses(tuple(desired.shape), candidate)
+                    .flat_range_product(offset_map)
+                    .apply_range(isl.map("{ [a, b] -> [a + b] }"))
+                    .intersect_domain(relation.domain())
                 )
                 if candidate.inner != layout.inner or not declared.is_equal(placed):
                     raise LoweringError(f"composed view does not preserve exact address {relation}")
-                desired = replace(desired, layout=candidate)
+                delta = ir_dim.isl_to_dimension(
+                    origin_range.dim_min(0).gist_params(origin_range.params()),
+                    parameters,
+                )
+                candidate = ir_dim.canonicalize_dims(
+                    replace(candidate, offset=services.simplify_dim("add", (layout.offset, delta)))
+                )
+                desired = replace(desired, layout=with_leaf_layout(desired.layout, candidate))
                 whole = True
                 starts = tuple(ir_dim.i64_const(0) for _ in starts)
             else:
                 desired = self.window(target, desired, starts)[1]
         else:
-            offset = isl.map.from_domain_and_range(
-                relation.domain(),
-                origin.apply_range(addresses(tuple(target.type.shape), layout)).range(),
-            )
             declared = addresses(tuple(desired.shape), types.Layout(tuple(desired.shape), strides))
-            declared = declared.flat_range_product(offset).apply_range(
+            declared = declared.flat_range_product(offset_map).apply_range(
                 isl.map("{ [a, b] -> [a + b] }")
             )
             if not declared.is_equal(placed):
