@@ -20,6 +20,7 @@
 # RUN: execute %s:NonzeroF16
 # RUN: roundtrip %s:NonzeroF32 --prepare lower
 # RUN: roundtrip %s:NonzeroI32 --prepare lower
+# RUN: execute %s:NonzeroI32
 
 """Materialize a register FullLike consumed by Where and a copy."""
 from tilefoundry.dsl import *
@@ -60,4 +61,4 @@ def nonzero_full_like(dtype, value):
 NonzeroBF16 = nonzero_full_like("bf16", 1.5)
 NonzeroF16 = nonzero_full_like("f16", 0.1)
 NonzeroF32 = nonzero_full_like("f32", 1)
-NonzeroI32 = nonzero_full_like("i32", -2.0)
+NonzeroI32 = nonzero_full_like("i32", -1.5)
