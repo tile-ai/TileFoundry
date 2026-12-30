@@ -165,7 +165,7 @@ class EmitContext:
   `// TODO: <name>` line, so a scaffolded kernel can be edited there.
 - Target-specific methods own structural emission. `LauncherEmitter` writes
   the C ABI declaration. The device launcher emitter uses the same parameter
-  list for the definition, including the unit ids and launch geometry.
+  list for the definition, including the launch geometry.
 - The emitter looks up Op handlers using the concrete Target and Op classes.
   [visitor-registry §6](./visitor-registry.md#6-instance-3--codegen) owns dispatch.
 - `CppEmitter` writes a `For` index as an
@@ -371,7 +371,7 @@ class CallableSignature:
     name: str
     params: tuple[TensorSignature, ...] = ()
     output_count: int = 0
-    leading: tuple[UnitIdSignature, ...] = ()
+    unit_ids: tuple[UnitIdSignature, ...] = ()
 ```
 
 - constraints:
@@ -385,7 +385,7 @@ class CallableSignature:
   - A `TensorSignature` retains its IR `TensorType`. Source emitters read
     the `DimVar` axes directly from each parameter's type and pass those
     extents beside the pointer in the launcher ABI.
-  - A mode that a mesh axis of a topology in `leading` splits can have a `DimVar` stride. The
+  - A mode that a mesh axis of a topology in `unit_ids` splits can have a `DimVar` stride. The
     Tensor argument carries the value. After the axes of its shape, it has one axis of extent one
     for each such mesh axis, in mesh axis order, and its stride is the value. Source emitters pass
     the value beside the pointer, as they pass an extent.
@@ -407,9 +407,7 @@ class CallableSignature:
     first DFS call path ([core-ir §1](./core-ir.md#1-module)). A variant is a branch
     of its prototype's kernel and has no symbol. Targets MAY append target-owned
     suffixes to a symbol root but MUST NOT build paths.
-  - parameters codegen inserts (`tilefoundry_placement`,
-    `tilefoundry_<topology>_unit_id`) and unit-owned state MUST carry the
-    `tilefoundry_` prefix. Their spellings belong to their respective targets.
+  - names codegen inserts and unit-owned state MUST carry the `tilefoundry_` prefix. Their spellings belong to their respective targets.
   - host wrappers use `export_name` registration names, registering
     through `Function::SetGlobal` with override enabled.
   - User parameter names are used verbatim. They MUST be C identifiers. They
@@ -418,26 +416,28 @@ class CallableSignature:
     view name (`<name>_tensor` or each dynamic `<name>_shape_<axis>`). Errors name
     the function path and parameter.
   - The loader combines the TVM FFI registration name with the
-    `LinkedFunction.signature` to obtain the runtime entry. Each leading
-    argument names the topology whose unit id the host reads from a
-    `Placement` ([shard §5](./shard.md#5-mesh)).
+    `LinkedFunction.signature` to obtain the runtime entry. Each entry of
+    `unit_ids` names a topology whose unit id the host reads from a `Placement`
+    ([shard §5](./shard.md#5-mesh)). Its `name` is the registration name of the
+    function that writes the id. `load` calls it. No launch carries an id.
 
 ```python
-def unit_id_params(
-    topologies: tuple[Topology, ...], target: Target
+def unit_id_signatures(
+    name: str, topologies: tuple[Topology, ...], target: Target
 ) -> tuple[UnitIdSignature, ...]:
-    """The ids a call has to carry for *target* to run a function of *topologies*."""
+    """The ids to load for *target* to run the kernel *name* of *topologies*."""
     ...
 
 ```
 
 - constraints:
-  - `unit_id_params` is the one place that asks which topology levels supply
+  - `unit_id_signatures` is the one place that asks which topology levels supply
     their own unit ids. These are the topology levels whose `TopologyFacts`
     entry is `from_target` ([target §1](./target.md#1-target)). The result keeps
     only the topology levels that the function's Module declares. A topology level
-    stated that way has no register that the device can read. Its id arrives
-    with the call.
+    stated that way has no register that the device can read. `load`
+    writes its id. The name of the function that writes it is the path of the
+    kernel's Module and `tilefoundry_<topology>_unit_id`.
 
 ## 5. Specialization dispatch
 

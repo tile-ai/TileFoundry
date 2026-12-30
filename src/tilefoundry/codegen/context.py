@@ -22,7 +22,7 @@ class EmitContext:
     """Write one function's C++ text.
 
     ``symbol`` is the root of its C++ names, ``module`` the Module that holds it, and
-    ``unit_ids`` the ids a call has to carry.
+    ``unit_ids`` the ids its kernels need loaded.
     """
 
     emitter: ExpressionVisitor

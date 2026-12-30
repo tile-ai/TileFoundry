@@ -99,8 +99,6 @@ class CompiledModule(Module):
 
     def load(self, resource: Resource, *, placement: "types.Placement | None" = None) -> None: ...
 
-    def unit_ids(self) -> tuple: ...
-
     def forward(self, *args): ...
 
     def alloc_outputs(self, args) -> tuple: ...
@@ -116,11 +114,12 @@ trailing params are outputs):
 - **Pre-alloc**: `len(args) == len(type.params)` — uses the provided output
   tensors and returns them. Any other argument count raises `TypeError`.
 - **Return**: single output → bare tensor; multiple outputs → `tuple`.
-- **Unit ids**: when `type.leading` is non-empty, the call passes the unit ids of those topologies
-  ahead of the arguments. It reads them from the `Placement` given to `load`. With no `Placement` the call raises `ValueError`.
+- **Unit ids**: when `type.unit_ids` is non-empty, `load` gives the unit ids of those topologies
+  in its `Placement` to the device. The target's `CompiledModule` does this. A call carries no unit id.
+  With no `Placement` the call raises `ValueError`.
 - **`ShardTensor`**: the call passes the piece that the `Placement` holds. The Tensor of the piece
   carries the distances to the other pieces ([codegen §4.4](./codegen.md#44-signatures)). The dtype, the shape, the
-  layout of the piece, and the split on each unit of `type.leading` MUST be equal to those of the
+  layout of the piece, and the split on each unit of `type.unit_ids` MUST be equal to those of the
   parameter. Else the call raises `ValueError`. A parameter whose type has a `DimVar` stride for such
   a split takes only a `ShardTensor`, also when it is an output.
 
@@ -132,10 +131,11 @@ bound by it.
 - **Create**: `create(target, linked)` loads the library of a `LinkedModule` and binds
   its first export. A Target whose entries need more state binds its own subclass.
 - **Export**: `export_library(path)` copies the shared library to `path` and writes
-  the entry's `CallableSignature` beside it. The signature is pickled to `<path>.pkl`.
-- **Reload**: `cls.from_library(path)` reads that signature and binds the entry as
-  the loader does ([§1.4](#14-runtimeloaderpy)). The caller picks the class; a
-  subclass's extra state comes from its own library.
+  the class of the module and the entry's `CallableSignature` beside it. Both are pickled
+  to `<path>.pkl`.
+- **Reload**: `CompiledModule.from_library(path)` reads that class and signature and binds the
+  entry as the loader does ([§1.4](#14-runtimeloaderpy)). A subclass's extra state comes from
+  its own library.
 
 ### 1.2 `runtime/function.py`
 
@@ -349,7 +349,7 @@ LinkedModule → load → CompiledModule (fully-loaded, public, callable runtime
 ([codegen §4.3](./codegen.md#43-linkedmodule)); the loader that turns it into a
 `CompiledModule` is owned here. The loader and `LinkedModule` are not public
 API; only `CompiledModule` (a `runtime.Module`) is. `load_linked_module` creates
-the `CompiledModule` that the target of the entry binds. It holds
+the `CompiledModule` that the target of the Module binds. It holds
 `from_library(linked.library_path, replace(entry.signature, name=entry.name))`,
 where `entry` is the first export, the `LinkedFunction` for `Module.entry`.
 The `name` and `entry` attributes are its registration name. Its `forward`

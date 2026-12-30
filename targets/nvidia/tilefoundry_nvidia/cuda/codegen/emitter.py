@@ -7,7 +7,6 @@ from tilefoundry.ir import core, expr, types
 
 from .abi import OBJECT_CPP, dtype_to_cpp
 from .context import Context
-from .launcher import PLACEMENT, PLACEMENT_CTYPE
 from .tir import memory, stmts
 
 
@@ -18,7 +17,7 @@ class CudaEmitter(codegen.CppEmitter):
         return Context(self, **state)
 
     def visit_PrimFunction(self, node: core.PrimFunction, ctx: Context) -> None:
-        declared = [f"{PLACEMENT_CTYPE} {PLACEMENT}"] if ctx.unit_ids else []
+        declared = []
         for param in node.params:
             if isinstance(param.type, types.ObjectType):
                 declared.append(f"const __grid_constant__ {OBJECT_CPP[param.type.kind]} {param.name}")
@@ -30,8 +29,6 @@ class CudaEmitter(codegen.CppEmitter):
                 for axis in codegen.dynamic_strides(param, ctx.unit_ids)
             )
         with ctx.cpp_scope(f"__global__ void {ctx.symbol}_kernel({', '.join(declared)})"):
-            if ctx.unit_ids:
-                ctx.emit(f"tilefoundry::placement({PLACEMENT});")
             ctx.bind_extents(node.params)
             self.visit_body(node, ctx)
 

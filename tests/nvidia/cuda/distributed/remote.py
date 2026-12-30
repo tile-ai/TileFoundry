@@ -3,7 +3,7 @@
 # RUN: execute %s:PullColumns %s:SwappedColumns --writes out
 # RUN: emit %s:Pull | filecheck %s
 # CHECK: if (a.shape().size() <= 2) throw std::runtime_error("tilefoundry: argument 'a' must be a ShardTensor");
-# CHECK: pull_launch(tilefoundry_gpu_unit_id, a.data_ptr(), static_cast<long long>(a.strides()[2]), out.data_ptr()
+# CHECK: pull_launch(a.data_ptr(), static_cast<long long>(a.strides()[2]), out.data_ptr()
 
 """A C++ kernel reads and writes the part of a tensor that the other card holds.
 

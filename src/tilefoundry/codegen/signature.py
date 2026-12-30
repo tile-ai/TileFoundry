@@ -23,7 +23,7 @@ class TensorSignature:
 
 @dataclass(frozen=True)
 class UnitIdSignature:
-    """The unit id of one topology, told to a program that cannot read it."""
+    """The unit id of one topology, which the device cannot read; *name* registers its writer."""
 
     name: str
     topology: str
@@ -31,12 +31,12 @@ class UnitIdSignature:
 
 @dataclass(frozen=True)
 class CallableSignature:
-    """Runtime entry metadata: the leading unit ids and tensors, with outputs last."""
+    """Runtime entry metadata: the tensors, with outputs last, and the unit ids to load."""
 
     name: str
     params: tuple[TensorSignature, ...] = ()
     output_count: int = 0
-    leading: tuple[UnitIdSignature, ...] = ()
+    unit_ids: tuple[UnitIdSignature, ...] = ()
 
     @property
     def input_count(self) -> int:
@@ -61,10 +61,10 @@ def tensor_signature_of(var) -> TensorSignature:
 
 
 def callable_signature(
-    symbol: str, fn: core.PrimFunction, leading: tuple[UnitIdSignature, ...] = ()
+    symbol: str, fn: core.PrimFunction, unit_ids: tuple[UnitIdSignature, ...] = ()
 ) -> CallableSignature:
     """How C++ calls *symbol*, written for *fn*."""
-    return CallableSignature(symbol, tuple(tensor_signature_of(param) for param in fn.params if not isinstance(param.type, types.ObjectType)), fn.output_count, leading)
+    return CallableSignature(symbol, tuple(tensor_signature_of(param) for param in fn.params if not isinstance(param.type, types.ObjectType)), fn.output_count, unit_ids)
 
 
 def mangle(root: core.Module, ref: core.FunctionRef) -> str:
@@ -85,12 +85,15 @@ def export_name(root: core.Module, ref: core.FunctionRef, fn: core.PrimFunction)
     return f"{root.name}.{path}"
 
 
-def unit_id_params(topologies: tuple[types.Topology, ...], target: tilefoundry_target.Target) -> tuple[UnitIdSignature, ...]:
-    """One unit id per topology of *topologies* whose ids *target* states.
+def unit_id_signatures(
+    name: str, topologies: tuple[types.Topology, ...], target: tilefoundry_target.Target
+) -> tuple[UnitIdSignature, ...]:
+    """One unit id per topology of *topologies* whose ids *target* states, for the kernel *name*.
 
     A topology the target states has no register the device can read, so its id
-    has to arrive with the call. This is the one place the question is asked,
-    so a host entry and the launcher it calls cannot answer it differently.
+    has to be loaded. This is the one place the question is asked, so a host
+    entry and its kernels cannot answer it differently. The kernels of one
+    Module are one translation unit, so they share the function that writes it.
     """
     stated = {
         topology.name
@@ -99,7 +102,7 @@ def unit_id_params(topologies: tuple[types.Topology, ...], target: tilefoundry_t
     }
     return tuple(
         UnitIdSignature(
-            name=f"tilefoundry_{topology.name}_unit_id",
+            name=f"{name.rpartition('.')[0]}.tilefoundry_{topology.name}_unit_id",
             topology=topology.name,
         )
         for topology in topologies
@@ -115,5 +118,5 @@ __all__ = [
     "export_name",
     "mangle",
     "tensor_signature_of",
-    "unit_id_params",
+    "unit_id_signatures",
 ]

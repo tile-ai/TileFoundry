@@ -30,5 +30,5 @@ from .signature import (
     export_name,
     mangle,
     tensor_signature_of,
-    unit_id_params,
+    unit_id_signatures,
 )

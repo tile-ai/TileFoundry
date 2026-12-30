@@ -63,13 +63,13 @@ def emit_launch(node: core.Evaluate, ctx: Context) -> None:
     reject_unsupported_config(node.callable)
     launcher = ctx.launcher(callee)
     forwarded = node.args[7:]
-    arguments = [unit_id.name for unit_id in launcher.signature.leading]
+    arguments = []
     for arg, param in zip(forwarded, callee.params, strict=True):
         if isinstance(param.type, types.ObjectType):
             arguments.append(f"&{ctx.expr(arg)}")
             continue
         ctx.emit(storage_check_line(arg.name, param.type.storage, callee.target))
-        strides = emitter.dynamic_strides(arg, launcher.signature.leading)
+        strides = emitter.dynamic_strides(arg, launcher.signature.unit_ids)
         if strides:
             ctx.emit(
                 f"if ({arg.name}.shape().size() <= {max(strides)}) "

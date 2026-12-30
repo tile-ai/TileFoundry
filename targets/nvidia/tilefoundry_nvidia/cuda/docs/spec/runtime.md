@@ -7,6 +7,21 @@ CUTLASS / CuTe. The [core runtime](../../../../../../docs/spec/runtime.md) owns
 Python APIs. `scripts/runtime_spec_surface.py` generates declaration blocks;
 hand-written constraints state semantics and design reasons.
 
+## 1. Python Runtime Surface
+
+### 1.1 `CudaCompiledModule`
+
+`runtime/module.py` binds `CudaCompiledModule` to `CompiledModule`
+([runtime §1.1](../../../../../../docs/spec/runtime.md#11-runtimemodulepy)).
+
+- constraints:
+  - `load(resource, placement=...)` MUST write the unit id of each entry of
+    `type.unit_ids` through the function registered as its `name`. The preamble
+    of a `.cu` whose Module declares `gpu` registers that function.
+  - `load` writes to the current device. Set the device before `load`.
+  - The id belongs to the loaded library and the device. A later `load` on the
+    same device replaces it.
+
 ## 2. C++ Runtime Surface
 
 ### 2.2 `cuda/`
@@ -37,13 +52,7 @@ CUTE_HOST_DEVICE constexpr TopologyLevel program_topology() noexcept;
 
 CUTE_HOST_DEVICE constexpr auto program_topologies() noexcept;
 
-struct Placement {
-    int unit_id[int(TopologyLevel::topology_count)];
-};
-
-CUTE_HOST_DEVICE Placement &placement();
-
-CUTE_HOST_DEVICE void placement(Placement const &given);
+static __constant__ int gpu_unit_id;
 
 template <TopologyLevel L> CUTE_HOST_DEVICE size_t unit_id() noexcept;
 
@@ -57,10 +66,13 @@ CUTE_HOST_DEVICE auto unit_ids() noexcept;
   - `unit_id<TopologyLevel::gpu>()` MUST equal the host `Placement`'s id
     ([runtime §1.10](../../../../../../docs/spec/runtime.md#110-shardtensor)).
     Devices have no register for their coord in the host's mesh.
-  - The id travels in a by-value `Placement` kernel parameter, hidden
-    from the user signature. Before divergence, one thread MUST initialize
-    `placement` and synchronize readers. Its `__shared__` slot belongs to
-    one block, so concurrent kernels cannot overwrite each other's metadata.
+  - The id is in the constant memory of the card, in `gpu_unit_id`. `load`
+    writes it once ([§1.1](#11-cudacompiledmodule)). No launch carries it.
+    The `cta` and `thread` ids are in registers.
+  - Each `.cu` is a device program of its own and has its own `gpu_unit_id`.
+    The kernels in one `.cu` share it.
+  - The runtime MUST NOT use static shared memory. A launch can then use all the
+    shared memory that the target gives to a CTA.
   - Every length indexed by topology level MUST derive from `topology_count`, including `unit_id`, `unit_ids()` and mesh coords. Refuse short coords. Do not read the id of an adjacent topology.
   - `program_topology()` is the coarsest named topology. `program_topologies()` lists the topologies from there to `topology_count`, coarsest first. Use CuTe's `rank` and `find` on that tuple. For a missing topology, `find` gives the rank. The following `get` MUST refuse it as `"Index out of range"`.
   - Coords are row-major: `(8, 32)` gives `(id / 32, id % 32)`. This is

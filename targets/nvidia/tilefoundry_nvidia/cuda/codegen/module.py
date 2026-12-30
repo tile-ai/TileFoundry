@@ -22,11 +22,12 @@ from .launcher import CudaLauncherEmitter
 Geometry = tuple[tuple[int | None, ...], tuple[int | None, ...]]
 
 
-def preamble(launches, topologies, grid_barrier_state, includes=()) -> str:
+def preamble(launches, topologies, grid_barrier_state, includes=(), gpu_unit_ids=()) -> str:
     """Specialize the source file for the geometry every Launch of its kernels states.
 
     *launches* holds the Launch statements of each kernel, by kernel name. *includes* are the
     C++ files that hold function bodies; they come last, so they can use the whole runtime.
+    *gpu_unit_ids* are the names that register the function writing the id of the card.
     """
     missing = [name for name, stmts in launches.items() if not stmts]
     if missing:
@@ -48,6 +49,7 @@ def preamble(launches, topologies, grid_barrier_state, includes=()) -> str:
         dynamic_cta=geometry[0][0] is None,
         grid_barrier_state=grid_barrier_state,
         includes=includes,
+        gpu_unit_ids=gpu_unit_ids,
     )
 
 
@@ -107,7 +109,7 @@ class CudaLinkableFunction(codegen.LinkableFunction):
     @classmethod
     def create(cls, tgt, ctx, name, symbol, written) -> CudaLinkableFunction:
         fn = ctx.function
-        unit_ids = codegen.unit_id_params(ctx.topologies, tgt)
+        unit_ids = codegen.unit_id_signatures(name, ctx.topologies, tgt)
         for each in (fn, *fn.variants):
             check_parameter_names(name, each.params, unit_ids)
         kernel, launcher, declaration = (
@@ -148,6 +150,7 @@ class CudaLinkableModule(codegen.LinkableModule):
                 functions[0].topologies,
                 any(function.grid_barrier for function in functions),
                 sorted({path for function in functions for path in function.includes}),
+                sorted({unit_id.name for function in functions for unit_id in function.signature.unit_ids}),
             ),
             functions=functions,
             gpu_architecture=tgt.architecture.gpu_architecture,

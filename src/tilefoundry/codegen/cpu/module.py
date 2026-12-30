@@ -26,10 +26,7 @@ class HostLinkableFunction(linkable_function.LinkableFunction):
     def create(cls, target, ctx, name, symbol, written) -> HostLinkableFunction:
         fn = ctx.function
         emitted = HostEmitter(target).write(fn, symbol=symbol, module=ctx.module, written=written)
-        params = ", ".join((
-            *(f"long long {unit_id.name}" for unit_id in emitted.unit_ids),
-            *(f"tvm::ffi::Tensor {param.name}" for param in fn.params),
-        ))
+        params = ", ".join(f"tvm::ffi::Tensor {param.name}" for param in fn.params)
         definition = template.render(
             TEMPLATES,
             "cpu_entry.cpp.j2",

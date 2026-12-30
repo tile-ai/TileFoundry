@@ -3,11 +3,9 @@
 from tilefoundry import codegen
 from tilefoundry.ir import core, types
 
-from .abi import OBJECT_CPP, dtype_to_cpp, topology_enumerator
+from .abi import OBJECT_CPP, dtype_to_cpp
 
 DEFAULT_DYNAMIC_SMEM = 48 * 1024
-PLACEMENT_CTYPE = "tilefoundry::Placement"
-PLACEMENT = "tilefoundry_placement"
 
 
 class CudaLauncherEmitter(codegen.LauncherEmitter):
@@ -23,7 +21,6 @@ class CudaLauncherEmitter(codegen.LauncherEmitter):
         """
         kernel = f"{ctx.symbol}_kernel"
         with ctx.cpp_scope(f'extern "C" const char* {ctx.symbol}_launch({self.parameters(node, ctx)})'):
-            self.declare_placement(ctx)
             ctx.emit("dim3 grid(grid_x, 1, 1);")
             ctx.emit("dim3 block(block_x, 1, 1);")
             with ctx.cpp_scope(f"if (dynamic_smem > {DEFAULT_DYNAMIC_SMEM})"):
@@ -37,16 +34,8 @@ class CudaLauncherEmitter(codegen.LauncherEmitter):
             ctx.emit("cudaError_t status = cudaGetLastError();")
             ctx.emit("return status == cudaSuccess ? nullptr : cudaGetErrorString(status);")
 
-    def declare_placement(self, ctx: codegen.EmitContext) -> None:
-        if not ctx.unit_ids:
-            return
-        ctx.emit(f"{PLACEMENT_CTYPE} {PLACEMENT}{{}};")
-        for unit_id in ctx.unit_ids:
-            enumerator = topology_enumerator(unit_id.topology)
-            ctx.emit(f"{PLACEMENT}.unit_id[int({enumerator})] = static_cast<int>({unit_id.name});")
-
     def kernel_arguments(self, fn: core.PrimFunction, ctx: codegen.EmitContext) -> str:
-        args = [PLACEMENT] if ctx.unit_ids else []
+        args = []
         for param in fn.params:
             if isinstance(param.type, types.ObjectType):
                 args.append(f"*static_cast<const {OBJECT_CPP[param.type.kind]}*>({param.name})")
@@ -58,4 +47,4 @@ class CudaLauncherEmitter(codegen.LauncherEmitter):
         return ", ".join(args)
 
 
-__all__ = ["PLACEMENT", "PLACEMENT_CTYPE", "CudaLauncherEmitter"]
+__all__ = ["CudaLauncherEmitter"]
