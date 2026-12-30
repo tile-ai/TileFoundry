@@ -14,5 +14,4 @@ class SelectFromTupleLiteral:
                 T.copy(src, dst)
 
 # RUN: not as_script %s 2>&1 | filecheck %s
-# CHECK: VerifyError:
-# CHECK-SAME: TupleGetItem selects from a Tuple; bind the tuple with a LetStmt and select from its Var
+# CHECK: {{^}}VerifyError: Tuple: bind this value with a LetStmt and use its Var{{$}}
