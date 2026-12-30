@@ -97,12 +97,10 @@ def test_unstated_op_relation_refused() -> None:
             "reads output 0 at 2 coordinates",
         ),
     ):
-        access.relation_registry.register(Unstated, lambda call, ctx, stated=stated: stated)
-        try:
+        with access.relation_registry.scope():
+            access.relation_registry.register(Unstated, lambda call, ctx, stated=stated: stated)
             with pytest.raises(ValueError, match=message):
                 asked(call, cost.Context())
-        finally:
-            del access.relation_registry.entries[Unstated]
 
 
 
@@ -120,14 +118,12 @@ def test_void_result_keeps_its_boundary() -> None:
         args=(expr.Var(type=held, name="src"), expr.Var(type=held, name="dst")),
     )
     assert len(access.local_relations_of(call, cost.Context())) == 3
-    cost.registry.entries[tir_memory.Copy] = lambda call, ctx: cost.Cost(
-        {}, (cost.TrafficBytes(read=128), cost.TrafficBytes(write=128), cost.TrafficBytes())
-    )
-    try:
+    with cost.registry.scope():
+        cost.registry.entries[tir_memory.Copy] = lambda call, ctx: cost.Cost(
+            {}, (cost.TrafficBytes(read=128), cost.TrafficBytes(write=128), cost.TrafficBytes())
+        )
         with pytest.raises(analysis.Error, match="boundary 2 reaches coordinates nothing here can charge"):
             analysis.call_traffic(call, cost.Context(), {"cta": cost.Context()})
-    finally:
-        del cost.registry.entries[tir_memory.Copy]
 
 _CTA2 = Topology("cta", 2)
 _CTA2_MESH = Mesh((_CTA2,), Layout((2,), (1,)), ("c",))
@@ -228,11 +224,9 @@ def test_reached_leaf_charged_own_level() -> None:
         cost.TrafficBytes(read=8),
     ), "reading both numbers is one charge at each of their levels"
 
-    access.relation_registry.entries[tensor.Slice] = reads_the_second_number
-    try:
+    with access.relation_registry.scope():
+        access.relation_registry.entries[tensor.Slice] = reads_the_second_number
         one = measured()
-    finally:
-        access.relation_registry.entries[tensor.Slice] = honest
     assert measured() == both, "the honest relation was not put back"
 
     assert one.operands == (cost.TrafficBytes(), cost.TrafficBytes(read=8), cost.TrafficBytes()), (

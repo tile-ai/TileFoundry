@@ -11,10 +11,8 @@ from tilefoundry.ir.expr import op_registry
 
 @pytest.fixture(autouse=True)
 def _clean_schema_registry():
-    snapshot = dict(op_registry.registry.entries)
-    yield
-    op_registry.registry.entries.clear()
-    op_registry.registry.entries.update(snapshot)
+    with op_registry.registry.scope():
+        yield
 
 
 def test_dialect_resolves_own_ops() -> None:
