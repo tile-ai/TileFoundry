@@ -17,8 +17,8 @@ class WgmmaCpAsyncLoads:
     def gemm(
         a: Tensor[(64, 32), "bf16"], b: Tensor[(32, 32), "bf16"], out: Tensor[(64, 32), "bf16"]
     ):
-        with Mesh((Topology("cta", 1),), layout=(1,), names=("d0",)) as cta:
-            with Mesh((Topology("thread", 256),), layout=(2, 128), names=("d0", "d1")) as scope:
+        with Mesh(("cta",), layout=(1,), names=("d0",)) as cta:
+            with Mesh(("thread",), layout=(2, 128), names=("d0", "d1")) as scope:
                 acc = T.alloc_tensor(
                     tensor_type=Tensor[
                         (64, 32),

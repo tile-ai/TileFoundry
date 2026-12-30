@@ -258,11 +258,11 @@ The file header starts with `from __future__ import annotations`, a blank line,
 and `from tilefoundry.dsl import *`, without a `noqa` comment. Imports supplied
 by a Target's `to_python()` provider follow unchanged.
 
-Mesh headers omit row-major
-strides and use the layout keyword. A topology is written by name only when the
-function inherits it from the enclosing module; standalone `prim_func` and
-explicit `@prim_func(target=...)` headers retain `Topology(...)`. String
-attributes use double quotes, and TIR tuple elements occupy separate lines.
+A mesh omits row-major strides and uses the layout keyword. The header of a
+`with` writes a topology of the enclosing module by its name only and strides
+as `(shape, strides)`. Any other `Mesh(...)`, a class-body mesh included, writes
+`Topology(...)` and `Layout(...)`. String attributes use double quotes, and TIR
+tuple elements occupy separate lines.
 
 Recoverable mesh selections MUST print relative to an active lexical parent;
 a matching slice uses the slice form. Otherwise the printer emits a complete

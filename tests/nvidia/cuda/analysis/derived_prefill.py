@@ -4,7 +4,7 @@
 # PRINT-DAG: topology_only = DimVar("topology_only", 1, 1024)
 # PRINT-DAG: Topology("cta", ((prefill_n - 1) // 8) + 1)
 # PRINT-DAG: Topology("thread", topology_only)
-# PRINT-DAG: cta = Mesh(("cta",), layout=(((prefill_n - 1) // 8) + 1,), names=("tile",))
+# PRINT-DAG: cta = Mesh((Topology("cta", ((prefill_n - 1) // 8) + 1),), layout=(((prefill_n - 1) // 8) + 1,), names=("tile",))
 # PRINT-DAG: @ cta.tile, 8)]:
 
 # RUN: tilefoundry analyze %s:DerivedPrefill.prefill %t.analysis1.json --compute-cost --memory --roofline --performance --json --dim topology_only=128 --dim prefill_n=64

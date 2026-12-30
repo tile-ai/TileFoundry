@@ -4,8 +4,8 @@
 # RUN: filecheck %s --check-prefix=SYNC8 --strict-whitespace --match-full-lines --input-file %t.finalized1.py
 
 # SYNC8:    def rows({{.*}}
-# SYNC8:        with Mesh((Topology("cta", 1),), layout=(1,), names=("block",)) as cta:
-# SYNC8:            with Mesh((Topology("thread", 1),), layout=(1,), names=("lane",)) as [[MESH0:[a-zA-Z_][a-zA-Z0-9_]*]]:
+# SYNC8:        with Mesh(("cta",), layout=(1,), names=("block",)) as cta:
+# SYNC8:            with Mesh(("thread",), layout=(1,), names=("lane",)) as [[MESH0:[a-zA-Z_][a-zA-Z0-9_]*]]:
 # SYNC8:                with [[MESH0]][:] as scope_1_2:
 # SYNC8:                    T.copy_async({{.*}}
 # SYNC8-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}

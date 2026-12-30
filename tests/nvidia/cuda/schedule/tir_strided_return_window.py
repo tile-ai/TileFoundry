@@ -15,8 +15,8 @@ from tilefoundry_nvidia import cuda
 class StridedReturnWindow:
     @prim_func(target=cuda.Target("nvidia.h200_sxm"))
     def gemm(x: Tensor[(32, 14336), "bf16"], out: Tensor[(24, 256), "bf16", "rmem"]):
-        with Mesh((Topology("cta", 32),), layout=(32,), names=("d0",)) as cta:
-            with Mesh((Topology("thread", 1),), layout=(1,), names=("d0",)) as scope:
+        with Mesh(("cta",), layout=(32,), names=("d0",)) as cta:
+            with Mesh(("thread",), layout=(1,), names=("d0",)) as scope:
                 value = T.tensor_view(
                     T.ptr_of(x[cta.d0:cta.d0 + 1, 0:0 + 1]),
                     layout=((24, 256), (512, 1)),

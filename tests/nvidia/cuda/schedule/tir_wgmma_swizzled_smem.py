@@ -18,10 +18,8 @@ class WGMMA_SWIZZLED_SMEM:
     def gemm(
         a: Tensor[(64, 32), "bf16"], b: Tensor[(32, 32), "bf16"], out: Tensor[(64, 32), "bf16"], a_map: Object["cuda.tensor_map"], b_map: Object["cuda.tensor_map"]
     ):
-        with Mesh((Topology("cta", 1),), layout=(1,), names=("block",)) as cta:
-            with Mesh(
-                (Topology("thread", 256),), layout=(2, 128), names=("role", "participant")
-            ) as scope:
+        with Mesh(("cta",), layout=(1,), names=("block",)) as cta:
+            with Mesh(("thread",), layout=(2, 128), names=("role", "participant")) as scope:
                 acc = T.alloc_tensor(
                     tensor_type=Tensor[
                         (64, 32),

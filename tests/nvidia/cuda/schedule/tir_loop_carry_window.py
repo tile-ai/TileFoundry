@@ -15,8 +15,8 @@ from tilefoundry_nvidia import cuda
 class LoopCarryWindow:
     @prim_func(target=cuda.Target("nvidia.h200_sxm"))
     def gemm(x: Tensor[(4, 4), "f32"], out: Tensor[(4, 4), "f32"]):
-        with Mesh((Topology("cta", 1),), layout=(1,), names=("d0",)) as cta:
-            with Mesh((Topology("thread", 32),), layout=(32,), names=("d0",)) as scope:
+        with Mesh(("cta",), layout=(1,), names=("d0",)) as cta:
+            with Mesh(("thread",), layout=(32,), names=("d0",)) as scope:
                 T.fill(out, 0.0)
                 out_1 = T.alloc_tensor(tensor_type=Tensor[(4, 4), "f32", "rmem"])
                 T.fill(out_1, 0.0)

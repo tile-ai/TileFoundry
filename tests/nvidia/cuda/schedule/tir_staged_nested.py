@@ -15,8 +15,8 @@ from tilefoundry_nvidia import cuda
 class StagedNested:
     @prim_func(target=cuda.Target("nvidia.h200_sxm"))
     def gemm(x: Tensor[(6, 8), "bf16"], out: Tensor[(6, 8), "bf16", "rmem"]):
-        with Mesh((Topology("cta", 1),), layout=(1,), names=("d0",)) as cta:
-            with Mesh((Topology("thread", 32),), layout=(32,), names=("d0",)) as scope:
+        with Mesh(("cta",), layout=(1,), names=("d0",)) as cta:
+            with Mesh(("thread",), layout=(32,), names=("d0",)) as scope:
                 T.fill(out, 0.0)
                 ring_0 = T.tensor_view(0, dtype="bf16", storage="smem", layout=(1, 8), shape=(1, 8))
                 ring_1 = T.tensor_view(

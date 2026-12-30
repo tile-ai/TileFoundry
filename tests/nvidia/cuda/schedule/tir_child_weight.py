@@ -35,8 +35,8 @@ class ChildWeight:
 
     @prim_func(target=cuda.Target("nvidia.h200_sxm"))
     def gemm(x: Tensor[(32,), "f32"], out: Tensor[(32,), "f32", "rmem"]):
-        with Mesh((Topology("cta", 1),), layout=(1,), names=("d0",)) as cta:
-            with Mesh((Topology("thread", 32),), layout=(32,), names=("d0",)) as scope:
+        with Mesh(("cta",), layout=(1,), names=("d0",)) as cta:
+            with Mesh(("thread",), layout=(32,), names=("d0",)) as scope:
                 value = T.tensor_view(T.ptr_of(x), layout=(32,), shape=(32,))
                 value_1 = T.tensor_view(T.ptr_of(out), layout=(32,), shape=(32,))
                 scaled(value, value_1)

@@ -15,11 +15,9 @@ from tilefoundry_nvidia import cuda
 class CtaSubmeshThreadScope:
     @prim_func(target=cuda.Target("nvidia.h200_sxm"))
     def gemm(x: Tensor[(4, 32), "f32"], out: Tensor[(4, 32), "f32"]):
-        with Mesh((Topology("cta", 4),), layout=(2, 2), names=("d0", "d1")) as cta:
+        with Mesh(("cta",), layout=(2, 2), names=("d0", "d1")) as cta:
             with cta[:1, :1] as scope:
-                with Mesh(
-                    (Topology("thread", 128),), layout=(4, 32), names=("d0", "d1")
-                ) as scope_1:
+                with Mesh(("thread",), layout=(4, 32), names=("d0", "d1")) as scope_1:
                     value = T.alloc_tensor(
                         tensor_type=Tensor[
                             (4, 32), "f32", (4 @ scope_1.d0, 32 @ scope_1.d1), "rmem"

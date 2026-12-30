@@ -707,12 +707,17 @@ class PythonPrinter(core.PrinterBase, expr.Functor[str], types.TypeFunctor[str])
             names = ", ".join(json.dumps(name) for name in value.names)
             names = f"({names}{',' if len(value.names) == 1 else ''})"
             return f"Mesh({selection}, layout={shape}, names={names})"
-        return self.mesh_text(value, ctx, layout_position=True)
+        return self.mesh_text(value, ctx, header=True)
 
-    def mesh_text(self, value: types.Mesh, ctx=None, *, layout_position: bool = False) -> str:
+    def mesh_text(self, value: types.Mesh, ctx=None, *, header: bool = False) -> str:
+        """``Mesh(...)``, complete, or short as the *header* of a ``with``.
+
+        The parser reads a header in its Module, so there a topology of the Module is its name
+        and strides are ``(shape, strides)``. Elsewhere Python calls ``Mesh`` with the values.
+        """
         topologies = ", ".join(
             json.dumps(topology.name)
-            if layout_position and ctx is not None and topology in ctx.topologies
+            if header and ctx is not None and topology in ctx.topologies
             else f'Topology("{topology.name}", {self.dim_entry(topology.size, ctx)})'
             for topology in value.topologies
         )
@@ -723,7 +728,7 @@ class PythonPrinter(core.PrinterBase, expr.Functor[str], types.TypeFunctor[str])
         if isinstance(written, types.Layout) and written.strides == types.compact_row_major(written.shape):
             rendered = self.shape_tuple(written.shape, ctx)
         else:
-            rendered = self.layout_surface(written, ctx) if layout_position else self.visit(written, ctx)
+            rendered = self.layout_surface(written, ctx) if header else self.visit(written, ctx)
         result = f"Mesh({topologies}, layout={rendered}"
         if value.names:
             names = ", ".join(json.dumps(name) for name in value.names)
@@ -819,7 +824,7 @@ class PythonPrinter(core.PrinterBase, expr.Functor[str], types.TypeFunctor[str])
             layout_text = self.visit(value.layout, ctx)
             mesh_text = (
                 ctx.mesh_alias(value.mesh, units=True) if ctx is not None else None
-            ) or self.mesh_text(value.mesh, ctx)
+            ) or self.visit(value.mesh, ctx)
         return (
             "ShardLayout(\n"
             f"{child}layout={layout_text},\n"

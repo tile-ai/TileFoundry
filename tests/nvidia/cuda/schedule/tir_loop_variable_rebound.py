@@ -15,8 +15,8 @@ from tilefoundry_nvidia import cuda
 class LoopVariableRebound:
     @prim_func(target=cuda.Target("nvidia.h200_sxm"))
     def gemm(x: Tensor[(2, 4), "f32"], out: Tensor[(2, 4), "f32", "rmem"]):
-        with Mesh((Topology("cta", 1),), layout=(1,), names=("d0",)) as cta:
-            with Mesh((Topology("thread", 1),), layout=(1,), names=("d0",)) as scope:
+        with Mesh(("cta",), layout=(1,), names=("d0",)) as cta:
+            with Mesh(("thread",), layout=(1,), names=("d0",)) as scope:
                 T.fill(out, 0.0)
                 value = T.tensor_view(T.ptr_of(x), layout=(2, 4), shape=(2, 4))
                 value_1 = T.tensor_view(T.ptr_of(out), layout=(2, 4), shape=(2, 4))

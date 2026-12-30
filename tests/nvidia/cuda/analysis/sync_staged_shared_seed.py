@@ -5,8 +5,8 @@
 
 # SYNC4-NOT:{{.*}}T.cp_async_wait({{.*}}
 # SYNC4:    def rows({{.*}}
-# SYNC4:        with Mesh((Topology("cta", 1),), layout=(1,), names=("block",)) as cta:
-# SYNC4:            with Mesh((Topology("thread", 32),), layout=(32,), names=("lane",)) as [[MESH0:[a-zA-Z_][a-zA-Z0-9_]*]]:
+# SYNC4:        with Mesh(("cta",), layout=(1,), names=("block",)) as cta:
+# SYNC4:            with Mesh(("thread",), layout=(32,), names=("lane",)) as [[MESH0:[a-zA-Z_][a-zA-Z0-9_]*]]:
 # SYNC4:                with [[MESH0]][:1] as scope_1:
 # SYNC4:                    T.copy({{.*}}
 # SYNC4-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}

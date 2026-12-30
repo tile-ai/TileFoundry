@@ -18,10 +18,8 @@ class FP8_BLOCK_SCALED_GEMM:
     def gemm(
         a: Tensor[(128, 512), "fp8e4m3"], b: Tensor[(512, 128), "fp8e4m3", ((512, 128), (1, 512))], a_scale: Tensor[(128, 4), "f32"], b_scale: Tensor[(4, 1), "f32"], out: Tensor[(128, 128), "bf16"], a_map: Object["cuda.tensor_map"], b_map: Object["cuda.tensor_map"]
     ):
-        with Mesh((Topology("cta", 1),), layout=(1,), names=("block",)) as cta:
-            with Mesh(
-                (Topology("thread", 384),), layout=(3, 128), names=("warpgroup", "participant")
-            ) as scope:
+        with Mesh(("cta",), layout=(1,), names=("block",)) as cta:
+            with Mesh(("thread",), layout=(3, 128), names=("warpgroup", "participant")) as scope:
                 acc = T.alloc_tensor(
                     tensor_type=Tensor[
                         (128, 128),

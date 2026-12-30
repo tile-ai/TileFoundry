@@ -284,8 +284,9 @@ class TirPrintContext(PrintContext):
         self.valuation = None
 
     def bind_function(self, ctx, target) -> None:
-        """Take the call-path context and target of the PrimFunction about to print."""
+        """Take the call-path context, its topologies, and the target of the function to print."""
         self.valuation = ctx
+        self.topologies = () if ctx is None else ctx.topologies
         self.target = target
 
     @contextmanager

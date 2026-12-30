@@ -15,8 +15,8 @@ from tilefoundry_nvidia import cuda
 class ScheduledScale:
     @prim_func(target=cuda.Target("nvidia.h200_sxm"))
     def run(x: Tensor[(32,), "f32"], w: ConstTensor[(32,), "f32"], out: Tensor[(32,), "f32"]):
-        with Mesh((Topology("cta", 1),), layout=(1,), names=("d0",)) as cta:
-            with Mesh((Topology("thread", 32),), layout=(32,), names=("d0",)) as scope:
+        with Mesh(("cta",), layout=(1,), names=("d0",)) as cta:
+            with Mesh(("thread",), layout=(32,), names=("d0",)) as scope:
                 T.fill(out, 0.0)
                 scaled_dst = T.alloc_tensor(tensor_type=Tensor[(32,), "f32", "rmem"])
                 value_dst = T.alloc_tensor(tensor_type=Tensor[(32,), "f32", "rmem"])
@@ -44,8 +44,8 @@ class ModuleInstances:
 
     @prim_func(target=cuda.Target("nvidia.h200_sxm"))
     def helper(x: Tensor[(32,), "f32"], w: ConstTensor[(32,), "f32"], out: Tensor[(32,), "f32"]):
-        with Mesh((Topology("cta", 1),), layout=(1,), names=("d0",)) as cta:
-            with Mesh((Topology("thread", 32),), layout=(32,), names=("d0",)) as scope:
+        with Mesh(("cta",), layout=(1,), names=("d0",)) as cta:
+            with Mesh(("thread",), layout=(32,), names=("d0",)) as scope:
                 T.fill(out, 0.0)
                 value_dst = T.alloc_tensor(tensor_type=Tensor[(32,), "f32", "rmem"])
                 value = T.tensor_view(T.ptr_of(x), layout=(32,), shape=(32,))
@@ -59,8 +59,8 @@ class ModuleInstances:
     def gemm(
         x: Tensor[(32,), "f32"], w: ConstTensor[(32,), "f32"], scratch: Tensor[(32,), "f32"], scratch_1: Tensor[(32,), "f32"], scratch_2: Tensor[(32,), "f32"], scratch_3: Tensor[(32,), "f32"], scratch_4: Tensor[(32,), "f32"], out: Tensor[(32,), "f32"]
     ):
-        with Mesh((Topology("cta", 1),), layout=(1,), names=("d0",)) as cta:
-            with Mesh((Topology("thread", 32),), layout=(32,), names=("d0",)) as scope:
+        with Mesh(("cta",), layout=(1,), names=("d0",)) as cta:
+            with Mesh(("thread",), layout=(32,), names=("d0",)) as scope:
                 value = T.tensor_view(T.ptr_of(x), layout=(32,), shape=(32,))
                 out_1_1 = T.tensor_view(T.ptr_of(scratch[0:0 + 32]), layout=(32,), shape=(32,))
                 value_1 = T.tensor_view(T.ptr_of(out_1_1), layout=(32,), shape=(32,))
@@ -70,7 +70,7 @@ class ModuleInstances:
                 value_2 = T.tensor_view(T.ptr_of(out_1_2), layout=(32,), shape=(32,))
                 updated_1 = T.tensor_view(T.ptr_of(scratch_1[0:0 + 32]), layout=(32,), shape=(32,))
                 layers[i](value_2, updated_1)
-                with Mesh((Topology("thread", 32),), layout=(32,), names=("d0",)) as scope_1:
+                with Mesh(("thread",), layout=(32,), names=("d0",)) as scope_1:
                     updated_2 = T.tensor_view(
                         T.ptr_of(scratch_1[0:0 + 32]), layout=(32,), shape=(32,)
                     )

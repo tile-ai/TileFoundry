@@ -2,10 +2,8 @@
 # RUN: filecheck %s --check-prefix=SYNC0 --strict-whitespace --match-full-lines --input-file %t.finalized1.py
 
 # SYNC0:    def gemm({{.*}}
-# SYNC0:        with Mesh((Topology("cta", 1),), layout=(1,), names=("block",)) as cta:
-# SYNC0:            with Mesh(
-# SYNC0:                (Topology("thread", 128),), layout=(4, 8, 4), names=("warp", "lane8", "lane4")
-# SYNC0:            ) as scope:
+# SYNC0:        with Mesh(("cta",), layout=(1,), names=("block",)) as cta:
+# SYNC0:            with Mesh(("thread",), layout=(4, 8, 4), names=("warp", "lane8", "lane4")) as scope:
 # SYNC0:                for _k in range(0, 2, 1):
 # SYNC0:                    T.wgmma_commit_group()
 # SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}

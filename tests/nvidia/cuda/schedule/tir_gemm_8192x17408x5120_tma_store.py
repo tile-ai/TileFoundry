@@ -18,10 +18,8 @@ class GEMM_8192X17408X5120_TMA_STORE:
     def gemm(
         a: Tensor[(8192, 5120), "bf16"], b: Tensor[(5120, 17408), "bf16"], out: Tensor[(8192, 17408), "bf16"], a_map: Object["cuda.tensor_map"], b_map: Object["cuda.tensor_map"], out_map: Object["cuda.tensor_map"]
     ):
-        with Mesh((Topology("cta", 1),), layout=(1,), names=("block",)) as cta:
-            with Mesh(
-                (Topology("thread", 384),), layout=(3, 128), names=("warpgroup", "participant")
-            ) as scope:
+        with Mesh(("cta",), layout=(1,), names=("block",)) as cta:
+            with Mesh(("thread",), layout=(3, 128), names=("warpgroup", "participant")) as scope:
                 T.fill(out, 0.0)
                 T.fence_proxy_async(storage="gmem")
                 T.sync(scope)

@@ -18,10 +18,8 @@ class WGMMA_CAST_BETWEEN_SCHEDULES:
     def gemm(
         a: Tensor[(64, 32), "bf16"], b_f32: Tensor[(32, 32), "f32"], bias: Tensor[(64, 32), "f32"], out: Tensor[(64, 1), "bf16"], a_map: Object["cuda.tensor_map"]
     ):
-        with Mesh((Topology("cta", 1),), layout=(1,), names=("block",)) as cta:
-            with Mesh(
-                (Topology("thread", 256),), layout=(2, 128), names=("role", "participant")
-            ) as scope:
+        with Mesh(("cta",), layout=(1,), names=("block",)) as cta:
+            with Mesh(("thread",), layout=(2, 128), names=("role", "participant")) as scope:
                 acc = T.alloc_tensor(
                     tensor_type=Tensor[
                         (64, 32),

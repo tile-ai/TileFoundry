@@ -1,7 +1,8 @@
-# RUN: as_script %s:TwoUnitSetsFull | filecheck %s
+# RUN: roundtrip %s:TwoUnitSetsFull | filecheck %s
 # CHECK: v0 = tf.reshard(x, layout=ShardLayout(
 # CHECK-NEXT: layout=Layout((1, 16), (0, 1)),
 # CHECK-NEXT: attrs=(S(0), S(1)),
+# CHECK-NEXT: mesh=cta[:, 16:],
 
 from tilefoundry.dsl import *
 from tilefoundry.target import cpu

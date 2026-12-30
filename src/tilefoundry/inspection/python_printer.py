@@ -1179,7 +1179,7 @@ def declare_meshes(meshes, ctx) -> list[str]:
     lines = []
     for mesh in meshes:
         name = ctx.mesh_name(mesh)
-        lines.append(f"{name} = {HirPrinter().mesh_text(mesh, ctx, layout_position=len(mesh.topologies) == 1)}")
+        lines.append(f"{name} = {HirPrinter().mesh_text(mesh, ctx)}")
         ctx.class_bindings.append(MeshBinding(mesh, name))
     return lines
 
