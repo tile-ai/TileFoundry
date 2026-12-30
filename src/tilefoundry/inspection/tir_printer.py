@@ -10,9 +10,8 @@ from tilefoundry.ir.expr import op_registry
 from tilefoundry.ir.hir import tensor
 
 from .print_context import DimNames, TirPrintContext, identifier, with_dim_names
-from .printer_base import PythonPrinter, call_head
+from .printer_base import INDENT, LINE_LENGTH, PythonPrinter, call_head
 
-LINE_LENGTH = 100
 SCALAR_BINARY = MappingProxyType({
     expr.BinaryKind.EQ: "==",
     expr.BinaryKind.NE: "!=",
@@ -103,7 +102,7 @@ class TirPrinter(PythonPrinter, core.StmtVisitor[list[str]], core.ExprVisitor[st
     def visit_Tuple(self, node: expr.Tuple, ctx=None) -> str:
         if not node.elements:
             return "()"
-        child = TirPrinter(context=self.context, indent=self.indent + "    ")
+        child = TirPrinter(context=self.context, indent=self.indent + INDENT)
         elements = "\n".join(f"{child.indent}{child.visit(item, ctx)}," for item in node.elements)
         return f"(\n{elements}\n{self.indent})"
 
@@ -140,13 +139,13 @@ class TirPrinter(PythonPrinter, core.StmtVisitor[list[str]], core.ExprVisitor[st
             if param.kind == "attribute" and param.name not in selected.fixed_attrs:
                 value = getattr(target, param.name, None)
                 if value is not None:
-                    with self.type_surface(indent=self.indent + "    "):
+                    with self.type_surface(indent=self.indent + INDENT):
                         rendered = (
                             self.layout_surface(
                                 value, self.context, storage=getattr(node.type, "storage", None)
                             )
                             if isinstance(value, types.LayoutBase)
-                            else self.print(value, self.context, self.indent + "    ")
+                            else self.print(value, self.context, self.indent + INDENT)
                         )
                     args.append(f"{param.name}={rendered}")
         return f"{name}({', '.join(args)})"
@@ -195,7 +194,7 @@ class TirPrinter(PythonPrinter, core.StmtVisitor[list[str]], core.ExprVisitor[st
 
     def visit_Allocate(self, stmt, ctx=None) -> list[str]:
         head = f"{self.indent}{self.visit(stmt.var)} = T.alloc_tensor("
-        tensor_value = self.print(stmt.var.type, self.context, self.indent + "    ")
+        tensor_value = self.print(stmt.var.type, self.context, self.indent + INDENT)
         argument = f"tensor_type={tensor_value}"
         line = f"{head}{argument})"
         if len(line) + 4 <= LINE_LENGTH:
@@ -223,7 +222,7 @@ class TirPrinter(PythonPrinter, core.StmtVisitor[list[str]], core.ExprVisitor[st
         return self.emit_evaluate(stmt)
 
     def block_body(self, body):
-        indent = self.indent + "    "
+        indent = self.indent + INDENT
         lines = TirPrinter(context=self.context, indent=indent).visit(body)
         return lines or [f"{indent}pass"]
 
@@ -332,7 +331,7 @@ def print_op_evaluate(stmt: core.Evaluate, printer: TirPrinter) -> list[str]:
         value = getattr(target, p.name, None)
         if value is None:
             continue
-        rendered = printer.print(value, printer.context, printer.indent + "    ")
+        rendered = printer.print(value, printer.context, printer.indent + INDENT)
         attrs.append(rendered if name == "T.sync" and p.name == "mesh" else f"{p.name}={rendered}")
     rendered_args = [printer.visit(arg) for arg in args]
     head = printer.visit_Op(target)
@@ -390,7 +389,7 @@ def definition_lines(fn: core.PrimFunction, name: str, ctx: TirPrintContext) -> 
             if len(definition) + 4 <= LINE_LENGTH
             else [f"def {name}(", f"    {params}", "):"]
         )
-        body = TirPrinter(context=ctx, indent="    ").visit(fn.body)
+        body = TirPrinter(context=ctx, indent=INDENT).visit(fn.body)
         lines.extend(body or ["    pass" if fn.source_file is None else "    ..."])
         return lines
 
@@ -437,7 +436,6 @@ def render(node: object) -> str:
 services.registry.register(services.render, render)
 
 __all__ = [
-    "LINE_LENGTH",
     "TirPrinter",
     "function_block",
     "register_tir_printer",

@@ -27,6 +27,9 @@ PAIR, PER_UNIT, ENTRY, ENTRIES, FIELD, FIELDS, PARTS, TRIPS = (
     "*",
 )
 
+INDENT = "    "
+LINE_LENGTH = 100
+
 UNSET = object()
 
 
@@ -661,7 +664,7 @@ class PythonPrinter(core.PrinterBase, expr.Functor[str], types.TypeFunctor[str])
             if surface is not None:
                 result += f", {surface}"
             else:
-                with self.type_surface(indent=self.type_indent + "    "):
+                with self.type_surface(indent=self.type_indent + INDENT):
                     result += f",\n{self.type_indent}{self.visit(value.layout, ctx)}"
         elif value.layout is not None and value.layout != types.Layout(value.shape):
             result += f", {self.layout_surface(value.layout, ctx)}"
@@ -802,7 +805,7 @@ class PythonPrinter(core.PrinterBase, expr.Functor[str], types.TypeFunctor[str])
         return f"{name}({', '.join(attrs)})"
 
     def visit_ComposedLayout(self, value: types.ComposedLayout, ctx=None) -> str:
-        outer, child = self.type_indent, self.type_indent + "    "
+        outer, child = self.type_indent, self.type_indent + INDENT
         with self.type_surface(indent=child):
             inner_text = self.visit(value.inner, ctx)
             outer_text = self.visit(value.outer, ctx)
@@ -816,7 +819,7 @@ class PythonPrinter(core.PrinterBase, expr.Functor[str], types.TypeFunctor[str])
 
     def visit_ShardLayout(self, value: types.ShardLayout, ctx=None) -> str:
         value = ir_utils.filter_topologies(value)
-        outer, child = self.type_indent, self.type_indent + "    "
+        outer, child = self.type_indent, self.type_indent + INDENT
         attrs = ", ".join(self.visit(attr, ctx) for attr in value.attrs)
         if len(value.attrs) == 1:
             attrs += ","
@@ -907,6 +910,8 @@ __all__ = [
     "ENTRY",
     "FIELD",
     "FIELDS",
+    "INDENT",
+    "LINE_LENGTH",
     "PAIR",
     "PARTS",
     "PER_UNIT",

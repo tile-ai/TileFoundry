@@ -19,8 +19,8 @@ from tilefoundry.ir.expr import op_registry
 from tilefoundry.ir.hir import tensor
 
 from .print_context import HirPrintContext, MeshBinding, identifier, with_dim_names
-from .printer_base import PARTS, PythonPrinter, call_head
-from .tir_printer import LINE_LENGTH, TirPrinter, function_block, tir_function_to_python
+from .printer_base import INDENT, LINE_LENGTH, PARTS, PythonPrinter, call_head
+from .tir_printer import TirPrinter, function_block, tir_function_to_python
 
 
 class HirPrinter(PythonPrinter):
@@ -188,7 +188,7 @@ class HirPrinter(PythonPrinter):
         attrs = self.op_attributes(
             target,
             ctx,
-            self.type_indent + "    ",
+            self.type_indent + INDENT,
             suppressed=suppressed,
             storage=getattr(node.type, "storage", None),
         )
@@ -787,7 +787,7 @@ def emit_def(
                     value=names[id(carry)], line=line_offset + physical_line_count(lines)
                 )
         printed.add(key)
-        inner = prefix + "    "
+        inner = prefix + INDENT
         emit_expr(region.body, inner)
         for value in region.yield_values:
             emit_expr(value, inner)
@@ -810,7 +810,7 @@ def emit_def(
             bound = ctx.mesh_name(region.mesh)
             lines.append(f"{prefix}with {mesh_text} as {bound}:{comments}")
         printed.add(key)
-        inner = prefix + "    "
+        inner = prefix + INDENT
         ctx.push_mesh(region.mesh, bound, sliced=sliced)
         try:
             if terminal and isinstance(region.body, core.MeshRegion):
@@ -881,9 +881,6 @@ def emit_def(
             body_name = printer.reference(fn.body)
             lines.append(f"{indent}return {body_name}")
     return lines
-
-
-INDENT = "    "
 
 
 def new_hir_context(*, target=None, dims=None) -> HirPrintContext:
@@ -1169,8 +1166,8 @@ def module_decorator_lines(mod: core.Module, entry_name: str | None, ctx: HirPri
     line = f"@module({', '.join(kwargs)})"
     if len(line) <= LINE_LENGTH:
         return [line]
-    packed = f"    {', '.join(kwargs)}"
-    fields = [packed] if len(packed) <= LINE_LENGTH else [f"    {item}," for item in kwargs]
+    packed = INDENT + ", ".join(kwargs)
+    fields = [packed] if len(packed) <= LINE_LENGTH else [f"{INDENT}{item}," for item in kwargs]
     return ["@module(", *fields, ")"]
 
 
