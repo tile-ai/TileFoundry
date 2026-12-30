@@ -109,9 +109,8 @@ class CudaLowering(Lowering):
     at module scope: build each `T.cuda.tensor_map` from the corresponding
     launch argument immediately before the launch, then append the map values
     to its arguments. The host function's public parameters remain unchanged.
-    TMA legality is not rechecked after lowering. The new device Ops retain
-    their execution-mesh pattern, real shared/state access relations and
-    admitting verifier to satisfy the ordinary core TIR rules.
+    Lowering establishes TMA legality. The device Ops retain their execution-mesh
+    patterns and access relations for shared memory and barrier state.
   - Lowering MUST prove that a TMA shared window's complete element displacement
     from its aligned storage root, multiplied by the element byte width, is a
     multiple of 128. This includes plain pointer slices and composed-layout

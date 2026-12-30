@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from tilefoundry import core
-from tilefoundry.interfaces import access, evaluator, typeinfer, verify
+from tilefoundry.interfaces import access, evaluator, typeinfer
 from tilefoundry.ir import expr, pattern, types
 
 ASYNC_WIDTHS = (4, 8, 16)
@@ -106,11 +106,6 @@ class CopyAsync(expr.Op):
     fill = expr.ParamDef(kind="attribute", annotation=float | None, default=None)
 
 
-@typeinfer.register(CopyAsync)
-def _(call: "Call", ctx: "TypeInferContext") -> types.TupleType:
-    return types.TupleType.Void
-
-
 @access.register_relation(CopyAsync)
 def copy_async_access(call, ctx):
     if not is_indexed_copy(call.args):
@@ -129,15 +124,15 @@ def eval_scheduled_copy_async(ctx):
     return evaluator.TensorValue(core.ShardTensor(ctx.result_type, evaluator.gather(source, index, 0, ctx.op.fill)))
 
 
-@verify.register(CopyAsync)
-def verify_copy_async(call: "Call", ctx: "verify.Context") -> None:
+@typeinfer.register(CopyAsync)
+def _(call: "Call", ctx: "typeinfer.TypeInferContext") -> types.TupleType:
     """Check indexed-copy geometry and the index-dependent fill option."""
     src = ctx.type_of(call.args[0])
     dst = ctx.type_of(call.args[1])
     if not is_indexed_copy(call.args):
         if call.target.fill is not None:
             ctx.error(call, "CopyAsync fill requires an index operand")
-        return
+        return types.TupleType.Void
     index = ctx.type_of(call.args[2])
     for name, operand in (("src", src), ("dst", dst), ("index", index)):
         if not indexed_layout(operand.layout):
@@ -152,6 +147,7 @@ def verify_copy_async(call: "Call", ctx: "verify.Context") -> None:
             call,
             "CopyAsync indexed destination must have shape (index length, *source inner shape)",
         )
+    return types.TupleType.Void
 
 
 @expr.register_op(dialect="T", category="async", name="cp_async_commit")
@@ -197,21 +193,3 @@ __all__ = [
 
 access.register_relation(CpAsyncCommit)(access.identity_relations)
 access.register_relation(CpAsyncWait)(access.identity_relations)
-
-
-@verify.register(CpAsyncCommit)
-def verify_cpasynccommit(call, ctx) -> None:
-    """Admit a control effect with no input contract.
-
-    See [tir §1.3](docs/spec/tir.md#13-primfunction).
-    """
-    return None
-
-
-@verify.register(CpAsyncWait)
-def verify_cpasyncwait(call, ctx) -> None:
-    """Admit a control effect with no input contract.
-
-    See [tir §1.3](docs/spec/tir.md#13-primfunction).
-    """
-    return None

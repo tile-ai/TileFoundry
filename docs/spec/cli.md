@@ -423,7 +423,7 @@ explicit analysis; there is no ordinary `--target` option.
     `#`-headed report followed by annotated HIR. With no analysis flag, it
     contains typed HIR alone, with no report header and no analysis Metadata
     comment.
-    On inference, verification, or analysis failure, stdout MUST be empty. Stderr
+    On type inference or analysis failure, stdout MUST be empty. Stderr
     MUST report the source location, binding where available, and reason.
 
 ## Autodiff
@@ -506,7 +506,7 @@ pairing registry decides which TIR carrier families are relevant to each HIR Op.
 are unmaterialized scalars rather than instruction sites, regardless of their
 HIR operation class. Target capabilities then
 silently remove paired carriers unsupported by the selected target. Every remaining instruction uses the same match entry as explicit
-`tf.schedule`, including field matching, tile projection, verifier, and
+`tf.schedule`, including field matching, tile projection, type rules, and
 cross-operand checks. The registered callback supplies every operand type,
 including the result, and instruction attributes. Each instruction has one
 candidate or refusal entry; carrier variants use their associated declaration
@@ -530,7 +530,7 @@ error.
     written when the operation fails. A successful command writes a trailing
     newline and writes nothing to stdout.
   - `finalize` MUST run lowering through `PassManager`, so every changed
-    `PrimFunction` receives the manager's automatic TIR verification.
+    `PrimFunction` receives the manager's automatic TIR type inference.
   - `--json` changes only representation. It MUST carry the same TIR source or
     report facts as the text form.
   - `facts --target` is required. `TARGET` and `OP`, when present,

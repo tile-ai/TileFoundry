@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from tilefoundry.interfaces import access, typeinfer, verify
+from tilefoundry.interfaces import access, typeinfer
 from tilefoundry.ir import expr, pattern, types
 
 IN_RMEM = pattern.tensor_in(expr.StorageKind.RMEM)
@@ -27,11 +27,6 @@ class Where(expr.Op):
     between = (pattern.SameConstraint("dtype", "lhs", "rhs"), pattern.SameConstraint("dtype", "lhs", "dst"))
 
 
-@typeinfer.register(Where)
-def _(call, ctx) -> types.TupleType:
-    return types.TupleType.Void
-
-
 @access.register_relation(Where)
 def _(call, ctx):
     shapes = tuple(ctx.type_of(arg).shape for arg in call.args[:3])
@@ -42,11 +37,12 @@ def _(call, ctx):
     ))
 
 
-@verify.register(Where)
-def _(call, ctx) -> None:
+@typeinfer.register(Where)
+def _(call, ctx) -> types.TupleType:
     cond, lhs, rhs, dst = (ctx.type_of(arg) for arg in call.args)
     if access.broadcast_all((cond.shape, lhs.shape, rhs.shape)) != tuple(dst.shape):
         ctx.error(call, "Where destination must have the broadcast shape of its inputs")
+    return types.TupleType.Void
 
 
 __all__ = ["Where"]

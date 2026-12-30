@@ -59,7 +59,7 @@ lowering and emission path. An instruction declaring an `atom` uses the
 execution mesh and fragment geometry of that atom. Other instructions issue whole
 when their write access maps collapse an axis Split across the units of the
 execution mesh.
-Otherwise, single-issue verification uses local fragments. Candidate matching
+Otherwise, single-issue type rules use local fragments. Candidate matching
 projects logical Split axes when that projection is possible. If factored splits
 have no local logical box, it compares whole types instead.
 
@@ -94,12 +94,11 @@ Open matching has these steps:
 A rejected extent does not stop other extents from matching. If all non-integer
 bindings fail field admission, the refusal names that field. It does not name an
 unrelated integer extent. Otherwise, if no extent is accepted, the first failed
-closed check supplies the refusal. `ctx` is required. It reaches the verifier
-unchanged, including its target capability checks. Explicit schedule inference
+closed check supplies the refusal. `ctx` is required. The type rule retains the caller's target and enclosing meshes and reads projected operand types. Explicit schedule inference
 uses this same matcher with the authored instruction attributes, context, repeat,
 and order.
 
-Operand, tiling, pattern, and verifier rejections raise `schedule.RefusalError`.
+Operand, tiling, pattern, and type-rule rejections raise `schedule.RefusalError`.
 Errors from implementation code propagate to the caller. This includes
 `TypeError` and ISL errors.
 

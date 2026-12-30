@@ -10,7 +10,6 @@ from __future__ import annotations
 
 from tilefoundry import core
 from tilefoundry.interfaces import access, evaluator, typeinfer
-from tilefoundry.interfaces import verify as interfaces_verify
 from tilefoundry.ir import expr, pattern, types
 
 
@@ -49,14 +48,11 @@ def eval_scheduled_copy(ctx):
     return evaluator.TensorValue(core.ShardTensor(ctx.result_type, ctx.args[0].data))
 
 
-def register_copy_semantics(op, *, verify=True):
+def register_copy_semantics(op):
     """Reuse Copy's value, type and access rules for a transfer declaration."""
     typeinfer.register(op)(typeinfer.registry.require(Copy))
     access.register_relation(op)(access.identity_relations)
     evaluator.register(op)(evaluator.registry.require(Copy))
-    rule = interfaces_verify.registry.get(Copy, None)
-    if verify and rule is not None:
-        interfaces_verify.register(op)(rule)
     return op
 
 

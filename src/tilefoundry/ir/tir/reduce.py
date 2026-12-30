@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import isl
 
-from tilefoundry.interfaces import access, typeinfer, verify
+from tilefoundry.interfaces import access, typeinfer
 from tilefoundry.ir import expr, pattern, types, utils
 
 from .sync import WARP_SIZE
@@ -75,11 +75,6 @@ class Reduce(expr.Op):
     kind = expr.ParamDef(kind="attribute", annotation=expr.ReduceKind)
 
 
-@typeinfer.register(Reduce)
-def _(call: "Call", ctx: "TypeInferContext") -> types.TupleType:
-    return types.TupleType.Void
-
-
 def workspace_slots(source) -> int:
     """One slot per warp of the thread topology ``source`` is sharded over.
 
@@ -132,17 +127,17 @@ def reduce_access(call: "Call", ctx) -> tuple[access.Relation, ...]:
     return access.iterating(source.shape, (*inputs, destination_access))
 
 
-@verify.register(Reduce)
-def _(call: "Call", ctx: "verify.Context") -> None:
+@typeinfer.register(Reduce)
+def _(call: "Call", ctx: "typeinfer.TypeInferContext") -> types.TupleType:
     if len(call.args) <= 2:
-        return
+        return types.TupleType.Void
     source, workspace = ctx.type_of(call.args[0]), ctx.type_of(call.args[2])
     if not (
         isinstance(source, types.TensorType)
         and isinstance(source.layout, types.ShardLayout)
         and isinstance(workspace, types.TensorType)
     ):
-        return
+        return types.TupleType.Void
     try:
         slots = workspace_slots(source)
     except ValueError as error:
@@ -154,3 +149,4 @@ def _(call: "Call", ctx: "verify.Context") -> None:
             f"Reduce workspace {tuple(workspace.shape)} must be rank-1 with at least "
             f"{slots} slots, one per warp of the source mesh",
         )
+    return types.TupleType.Void

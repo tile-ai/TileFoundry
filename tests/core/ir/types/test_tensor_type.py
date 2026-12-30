@@ -25,9 +25,8 @@ def test_tensor_type_equality_over_a_dim_var_shape_entry() -> None:
 def test_dim_var_range_validation() -> None:
     """``lo <= hi`` is required (closed [lo, hi]); a single value is [k, k].
 
-    Same name with different bounds constructs distinct objects rather than
-    raising: cross-instance scoping is a signature-level rule enforced by HIR
-    ``verify_function``, not by construction.
+    The same name with different bounds constructs distinct objects. HIR type
+    inference checks that bounds agree within a function signature.
     """
     point = expr.DimVar("S_point", 4, 4)
     assert (point.lo, point.hi) == (4, 4)

@@ -1,4 +1,5 @@
 # RUN: execute %s:CastWindowHost %s:Reference --writes out,filled
+# RUN: as_script %s:FunctionTarget
 
 """Each CTA casts its own window of rows and clears a parameter in place."""
 
@@ -74,3 +75,12 @@ class Reference:
     @func
     def run(a: Tensor[(_ROWS,), "f32"]):
         return tf.cast(a + 0.37, "f16"), tf.full_like(a, value=0.5)
+
+
+@module(entry="device", topologies=(Topology("cta", _CTAS), Topology("thread", _THREADS)))
+class FunctionTarget:
+    @prim_func(target=_CUDA)
+    def device():
+        with Mesh(("cta",), layout=(_CTAS,), names=("c",)) as blocks:
+            with Mesh(("thread",), layout=(_THREADS,), names=("t",)) as threads:
+                start = threads.t * 2

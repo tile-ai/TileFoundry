@@ -2,12 +2,15 @@
 # RUN: not verify %s:Typed 2>&1 | filecheck %s --check-prefix=TYPE
 # RUN: not verify %s:DeviceLaunch 2>&1 | filecheck %s --check-prefix=DEVICE
 # RUN: not verify %s:SharedLaunch 2>&1 | filecheck %s --check-prefix=SHARED
+# RUN: not verify %s:NonintegerSlot 2>&1 | filecheck %s --check-prefix=INDEX
 # COUNT: arg count
 # TYPE: arg[0] type
 # DEVICE: a launch must be in a CPU function
 # SHARED: must be in global or host memory
+# INDEX: VerifyError: {{.*}}index must be an integer scalar
 
 from tilefoundry.dsl import *
+from tilefoundry.ir import core, expr, types
 from tilefoundry.target import cpu
 from tilefoundry_nvidia import cuda
 
@@ -56,3 +59,16 @@ class SharedLaunch:
     @prim_func(target=cpu.Target())
     def host(x: Tensor[(2,), "f32", "smem"]):
         launch(device, x, grid=(1, 1, 1), block=(1, 1, 1))
+
+
+def noninteger_slot():
+    device = core.PrimFunction("device", (), core.Sequential(()), target=_CUDA)
+    child = core.Module("Layer", (device,), entry="device", target=_CUDA)
+    ref = core.FunctionRef(("layers", None), None)
+    index = expr.Constant(0.5, type=types.TensorType.from_scalar(DType.f32))
+    stmt = core.Evaluate(ref, (index,))
+    caller = core.PrimFunction("caller", (), core.Sequential((stmt,)), target=_CUDA)
+    return core.Module("NonintegerSlot", (caller,), entry="caller", children={"layers": (child,)}, target=_CUDA)
+
+
+NonintegerSlot = noninteger_slot()

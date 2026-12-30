@@ -228,7 +228,7 @@ class FunctionRef(Expr):
   - `name` is the canonical `name` of a function in the reached Module; `None`
     names that Module's entry. It names a prototype, never a variant: dispatch
     picks the variant.
-  - `core.resolve(scope, ref)` is the only resolver; verify, the evaluator and
+  - `core.resolve(scope, ref)` is the only resolver. Type inference, the evaluator, and
     codegen use it from the current context's Module `scope`, so rebuilt module
     trees remain authoritative. Each `str` segment MUST select a child slot. `name` MUST select exactly one function in the reached Module. Resolution MUST NOT search descendants by an unqualified name.
     Failures MUST include the complete path; same-named functions in different
@@ -664,7 +664,7 @@ The implementation is split by responsibility under `ir/pattern/`:
   execution-mesh and variant helpers.
 
 `Pattern.match(subject, captures=None)` is the public facade. It creates one `pattern.Matcher` for that match. The matcher dispatches along the pattern class's MRO. It owns the bindings, matched-node memo, deferred predicates, and branch rollback. Nested patterns stay in that matcher instead of creating their own
-capture dictionaries. Effect-Op verification reuses one matcher across all
+capture dictionaries. Effect-Op admission reuses one matcher across all
 operands of a call, so later operands see bindings established by earlier ones.
 
 An unnamed `pattern.Wildcard()` admits any value. A named
@@ -740,7 +740,7 @@ Two consumer surfaces:
   positions constrain only the sequence length. An omitted shape admits any
   rank. During selection, `umat` satisfies any concrete storage requirement
   because its storage is undecided; lowering MUST materialize it before TIR.
-  During effect-Op verification, input patterns match in `ParamDef` order against
+  During effect-Op admission, input patterns match in `ParamDef` order against
   one shared capture environment. A later operand can therefore require a value
   captured by an earlier operand.
 - **Specialization dispatch** — patterns appearing in

@@ -120,10 +120,8 @@ semantics ([inspection](./inspection.md)).
 This stage layers two concerns on top of the same IR:
 
 1. **Per-node analyses** — callable families dispatched on a single IR
-   node (Op or Stmt). `typeinfer` covers any
-   Expr-producing `Op` `Call` (HIR value Ops + TIR-owned Expr Ops).
-   `verify` covers TIR `Stmt` nodes plus cross-function invariants.
-   It recursively retriggers `typeinfer` on embedded Expr fields. The
+   node (Op or Stmt). Type inference checks HIR and TIR expressions,
+   TIR statements, and function signatures. The
    dispatch pattern (`Registry`, per-class handler
    registration, `(Call, ctx)` / `(Stmt, ctx)` signature families)
    lives in [visitor-registry](./visitor-registry.md). Concrete
@@ -145,7 +143,7 @@ contract lives in [visitor-mutator](./visitor-mutator.md).
 ## 6. Target / codegen
 
 Codegen is the back end. **TIR is the lowest IR**. Each target
-walks the verified TIR tree and emits the final
+walks the checked TIR tree and emits the final
 target code string directly. There is no intermediate per-target IR
 layer. HIR Ops do not reach codegen — any HIR Op participating in
 final emission must first be lowered into TIR-owned forms.
@@ -156,7 +154,7 @@ and these functions form a `LinkableModule`, which is one source file.
 All CPU entries share one source file. Linking produces one `LinkedModule`.
 The runtime then loads the `LinkedModule` into a `runtime.Module`:
 
-    verified TIR → codegen emit (per-target LinkableModule) → link → LinkedModule → runtime load → runtime.Module
+    checked TIR → codegen emit (per-target LinkableModule) → link → LinkedModule → runtime load → runtime.Module
 
 The emit / link pipeline and its products (`LinkableFunction`, `LinkableModule`, and `LinkedModule`) are owned by [codegen](./codegen.md).
 Target capability (the `Target` descriptors and the admitted program
@@ -199,7 +197,7 @@ first.
 | **[parser](./parser.md)** | Parser two-layer entry, AST subset, DSL surface rules, OpSchema dispatch contracts, `with Mesh` lexical-env rule |
 | **[inspection](./inspection.md)** | Developer-facing IR presentation: DOT, Python DSL pretty-printer, viewer detail rules, dump integration |
 | **[evaluator](./evaluator.md)** | HIR reference interpreter: `evaluate` entry, `Value` family (`TensorValue` / `TupleValue`), `evaluator.registry` op registry, node-evaluation + `LoopRegion` + layout-domain rules. Logical reference oracle, no codegen / runtime |
-| **[visitor-registry](./visitor-registry.md)** | Derived-visitor dispatch pattern: `Registry`, per-class handler registration, four instances (`typeinfer` / `verify` / `codegen` / `cost`) with their Context / Visitor derivations |
+| **[visitor-registry](./visitor-registry.md)** | Derived-visitor dispatch pattern: `Registry`, per-class handler registration, the type inference, code generation, and analysis visitors and their contexts |
 | **[semantic-analysis](./semantic-analysis.md)** | Static analysis service semantics: type propagation (relation-derived type behavior), access relation analysis, shard propagation (logical shape → layout domain, relation-driven propagation, output storage + mesh/layout compatibility). The registration mechanism itself is owned by visitor-registry |
 | **[analysis](./analysis.md)** | Fact layer: the composed authored-HIR measurement — its analysis families, their owned Metadata records, and the narrow Target Facts each family declares |
 | **[visitor-mutator](./visitor-mutator.md)** | IR traversal / rewrite infrastructure: expr / stmt visitors, mutators, identity-preserving rewrite invariants, mixed stmt-expr traversal |
