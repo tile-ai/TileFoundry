@@ -365,10 +365,15 @@ class BindingCollector(core.StmtVisitor):
         super().generic_visit(stmt, ctx)
 
 
-def definition_lines(fn: core.PrimFunction, name: str, ctx: TirPrintContext) -> list[str]:
+def function_bindings(fn: core.PrimFunction) -> list:
+    """The parameters of *fn* and every binding its body makes, in order."""
     collector = BindingCollector(fn.params)
     collector.visit(fn.body)
-    with ctx.definition(collector.bindings):
+    return collector.bindings
+
+
+def definition_lines(fn: core.PrimFunction, name: str, ctx: TirPrintContext) -> list[str]:
+    with ctx.definition(function_bindings(fn)):
         printer = TirPrinter(context=ctx)
         rendered = []
         for param in fn.params:
@@ -423,6 +428,8 @@ def tir_function_to_python(fn: core.PrimFunction) -> str:
 
 def tir_function_source(fn: core.PrimFunction, dims: DimNames) -> str:
     ctx = TirPrintContext(dims=dims)
+    for each in (fn, *fn.variants):
+        ctx.take(binding.name for binding in function_bindings(each))
     lines = function_block(fn, dims)
     ctx.imports.update(lines.imports)
     return "\n".join([*ctx.header(), "", *lines]) + "\n"
@@ -437,6 +444,7 @@ services.registry.register(services.render, render)
 
 __all__ = [
     "TirPrinter",
+    "function_bindings",
     "function_block",
     "register_tir_printer",
     "registry",

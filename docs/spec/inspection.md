@@ -225,7 +225,8 @@ program. After the printer visits the body, the context emits the file header.
 The header MUST contain only imports and `DimVar` declarations reached by the output.
 Each `@module` class declares, before its functions, the meshes its HIR signatures
 name (a slice by its parent), each once, named after its topology with a numeric
-suffix on a clash. A function printed alone whose types name a mesh prints its
+suffix on a clash. A dimension and a mesh MUST NOT take a name that the file gives to a
+function, class, slot, parameter or value. A function printed alone whose types name a mesh prints its
 Module's `@module` line, class header and those declarations around it.
 
 TIR binding names MUST be allocated independently for each `def`, including
@@ -242,6 +243,10 @@ numeric positions follow definition order independently of which values already
 have names. Name allocation MUST reserve later authored identifiers before
 assigning generated names or collision suffixes.
 Constant tensor parameters MUST retain `ConstTensor` annotations.
+
+A `where(...)` prints on the line that defines its value: `y: where(mesh=cta) = tf.add(x, x)`.
+Its `mesh=` is the name of an enclosing `with`, of a class mesh, or of a mesh bound at the top
+of the function body.
 
 A `FunctionRef` MUST print its child-slot path followed by its function name.
 Each component MUST render as a Python identifier. Slot names join with dots.

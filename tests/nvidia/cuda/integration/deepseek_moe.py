@@ -18,11 +18,9 @@
 # CHECK-LABEL: def deepseek_v4_flash_moe(
 # CHECK: w1_weight: ConstTensor[(256, 2048, 4096), "fp8e4m3"]
 # CHECK: w2_weight: ConstTensor[(256, 4096, 2048), "fp8e4m3"]
-# CHECK: routed_experts = moe_topk(
-# CHECK-NEXT: routed_experts: where(layout=(_, 6 @ cta, 4096))
+# CHECK: routed_experts: where(layout=(_, 6 @ cta, 4096)) = moe_topk(
 # CHECK-NEXT: routed_reduced = tf.reduce(routed_experts, axes=(1,), keepdim=False, kind=ReduceKind.SUM)
-# CHECK: combined = combine_expert_outputs(routed_value, shared_value)
-# CHECK-NEXT: combined: where(layout=(_, _, 4096) @ {cta @ B()})
+# CHECK: combined: where(layout=(_, _, 4096) @ {cta @ B()}) = combine_expert_outputs(routed_value, shared_value)
 
 # BATCH: tf.matmul\nTensor[(1, 6, 4096, 1),
 # TOPK: tf.index_select\nTensor[(6,),
