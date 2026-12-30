@@ -18,10 +18,9 @@ from tilefoundry.ir import utils as ir_utils
 from tilefoundry.ir.expr import op_registry
 from tilefoundry.ir.hir import tensor
 
-from .module_names import definition_names, slot_binding
-from .print_context import HirPrintContext, MeshBinding, with_dim_names
-from .printer_base import PARTS, PythonPrinter, call_head
-from .tir_printer import function_block, tir_function_to_python, tir_module_to_python
+from .print_context import HirPrintContext, MeshBinding, identifier, with_dim_names
+from .printer_base import INDENT, LINE_LENGTH, PARTS, PythonPrinter, call_head
+from .tir_printer import TirPrinter, function_block, tir_function_to_python
 
 
 class HirPrinter(PythonPrinter):
@@ -189,7 +188,7 @@ class HirPrinter(PythonPrinter):
         attrs = self.op_attributes(
             target,
             ctx,
-            self.type_indent + "    ",
+            self.type_indent + INDENT,
             suppressed=suppressed,
             storage=getattr(node.type, "storage", None),
         )
@@ -788,7 +787,7 @@ def emit_def(
                     value=names[id(carry)], line=line_offset + physical_line_count(lines)
                 )
         printed.add(key)
-        inner = prefix + "    "
+        inner = prefix + INDENT
         emit_expr(region.body, inner)
         for value in region.yield_values:
             emit_expr(value, inner)
@@ -811,7 +810,7 @@ def emit_def(
             bound = ctx.mesh_name(region.mesh)
             lines.append(f"{prefix}with {mesh_text} as {bound}:{comments}")
         printed.add(key)
-        inner = prefix + "    "
+        inner = prefix + INDENT
         ctx.push_mesh(region.mesh, bound, sliced=sliced)
         try:
             if terminal and isinstance(region.body, core.MeshRegion):
@@ -971,7 +970,6 @@ def render_hir_function(
 
 
 def hir_function_rendering(fn, options, printer, target, module, dims) -> PythonRendering:
-    indent = "    "
     ctx = HirPrintContext(target=target, value_printer=printer, dims=dims)
     statements: dict[int, PrintedStatement] = {}
     meshes = class_meshes((fn,)) if module is not None else []
@@ -979,20 +977,20 @@ def hir_function_rendering(fn, options, printer, target, module, dims) -> Python
     if meshes:
         ctx.enter_module(module.target, module.topologies)
         try:
-            decorator = module_decorator_line(module, module.entry, ctx)
+            decorator = module_decorator_lines(module, module.entry, ctx)
         except TypeError:
-            decorator = "@module()" if module.entry is None else f'@module(entry="{module.entry}")'
-        prefix = [decorator, f"class {module.name}:", *(indent + line for line in declare_meshes(meshes, ctx)), ""]
+            decorator = ["@module()" if module.entry is None else f'@module(entry="{module.entry}")']
+        prefix = [*decorator, f"class {module.name}:", *(INDENT + line for line in declare_meshes(meshes, ctx)), ""]
     lines = emit_decorated_defs(
         fn,
         ctx,
-        indent,
+        INDENT,
         options or PythonPrintOptions(),
         line_offset=len(prefix),
         statements=statements,
     )
     if meshes:
-        lines = prefix + [f"{indent}{line}" if line else line for line in lines]
+        lines = prefix + [f"{INDENT}{line}" if line else line for line in lines]
     header = ctx.header()
     header_lines = physical_line_count(header)
     statements = {
@@ -1021,29 +1019,110 @@ def as_script(
     """Convert an HIR function or module to Python DSL source.
 
     Without *module*, emit a standalone decorated function. With *module*, emit
-    a named module-class wrapper with entry and mesh definitions. A tuple of HIR
+    a named module-class wrapper with entry and mesh definitions. A tuple of
     Modules is emitted as one file. *options* controls canonical-source rendering.
     """
     if isinstance(fn, tuple):
-        return modules_source(tuple((each, each.name) for each in fn), options=options)
+        return modules_source(tuple((each, each.name) for each in fn), options)
     if isinstance(fn, core.Module):
-        if fn.functions and all(isinstance(item, core.PrimFunction) for item in fn.functions):
-            return tir_module_to_python(fn, module)
-        return module_source(fn, module, options=options)
-    if isinstance(fn, core.PrimFunction) and module is None:
-        return tir_function_to_python(fn)
+        return modules_source(((fn, module or fn.name),), options)
     if module is not None:
-        if isinstance(fn, core.PrimFunction):
-            return tir_module_to_python(
-                core.Module(name=module, functions=(fn,), entry=fn.name)
-            )
-        return module_source(fn, module, options=options)
+        return modules_source(((core.Module(name=module, functions=(fn,), entry=fn.name), module),), options)
+    if isinstance(fn, core.PrimFunction):
+        return tir_function_to_python(fn)
     return hir_function_to_python(fn, options=options)
 
 
 def module_to_python(fn: core.Function, module_name: str = "M") -> str:
     """Backward-compat alias for ``as_script(fn, module=module_name)``."""
     return as_script(fn, module=module_name)
+
+
+class ModulePrinter(expr.Functor[list[str]]):
+    """Write Module trees as one file: each Module once, its children before it.
+
+    A class body holds the child slots, the meshes its signatures name, then the functions.
+    The printer of its dialect writes each function.
+    """
+
+    def __init__(self, named_roots, options: PythonPrintOptions | None, dims) -> None:
+        super().__init__()
+        self.roots = tuple(root for root, _ in named_roots)
+        self.names = definition_names(named_roots)
+        self.options = options or PythonPrintOptions()
+        self.ctx = new_hir_context(target=self.roots[0].target, dims=dims)
+        self.printed: dict[int, core.Module] = {}
+
+    def file(self) -> str:
+        """The header, the class of every Module, and the removal of the child names."""
+        lines = [line for root in self.roots for line in self.visit(root)]
+        children = [self.names[id(node)] for node in self.printed.values() if not self.is_root(node)]
+        if children:
+            lines.extend((f"del {', '.join(children)}", ""))
+        return "\n".join([*self.ctx.header(), "", *lines[:-1]]) + "\n"
+
+    def is_root(self, node: core.Module) -> bool:
+        return any(node is root for root in self.roots)
+
+    def visit_Module(self, node: core.Module, ctx=None) -> list[str]:
+        """The classes of *node* and of the Modules under it that the file does not hold yet."""
+        if id(node) in self.printed:
+            return []
+        lines = [
+            line
+            for slot in node.children.values() for child in core.instances(slot)
+            for line in self.visit(child)
+        ]
+        self.printed[id(node)] = node
+        name = self.names[id(node)]
+        previous = self.ctx.enter_module(node.target, node.topologies)
+        lines.extend((*module_decorator_lines(node, node.entry, self.ctx), f"class {name}:"))
+        functions = emission_order(node)
+        slots = [f"{key} = {self.slot_text(slot)}" for key, slot in node.children.items()]
+        meshes = declare_meshes(
+            class_meshes(fn for fn in functions if isinstance(fn, core.Function)), self.ctx
+        )
+        for block in (slots, meshes, *(self.visit(fn, node) for fn in functions)):
+            if block:
+                lines.extend((*(INDENT + line if line else line for line in block), ""))
+        self.ctx.class_bindings.clear()
+        self.ctx.leave_module(previous)
+        if not self.is_root(node) and name != node.name:
+            lines[-1:] = (f"{name}.name = {node.name!r}", "")
+        return lines
+
+    def visit_Function(self, fn: core.Function, owner: core.Module) -> list[str]:
+        return emit_decorated_defs(fn, self.ctx, INDENT, self.options)
+
+    def visit_PrimFunction(self, fn: core.PrimFunction, owner: core.Module) -> list[str]:
+        block = function_block(fn, self.ctx.dims, ctx=valuation.Context(owner, fn))
+        self.ctx.imports.update(block.imports)
+        return block
+
+    def slot_text(self, slot) -> str:
+        """The class a child slot holds, or the ``ModuleList`` of its instances."""
+        classes = [self.names[id(element)] for element in core.instances(slot)]
+        if not isinstance(slot, tuple):
+            return classes[0]
+        if all(element is slot[0] for element in slot):
+            return f"ModuleList({classes[0]}, {len(slot)})"
+        return f"ModuleList(({', '.join(classes)},))"
+
+
+def definition_names(named_roots) -> dict[int, str]:
+    """A class name per Module: a root keeps the name given for it, a child takes a free one."""
+    names = {id(root): name for root, name in named_roots}
+    taken = set(names.values())
+    for node in core.module_definition_order(*(root for root, _ in named_roots), before_children=True):
+        if id(node) in names:
+            continue
+        name, suffix = node.name, 2
+        while name in taken:
+            name = f"{node.name}_{suffix}"
+            suffix += 1
+        taken.add(name)
+        names[id(node)] = name
+    return names
 
 
 def emission_order(mod: core.Module) -> tuple:
@@ -1066,14 +1145,16 @@ def emission_order(mod: core.Module) -> tuple:
     return (*ordered, entry)
 
 
-def module_decorator_line(mod: core.Module, entry_name: str | None, ctx: HirPrintContext) -> str:
-    """Render the context this Module declares as an ``@module(...)`` line.
+def module_decorator_lines(mod: core.Module, entry_name: str | None, ctx: HirPrintContext) -> list[str]:
+    """Render the context this Module declares as an ``@module(...)`` line, wrapped past the limit.
 
     Always the called form. A bare decorator has not run while the class body
-    is evaluated, so a body naming a child call could not resolve it.
+    is evaluated, so a body naming a child call could not resolve it. A dimension is
+    named as in TIR when every function is a ``PrimFunction``, and as in HIR otherwise.
     """
-    kwargs: list[str] = [] if entry_name is None else [f'entry="{entry_name}"']
-    printer = HirPrinter()
+    kwargs: list[str] = [] if entry_name is None else [f'entry="{identifier(entry_name)}"']
+    tir = mod.functions and all(isinstance(fn, core.PrimFunction) for fn in mod.functions)
+    printer = TirPrinter(context=ctx) if tir else HirPrinter()
     if mod.target is not None:
         rendered: utils.PythonExpr = mod.target.to_python()
         ctx.imports.update(rendered.imports)
@@ -1082,46 +1163,12 @@ def module_decorator_line(mod: core.Module, entry_name: str | None, ctx: HirPrin
         topo_strs = [f'Topology("{t.name}", {printer.visit(t.size, ctx)})' for t in mod.topologies]
         rendered_topologies = f"({', '.join(topo_strs)},)" if topo_strs else "()"
         kwargs.append(f"topologies={rendered_topologies}")
-    return f"@module({', '.join(kwargs)})"
-
-
-def emit_module_class(
-    mod: core.Module,
-    module_name: str,
-    ctx: HirPrintContext,
-    indent: str,
-    options: PythonPrintOptions,
-    names_by_id,
-) -> list[str]:
-    """One ``@module`` class block: its instance slots, then its functions.
-
-    Children first, because a body calling one names the attribute it is bound
-    to and a class body binds in the order it is written.
-    """
-    previous = ctx.enter_module(mod.target, mod.topologies)
-    lines = [module_decorator_line(mod, mod.entry, ctx), f"class {module_name}:"]
-    ordered = emission_order(mod)
-    bindings = [slot_binding(key, slot, names_by_id) for key, slot in mod.children.items()]
-    blocks: list[list[str]] = [bindings] if bindings else []
-    meshes = class_meshes(ordered)
-    if meshes:
-        blocks.append(declare_meshes(meshes, ctx))
-    for fn in ordered:
-        if isinstance(fn, core.Function):
-            blocks.append(emit_decorated_defs(fn, ctx, indent, options))
-        elif isinstance(fn, core.PrimFunction):
-            tir_block = function_block(fn, ctx.dims, ctx=valuation.Context(mod, fn))
-            ctx.imports.update(tir_block.imports)
-            blocks.append(tir_block)
-        else:
-            raise TypeError(f"Python printer cannot serialize {type(fn).__name__}")
-    for index, block in enumerate(blocks):
-        if index:
-            lines.append("")
-        lines.extend(f"{indent}{ln}" if ln else ln for ln in block)
-    ctx.class_bindings.clear()
-    ctx.leave_module(previous)
-    return lines
+    line = f"@module({', '.join(kwargs)})"
+    if len(line) <= LINE_LENGTH:
+        return [line]
+    packed = INDENT + ", ".join(kwargs)
+    fields = [packed] if len(packed) <= LINE_LENGTH else [f"{INDENT}{item}," for item in kwargs]
+    return ["@module(", *fields, ")"]
 
 
 def declare_meshes(meshes, ctx) -> list[str]:
@@ -1129,7 +1176,7 @@ def declare_meshes(meshes, ctx) -> list[str]:
     lines = []
     for mesh in meshes:
         name = ctx.mesh_name(mesh)
-        lines.append(f"{name} = {HirPrinter().mesh_text(mesh, ctx, layout_position=len(mesh.topologies) == 1)}")
+        lines.append(f"{name} = {HirPrinter().mesh_text(mesh, ctx)}")
         ctx.class_bindings.append(MeshBinding(mesh, name))
     return lines
 
@@ -1153,62 +1200,18 @@ def class_meshes(functions) -> list[types.Mesh]:
     return found
 
 
-def module_source(
-    fn_or_module: core.Function | core.Module,
-    module_name: str | None = None,
-    *,
-    options: PythonPrintOptions | None = None,
-) -> str:
-    """Render a function or a whole Module tree as ``@module`` source."""
-    if isinstance(fn_or_module, core.Module):
-        root = fn_or_module
-        module_name = root.name if module_name is None else module_name
-    else:
-        root = core.Module(
-            name="M" if module_name is None else module_name,
-            functions=(fn_or_module,),
-            entry=fn_or_module.name,
-        )
-        module_name = root.name
-    return modules_source(((root, module_name),), options=options)
-
-
 def modules_source(
-    named_roots: tuple[tuple[core.Module, str], ...], *, options: PythonPrintOptions | None = None
+    named_roots: tuple[tuple[core.Module, str], ...], options: PythonPrintOptions | None = None
 ) -> str:
     """Render Module trees as one file: one header, and each definition once."""
     roots = tuple(root for root, _ in named_roots)
-    order = core.module_definition_order(*roots)
-    if not any(node.functions for node in order):
+    if not any(node.functions for node in core.module_definition_order(*roots)):
         raise TypeError("Module printer requires at least one function")
     for root in roots:
         entry = root.entry_function() if root.entry is not None else None
         if entry is not None and not isinstance(entry, (core.Function, core.PrimFunction)):
             raise TypeError("Module printer requires a function entry")
-    return with_dim_names(modules_text, named_roots, order, options)
-
-
-def modules_text(named_roots, order, options, dims) -> str:
-    roots = tuple(root for root, _ in named_roots)
-    indent4 = "    "
-    ctx = new_hir_context(target=roots[0].target, dims=dims)
-    names = definition_names(*named_roots)
-    lines = []
-    for node in order:
-        if lines:
-            lines.append("")
-        lines.extend(
-            emit_module_class(
-                node, names[id(node)], ctx, indent4, options or PythonPrintOptions(), names
-            )
-        )
-        if not any(node is root for root in roots) and names[id(node)] != node.name:
-            lines.append(f"{names[id(node)]}.name = {node.name!r}")
-    children = [names[id(node)] for node in order if not any(node is root for root in roots)]
-    if children:
-        lines.extend(("", f"del {', '.join(children)}"))
-    header = ctx.header()
-    return "\n".join(header + lines) + "\n"
+    return with_dim_names(lambda dims: ModulePrinter(named_roots, options, dims).file())
 
 
 __all__ = [

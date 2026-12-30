@@ -15,8 +15,8 @@ from tilefoundry_nvidia import cuda
 class MeshZerosSubmesh:
     @prim_func(target=cuda.Target("nvidia.h200_sxm"))
     def gemm(x: Tensor[(32,), "f32"], out: Tensor[(32,), "f32"]):
-        with Mesh((Topology("cta", 1),), layout=(1,), names=("d0",)) as cta:
-            with Mesh((Topology("thread", 32),), layout=(32,), names=("d0",)) as scope:
+        with Mesh(("cta",), layout=(1,), names=("d0",)) as cta:
+            with Mesh(("thread",), layout=(32,), names=("d0",)) as scope:
                 with scope[:16] as scope_1:
                     tile = T.tensor_view(0, dtype="f32", storage="smem", layout=(32,), shape=(32,))
                     T.fill(tile, 0.0)

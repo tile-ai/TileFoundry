@@ -17,7 +17,7 @@ from tilefoundry_nvidia import cuda
 class SplitStage:
     @prim_func(target=cuda.Target("nvidia.h200_sxm"))
     def split_stage_device(a: Tensor[(2, 128, 4), "f32"], b: Tensor[(2, 128, 4), "f32"]):
-        with Mesh((Topology("thread", 128),), layout=(128,), names=("t",)) as m:
+        with Mesh(("thread",), layout=(128,), names=("t",)) as m:
             a_view = T.tensor_view(T.ptr_of(a), layout=(2, 128 @ m.t, 4))
             shared = T.alloc_tensor(tensor_type=Tensor[(2, 128, 4), "f32", "smem"])
             shared_view = T.tensor_view(T.ptr_of(shared), layout=(2, 128 @ m.t, 4))

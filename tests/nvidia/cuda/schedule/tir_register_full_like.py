@@ -15,8 +15,8 @@ from tilefoundry_nvidia import cuda
 class RegisterFullLike:
     @prim_func(target=cuda.Target("nvidia.h200_sxm"))
     def gemm(x: Tensor[(8,), "f32"], out: Tensor[(8,), "f32", "rmem"]):
-        with Mesh((Topology("cta", 1),), layout=(1,), names=("d0",)) as cta:
-            with Mesh((Topology("thread", 1),), layout=(1,), names=("d0",)) as scope:
+        with Mesh(("cta",), layout=(1,), names=("d0",)) as cta:
+            with Mesh(("thread",), layout=(1,), names=("d0",)) as scope:
                 value = T.alloc_tensor(tensor_type=Tensor[(8,), "f32", "rmem"])
                 value_1 = T.tensor_view(T.ptr_of(x), layout=(8,), shape=(8,))
                 value_2 = T.tensor_view(T.ptr_of(value), layout=(8,), shape=(8,))

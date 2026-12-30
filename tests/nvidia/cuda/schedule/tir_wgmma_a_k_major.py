@@ -18,10 +18,8 @@ class WGMMA_A_K_MAJOR:
     def gemm(
         at: Tensor[(64, 64), "fp8e4m3"], b: Tensor[(64, 32), "fp8e4m3", ((64, 32), (1, 64))], scratch: Tensor[(2048,), "fp8e4m3"], out: Tensor[(64, 32), "bf16"], scratch_map: Object["cuda.tensor_map"], b_map: Object["cuda.tensor_map"]
     ):
-        with Mesh((Topology("cta", 1),), layout=(1,), names=("block",)) as cta:
-            with Mesh(
-                (Topology("thread", 256),), layout=(2, 128), names=("role", "participant")
-            ) as scope:
+        with Mesh(("cta",), layout=(1,), names=("block",)) as cta:
+            with Mesh(("thread",), layout=(2, 128), names=("role", "participant")) as scope:
                 acc = T.alloc_tensor(
                     tensor_type=Tensor[
                         (64, 32),

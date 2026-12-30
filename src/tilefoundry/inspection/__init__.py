@@ -18,7 +18,6 @@ from .tir_printer import (
     TirPrinter,
     register_tir_printer,
     tir_function_to_python,
-    tir_module_to_python,
 )
 from .values import Prose
 from .viewer import Viewer

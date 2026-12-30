@@ -5,16 +5,13 @@ from __future__ import annotations
 from types import MappingProxyType
 
 from tilefoundry import dispatch, services
-from tilefoundry.interfaces import valuation
 from tilefoundry.ir import core, expr, tir, types
 from tilefoundry.ir.expr import op_registry
 from tilefoundry.ir.hir import tensor
 
-from .module_names import definition_names, slot_binding
 from .print_context import DimNames, TirPrintContext, identifier, with_dim_names
-from .printer_base import PythonPrinter, call_head
+from .printer_base import INDENT, LINE_LENGTH, PythonPrinter, call_head
 
-LINE_LENGTH = 100
 SCALAR_BINARY = MappingProxyType({
     expr.BinaryKind.EQ: "==",
     expr.BinaryKind.NE: "!=",
@@ -105,7 +102,7 @@ class TirPrinter(PythonPrinter, core.StmtVisitor[list[str]], core.ExprVisitor[st
     def visit_Tuple(self, node: expr.Tuple, ctx=None) -> str:
         if not node.elements:
             return "()"
-        child = TirPrinter(context=self.context, indent=self.indent + "    ")
+        child = TirPrinter(context=self.context, indent=self.indent + INDENT)
         elements = "\n".join(f"{child.indent}{child.visit(item, ctx)}," for item in node.elements)
         return f"(\n{elements}\n{self.indent})"
 
@@ -142,13 +139,13 @@ class TirPrinter(PythonPrinter, core.StmtVisitor[list[str]], core.ExprVisitor[st
             if param.kind == "attribute" and param.name not in selected.fixed_attrs:
                 value = getattr(target, param.name, None)
                 if value is not None:
-                    with self.type_surface(indent=self.indent + "    "):
+                    with self.type_surface(indent=self.indent + INDENT):
                         rendered = (
                             self.layout_surface(
                                 value, self.context, storage=getattr(node.type, "storage", None)
                             )
                             if isinstance(value, types.LayoutBase)
-                            else self.print(value, self.context, self.indent + "    ")
+                            else self.print(value, self.context, self.indent + INDENT)
                         )
                     args.append(f"{param.name}={rendered}")
         return f"{name}({', '.join(args)})"
@@ -197,7 +194,7 @@ class TirPrinter(PythonPrinter, core.StmtVisitor[list[str]], core.ExprVisitor[st
 
     def visit_Allocate(self, stmt, ctx=None) -> list[str]:
         head = f"{self.indent}{self.visit(stmt.var)} = T.alloc_tensor("
-        tensor_value = self.print(stmt.var.type, self.context, self.indent + "    ")
+        tensor_value = self.print(stmt.var.type, self.context, self.indent + INDENT)
         argument = f"tensor_type={tensor_value}"
         line = f"{head}{argument})"
         if len(line) + 4 <= LINE_LENGTH:
@@ -225,7 +222,7 @@ class TirPrinter(PythonPrinter, core.StmtVisitor[list[str]], core.ExprVisitor[st
         return self.emit_evaluate(stmt)
 
     def block_body(self, body):
-        indent = self.indent + "    "
+        indent = self.indent + INDENT
         lines = TirPrinter(context=self.context, indent=indent).visit(body)
         return lines or [f"{indent}pass"]
 
@@ -334,7 +331,7 @@ def print_op_evaluate(stmt: core.Evaluate, printer: TirPrinter) -> list[str]:
         value = getattr(target, p.name, None)
         if value is None:
             continue
-        rendered = printer.print(value, printer.context, printer.indent + "    ")
+        rendered = printer.print(value, printer.context, printer.indent + INDENT)
         attrs.append(rendered if name == "T.sync" and p.name == "mesh" else f"{p.name}={rendered}")
     rendered_args = [printer.visit(arg) for arg in args]
     head = printer.visit_Op(target)
@@ -392,7 +389,7 @@ def definition_lines(fn: core.PrimFunction, name: str, ctx: TirPrintContext) -> 
             if len(definition) + 4 <= LINE_LENGTH
             else [f"def {name}(", f"    {params}", "):"]
         )
-        body = TirPrinter(context=ctx, indent="    ").visit(fn.body)
+        body = TirPrinter(context=ctx, indent=INDENT).visit(fn.body)
         lines.extend(body or ["    pass" if fn.source_file is None else "    ..."])
         return lines
 
@@ -431,89 +428,6 @@ def tir_function_source(fn: core.PrimFunction, dims: DimNames) -> str:
     return "\n".join([*ctx.header(), "", *lines]) + "\n"
 
 
-def single_module_to_python(mod: core.Module, module_name: str, names, dims: DimNames) -> str:
-    name = module_name or mod.name
-    lines: list[str] = []
-    ctx = TirPrintContext(dims=dims)
-    kwargs = []
-    if mod.entry is not None:
-        kwargs.append(f'entry="{identifier(mod.entry)}"')
-    if mod.target is not None:
-        target = mod.target.to_python()
-        ctx.imports.update(target.imports)
-        kwargs.append(f"target={target.text}")
-    if mod.topologies is not None:
-        printer = TirPrinter(context=ctx)
-        rendered = ", ".join(
-            f'Topology("{t.name}", {printer.dim_entry(t.size, ctx)})' for t in mod.topologies
-        )
-        kwargs.append(f"topologies=({rendered},)" if rendered else "topologies=()")
-    decorator = f"@module({', '.join(kwargs)})"
-    if len(decorator) > LINE_LENGTH:
-        packed = f"    {', '.join(kwargs)}"
-        if len(packed) <= LINE_LENGTH:
-            lines.extend(("@module(", packed, ")"))
-        else:
-            lines.extend(("@module(", *(f"    {item}," for item in kwargs), ")"))
-    else:
-        lines.append(decorator)
-    lines.append(f"class {name}:")
-    blocks: list[list[str]] = []
-    bindings = [slot_binding(key, slot, names) for key, slot in mod.children.items()]
-    if bindings:
-        blocks.append(bindings)
-    for fn in mod.functions:
-        if not isinstance(fn, core.PrimFunction):
-            if isinstance(fn, core.Function):
-                raise NotImplementedError("mixed HIR/TIR module printing is not yet supported")
-            raise TypeError(f"TIR printer cannot serialize {type(fn).__name__}")
-        block = function_block(fn, dims, ctx=valuation.Context(mod, fn))
-        ctx.imports.update(block.imports)
-        blocks.append(block)
-    for index, block in enumerate(blocks):
-        if index:
-            lines.append("")
-        lines.extend(("    " + line) if line else "" for line in block)
-    header = ctx.header()
-    header.append("")
-    return "\n".join(header + lines) + "\n"
-
-
-def tir_module_to_python(mod: core.Module, module_name: str | None = None) -> str:
-    """Print shared TIR definitions once, with slots referring to those definitions."""
-    return with_dim_names(tir_module_source, mod, module_name)
-
-
-def tir_module_source(mod: core.Module, module_name: str | None, dims: DimNames) -> str:
-    names = definition_names((mod, module_name or mod.name))
-    ctx = TirPrintContext(dims=dims)
-    lines = []
-    for node in core.module_definition_order(mod):
-        source = single_module_to_python(node, names[id(node)], names, dims).splitlines()
-        start = next(index for index, line in enumerate(source) if line.startswith("@module"))
-        for line in source[:start]:
-            if line.startswith(("from ", "import ")) and line not in (
-                "from __future__ import annotations",
-                "from tilefoundry.dsl import *",
-            ):
-                ctx.imports.add(line)
-        if lines:
-            lines.append("")
-        lines.extend(source[start:])
-        if node is not mod and names[id(node)] != node.name:
-            lines.append(f"{names[id(node)]}.name = {node.name!r}")
-    if mod.children:
-        lines.extend(
-            (
-                "",
-                f"del {', '.join(names[id(node)] for node in core.module_definition_order(mod) if node is not mod)}",
-            )
-        )
-    header = ctx.header()
-    header.append("")
-    return "\n".join([*header, *lines]) + "\n"
-
-
 def render(node: object) -> str:
     """An IR expression as TIR text."""
     return TirPrinter().visit(node)
@@ -528,5 +442,4 @@ __all__ = [
     "registry",
     "render",
     "tir_function_to_python",
-    "tir_module_to_python",
 ]

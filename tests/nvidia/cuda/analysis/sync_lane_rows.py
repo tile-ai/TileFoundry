@@ -7,9 +7,9 @@
 # SYNC0-NOT:{{.*T\.sync\(.*}}
 # SYNC0:    def gemm({{.*}}
 # SYNC0-NOT:{{.*T\.sync\(.*}}
-# SYNC0:        with Mesh((Topology("cta", 1),), layout=(1,), names=("block",)) as cta:
+# SYNC0:        with Mesh(("cta",), layout=(1,), names=("block",)) as cta:
 # SYNC0-NOT:{{.*T\.sync\(.*}}
-# SYNC0:            with Mesh((Topology("thread", 32),), layout=(32,), names=("lane",)) as scope:
+# SYNC0:            with Mesh(("thread",), layout=(32,), names=("lane",)) as scope:
 # SYNC0-NOT:{{.*T\.sync\(.*}}
 # SYNC0:                T.copy({{.*}}
 # SYNC0-NOT:{{.*T\.sync\(.*}}

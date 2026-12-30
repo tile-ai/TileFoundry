@@ -2,7 +2,8 @@
 # RUN: as_script %s:empty | filecheck %s --check-prefix=EMPTY
 # RUN: not as_script %s:plain 2>&1 | filecheck %s --check-prefix=PLAIN
 
-# STANDALONE: @module(entry="standalone", target=cuda.Target("nvidia.h200_sxm"), topologies=(Topology("cta", 132),))
+# STANDALONE: @module(
+# STANDALONE-NEXT: entry="standalone", target=cuda.Target("nvidia.h200_sxm"), topologies=(Topology("cta", 132),)
 # EMPTY: @module(entry="empty", topologies=())
 # PLAIN: resolves to Function, expected a Module
 

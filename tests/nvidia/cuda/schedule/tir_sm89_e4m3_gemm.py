@@ -17,10 +17,8 @@ class Sm89E4m3Gemm:
     def gemm(
         a: Tensor[(16, 128), "fp8e4m3"], b: Tensor[(128, 8), "fp8e4m3", ((128, 8), (1, 128))], out: Tensor[(16, 8), "f32"]
     ):
-        with Mesh((Topology("cta", 1),), layout=(1,), names=("block",)) as cta:
-            with Mesh(
-                (Topology("thread", 32),), layout=((4, 8), (1, 4)), names=("warp", "lane")
-            ) as scope:
+        with Mesh(("cta",), layout=(1,), names=("block",)) as cta:
+            with Mesh(("thread",), layout=((4, 8), (1, 4)), names=("warp", "lane")) as scope:
                 T.fill(out, 0.0)
                 acc = T.alloc_tensor(
                     tensor_type=Tensor[

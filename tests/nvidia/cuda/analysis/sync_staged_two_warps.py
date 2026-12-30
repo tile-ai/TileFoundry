@@ -3,8 +3,8 @@
 # RUN: filecheck %s --check-prefix=SYNC7 --strict-whitespace --match-full-lines --input-file %t.finalized1.py
 
 # SYNC7:    def rows({{.*}}
-# SYNC7:        with Mesh((Topology("cta", 1),), layout=(1,), names=("block",)) as cta:
-# SYNC7:            with Mesh((Topology("thread", 64),), layout=(64,), names=("lane",)) as [[MESH0:[a-zA-Z_][a-zA-Z0-9_]*]]:
+# SYNC7:        with Mesh(("cta",), layout=(1,), names=("block",)) as cta:
+# SYNC7:            with Mesh(("thread",), layout=(64,), names=("lane",)) as [[MESH0:[a-zA-Z_][a-zA-Z0-9_]*]]:
 # SYNC7:                with [[MESH0]][:1] as scope_1_2:
 # SYNC7:                    T.copy_async({{.*}}
 # SYNC7-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}

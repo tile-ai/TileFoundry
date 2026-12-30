@@ -15,8 +15,8 @@ from tilefoundry_nvidia import cuda
 class SubmeshSliceInSibling:
     @prim_func(target=cuda.Target("nvidia.h200_sxm"))
     def gemm(x: Tensor[(8,), "f32"], out: Tensor[(4,), "f32"]):
-        with Mesh((Topology("cta", 1),), layout=(1,), names=("d0",)) as cta:
-            with Mesh((Topology("thread", 64),), layout=(64,), names=("d0",)) as scope:
+        with Mesh(("cta",), layout=(1,), names=("d0",)) as cta:
+            with Mesh(("thread",), layout=(64,), names=("d0",)) as scope:
                 with scope[:32] as scope_1:
                     value_1 = T.tensor_view(T.ptr_of(x), layout=(8,), shape=(8,))
                     value = T.tensor_view(0, dtype="f32", storage="smem", layout=(8,), shape=(8,))

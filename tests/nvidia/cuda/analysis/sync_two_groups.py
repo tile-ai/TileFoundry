@@ -2,10 +2,8 @@
 # RUN: filecheck %s --check-prefix=SYNC0 --strict-whitespace --match-full-lines --input-file %t.finalized1.py
 
 # SYNC0:    def gemm({{.*}}
-# SYNC0:        with Mesh((Topology("cta", 1),), layout=(1,), names=("block",)) as cta:
-# SYNC0:            with Mesh(
-# SYNC0:                (Topology("thread", 128),), layout=(4, 8, 4), names=("warp", "lane8", "lane4")
-# SYNC0:            ) as [[MESH0:[a-zA-Z_][a-zA-Z0-9_]*]]:
+# SYNC0:        with Mesh(("cta",), layout=(1,), names=("block",)) as cta:
+# SYNC0:            with Mesh(("thread",), layout=(4, 8, 4), names=("warp", "lane8", "lane4")) as [[MESH0:[a-zA-Z_][a-zA-Z0-9_]*]]:
 # SYNC0:                T.tiled_mma({{.*}}
 # SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
 # SYNC0:                T.cp_async_commit()

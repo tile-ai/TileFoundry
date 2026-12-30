@@ -23,6 +23,12 @@ repos:
         language: system
         pass_filenames: false
         files: ^(src/tilefoundry/parser/.*\.py|docs/spec/parser\.md)$
+      - id: tutorial-pages
+        name: tutorial-pages
+        entry: python scripts/render_tutorial.py --check
+        language: system
+        pass_filenames: false
+        files: ^(docs/tutorial/.*\.(ipynb|md)|scripts/render_tutorial\.py)$
       - id: spec-rules-lint
         name: spec-rules-lint
         entry: python scripts/spec_rules_lint.py

@@ -18,9 +18,9 @@ class GroupedMnMajorB:
     def gemm(
         a: Tensor[(64, 16), "bf16"], b: Tensor[(16, 128), "bf16"], out: Tensor[(64, 128), "f32"]
     ):
-        with Mesh((Topology("cta", 1),), layout=(1,), names=("block",)) as cta:
+        with Mesh(("cta",), layout=(1,), names=("block",)) as cta:
             with Mesh(
-                (Topology("thread", 256),), layout=(2, 4, 8, 4), names=("group", "warp", "lane8", "lane4")
+                ("thread",), layout=(2, 4, 8, 4), names=("group", "warp", "lane8", "lane4")
             ) as scope:
                 T.fill(out, 0.0)
                 acc = T.alloc_tensor(

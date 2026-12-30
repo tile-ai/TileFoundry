@@ -111,7 +111,7 @@ def as_script(
     """Render a HIR/TIR function or Module as Python DSL source.
 
     Args:
-        fn: Function or Module to render, or HIR Modules to render as one file.
+        fn: Function or Module to render, or Modules to render as one file.
         module: Optional wrapper class name for a Function.
         options: Optional inspection annotations for HIR only; TIR prints no annotations.
 
@@ -141,14 +141,12 @@ explicit wrapper request. Module output computes imports from names actually
 used by the rendered program and MUST remain lint-clean.
 
 - constraints:
-  - Module input MUST emit every Function. A Module whose functions are all
-    `PrimFunction`s goes to the TIR printer. Any other Module goes to the HIR
-    module printer. That printer prints each HIR Function as `@func` and each
+  - Module input MUST emit every Function: each HIR Function as `@func` and each
     `PrimFunction` as `@prim_func`. Meshes used by a function are written at
-    their scope boundary. The TIR printer raises `NotImplementedError` for an
-    HIR Function it reaches.
-  - A tuple of HIR Modules is one file: one header, then each Module class,
-    child slot classes included, once. Each root keeps its own name.
+    their scope boundary.
+  - A tuple of Modules is one file: one header, then each Module class,
+    child slot classes included, once. Each root keeps its own name. One Module
+    prints the same text alone and in a tuple.
   - A tuple type prints as `Tuple[...]`, the fields nested as they are, and an
     empty one as `Tuple[()]`; a tuple-typed parameter carries it as its
     annotation. A function that returns a non-empty tuple prints no `->`
@@ -225,7 +223,7 @@ stable mesh names across a whole function.
 The print context records imports and declarations while the printer visits the
 program. After the printer visits the body, the context emits the file header.
 The header MUST contain only imports and `DimVar` declarations reached by the output.
-Each `@module` class declares, before its functions, the meshes its signatures
+Each `@module` class declares, before its functions, the meshes its HIR signatures
 name (a slice by its parent), each once, named after its topology with a numeric
 suffix on a clash. A function printed alone whose types name a mesh prints its
 Module's `@module` line, class header and those declarations around it.
@@ -260,11 +258,11 @@ The file header starts with `from __future__ import annotations`, a blank line,
 and `from tilefoundry.dsl import *`, without a `noqa` comment. Imports supplied
 by a Target's `to_python()` provider follow unchanged.
 
-Mesh headers omit row-major
-strides and use the layout keyword. A topology is written by name only when the
-function inherits it from the enclosing module; standalone `prim_func` and
-explicit `@prim_func(target=...)` headers retain `Topology(...)`. String
-attributes use double quotes, and TIR tuple elements occupy separate lines.
+A mesh omits row-major strides and uses the layout keyword. The header of a
+`with` writes a topology of the enclosing module by its name only and strides
+as `(shape, strides)`. Any other `Mesh(...)`, a class-body mesh included, writes
+`Topology(...)` and `Layout(...)`. String attributes use double quotes, and TIR
+tuple elements occupy separate lines.
 
 Recoverable mesh selections MUST print relative to an active lexical parent;
 a matching slice uses the slice form. Otherwise the printer emits a complete

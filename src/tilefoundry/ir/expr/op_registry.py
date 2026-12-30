@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from contextlib import AbstractContextManager
+
+from tilefoundry import dispatch
 
 from .op_schema import OpSchema
 
@@ -93,6 +96,10 @@ class OpRegistry:
         admit(pending, dialect, path, cls.__name__, cls)
         self.entries.update(pending)
         self.class_keys[cls] = (dialect, path, cls.__name__)
+
+    def scope(self) -> AbstractContextManager[None]:
+        """A ``with`` block that drops at exit every record added inside it."""
+        return dispatch.restored(self.entries, self.class_aliases, self.class_keys, self.schemas)
 
 
 registry = OpRegistry()

@@ -185,21 +185,6 @@ def _restore_target_registry():
         yield
 
 
-@contextmanager
-def _preserve_ops():
-    from tilefoundry.ir.expr import op_registry
-
-    registry = op_registry.registry
-    tables = (registry.entries, registry.class_aliases, registry.class_keys, registry.schemas)
-    snapshots = tuple(table.copy() for table in tables)
-    try:
-        yield
-    finally:
-        for table, snapshot in zip(tables, snapshots, strict=True):
-            table.clear()
-            table.update(snapshot)
-
-
 @pytest.fixture(scope="session")
 def outside(tmp_path_factory) -> Path:
     """A directory outside the checkout for command execution."""
@@ -269,6 +254,8 @@ class Program(pytest.Item):
     def runtest(self):
         from tests import common
         from tilefoundry import dump
+        from tilefoundry.interfaces import access
+        from tilefoundry.ir.expr import op_registry
 
         dumper = dump.FileDumper(_RESULTS_ROOT / _dump_relpath(self.nodeid, _worker_id()))
         with (
@@ -279,7 +266,7 @@ class Program(pytest.Item):
         ):
             temporary = Path(directory) / "tmp"
             for run in self.parent.runs:
-                with _preserve_ops():
+                with op_registry.registry.scope(), access.relation_registry.scope():
                     text = ""
                     for command in run.split("|"):
                         text = self.call(command.strip(), text, temporary)

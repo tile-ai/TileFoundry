@@ -17,10 +17,8 @@ class WgmmaBNk:
     def gemm(
         a: Tensor[(64, 16), "bf16"], weight: Tensor[(16, 16), "bf16"], scratch: Tensor[(256,), "bf16"], out: Tensor[(64, 16), "f32"]
     ):
-        with Mesh((Topology("cta", 1),), layout=(1,), names=("d0",)) as cta:
-            with Mesh(
-                (Topology("thread", 128),), layout=(4, 8, 4), names=("d0", "d1", "d2")
-            ) as scope:
+        with Mesh(("cta",), layout=(1,), names=("d0",)) as cta:
+            with Mesh(("thread",), layout=(4, 8, 4), names=("d0", "d1", "d2")) as scope:
                 T.fill(out, 0.0)
                 acc = T.alloc_tensor(
                     tensor_type=Tensor[

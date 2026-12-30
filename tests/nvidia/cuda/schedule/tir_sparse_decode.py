@@ -18,14 +18,10 @@ class SparseDecode:
     def gemm(
         q: Tensor[(1, 2, 128, 64), "bf16"], kv: Tensor[(1, 256, 1, 64), "bf16"], idx: Tensor[(64,), "i64"], out: Tensor[(64, 64), "bf16"]
     ):
-        with Mesh((Topology("cta", 1),), layout=(1,), names=("block",)) as cta:
-            with Mesh(
-                (Topology("thread", 256),), layout=(2, 128), names=("role", "participant")
-            ) as scope:
+        with Mesh(("cta",), layout=(1,), names=("block",)) as cta:
+            with Mesh(("thread",), layout=(2, 128), names=("role", "participant")) as scope:
                 with scope[:1, :32] as scope_1:
-                    with Mesh(
-                        (Topology("thread", 256),), layout=((1,), (1,)), names=("writer",)
-                    ) as threads:
+                    with Mesh(("thread",), layout=((1,), (1,)), names=("writer",)) as threads:
                         qs = T.tensor_view(
                             8192,
                             dtype="bf16",
@@ -34,9 +30,7 @@ class SparseDecode:
                             shape=(64, 64),
                         )
                         T.fill(qs, 0.0)
-                    with Mesh(
-                        (Topology("thread", 256),), layout=((1,), (1,)), names=("writer",)
-                    ) as threads_1:
+                    with Mesh(("thread",), layout=((1,), (1,)), names=("writer",)) as threads_1:
                         ks = T.tensor_view(
                             0,
                             dtype="bf16",

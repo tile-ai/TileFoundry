@@ -17,8 +17,8 @@ class CapturedInsertUpdate:
     def gemm(
         x: Tensor[(4, 4), "bf16"], idx: Tensor[(2,), "i64"], out: Tensor[(2, 4), "bf16", "smem"]
     ):
-        with Mesh((Topology("cta", 1),), layout=(1,), names=("d0",)) as cta:
-            with Mesh((Topology("thread", 32),), layout=(32,), names=("d0",)) as scope:
+        with Mesh(("cta",), layout=(1,), names=("d0",)) as cta:
+            with Mesh(("thread",), layout=(32,), names=("d0",)) as scope:
                 T.fill(out, 0.0)
                 for r in range(0, 2, 1):
                     value = T.tensor_view(T.ptr_of(x), layout=(4, 4), shape=(4, 4))

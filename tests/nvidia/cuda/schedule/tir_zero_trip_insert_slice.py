@@ -15,8 +15,8 @@ from tilefoundry_nvidia import cuda
 class ZeroTripInsertSlice:
     @prim_func(target=cuda.Target("nvidia.h200_sxm"))
     def gemm(x: Tensor[(1, 4), "f32"], out: Tensor[(2, 4), "f32"]):
-        with Mesh((Topology("cta", 1),), layout=(1,), names=("d0",)) as cta:
-            with Mesh((Topology("thread", 1),), layout=(1,), names=("d0",)) as scope:
+        with Mesh(("cta",), layout=(1,), names=("d0",)) as cta:
+            with Mesh(("thread",), layout=(1,), names=("d0",)) as scope:
                 T.fill(out, 0.0)
                 for _i in range(0, 0, 1):
                     value = T.alloc_tensor(tensor_type=Tensor[(1, 4), "f32", "rmem"])

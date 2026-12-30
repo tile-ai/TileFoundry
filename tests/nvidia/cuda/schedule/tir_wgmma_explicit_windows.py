@@ -18,10 +18,8 @@ class WGMMA_EXPLICIT_WINDOWS:
     def gemm(
         a: Tensor[(128, 32), "bf16"], b: Tensor[(32, 64), "bf16", ((32, 64), (1, 32))], out: Tensor[(128, 64), "bf16"], a_map: Object["cuda.tensor_map"], b_map: Object["cuda.tensor_map"]
     ):
-        with Mesh((Topology("cta", 1),), layout=(1,), names=("block",)) as cta:
-            with Mesh(
-                (Topology("thread", 256),), layout=(2, 128), names=("role", "participant")
-            ) as scope:
+        with Mesh(("cta",), layout=(1,), names=("block",)) as cta:
+            with Mesh(("thread",), layout=(2, 128), names=("role", "participant")) as scope:
                 T.fill(out, 0.0)
                 lhs_ring_1 = T.tensor_view(
                     2048,

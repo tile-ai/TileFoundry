@@ -15,8 +15,8 @@ from tilefoundry_nvidia import cuda
 class LoopCarryFromParam:
     @prim_func(target=cuda.Target("nvidia.h200_sxm"))
     def gemm(x: Tensor[(2, 4), "bf16"], y: Tensor[(1, 4), "bf16"], out: Tensor[(2, 4), "bf16"]):
-        with Mesh((Topology("cta", 1),), layout=(1,), names=("d0",)) as cta:
-            with Mesh((Topology("thread", 32),), layout=(32,), names=("d0",)) as scope:
+        with Mesh(("cta",), layout=(1,), names=("d0",)) as cta:
+            with Mesh(("thread",), layout=(32,), names=("d0",)) as scope:
                 value = T.tensor_view(T.ptr_of(x), layout=(2, 4), shape=(2, 4))
                 value_1 = T.tensor_view(T.ptr_of(out), layout=(2, 4), shape=(2, 4))
                 T.copy(value, value_1)
