@@ -206,7 +206,7 @@ the name of the function. The path is relative to the Python file.
     variants. The C++ function receives the parameters in order, each as its typed tensor
     view. A host can launch the function, and a kernel can call it.
 
-`verifier.verify_prim_function(fn, *, ctx=None)` enforces (`ctx` is the
+`typeinfer.infer_prim_function(fn, ctx=None)` checks the body (`ctx` is the
 `valuation.Context` of the Module declaring `fn`; without it no reference is
 resolved and an `Evaluate(FunctionRef)` is rejected):
 
@@ -227,27 +227,25 @@ resolved and an `Evaluate(FunctionRef)` is rejected):
   whose storage is other than `umat`.
 - **`Allocate` typing**. `Allocate.var.type` MUST be a `TensorType` with
   concrete storage other than `umat`.
-- **Bound values**. A tensor, a tuple and a tuple element reach codegen
-  through the `Var` that binds them ([§2.3](#23-tir-ops)).
-  `Call(TupleGetItem, ...)` MAY only appear
-  directly as `LetStmt.value`, and a `TupleGetItem` selects from a `Var`. An
-  `Evaluate` argument MUST NOT be a `PtrOf`, `TensorView` or `Slice` Call. A
-  `Tuple` bound by a `LetStmt` holds only `Var`s and `Constant`s. `PtrOf`,
-  `TensorView` and `Slice` MAY still nest in the pointer of a `TensorView`.
+- **Bound values**. A rank-one or higher tensor or a tuple MUST be a
+  `Var` or `Constant` when it appears as an `Evaluate` argument, a `Tuple`
+  element, the tuple selected by `TupleGetItem`, or the result of
+  `TupleGetItem` used as another Op's argument. Scalar arithmetic may nest.
+  Coordinate tuples and pointers may nest in Ops such as `PtrOf`, `TensorView`
+  and `Slice` ([§2.3](#23-tir-ops)).
 - **`MeshScope` mesh in scope**. Any embedded `ShardLayout` MUST
   reference one of three meshes. The first is a mesh on the active TIR `MeshScope` traversal cache.
   The second is the composition of consecutive meshes of that stack. The third is a parameter's `ShardLayout.mesh`.
-- **`For` bound coordinates**. A `MeshCoord` in `For.start`, `.stop`, or
-  `.step` MUST name a literal in-range mesh axis. The mesh MUST be bound by an enclosing
-  `MeshScope`.
+- **Loop and branch typing**. `For.start`, `.stop`, `.step`, and the induction
+  variable MUST be integer scalars. A constant step MUST be at least 1.
+  `MeshCoord` in a loop bound follows the same type rule as any other coordinate
+  use. `If` and `While` require bool scalar conditions.
 - **`Evaluate.callable`**. When `callable` is a `FunctionRef`
   ([§2.1](#21-functionref)), its callee MUST be a `PrimFunction`. An HIR
   callee is valid only as a `Launch` callee. `args` follow
   [core-ir §2.1](./core-ir.md#21-call), and `ref.arguments(args)` MUST strictly
-  equal, in count and type, the parameters the call supplies.
-  Verification rejects recursion over every reference that the reached functions and their
-  variants state, `Launch` callees included. A path that reaches the prototype of a
-  variant under verification is a path back to it. When `callable` is
+  equal, in count and canonical type, the parameters the call supplies.
+  When `callable` is
   an `Op`, it MUST pass the same `check_call` used by ScheduleOp type inference,
   candidate admission, and lowering. Its declared execution mesh MUST match
   the enclosing mesh and its operands MUST be reachable from that scope.
@@ -399,7 +397,7 @@ class ShapeOf(Expr):
     """Produce one runtime tensor extent.
 
     Attributes:
-        param: attribute; Enclosing primitive-function tensor parameter.
+        param: attribute; Tensor variable visible at the use.
         axis: attribute; Tensor axis.
     """
 
@@ -417,8 +415,8 @@ MUST preserve it. It is distinct from HIR `tf.shape_of`.
   - `type` is a rank-0 `i32` `TensorType` (scalar) in `rmem`: one runtime tensor extent.
   - it carries the `RangeMetadata` of the extent `param.type` states at `axis`,
     where `dim_range` gives that extent one.
-  - `param` MUST resolve to a parameter `Var` of the enclosing
-    `PrimFunction`; `axis` MUST be a valid axis index of `param.type`.
+  - Type inference resolves `param` as a visible tensor `Var`. The `axis`
+    MUST be a valid axis index of its inferred type.
   - the type is the only record that an axis is open.
   - A `PrimFunction` MUST
     NOT carry a second parameter for an extent that its own types already
@@ -431,9 +429,8 @@ MUST preserve it. It is distinct from HIR `tf.shape_of`.
 
 ### 2.3 TIR Ops
 
-Value Ops MUST be anchored by `LetStmt.value` — their result `Var` is the only
-handle. `PtrOf` and `TensorView` MAY also nest in the pointer of a `TensorView`
-([§1.3](#13-primfunction)). Effect Ops appear in Stmt position as `Evaluate(op, args)`
+The binding rule in [§1.3](#13-primfunction) governs where Value Ops may nest.
+Effect Ops appear in Stmt position as `Evaluate(op, args)`
 ([§1.4](#14-evaluate)). Each Op's full contract lives here, in its catalog entry
 below; code carries only a one-line purpose docstring
 ([SPEC-RULES](../SPEC-RULES.md)).
@@ -910,23 +907,23 @@ block_y, block_z, *forwarded_args)`:
   a device `PrimFunction` whose target is not CPU, or to a HIR `Function`. The callee comes from
   the Module of the calling host function. A launch names a function with
   constant indices. The parser refuses a bare slot (`launch(child, ...)`) and a
-  run-time index. Verification refuses a `Launch` whose path has a `None`
+  run-time index. Type inference refuses a `Launch` whose path has a `None`
   segment, even without a Module context.
   The host-entry pass writes and checks a HIR callee's forwarded args
-  ([passes §7.3](./passes.md#73-inserthostentrypass)). Verification
+  ([passes §7.3](./passes.md#73-inserthostentrypass)). Type inference
   resolves the selector and checks each forwarded argument's form and storage.
 - **grid / block**: `args[1:7]` are the grid then block extents in the fixed
-  order `grid_x, grid_y, grid_z, block_x, block_y, block_z`. Each is an `Expr`
-  — a `Constant` for a static extent, a `ShapeOf` ([§2.2](#22-shapeof)) for a
-  launch-provided (dynamic) one, or a dim-arithmetic `Call` over those. They are
+  order `grid_x, grid_y, grid_z, block_x, block_y, block_z`. Type inference
+  requires each extent to be an integer scalar. An extent can read a runtime
+  tensor size with `ShapeOf` ([§2.2](#22-shapeof)). These are
   launch configuration, not kernel parameters: the device observes geometry
   through the codegen `topology_size` / `topology_shape` accessors, never as
   arguments.
 - **forwarded args**: the remaining `args` bind the callee's parameters, one
-  each, in declaration order. Each MUST be a tensor `Var` in global or host
-  memory. For a `PrimFunction`
-  callee, the count MUST equal the parameter count. For that callee, each type
-  MUST equal its parameter's type. An extent that the callee's types leave open is not
+  each, in declaration order. A tensor argument MUST be in global or host
+  memory. A launch can also forward an opaque object. For a `PrimFunction`
+  callee, the count MUST equal the parameter count and each canonical type
+  MUST match its parameter's. An extent that the callee's types leave open is not
   among them. It travels with the pointer that the convention expands that
   parameter into ([codegen §4.4](./codegen.md#44-signatures)). The host reads it off the
   tensor that it holds.

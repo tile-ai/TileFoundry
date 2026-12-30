@@ -497,7 +497,12 @@ def check_call(op, operands, mesh, *, ctx, repeat=None, order=None, projection=N
             f"{type(op).__name__} has no input pattern, between relation, or type rule",
             op=op,
         )
-    whole = tuple(value.type if isinstance(value, expr.Expr) else value for value in operands)
+    whole = tuple(
+        ctx.type_of(value) if ctx is not None and id(value) in ctx.memo
+        else value.type if isinstance(value, expr.Expr)
+        else value
+        for value in operands
+    )
     atom = getattr(op, "atom", None)
     matcher = pattern.Matcher(
         dict(getattr(atom, "bindings", {})),

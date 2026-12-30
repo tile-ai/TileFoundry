@@ -10,7 +10,7 @@ from math import prod
 from types import MappingProxyType
 
 from tilefoundry import services, target
-from tilefoundry.interfaces import schedule, valuation
+from tilefoundry.interfaces import schedule, typeinfer, valuation
 from tilefoundry.ir import core, dim, expr, hir, tir, types, utils
 from tilefoundry.ir.tir import memory
 from tilefoundry.passes import transforms
@@ -632,8 +632,7 @@ class CudaLowering(transforms.Lowering):
         One the first group's lanes hold is held by each group on an issue mesh of
         several groups, ``over_groups``. A local view's type, and the TensorView
         that states it, keep every dimension in normal form. The unit's coordinate
-        such a view starts from is a dimension, so it is bound in the rank-0
-        unmaterialized type ([types §10](docs/spec/types.md#10-unmaterialized-values)).
+        such a view starts from is bound with the Varying type inferred for that coordinate.
         """
         plan, type_list = issue.plan, issue.types
         required = analysis.required_execution_mesh(op)
@@ -664,9 +663,12 @@ class CudaLowering(transforms.Lowering):
                 ):
                     key = id(binding_mesh), mesh_axis
                     if key not in mesh_coordinates:
-                        index = types.TensorType.from_umat_scalar()
                         axis = (dim.i64_const(mesh_axis),)
-                        coord = expr.Call(dim.MeshCoord(mesh=binding_mesh), axis, type=index)
+                        coord = expr.Call(dim.MeshCoord(mesh=binding_mesh), axis, type=transforms.INDEX)
+                        index = typeinfer.inference_type(
+                            coord, typeinfer.TypeInferContext(target=ctx.target, mesh_scope=ctx.mesh_scope)
+                        )
+                        coord.retype(index)
                         mesh_coordinates[key] = ctx.builder.bind(
                             expr.Var(ctx.names.fresh("coord"), type=index), coord
                         )
@@ -773,7 +775,7 @@ class CudaConvertHIRToTIR(transforms.ConvertHIRToTIR):
                             for axis, dimension in enumerate(parameter.type.shape):
                                 if isinstance(dimension, expr.DimVar):
                                     sources[id(dimension)] = (actual, axis)
-                    mutator = tir.launch.LaunchExtentMutator(sources, tir.launch.DIM_OPS, transforms.INDEX, core.ShapeOf)
+                    mutator = tir.launch.LaunchExtentMutator(sources)
                     layout = types.Layout(tuple(mutator.visit(dimension) if isinstance(dimension, (expr.Expr, expr.DimVar)) else dimension for dimension in binding.layout.shape), binding.layout.strides)
                     call = expr.Call(cuda_memory.TensorMap(layout=layout, box=binding.box, swizzle=binding.swizzle), (tensor,), type=map_.type)
                     call.attach_metadata(expr.BindingMetadata(map_.name))

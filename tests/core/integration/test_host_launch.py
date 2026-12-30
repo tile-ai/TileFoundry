@@ -33,16 +33,12 @@ def test_launch_extent_rejects_raw_dimvar() -> None:
     not an Expr) is rejected by verify ([tir §1.3](docs/spec/tir.md#13-primfunction)).
     """
     entry = _launch_entry_with_grid_x(DimVar("S", 1, 7))
-    with pytest.raises(expr.VerifyError, match="extent"):
+    with pytest.raises(expr.VerifyError, match="non-IR node DimVar"):
         verifier.verify_prim_function(entry)
 
 
 def test_launch_extent_rejects_external_shapeof() -> None:
-    """A grid/block ``ShapeOf`` extent must reference a forwarded / entry parameter.
-
-    A grid/block ``ShapeOf`` extent must reference a forwarded / entry
-    parameter; a ShapeOf of an unrelated Var is rejected by verify.
-    """
+    """A grid/block ``ShapeOf`` extent must reference a visible tensor Var."""
     external = expr.Var(
         type=TensorType(shape=(8,), dtype=DType.f32, layout=types.Layout((8,)), storage="gmem"),
         name="y_external",
@@ -53,5 +49,5 @@ def test_launch_extent_rejects_external_shapeof() -> None:
         axis=0,
     )
     entry = _launch_entry_with_grid_x(bad)
-    with pytest.raises(expr.VerifyError, match="not a forwarded"):
+    with pytest.raises(expr.VerifyError, match="y_external is used outside the scope that binds it"):
         verifier.verify_prim_function(entry)

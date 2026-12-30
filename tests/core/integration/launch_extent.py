@@ -3,9 +3,11 @@
 # RUN: roundtrip %s:ForwardedDims
 # RUN: roundtrip %s:AuthoredExtent
 # RUN: not as_script %s:BoolAxis 2>&1 | filecheck %s --check-prefix=BOOL
+# RUN: not as_script %s:OutOfRangeAxis 2>&1 | filecheck %s --check-prefix=AXIS
 # RAW: launch extent references dimension variable 'S', which is not a bare axis of any forwarded tensor argument
 # EXTERNAL: ParseError: Var has no attribute 'shape'
 # BOOL: ShapeOf.axis must be a non-negative int, got True
+# AXIS: ShapeOf axis 9 is out of range for 'a'
 
 from tilefoundry.dsl import *
 from tilefoundry.target import cpu
@@ -70,3 +72,14 @@ class BoolAxis:
     @prim_func(target=cpu.Target())
     def host(a: Tensor[(N, 4), "f32"]):
         launch(dev, a, grid=(shape_of(a, axis=True), 1, 1), block=(32, 1, 1))
+
+
+@module(entry="host", target=CUDA, topologies=(Topology("thread", 32),))
+class OutOfRangeAxis:
+    @prim_func(target=CUDA)
+    def dev(a: Tensor[(N, 4), "f32"]):
+        pass
+
+    @prim_func(target=cpu.Target())
+    def host(a: Tensor[(N, 4), "f32"]):
+        launch(dev, a, grid=(shape_of(a, axis=9), 1, 1), block=(32, 1, 1))

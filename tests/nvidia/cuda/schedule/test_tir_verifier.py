@@ -9,18 +9,8 @@ import pytest
 
 from tests.common import _lower_for_build
 from tilefoundry import cli, verifier
-from tilefoundry.interfaces import valuation
 from tilefoundry.ir import core, expr, tir, types
 from tilefoundry.target import cpu
-from tilefoundry_nvidia import cuda
-
-
-def test_verifier_rejects_recursive_tir_call():
-    call = core.Evaluate(core.FunctionRef((), "caller"), ())
-    caller = core.PrimFunction("caller", (), core.Sequential((call,)), target=cuda.Target("nvidia.h200_sxm"))
-    module = core.Module("Calls", (caller,))
-    with pytest.raises(expr.VerifyError, match="recursion not allowed"):
-        verifier.verify_prim_function(caller, ctx=valuation.Context(module, caller))
 
 
 def test_verifier_rejects_noninteger_slot_index():

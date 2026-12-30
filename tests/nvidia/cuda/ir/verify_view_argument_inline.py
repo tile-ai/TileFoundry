@@ -12,4 +12,4 @@ class ViewArgumentInline:
 
 # RUN: not as_script %s 2>&1 | filecheck %s
 # CHECK: VerifyError:
-# CHECK-SAME: argument 0 of Copy is a Call(TensorView, ...); bind it with a LetStmt and pass its Var
+# CHECK-SAME: TensorView: bind this value with a LetStmt and use its Var

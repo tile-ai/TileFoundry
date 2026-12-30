@@ -26,7 +26,7 @@ def test_binding_requires_fresh_var():
         verifier.verify_prim_function(_pf(nested))
 
     with pytest.raises(expr.VerifyError, match="fresh Var"):
-        verifier.verify_prim_function(_pf(binding(), binding()))
+        verifier.verify_prim_function(_pf(core.Sequential((binding(),)), core.Sequential((binding(),))))
 
 
 def test_letstmt_rejects_type_mismatch():

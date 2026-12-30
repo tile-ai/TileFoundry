@@ -16,4 +16,4 @@ class TupleInTuple:
 
 # RUN: not as_script %s 2>&1 | filecheck %s
 # CHECK: VerifyError:
-# CHECK-SAME: LetStmt binding 'pairs': element 0 is a Tuple; bind it with a LetStmt and hold its Var
+# CHECK-SAME: Tuple: bind this value with a LetStmt and use its Var

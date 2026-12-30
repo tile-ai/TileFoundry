@@ -379,12 +379,16 @@ class TypeInferVisitor(valuation.Visitor[types.Type]):
         return types.callable_type_for(fn.params, fn.return_type)
 
     def visit_leaf_ShapeOf(self, shape_of: core.ShapeOf, operands, ctx: TypeInferContext) -> types.Type:
-        """A ``tir.ShapeOf`` always carries its own concrete (rank-0 i32) type at construction.
-
-        A ``tir.ShapeOf`` always carries its own concrete (rank-0 i32)
-        type at construction; it has no children to derive from.
-        """
-        return shape_of.type
+        """Read one in-scope tensor axis as an i32 runtime extent."""
+        param, axis = shape_of.param, shape_of.axis
+        if not isinstance(param, expr.Var):
+            ctx.error(shape_of, f"ShapeOf.param must be a Var, got {type(param).__name__}")
+        if type(axis) is not int or axis < 0:
+            ctx.error(shape_of, f"ShapeOf.axis must be a non-negative int, got {axis!r}")
+        type_ = self.visit(param, ctx)
+        if not isinstance(type_, types.TensorType) or axis >= len(type_.shape):
+            ctx.error(shape_of, f"ShapeOf axis {axis} is out of range for {param.name!r}")
+        return types.TensorType.from_scalar(expr.DType.i32, storage=expr.StorageKind.RMEM)
 
     @typing.override
     def default_visit_leaf(self, node: expr.Expr, operands, ctx: TypeInferContext) -> types.Type:
