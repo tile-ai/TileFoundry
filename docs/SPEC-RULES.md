@@ -118,7 +118,7 @@ mechanically-forbidden spec tokens. These tools are review gates, not a
 spec-code validator.
 
 Review-led spec work tracks every source comment to one final state:
-`implemented`, `confirmed no-op`, or `resolved by decision`.
+`implemented`, `verified no-op`, or `resolved by decision`.
 
 ## Language
 

@@ -1,11 +1,11 @@
 # Issue 237 validation and changed artifacts
 
-Base: upstream `aaa8054d` (#238). Full test runs use `RUN=issue237-m8-final-source tilefoundry-verify source` and `RUN=issue237-m8-final-installed tilefoundry-verify installed`.
+Base: upstream `aaa8054d` (#238). Full verification commands use `RUN=issue237-m8-final-source tilefoundry-verify source` and `RUN=issue237-m8-final-installed tilefoundry-verify installed`.
 
 ## Final artifact regeneration
 
 - Long: 69/75 jobs completed; D70 comparisons preserve 35 groups. 31 complete groups regenerated; four representatives retain the committed artifact because six jobs remain in upstream ISL `count_val` timeouts. `examples/qwen3_8_27b_prefill-tilelang/tir/INDEX.md` lists every retained representative and blocked job. The o_proj/out_proj 8192 byte comparison passes.
-- Short: four generators used the unchanged TileLang environment with this checkout on PYTHONPATH. All 64 outputs are checked with run_path and TIR legality checks.
+- Short: four generators used the unchanged TileLang environment with this checkout on PYTHONPATH. All 64 outputs are checked with run_path and TIR verification.
 - down_pieces_1024 cache capacity diagnostics match aaa8054d memory analysis on the identical HIR: w/x both hold 84 MB, exceed 47.68 MB, fits=no. They are upstream diagnostics, not a new finding. Baseline finalize refuses the old dynamic staged loop; memory analysis provides the comparison without lowering.
 - scheduled_index table matches BENCH section 7; chain_table regenerates BENCH section 10. GPU measurements are unchanged. The four refreshed short composed roofline numbers and traffic/FLOP totals match aaa8054d (D53); see the short MIGRATION.md table.
 
@@ -206,7 +206,7 @@ Positive lines add required behavior; simplifications share A/B Wgmma patterns, 
 | `src/tilefoundry/visitor_registry/instruction.py` | +8 | Generic field admission and single-issue broadcast projection |
 | `src/tilefoundry/visitor_registry/op_cost.py` | +1 | Charge actual Reshard moves; zero traffic for aliases |
 | `src/tilefoundry/visitor_registry/typeinfer.py` | +14 | Uniform axis-group validation |
-| Former lexical-scope module in `src/tilefoundry/visitor_registry/` | +39 | Lexical binder-scope traversal including variants |
+| `src/tilefoundry/visitor_registry/verify.py` | +39 | Lexical binder-scope traversal including variants |
 
 Total src net: **+283**. The positive total is reported under D37; it is retained to preserve the required fixes.
 
@@ -216,10 +216,10 @@ Total src net: **+283**. The positive total is reported under D37; it is retaine
 - The window.py shard-window path can still lose unit modes for genuinely sharded operands (D47).
 - Device-level gmem Reshard comparisons still enumerate elements and units in Python (D39).
 
-## Full test follow-up
+## Full verification follow-up
 
 The single full source run reported 4228 passed, 12 skipped and two stale-golden mismatches. D61 regenerated views coalesce only compact modes: sparse_decode `(4,16):(16,1)` becomes `64:1` and `(8,8):(512,64)` becomes `64:64`; wide_lbo `(2,8):(512,64)` becomes `16:64`. These are exact equal addresses with unchanged instructions, copies, loops and stages. The two goldens were updated and checked with focused finalize tests.
 
-The installed suite initially reported 156 passed and five failures: two stale tutorial outputs (D26/D31), and three placed-MLP analysis timeouts. The tutorials were regenerated. The gmem no-device fast path now compares row-major coalesced plain layouts, preserving the same complete address function without enumerating millions of replicated elements. Composed offsets retain their existing comparison and device-level storage still uses the instance-aware path. A large factored-layout regression and 14 focused source checks pass. Plain lowering also proves its full declared address map plus origin equals the Summary map, including nested divisions; parameter-only division origins pass and inexact strides refuse. These installed failures are rechecked with a focused installed run, without repeating the full suites.
+Installed verification initially reported 156 passed and five failures: two stale tutorial outputs (D26/D31), and three placed-MLP analysis timeouts. The tutorials were regenerated. The gmem no-device fast path now compares row-major coalesced plain layouts, preserving the same complete address function without enumerating millions of replicated elements. Composed offsets retain their existing comparison and device-level storage still uses the instance-aware path. A large factored-layout regression and 14 focused source checks pass. Plain lowering also proves its full declared address map plus origin equals the Summary map, including nested divisions; parameter-only division origins pass and inexact strides refuse. These installed failures are rechecked with a focused installed run, without repeating the full suites.
 
 Changed tutorial output goldens: `docs/tutorial/schedule.md`, `docs/tutorial/schedule.ipynb`, `docs/tutorial/showcase.md`, `docs/tutorial/showcase.ipynb` (D26/D31 current reports and candidate headers).

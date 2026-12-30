@@ -343,7 +343,7 @@ bytes. Both fields store units of 64 bytes.
 The C ABI `TensorDesc.storage_bytes` MUST be emitted from the Python descriptor's
 `storage_bytes`: `(N - 1) * byte_batch_stride + C * byte_channel_stride`, including
 complete padded channel planes. The launcher rounds that reservation to 16 KiB
-and MUST check that `IOSurfaceGetAllocSize` covers it. It MUST NOT substitute the last
+and MUST verify `IOSurfaceGetAllocSize` covers it. It MUST NOT substitute the last
 logical element's span for this reservation.
 
 Host I/O tensors MUST be CPU device 0 with matching fp16 dtype, four-dimensional

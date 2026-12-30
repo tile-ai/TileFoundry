@@ -53,7 +53,7 @@
           "type": "array",
           "minItems": 1,
           "items": {"type": "string", "minLength": 1},
-          "description": "Plain-text acceptance criteria. These are the checkable statements injected into matching milestone Acceptance Criteria; AC text lives here because it IS the contract, not a copy of one."
+          "description": "Plain-text acceptance criteria. These are the verifiable statements injected into matching milestone Acceptance Criteria; AC text lives here because it IS the contract, not a copy of one."
         },
         "final_ac": {
           "type": "array",
