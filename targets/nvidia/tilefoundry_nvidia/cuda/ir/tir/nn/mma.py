@@ -89,7 +89,8 @@ def eval_scheduled_mma(ctx):
     )
 
 
-def verify_operand_shapes(call: "expr.Call", ctx: "typeinfer.TypeInferContext") -> None:
+@typeinfer.register(TiledMma)
+def _(call: "expr.Call", ctx: "typeinfer.TypeInferContext") -> types.TupleType:
     """Check A (M,K), B (K,N), and C (M,N) shapes and dtypes."""
     acc_ty, lhs_ty, rhs_ty = (ctx.type_of(arg) for arg in call.args[:3])
     if len(lhs_ty.shape) == 2 and len(rhs_ty.shape) == 2 and len(acc_ty.shape) == 2:
@@ -110,12 +111,7 @@ def verify_operand_shapes(call: "expr.Call", ctx: "typeinfer.TypeInferContext") 
             call,
             f"Mma unsupported dtype combo: input {lhs_ty.dtype} acc {acc_ty.dtype}",
         )
-
-
-@typeinfer.register(TiledMma)
-def _(call: "expr.Call", ctx: "typeinfer.TypeInferContext") -> types.TupleType:
-    verify_operand_shapes(call, ctx)
     return types.TupleType.Void
 
 
-__all__ = ["TiledMma", "verify_operand_shapes"]
+__all__ = ["TiledMma"]

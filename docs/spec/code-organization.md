@@ -43,7 +43,7 @@ src/tilefoundry/
   core/           7   ShardTensor and local_type, shared by the evaluator and   evaluator
                       the runtime.
   interfaces/     9   One subpackage per interface: valuation, typeinfer,       visitor-registry,
-                      cost, access, evaluator, schedule, autodiff.             evaluator
+                      cost, access, evaluator, schedule, autodiff.              evaluator
   verifier/      11   Whole-function and whole-module verification.            visitor-registry §5
   analysis/      12   One module per analysis family over typed HIR.            analysis
   parser/        12   DSL to IR parsing and the authoring decorators.           parser

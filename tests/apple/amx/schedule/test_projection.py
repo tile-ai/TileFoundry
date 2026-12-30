@@ -2,11 +2,26 @@
 
 from pathlib import Path
 
+import pytest
+
 from tilefoundry import analysis, cli
 from tilefoundry.interfaces import schedule, typeinfer, valuation
-from tilefoundry.ir import core, expr, hir
+from tilefoundry.ir import core, expr, hir, types
 from tilefoundry.schedule import candidates
 from tilefoundry_apple.amx.ir import tir
+
+
+def test_indexed_matfp_refuses_missing_table() -> None:
+    op = tir.MatfpV1(index_mode=tir.IndexMode.X2)
+    rmem = expr.StorageKind.RMEM
+    operands = (
+        types.TensorType((16, 16), expr.DType.f32, types.Layout((16, 16), (64, 1)), rmem),
+        types.TensorType((16, 1), expr.DType.f32, types.Layout((16, 1), (1, 0)), rmem),
+        types.TensorType((4,), expr.DType.u8, types.Layout((4,), (1,)), rmem),
+    )
+
+    with pytest.raises(schedule.RefusalError, match="MATFP: this mode requires 4 logical operands"):
+        schedule.check_call(op, operands, op.execution_mesh, ctx=None)
 
 
 def test_matmul_instruction_repeats():

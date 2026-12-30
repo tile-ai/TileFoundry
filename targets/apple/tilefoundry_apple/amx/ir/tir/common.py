@@ -369,7 +369,11 @@ def encode(op):
 
 
 def infer(call, ctx):
-    return check_types(call.target, tuple(ctx.type_of(a) for a in call.args))
+    type_list = tuple(ctx.type_of(arg) for arg in call.args)
+    try:
+        return check_types(call.target, type_list)
+    except TypeError as error:
+        ctx.error(call, str(error))
 
 
 def operand_addresses(op, type_list):
