@@ -18,10 +18,8 @@ class MnMajorB:
     def gemm(
         a: Tensor[(64, 16), "f16"], v: Tensor[(32, 128), "f16"], out: Tensor[(64, 128), "f32"]
     ):
-        with Mesh((Topology("cta", 1),), layout=(1,), names=("block",)) as cta:
-            with Mesh(
-                (Topology("thread", 128),), layout=(4, 8, 4), names=("warp", "lane8", "lane4")
-            ) as scope:
+        with Mesh(("cta",), layout=(1,), names=("block",)) as cta:
+            with Mesh(("thread",), layout=(4, 8, 4), names=("warp", "lane8", "lane4")) as scope:
                 T.fill(out, 0.0)
                 acc = T.alloc_tensor(
                     tensor_type=Tensor[

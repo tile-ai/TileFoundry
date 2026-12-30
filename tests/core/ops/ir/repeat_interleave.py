@@ -11,6 +11,7 @@
 # RUN: tilefoundry analyze %s:PartialKeepsItsAttrs | filecheck %s --check-prefix=TYPE3
 # RUN: tilefoundry analyze %s:SplitInBlocksOnTheRepeatedAxisKeepsItsAttrs | filecheck %s --check-prefix=TYPE4
 # RUN: tilefoundry analyze %s:SplitOnAnotherAxisKeepsItsAttrs | filecheck %s --check-prefix=TYPE5
+# RUN: roundtrip %s:SplitsKeepTheirTensorAxesOnATwoAxisMesh
 # RUN: tilefoundry analyze %s:SplitsKeepTheirTensorAxesOnATwoAxisMesh | filecheck %s --check-prefix=TYPE6
 # RUN: tilefoundry analyze %s:VaryingKeepsItsMeshOnTheNewShape | filecheck %s --check-prefix=TYPE7
 

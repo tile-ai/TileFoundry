@@ -12,7 +12,7 @@
 # RUN: filecheck %s --input-file %t.lowered.py --check-prefix=GUARD --match-full-lines --strict-whitespace
 
 # GUARD-NOT:{{.*}}T.cuda.copy_reduce_async_tensor_store({{.*}}
-# GUARD:            with Mesh((Topology("thread", 32),), layout=(32,), names={{.*}}) as {{.*}}:
+# GUARD:            with Mesh(("thread",), layout=(32,), names={{.*}}) as {{.*}}:
 # GUARD:                T.cuda.copy_reduce_async_tensor_store({{.*}})
 # GUARD-NOT:{{.*}}T.cuda.copy_reduce_async_tensor_store({{.*}}
 

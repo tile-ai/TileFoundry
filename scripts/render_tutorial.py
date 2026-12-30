@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Execute every tutorial notebook and render its current outputs as Markdown."""
+"""Execute every tutorial notebook and render its current outputs as Markdown.
+
+``--check`` executes nothing. It reports each page that is not the text its notebook
+renders to, so an edit of one of the two files alone fails the hook.
+"""
 
 from __future__ import annotations
 
@@ -8,6 +12,7 @@ import io
 import json
 import os
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -169,7 +174,17 @@ def render_markdown(notebook: dict[str, Any], *, outputs: bool = True) -> str:
     return "\n\n".join(part for part in rendered if part).rstrip() + "\n"
 
 
-def main() -> int:
+def stale_pages() -> list[str]:
+    """The pages that differ from the text their notebook, with its stored outputs, renders to."""
+    return [
+        path.with_suffix(".md").name
+        for path in notebooks()
+        if render_markdown(json.loads(path.read_text(encoding="utf-8")))
+        != path.with_suffix(".md").read_text(encoding="utf-8")
+    ]
+
+
+def main(argv: list[str]) -> int:
     """Render every notebook page from its own execution, in two passes.
 
     The first pass lays down prose and code blocks with no outputs, where the
@@ -177,6 +192,11 @@ def main() -> int:
     the outputs that execution produced. Running the extraction command here and
     a reader running it on the published page therefore reach the same file.
     """
+    if "--check" in argv:
+        stale = stale_pages()
+        for name in stale:
+            print(f"docs/tutorial/{name}: differs from its notebook; edit the notebook and run scripts/render_tutorial.py")
+        return bool(stale)
     for notebook_path in notebooks():
         notebook = json.loads(notebook_path.read_text(encoding="utf-8"))
         with tempfile.TemporaryDirectory(prefix="tilefoundry-tutorial-") as directory:
@@ -195,4 +215,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(sys.argv[1:]))

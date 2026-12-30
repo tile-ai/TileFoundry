@@ -9,10 +9,15 @@
 # CHECK-NEXT:from tilefoundry.dsl import *
 # CHECK-NEXT:from tilefoundry_nvidia import cuda
 # CHECK-EMPTY:
-# CHECK-NEXT:@module(entry="composed_mesh_pipeline", target=cuda.Target("nvidia.h200_sxm"), topologies=(Topology("cta", 4), Topology("thread", 8),))
+# CHECK-EMPTY:
+# CHECK-NEXT:@module(
+# CHECK-NEXT:    entry="composed_mesh_pipeline",
+# CHECK-NEXT:    target=cuda.Target("nvidia.h200_sxm"),
+# CHECK-NEXT:    topologies=(Topology("cta", 4), Topology("thread", 8),),
+# CHECK-NEXT:)
 # CHECK-NEXT:class TypePrinterSugar:
-# CHECK-NEXT:    thread = Mesh(("thread",), layout=(2, 4), names=("warp", "lane"))
-# CHECK-NEXT:    cta = Mesh(("cta",), layout=(4,), names=("tile",))
+# CHECK-NEXT:    thread = Mesh((Topology("thread", 8),), layout=(2, 4), names=("warp", "lane"))
+# CHECK-NEXT:    cta = Mesh((Topology("cta", 4),), layout=(4,), names=("tile",))
 # CHECK-NEXT:    cta_2 = Mesh((Topology("cta", 4), Topology("thread", 8)), layout=(4, 2, 4), names=("tile", "warp", "lane"))
 # CHECK-EMPTY:
 # CHECK-NEXT:    @func
@@ -86,9 +91,13 @@
 # ANALYZED-NEXT:from tilefoundry.dsl import *
 # ANALYZED-NEXT:from tilefoundry_nvidia import cuda
 # ANALYZED-EMPTY:
-# ANALYZED-NEXT:@module(entry="composed_mesh_pipeline", target=cuda.Target("nvidia.h200_sxm"), topologies=(Topology("cta", 4), Topology("thread", 8),))
+# ANALYZED-NEXT:@module(
+# ANALYZED-NEXT:    entry="composed_mesh_pipeline",
+# ANALYZED-NEXT:    target=cuda.Target("nvidia.h200_sxm"),
+# ANALYZED-NEXT:    topologies=(Topology("cta", 4), Topology("thread", 8),),
+# ANALYZED-NEXT:)
 # ANALYZED-NEXT:class TypePrinterSugar:
-# ANALYZED-NEXT:    thread = Mesh(("thread",), layout=(2, 4), names=("warp", "lane"))
+# ANALYZED-NEXT:    thread = Mesh((Topology("thread", 8),), layout=(2, 4), names=("warp", "lane"))
 # ANALYZED-NEXT:    cta = Mesh((Topology("cta", 4), Topology("thread", 8)), layout=(4, 2, 4), names=("tile", "warp", "lane"))
 # ANALYZED-EMPTY:
 # ANALYZED-NEXT:    @func

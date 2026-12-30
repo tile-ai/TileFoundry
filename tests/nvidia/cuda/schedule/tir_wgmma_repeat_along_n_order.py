@@ -18,10 +18,8 @@ class WGMMA_REPEAT_ALONG_N_ORDER:
     def gemm(
         a: Tensor[(128, 32), "bf16"], b: Tensor[(32, 256), "bf16"], out: Tensor[(128, 256), "bf16"], a_map: Object["cuda.tensor_map"], b_map: Object["cuda.tensor_map"]
     ):
-        with Mesh((Topology("cta", 1),), layout=(1,), names=("block",)) as cta:
-            with Mesh(
-                (Topology("thread", 384),), layout=(3, 128), names=("warpgroup", "participant")
-            ) as scope:
+        with Mesh(("cta",), layout=(1,), names=("block",)) as cta:
+            with Mesh(("thread",), layout=(3, 128), names=("warpgroup", "participant")) as scope:
                 acc = T.alloc_tensor(
                     tensor_type=Tensor[
                         (128, 256),

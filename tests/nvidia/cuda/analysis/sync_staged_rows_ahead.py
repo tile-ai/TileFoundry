@@ -5,8 +5,8 @@
 
 # SYNC3-NOT:{{.*}}T.cp_async_wait({{.*}}
 # SYNC3:    def rows({{.*}}
-# SYNC3:        with Mesh((Topology("cta", 1),), layout=(1,), names=("block",)) as cta:
-# SYNC3:            with Mesh((Topology("thread", 32),), layout=(32,), names=("lane",)) as scope:
+# SYNC3:        with Mesh(("cta",), layout=(1,), names=("block",)) as cta:
+# SYNC3:            with Mesh(("thread",), layout=(32,), names=("lane",)) as scope:
 # SYNC3:                for i in range(0, 4, 1):
 # SYNC3:                    T.cp_async_wait(n=1)
 # SYNC3-NOT:{{.*}}T.cp_async_wait({{.*}}

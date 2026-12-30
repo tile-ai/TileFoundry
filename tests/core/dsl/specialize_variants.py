@@ -7,6 +7,7 @@ from tilefoundry.dsl import *
 
 S = DimVar("S", 1, 6)
 
+
 @module(entry="sub")
 class Variants:
     @func

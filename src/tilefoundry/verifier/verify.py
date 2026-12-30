@@ -7,6 +7,7 @@ The checked rule set is defined by
 from __future__ import annotations
 
 from contextlib import ExitStack, contextmanager
+from itertools import combinations
 
 from tilefoundry import services, target, utils
 from tilefoundry.interfaces import valuation, verify
@@ -544,9 +545,17 @@ def iter_op_attrs(op):
             yield info.name, getattr(op, info.name, None)
 
 
+def compositions(meshes):
+    """The composition of each run of consecutive *meshes* that compose."""
+    for first, last in combinations(range(len(meshes) + 1), 2):
+        try:
+            yield ir_utils.from_meshes(*meshes[first:last])
+        except ValueError:
+            continue
+
+
 def assert_mesh_in_scope(mesh: types.Mesh, ctx, fn):
-    scope = ctx.enclosing_meshes()
-    if any(ir_utils.same_mesh(mesh, m) for m in scope) or (scope and ir_utils.same_mesh(mesh, ir_utils.from_meshes(*scope))):
+    if any(ir_utils.same_mesh(mesh, held) for held in compositions(ctx.enclosing_meshes())):
         return
     for p in fn.params:
         if isinstance(p.type, types.TensorType) and isinstance(p.type.layout, types.ShardLayout):

@@ -17,7 +17,7 @@ class Fp8Gemm:
     def gemm_device(
         a: Tensor[(16, 128), "fp8e4m3"], b: Tensor[(8, 128), "fp8e4m3"], c: Tensor[(16, 8), "f32"]
     ):
-        with Mesh((Topology("thread", 32),), layout=((4, 8), (1, 4)), names=("warp", "lane")) as m:
+        with Mesh(("thread",), layout=((4, 8), (1, 4)), names=("warp", "lane")) as m:
             a_frag = T.alloc_tensor(
                 tensor_type=Tensor[
                     (16, 32),

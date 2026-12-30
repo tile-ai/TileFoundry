@@ -364,6 +364,11 @@ counts one slice per index as an upper bound.
   - `traffic` is movement between a unit and storage it can address.
     `communication` is movement between two units of one topology that hold
     separate storage. Communicated bytes MUST also count in `traffic`.
+  - A `Reshard` that joins the parts of several units into a view
+    ([passes §7.1](./passes.md#71-converthirtotir)) MUST count the same `communication` as
+    one that copies them. It counts no `traffic`. An instruction that reads the view counts
+    its `traffic`, and no `communication`. So the count is one gather of the whole tensor,
+    whichever windows the program reads.
   - Under `communication`, `read` and `write` are the unit's own view: what it
     received and what it sent. A unit finer than the boundary MUST state no
     share of it. Crossing is what the units on either side do. Dividing
@@ -1392,8 +1397,8 @@ does not model.
   - A primitive Call reachable in the authored HIR is eligible. Its execution
     region is the enclosing `MeshRegion`, independent of the result layout. An
     occurrence is structural to this model when it has no nonzero share of
-    `flops`, none of `service` and no nonzero `MemoryMetadata.traffic` at
-    `bandwidth_level`. A structural occurrence MUST receive no record. An empty
+    `flops`, none of `service`, no nonzero `MemoryMetadata.traffic` at
+    `bandwidth_level` and no nonzero `MemoryMetadata.communication`. A structural occurrence MUST receive no record. An empty
     interval reads as a measurement, not as the absence of one. Movement at
     another level MUST NOT be dropped from `MemoryMetadata` because of this.
     Structural means nothing to time, not nothing done.

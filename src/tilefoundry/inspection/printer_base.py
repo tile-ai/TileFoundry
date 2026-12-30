@@ -27,6 +27,9 @@ PAIR, PER_UNIT, ENTRY, ENTRIES, FIELD, FIELDS, PARTS, TRIPS = (
     "*",
 )
 
+INDENT = "    "
+LINE_LENGTH = 100
+
 UNSET = object()
 
 
@@ -661,7 +664,7 @@ class PythonPrinter(core.PrinterBase, expr.Functor[str], types.TypeFunctor[str])
             if surface is not None:
                 result += f", {surface}"
             else:
-                with self.type_surface(indent=self.type_indent + "    "):
+                with self.type_surface(indent=self.type_indent + INDENT):
                     result += f",\n{self.type_indent}{self.visit(value.layout, ctx)}"
         elif value.layout is not None and value.layout != types.Layout(value.shape):
             result += f", {self.layout_surface(value.layout, ctx)}"
@@ -707,12 +710,17 @@ class PythonPrinter(core.PrinterBase, expr.Functor[str], types.TypeFunctor[str])
             names = ", ".join(json.dumps(name) for name in value.names)
             names = f"({names}{',' if len(value.names) == 1 else ''})"
             return f"Mesh({selection}, layout={shape}, names={names})"
-        return self.mesh_text(value, ctx, layout_position=True)
+        return self.mesh_text(value, ctx, header=True)
 
-    def mesh_text(self, value: types.Mesh, ctx=None, *, layout_position: bool = False) -> str:
+    def mesh_text(self, value: types.Mesh, ctx=None, *, header: bool = False) -> str:
+        """``Mesh(...)``, complete, or short as the *header* of a ``with``.
+
+        The parser reads a header in its Module, so there a topology of the Module is its name
+        and strides are ``(shape, strides)``. Elsewhere Python calls ``Mesh`` with the values.
+        """
         topologies = ", ".join(
             json.dumps(topology.name)
-            if layout_position and ctx is not None and topology in ctx.topologies
+            if header and ctx is not None and topology in ctx.topologies
             else f'Topology("{topology.name}", {self.dim_entry(topology.size, ctx)})'
             for topology in value.topologies
         )
@@ -723,7 +731,7 @@ class PythonPrinter(core.PrinterBase, expr.Functor[str], types.TypeFunctor[str])
         if isinstance(written, types.Layout) and written.strides == types.compact_row_major(written.shape):
             rendered = self.shape_tuple(written.shape, ctx)
         else:
-            rendered = self.layout_surface(written, ctx) if layout_position else self.visit(written, ctx)
+            rendered = self.layout_surface(written, ctx) if header else self.visit(written, ctx)
         result = f"Mesh({topologies}, layout={rendered}"
         if value.names:
             names = ", ".join(json.dumps(name) for name in value.names)
@@ -797,7 +805,7 @@ class PythonPrinter(core.PrinterBase, expr.Functor[str], types.TypeFunctor[str])
         return f"{name}({', '.join(attrs)})"
 
     def visit_ComposedLayout(self, value: types.ComposedLayout, ctx=None) -> str:
-        outer, child = self.type_indent, self.type_indent + "    "
+        outer, child = self.type_indent, self.type_indent + INDENT
         with self.type_surface(indent=child):
             inner_text = self.visit(value.inner, ctx)
             outer_text = self.visit(value.outer, ctx)
@@ -811,7 +819,7 @@ class PythonPrinter(core.PrinterBase, expr.Functor[str], types.TypeFunctor[str])
 
     def visit_ShardLayout(self, value: types.ShardLayout, ctx=None) -> str:
         value = ir_utils.filter_topologies(value)
-        outer, child = self.type_indent, self.type_indent + "    "
+        outer, child = self.type_indent, self.type_indent + INDENT
         attrs = ", ".join(self.visit(attr, ctx) for attr in value.attrs)
         if len(value.attrs) == 1:
             attrs += ","
@@ -819,7 +827,7 @@ class PythonPrinter(core.PrinterBase, expr.Functor[str], types.TypeFunctor[str])
             layout_text = self.visit(value.layout, ctx)
             mesh_text = (
                 ctx.mesh_alias(value.mesh, units=True) if ctx is not None else None
-            ) or self.mesh_text(value.mesh, ctx)
+            ) or self.visit(value.mesh, ctx)
         return (
             "ShardLayout(\n"
             f"{child}layout={layout_text},\n"
@@ -902,6 +910,8 @@ __all__ = [
     "ENTRY",
     "FIELD",
     "FIELDS",
+    "INDENT",
+    "LINE_LENGTH",
     "PAIR",
     "PARTS",
     "PER_UNIT",

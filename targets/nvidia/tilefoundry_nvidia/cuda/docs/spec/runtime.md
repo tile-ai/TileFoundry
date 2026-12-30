@@ -473,6 +473,9 @@ The entry takes tensors. It reads the transfer shape, the strides, the element t
 - constraints:
   - When both operands are unsharded, pair their row-major logical indices,
     including when their nested mode profiles differ.
+  - An operand whose mesh names no thread topology and splits nothing is the same for
+    each thread as an unsharded operand. The other operand then states the slice of
+    each thread.
   - **The move width is a property of the operands, not of the call.** The widest candidate is the run over which both *projected* layouts are contiguous, when both hold the same element type, capped by the alignment of both layouts and by 16 bytes. CuTe recasts each mode by the width as the mode stands, so the candidate narrows until every stride of both layouts is a multiple or a divisor of it. [§2.4.1](#241-tensor_viewshard_tensorcuh) derives those layouts statically from the shard layout and the mesh.
   - Operands of different element types share no run, so a dtype change takes the element path.
   - The implementation derives each projected slice's offset divisibility from

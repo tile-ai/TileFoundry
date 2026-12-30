@@ -7,9 +7,22 @@ Registration happens at import; a key with no entry raises
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, contextmanager
 
-__all__ = ["MissingHandlerError", "Registry", "spelled"]
+__all__ = ["MissingHandlerError", "Registry", "restored", "spelled"]
+
+
+@contextmanager
+def restored(*tables: dict) -> Iterator[None]:
+    """Put each table back at exit as it is now."""
+    saved = [table.copy() for table in tables]
+    try:
+        yield
+    finally:
+        for table, entries in zip(tables, saved, strict=True):
+            table.clear()
+            table.update(entries)
 
 
 def spelled(key: object) -> str:
@@ -70,3 +83,7 @@ class Registry[Key, Value]:
     def has(self, key: Key) -> bool:
         """Whether *key* has an entry."""
         return key in self.entries
+
+    def scope(self) -> AbstractContextManager[None]:
+        """A ``with`` block that drops at exit every change made to the entries inside it."""
+        return restored(self.entries)
