@@ -430,9 +430,9 @@ class PythonPrinter(core.PrinterBase, expr.Functor[str], types.TypeFunctor[str])
         return f"{self.visit(held, ctx)}[{self.visit(index, ctx)}]"
 
     def mesh_coordinate_text(self, value: expr.Call, tgt: dim.MeshCoord, ctx) -> str:
-        """Render one coordinate through the active binding of its mesh."""
-        ctx = ctx if ctx is not None else self.context
-        alias = ctx.mesh_alias(tgt.mesh)
+        """Render one coordinate through its mesh binding or a diagnostic mesh description."""
+        ctx = ctx if ctx is not None else getattr(self, "context", None)
+        alias = self.mesh_text(tgt.mesh) if ctx is None else ctx.mesh_alias(tgt.mesh)
         if value.args and isinstance(value.args[0], expr.Tuple):
             if alias is None:
                 raise ValueError("MeshCoord mesh has no active binding to print")
@@ -440,7 +440,7 @@ class PythonPrinter(core.PrinterBase, expr.Functor[str], types.TypeFunctor[str])
         mesh_axis = expr.static_dim_value(value.args[0]) if value.args else None
         if mesh_axis is None or mesh_axis < 0 or mesh_axis >= len(tgt.mesh.shape):
             raise ValueError("MeshCoord requires a literal in-range mesh_axis to print")
-        ref = ctx.mesh_axis_alias(tgt.mesh, mesh_axis)
+        ref = ctx.mesh_axis_alias(tgt.mesh, mesh_axis) if ctx is not None else None
         if ref is not None:
             return ref
         if alias is None:

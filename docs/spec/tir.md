@@ -629,8 +629,10 @@ class Fill(Op):
 ```
 - constraints:
   - `tensor` declares `WRITE`; `value` declares `READ` and MUST be scalar.
-  - a nonconstant value's dtype MUST equal the destination dtype. Constant zero
-    is convertible and MAY use the parser's default scalar dtype.
+  - `value`'s dtype MUST equal the destination dtype. The parser assigns authored
+    numeric constants the destination dtype. An integer destination MUST reject
+    constants that cannot be represented exactly. A floating-point destination
+    rounds to its dtype. Boolean literals retain their boolean dtype.
   - `execution_mesh` is the same mesh referenced by `tensor` when it is rmem;
     the scalar carries no shard mesh.
 

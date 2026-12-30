@@ -361,8 +361,10 @@ function              ::= 'def' name '(' signature ')' ('->' return-type)? ':' b
 <!-- parser-grammar:end -->
 
 The mesh-coordinate alternative in `tensor-layout-offset` applies to tensor
-layouts. Shape dimensions, strides, and offsets in a `Mesh` layout resolve
-dimension expressions without this alternative.
+layouts. A mesh coordinate such as `cta.block` is an integer operand in the
+offset, including in arithmetic such as `layout + (cta.block * 8)`. Shape
+dimensions, strides, and offsets in a `Mesh` layout resolve dimension
+expressions without this alternative.
 
 ### 2.2 Rules
 

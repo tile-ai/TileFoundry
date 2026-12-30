@@ -3487,7 +3487,7 @@ class CallPattern(ElementPattern):
                     isinstance(destination.type, types.TensorType)
                     and isinstance(value, expr.Constant)
                     and isinstance(value.type, types.TensorType)
-                    and value.value == 0
+                    and isinstance(value.value, (int, float))
                     and not isinstance(value.value, bool)
                 ):
                     inputs = (destination, dataclasses.replace(

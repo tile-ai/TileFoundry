@@ -25,6 +25,18 @@ def test_bound_table_index_domain_applies_to_the_whole_formula(index, operation)
     assert (formula.match(0, {"other": 1, "position": index}) is not None) is (index == 1)
 
 
+def test_runtime_pattern_arithmetic_requires_a_proof():
+    offset = pattern.Wildcard("offset")
+    aligned = offset * 2 % 128 == 0
+    runtime_offset = expr.Var("offset", type=types.TensorType.from_umat_scalar())
+    bindings = {"offset": runtime_offset, "swizzled": False}
+
+    assert not aligned.match(0, bindings)
+    assert not (~aligned).match(0, bindings)
+    assert (aligned | pattern.In(pattern.Wildcard("swizzled"), (False,))).match(0, bindings)
+    assert aligned.match(0, {"offset": 64})
+
+
 def test_pattern_match_contract() -> None:
     """Singletons + parametric patterns + And combinator share one contract."""
     assert pattern.is_scalar_tensor().match(types.TensorType.from_umat_scalar())

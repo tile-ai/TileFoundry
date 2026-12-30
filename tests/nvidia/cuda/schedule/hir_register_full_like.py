@@ -15,6 +15,11 @@
 # RUN: roundtrip %t.lowered.py
 # RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
 # RUN: execute %s:RegisterFullLike
+# RUN: roundtrip %s:NonzeroBF16 --prepare lower
+# RUN: roundtrip %s:NonzeroF16 --prepare lower
+# RUN: execute %s:NonzeroF16
+# RUN: roundtrip %s:NonzeroF32 --prepare lower
+# RUN: roundtrip %s:NonzeroI32 --prepare lower
 
 """Materialize a register FullLike consumed by Where and a copy."""
 from tilefoundry.dsl import *
@@ -35,3 +40,24 @@ class RegisterFullLike:
 
 # LAUNCH: launch(gemm,
 # LAUNCH-NOT: dynamic_smem={{-?[1-9][0-9]*}}
+
+
+def nonzero_full_like(dtype, value):
+    @module(entry="gemm", target=cuda.Target("nvidia.h200_sxm"),
+            topologies=(Topology("cta", 1), Topology("thread", 1)))
+    class NonzeroFullLike:
+        @func
+        def gemm(x: Tensor[(8,), dtype]):
+            with Mesh(("cta",), layout=(1,), names=("b",)):
+                with Mesh(("thread",), layout=(1,), names=("t",)):
+                    held = tf.schedule((x, tf.empty(Tensor[(8,), dtype, "rmem"])), op=T.copy())
+                    filled = tf.full_like(held, value=value)
+                    return tf.schedule((filled, tf.empty(Tensor[(8,), dtype])), op=T.copy())
+
+    return NonzeroFullLike
+
+
+NonzeroBF16 = nonzero_full_like("bf16", 1.5)
+NonzeroF16 = nonzero_full_like("f16", 0.1)
+NonzeroF32 = nonzero_full_like("f32", 1)
+NonzeroI32 = nonzero_full_like("i32", -2.0)
