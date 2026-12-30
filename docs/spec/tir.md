@@ -254,10 +254,9 @@ resolved and an `Evaluate(FunctionRef)` is rejected):
   For atom calls, operand patterns apply to the shared projected issue tiles.
   A context-dependent operand pattern MAY resolve itself against the callable
   before matching. Every input operand MUST match its `ParamDef.pattern` and every
-  declared `between` relation MUST hold. A per-Op verifier registered via
-  `verify.register(Op)` MAY impose additional rules that the declaration
-  does not express. An effect Op with neither an input pattern nor a `between`
-  relation MUST register such a verifier. Verification rejects an Op that states no contract.
+  declared `between` relation MUST hold. A per-Op type rule registered via
+  `typeinfer.register(Op)` MAY impose additional constraints. An effect Op
+  with neither an input pattern nor a `between` relation MUST register a type rule.
   Host `Launch` is checked instead as a function invocation ([§2.3](#23-tir-ops)).
 
 ### 1.4 `Evaluate`
@@ -369,12 +368,13 @@ class Abort(Op):
 ```python
 # example
 @intrinsic
-def <name>(<param>: Expr, ...) -> None: ...    # decorated function's signature defines the synthesized Stmt subclass; its body becomes the verifier
+def <name>(<param>: Expr, ...) -> None: ...
 ```
 
 - constraints:
-  - the decorator synthesises a Stmt subclass, registers the body as its verifier, and wires
-    parser dispatch under the snake-case name.
+  - the signature defines the synthesized Stmt subclass. The body supplies
+    its type rule, which returns `TupleType.Void` after running the body.
+  - parser dispatch uses the function's snake-case name.
   - parameters are annotated `Expr`. The return annotation is `None`.
 
 ## 2. TIR Expr and callable constructs

@@ -3,7 +3,7 @@
 from types import MappingProxyType
 
 from tilefoundry import utils
-from tilefoundry.interfaces import access, cost, evaluator, schedule, typeinfer, verify
+from tilefoundry.interfaces import access, cost, evaluator, schedule, typeinfer
 from tilefoundry.ir import expr, pattern, types
 from tilefoundry.ir import utils as ir_utils
 from tilefoundry.ir.hir import nn
@@ -112,11 +112,6 @@ class Conv(expr.Op):
     )
 
 
-@typeinfer.register(Conv)
-def _(call, ctx) -> types.TupleType:
-    return types.TupleType.Void
-
-
 @access.register_relation(Conv)
 def _(call, ctx):
     op = call.target
@@ -223,8 +218,8 @@ def check_matrix(call, ctx, dst, src, weight, bias) -> None:
         )
 
 
-@verify.register(Conv)
-def _(call, ctx) -> None:
+@typeinfer.register(Conv)
+def _(call, ctx) -> types.TupleType:
     src, weight, dst, *held = (ctx.type_of(arg) for arg in call.args)
     ranks = tuple(len(type_.shape) for type_ in (dst, src, weight))
     if len(set(ranks)) != 1:
@@ -256,6 +251,7 @@ def _(call, ctx) -> None:
         ctx.error(call, "convolution source DMA requires a direct stride (1,2) pass to GMEM")
     check = check_matrix if ranks[0] == 2 else check_feature
     check(call, ctx, dst, src, weight, held[0] if held else None)
+    return types.TupleType.Void
 
 
 def exponent(value):

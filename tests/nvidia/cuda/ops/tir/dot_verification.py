@@ -55,7 +55,7 @@ class DotRefusesGmemWorkspace0:
             "f32",
             ShardLayout(
                 layout=Layout((8,), (1,)),
-                attrs=(B(),),
+                attrs=(V(),),
                 mesh=Mesh((Topology("thread", 32),), layout=(32,), names=("t",)),
             ),
             "rmem",

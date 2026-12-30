@@ -1,6 +1,6 @@
 """Type inference: rules registered per Op, and the visitor that applies them."""
 
-from . import dim, mesh_coord
+from . import dim, layouts, mesh_coord
 from .anchor_storage import resolve_anchor_storage
 from .context import TypeInferContext, TypeInferResults
 from .reachability import check_input_reachability

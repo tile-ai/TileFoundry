@@ -1,6 +1,6 @@
 # RUN: not tilefoundry analyze %s:Unstated %t.json --memory --json 2>&1 | filecheck %s --check-prefix=RELATIONS
 # RUN: not tilefoundry analyze %s:PartTile %t.json --memory --json 2>&1 | filecheck %s --check-prefix=TILES
-# RUN: not tilefoundry analyze %s:Unverified %t.json --memory --json 2>&1 | filecheck %s --check-prefix=VERIFIER
+# RUN: not tilefoundry analyze %s:Unverified %t.json --memory --json 2>&1 | filecheck %s --check-prefix=TYPE-RULE
 # RUN: not tilefoundry analyze %s:Meshless %t.json --memory --json 2>&1 | filecheck %s --check-prefix=MESH
 # RUN: not tilefoundry analyze %s:NoOperands %t.json --memory --json 2>&1 | filecheck %s --check-prefix=OPERANDS
 # RUN: as_script %s:Whole | filecheck %s --check-prefix=WHOLE
@@ -10,7 +10,7 @@
 # EVALUATOR: no schedule evaluator registered
 # RELATIONS: states no access relations
 # TILES: iteration extent 4 is not divisible by single-issue extent 3
-# VERIFIER: has no input pattern, between relation, or registered verifier
+# TYPE-RULE: has no input pattern, between relation, or type rule
 # MESH: execution_mesh must be
 # OPERANDS: expects operands ('value',) (1..1), got 0
 

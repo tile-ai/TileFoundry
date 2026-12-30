@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from enum import Enum
 
-from tilefoundry.interfaces import access, typeinfer, verify
+from tilefoundry.interfaces import access, typeinfer
 from tilefoundry.ir import expr, pattern, types
 from tilefoundry.ir.pattern import predicates
 from tilefoundry.ir.tir import memory
@@ -182,7 +182,7 @@ class CopyAsyncTensor(expr.Op):
     )
 
 
-memory.register_copy_semantics(CopyAsyncTensor, verify=False)
+memory.register_copy_semantics(CopyAsyncTensor)
 
 
 @expr.register_op(dialect="T", category="async", namespace="cuda", name="tensor_map")
@@ -216,16 +216,6 @@ class CopyAsyncTensorStore(expr.Op):
     src = expr.ParamDef(kind="input", effect=expr.MemoryEffect.READ)
 
 
-@verify.register(CopyAsyncTensorTx)
-@verify.register(CopyAsyncTensorStore)
-def admit_tensor_map_transfer(call, ctx):
-    """Admit the TMA legality established only by lowering (D4).
-
-    See [TMA](targets/nvidia/tilefoundry_nvidia/cuda/docs/spec/tir.md#tensor-map-copy-ops).
-    """
-    return None
-
-
 @access.register_relation(CopyAsyncTensorTx)
 @access.register_relation(CopyAsyncTensorStore)
 def tensor_tx_access(call, ctx):
@@ -249,7 +239,7 @@ def _(call, ctx):
 
 
 __all__ = [
-    "admit_tensor_map_transfer", "tensor_tx_access", "tensor_map_box",
+    "tensor_tx_access", "tensor_map_box",
     "BOX_EXTENT", "CopyAsyncTensor", "CopyAsyncTensorTx", "CopyAsyncTensorStore", "TensorMap",
     "SWIZZLE_PLACE", "TMA_RANK", "TMA_STORAGES", "TMA_UNIT_BITS", "tma_box_pattern",
     "tma_global_pattern", "tma_operand_pattern", "TmaSwizzle", "warp_scope",

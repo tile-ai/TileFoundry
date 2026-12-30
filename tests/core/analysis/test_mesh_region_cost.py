@@ -12,7 +12,7 @@ from tilefoundry.ir import core, expr
 @pytest.mark.parametrize("kind", (core.MeshRegion, core.LoopRegion))
 def test_analysis_rejects_a_region_body_that_embeds_its_raw_argument(kind) -> None:
     """The isolation invariant is checked on hand-built HIR as an analysis consumer."""
-    value_type = TensorType(shape=(8,), dtype=DType.f32, layout=None, storage=StorageKind.GMEM)
+    value_type = TensorType(shape=(8,), dtype=DType.f32, layout=Layout((8,), (1,)), storage=StorageKind.GMEM)
     value = expr.Var(name="value", type=value_type)
     fields = (
         {"mesh": Mesh((Topology("cta", 1),), Layout((1,), (1,)), ("cta",))}

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from tilefoundry.ir import core, expr, types
+from tilefoundry.ir import expr, types
 from tilefoundry.ir import utils as ir_utils
 
 
@@ -22,15 +22,10 @@ def require_layout(layout: object, node: expr.Expr) -> None:
                 require_layout(child, node)
 
 
-def require_layouts(value: expr.Expr) -> None:
-    """Require concrete tensor layouts on values, independently of annotations."""
-    for node in (value, *core.collect_exprs(value)):
-        bound = node.params if isinstance(node, (core.LoopRegion, core.MeshRegion)) else ()
-        if isinstance(node, core.LoopRegion):
-            bound = (*bound, node.induction_var)
-        for held in (node, *bound):
-            for tensor in ir_utils.tensor_types(held.type):
-                require_layout(tensor.layout, held)
+def require_layouts(value: expr.Expr, type_: types.Type) -> None:
+    """Require concrete layouts on the tensor leaves of a value's inferred type."""
+    for tensor in ir_utils.tensor_types(type_):
+        require_layout(tensor.layout, value)
 
 
 __all__ = ["require_layouts"]

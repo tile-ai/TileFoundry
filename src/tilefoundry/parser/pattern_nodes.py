@@ -4160,7 +4160,7 @@ class MeshSelection:
 
 def finish_mesh_context(mesh, match, context):
     binding = context.values.get("mesh_binding")
-    enter_mesh_scope(context, mesh, match)
+    enter_mesh_scope(context, mesh, binding, match)
     if isinstance(binding, str):
         context.lexical_scope.define_mesh(binding, mesh)
     return mesh
@@ -4594,7 +4594,7 @@ def live_out(statements, after: frozenset[str] = frozenset()) -> dict[ast.With, 
     return found
 
 
-def enter_mesh_scope(context, mesh, match):
+def enter_mesh_scope(context, mesh, binding, match):
     """Record the scope a `with` opens, before its body is built.
 
     Inference runs as each node is constructed, so the region node is not there
@@ -4608,15 +4608,20 @@ def enter_mesh_scope(context, mesh, match):
         if state.unscoped_call is not None:
             reject_unscoped_call(state.unscoped_call, context)
         state.open_mesh()
+    scope = runtime.MeshScope(
+        mesh=mesh,
+        binding=runtime.Var(
+            name=binding,
+            type=runtime.TensorType.from_scalar(runtime.DType.i64, storage=runtime.StorageKind.RMEM),
+        ),
+        body=runtime.Sequential(body=()),
+    )
     try:
-        mesh_scope = runtime.make_mesh(infer.mesh_scope, mesh) if infer.mesh_scope else mesh
+        entered = infer.enter_region(scope)
     except ValueError as error:
         raise ParseError.from_node(match.node, context, str(error)) from error
     context.lexical_scope.push_frame()
-    context.lexical_scope.define(
-        TYPE_INFER_CONTEXT,
-        dataclasses.replace(infer, mesh_scope=mesh_scope, parent=infer),
-    )
+    context.lexical_scope.define(TYPE_INFER_CONTEXT, entered)
 
 
 def scoped_region(mesh, body, params=(), args=()):
@@ -4848,6 +4853,7 @@ class WithPattern(ElementPattern):
         if context.function is None:
             raise ParseError.from_node(match.node, context, "`with` requires function context")
         mesh = children["mesh"]
+        scope = authored_infer_context(context).owner
         frame = context.lexical_scope.pop_frame()
         frame.pop(match.captures["binding"], None)
         if context.function.dialect == "hir":
@@ -4871,13 +4877,7 @@ class WithPattern(ElementPattern):
             if body is not None and (rebound is None or ends_in_return(match.node.body)):
                 return scoped_region(mesh, body, params, args)
             return None if rebound is None else context.lexical_scope.lookup(rebound)
-        binding = runtime.Var(
-            type=runtime.TensorType.from_scalar(
-                runtime.DType.i64, storage=runtime.StorageKind.RMEM
-            ),
-            name=match.captures["binding"],
-        )
-        return runtime.MeshScope(mesh=mesh, binding=binding, body=children["body"])
+        return dataclasses.replace(scope, body=children["body"])
 
     RULES: ClassVar[tuple[AstRule[Any], ...]] = ()
 

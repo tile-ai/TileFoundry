@@ -13,7 +13,7 @@ result value), matching the TIR convention shared with
 from __future__ import annotations
 
 from tilefoundry import core
-from tilefoundry.interfaces import access, evaluator, typeinfer, verify
+from tilefoundry.interfaces import access, evaluator, typeinfer
 from tilefoundry.ir import expr, pattern, types
 
 __all__ = ["Binary", "Unary"]
@@ -34,11 +34,6 @@ class Binary(expr.Op):
     kind = expr.ParamDef(kind="attribute", annotation=expr.BinaryKind)
 
 
-@typeinfer.register(Binary)
-def _(call: "Call", ctx: "TypeInferContext") -> types.TupleType:
-    return types.TupleType.Void
-
-
 access.register_relation(Binary)(access.identity_relations)
 
 
@@ -52,8 +47,8 @@ def eval_scheduled_binary(ctx):
     )
 
 
-@verify.register(Binary)
-def _(call: "Call", ctx: "verify.Context") -> None:
+@typeinfer.register(Binary)
+def _(call: "Call", ctx: "typeinfer.TypeInferContext") -> types.TupleType:
     lty, rty, dty = (ctx.type_of(arg) for arg in call.args)
     shape = access.broadcast_shapes(lty.shape, rty.shape, raising=False)
     if shape != tuple(dty.shape):
@@ -61,6 +56,7 @@ def _(call: "Call", ctx: "verify.Context") -> None:
             call,
             f"Binary: dst {dty.shape} is not the broadcast of lhs {lty.shape} and rhs {rty.shape}",
         )
+    return types.TupleType.Void
 
 
 @expr.register_op(dialect="T", category="arith")

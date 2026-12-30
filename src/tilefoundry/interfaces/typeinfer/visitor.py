@@ -12,6 +12,7 @@ from tilefoundry.ir import core, dim, expr, types, utils
 from tilefoundry.ir.types import int_tuple
 
 from .context import TypeInferContext, TypeInferResults
+from .layouts import require_layouts
 from .reachability import check_input_reachability
 from .registry import registry
 from .shard_propagate import induction_type, unite, unite_varying, varying_operands
@@ -108,6 +109,8 @@ def call_function(
             else callee.return_type
         )
 
+    for param, arg_type in memo.values():
+        require_layouts(param, arg_type)
     inner = replace(callee_ctx, function=callee, owner=callee, parent=None, call_site=None, memo={})
     context = (
         None
@@ -169,6 +172,7 @@ class TypeInferVisitor(valuation.Visitor[types.Type]):
                 except ValueError as error:
                     ctx.error(node, str(error))
             result = utils.canonical(result)
+            require_layouts(node, result)
             if isinstance(node, expr.Call):
                 require_axis_groups(node, result, ctx)
             self.memo[id(node)] = (node, result)
@@ -240,16 +244,13 @@ class TypeInferVisitor(valuation.Visitor[types.Type]):
         arg_types = tuple(self.visit(arg, ctx) for arg in region.args)
 
         valuation.verify_region_isolated(region, ctx)
-        if self.owns_body:
-            for param, arg_type in zip(region.params, arg_types, strict=True):
+        bindings = {}
+        for param, arg_type in zip(region.params, arg_types, strict=True):
+            require_layouts(param, arg_type)
+            if self.owns_body:
                 param.restamp(param.annotation, arg_type)
-        return {
-            **ctx.memo,
-            **{
-                id(param): (param, arg_type)
-                for param, arg_type in zip(region.params, arg_types, strict=True)
-            },
-        }
+            bindings[id(param)] = (param, arg_type)
+        return {**ctx.memo, **bindings}
 
     def visit_LoopRegion(self, region: core.LoopRegion, ctx: TypeInferContext) -> types.Type:
         """Infer a loop after binding its induction and carried variables.
@@ -273,6 +274,7 @@ class TypeInferVisitor(valuation.Visitor[types.Type]):
         index_type = induction_type(
             (region.start, region.extent, region.step), region.induction_var.type, owners, ctx.type_of
         )
+        require_layouts(region.induction_var, index_type)
         memo[id(region.induction_var)] = (region.induction_var, index_type)
         if self.ranges:
             record_range(
@@ -359,9 +361,10 @@ class TypeInferVisitor(valuation.Visitor[types.Type]):
             else (param, types.bind_annotation(param.type))
             for param in fn.params
         }
-        if self.owns_body:
-            for param in fn.params:
-                param.restamp(param.annotation, memo[id(param)][1])
+        for param, param_type in memo.values():
+            require_layouts(param, param_type)
+            if self.owns_body:
+                param.restamp(param.annotation, param_type)
         if fn.body is not None:
             TypeInferVisitor(
                 memo=memo,

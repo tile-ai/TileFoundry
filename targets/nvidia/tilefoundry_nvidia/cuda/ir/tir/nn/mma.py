@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from tilefoundry import core, utils
-from tilefoundry.interfaces import access, evaluator, typeinfer, verify
+from tilefoundry.interfaces import access, evaluator, typeinfer
 from tilefoundry.ir import expr, types
 
 from .mma_atom import AtomPattern, FromAtom, MmaAtom
@@ -71,11 +71,6 @@ class TiledMma(expr.Op):
         return self.atom.execution_mesh_pattern(groups=True)
 
 
-@typeinfer.register(TiledMma)
-def _(call: "expr.Call", ctx: "typeinfer.TypeInferContext") -> types.TupleType:
-    return types.TupleType.Void
-
-
 @access.register_relation(TiledMma)
 def tiled_mma_access_relation(call: "expr.Call", ctx) -> tuple[access.Relation, ...]:
     acc, lhs, rhs = (ctx.type_of(arg) for arg in call.args)
@@ -94,8 +89,7 @@ def eval_scheduled_mma(ctx):
     )
 
 
-@verify.register(TiledMma)
-def verify_operand_shapes(call: "expr.Call", ctx: "verify.Context") -> None:
+def verify_operand_shapes(call: "expr.Call", ctx: "typeinfer.TypeInferContext") -> None:
     """Check A (M,K), B (K,N), and C (M,N) shapes and dtypes."""
     acc_ty, lhs_ty, rhs_ty = (ctx.type_of(arg) for arg in call.args[:3])
     if len(lhs_ty.shape) == 2 and len(rhs_ty.shape) == 2 and len(acc_ty.shape) == 2:
@@ -116,6 +110,12 @@ def verify_operand_shapes(call: "expr.Call", ctx: "verify.Context") -> None:
             call,
             f"Mma unsupported dtype combo: input {lhs_ty.dtype} acc {acc_ty.dtype}",
         )
+
+
+@typeinfer.register(TiledMma)
+def _(call: "expr.Call", ctx: "typeinfer.TypeInferContext") -> types.TupleType:
+    verify_operand_shapes(call, ctx)
+    return types.TupleType.Void
 
 
 __all__ = ["TiledMma", "verify_operand_shapes"]

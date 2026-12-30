@@ -7,10 +7,11 @@ The checked rule set is defined by
 from __future__ import annotations
 
 from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass
 from itertools import combinations
 
 from tilefoundry import services, target, utils
-from tilefoundry.interfaces import valuation, verify
+from tilefoundry.interfaces import typeinfer, valuation
 from tilefoundry.ir import core, dim, expr, pattern, tir, types
 from tilefoundry.ir import utils as ir_utils
 from tilefoundry.ir.hir import tensor
@@ -26,8 +27,22 @@ VIEWS = (memory.PtrOf, memory.Remote, memory.TensorView, tensor.Slice)
 """Ops whose Call MAY NOT be an ``Evaluate`` argument."""
 
 
-verify_value_layouts = verify.require_layouts
-"""Require concrete tensor layouts on values, independently of annotations."""
+@dataclass
+class Context(typeinfer.TypeInferContext):
+    """Read the stored types until statement inference owns this traversal."""
+
+    def type_of(self, node: expr.Expr) -> types.Type:
+        return super().type_of(node) if self.memo else node.type
+
+
+def verify_value_layouts(value: expr.Expr) -> None:
+    """Require layouts on stored types during whole-program verification."""
+    for node in (value, *core.collect_exprs(value)):
+        bound = node.params if isinstance(node, (core.LoopRegion, core.MeshRegion)) else ()
+        if isinstance(node, core.LoopRegion):
+            bound = (*bound, node.induction_var)
+        for held in (node, *bound):
+            typeinfer.layouts.require_layouts(held, held.type)
 
 
 def verify_function(fn: core.Function, *, module=None) -> None:
@@ -289,9 +304,9 @@ def verify_prim_function(fn: core.PrimFunction, *, ctx: valuation.Context | None
             )
         verify_prim_function(variant, ctx=ctx)
 
-    verify_ctx = verify.Context(function=fn)
+    verify_ctx = Context(function=fn)
     if ctx is not None:
-        verify_ctx = verify.Context(
+        verify_ctx = Context(
             module=ctx.module, function=fn, target=ctx.target, topologies=ctx.topologies
         )
     Visitor(fn).visit(fn.body, verify_ctx)
@@ -346,9 +361,9 @@ class Visitor(core.StmtExprVisitor[None]):
         Each of its Expr fields is visited as a use; an Op value is a permitted
         leaf with no layout.
         """
-        handler = verify.registry.get(type(stmt), None)
+        handler = typeinfer.registry.get(type(stmt), None)
         if handler is None:
-            raise expr.VerifyError(f"no verify_stmt registered for {type(stmt).__name__}")
+            raise expr.VerifyError(f"no typeinfer registered for {type(stmt).__name__}")
         handler(stmt, ctx)
         for name in core.stmt_expr_fields(stmt):
             value = getattr(stmt, name)
