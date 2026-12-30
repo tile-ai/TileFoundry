@@ -3465,6 +3465,18 @@ class CallPattern(ElementPattern):
                 operation = schema.builder(**attrs)
             except (TypeError, ValueError) as error:
                 raise ParseError.from_node(match.node, context, str(error)) from error
+            if isinstance(operation, tir.memory.Fill):
+                destination, value = inputs
+                if (
+                    isinstance(destination.type, types.TensorType)
+                    and isinstance(value, expr.Constant)
+                    and isinstance(value.type, types.TensorType)
+                    and value.value == 0
+                    and not isinstance(value.value, bool)
+                ):
+                    inputs = (destination, dataclasses.replace(
+                        value, type=dataclasses.replace(value.type, dtype=destination.type.dtype)
+                    ))
             return runtime.Call(
                 type=runtime.TensorType.from_scalar(runtime.DType.f32),
                 target=operation,

@@ -257,7 +257,9 @@ def _(call: "expr.Call", ctx: "TypeInferContext") -> types.TensorType:
             new_layout = replace(new_layout, layout=replace(shifted, outer=new_layout.layout)) if shard is not None else replace(shifted, outer=new_layout)
     except ValueError as error:
         ctx.error(call, str(error))
-    return types.TensorType(shape=shape, dtype=x_ty.dtype, layout=new_layout, storage=x_ty.storage)
+    return types.TensorType(
+        shape=shape, dtype=x_ty.dtype, layout=types.normalize_layout(new_layout), storage=x_ty.storage
+    )
 
 
 @evaluator.register(Slice)

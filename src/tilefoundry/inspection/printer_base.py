@@ -486,6 +486,7 @@ class PythonPrinter(core.PrinterBase, expr.Functor[str], types.TypeFunctor[str])
                 innermost = ctx.mesh_bindings[-1]
                 if current == value.mesh and self.lays_back(original, ctx, innermost.mesh):
                     return f"{operand} @ {innermost.name}"
+        value = original
         in_body = ctx is not None and ctx.mesh_scope is not None
         bound = None if ctx is None or operand is None else ctx.mesh_binding(value.mesh, declared=not in_body)
         unit = (bound and bound.name) or (
@@ -545,7 +546,7 @@ class PythonPrinter(core.PrinterBase, expr.Functor[str], types.TypeFunctor[str])
                 return None
         if not splits and not partials:
             return None
-        if in_body and not self.scope_reads_back(value, ctx, unit_set):
+        if in_body and not self.scope_reads_back(value, ctx, unit_set, storage):
             return None
         if isinstance(layout, types.ComposedLayout):
             return operand + " @ {" + ", ".join(partials) + "}"
@@ -646,13 +647,22 @@ class PythonPrinter(core.PrinterBase, expr.Functor[str], types.TypeFunctor[str])
         """
         return self.scope_layout(value, ctx, unit_set) == value
 
-    def scope_reads_back(self, value: types.ShardLayout, ctx, unit_set: types.Mesh | None) -> bool:
-        """Whether *value*, laid as ``scope_layout`` lays it, filters back to it.
-
-        A mesh axis of *value* outside the scope is lost, so the two differ.
-        """
+    def scope_reads_back(self, value: types.ShardLayout, ctx, unit_set: types.Mesh | None, storage) -> bool:
+        """Whether sugar in this scope preserves the layout's topology and attributes."""
         laid = self.scope_layout(value, ctx, unit_set)
-        return laid is not None and ir_utils.filter_topologies(laid) == value
+        if laid is None:
+            return False
+        if ctx.target is not None and types.Varying() in laid.attrs and not any(
+            isinstance(attr, (types.Split, types.Partial)) for attr in laid.attrs
+        ):
+            storage = storage or expr.StorageKind.GMEM
+            names = tuple(
+                name
+                for name, attrs in ir_utils.attrs_by_topology(laid.mesh, laid.attrs).items()
+                if ctx.target.storage_owners.private(storage, name) or types.Varying() in attrs
+            )
+            return ir_utils.filter_topologies(laid, names) == value
+        return laid == value
 
     def visit_TensorType(self, value: types.TensorType, ctx=None) -> str:
         result = (
@@ -666,8 +676,10 @@ class PythonPrinter(core.PrinterBase, expr.Functor[str], types.TypeFunctor[str])
             else:
                 with self.type_surface(indent=self.type_indent + INDENT):
                     result += f",\n{self.type_indent}{self.visit(value.layout, ctx)}"
-        elif value.layout is not None and value.layout != types.Layout(value.shape):
-            result += f", {self.layout_surface(value.layout, ctx)}"
+        elif value.layout is not None:
+            plain = types.normalize_layout(value.layout) if isinstance(value.layout, types.Layout) else value.layout
+            if plain != types.Layout(value.shape):
+                result += f", {self.layout_surface(plain, ctx)}"
         if value.storage is not expr.StorageKind.GMEM:
             result += f', "{value.storage.name.lower()}"'
         return result + "]"
@@ -736,7 +748,9 @@ class PythonPrinter(core.PrinterBase, expr.Functor[str], types.TypeFunctor[str])
                 regrouped = None
             if regrouped == written:
                 written = flat
-        if isinstance(written, types.Layout) and written.strides == types.compact_row_major(written.shape):
+        if isinstance(written, types.ComposedLayout) and written.inner is None and written.offset == 0:
+            rendered = self.visit(written, ctx)
+        elif flat_layout_text(written) and written.strides == types.compact_row_major(written.shape):
             rendered = self.shape_tuple(written.shape, ctx)
         else:
             rendered = self.layout_surface(written, ctx) if header else self.visit(written, ctx)
@@ -826,7 +840,6 @@ class PythonPrinter(core.PrinterBase, expr.Functor[str], types.TypeFunctor[str])
         )
 
     def visit_ShardLayout(self, value: types.ShardLayout, ctx=None) -> str:
-        value = ir_utils.filter_topologies(value)
         outer, child = self.type_indent, self.type_indent + INDENT
         attrs = ", ".join(self.visit(attr, ctx) for attr in value.attrs)
         if len(value.attrs) == 1:
@@ -851,7 +864,8 @@ class PythonPrinter(core.PrinterBase, expr.Functor[str], types.TypeFunctor[str])
         return "B()"
 
     def visit_Split(self, value: types.Split, ctx=None) -> str:
-        return f"S({value.axis})"
+        name = "Split" if ctx is not None and ctx.dims is not None and "S" in ctx.dims.variables else "S"
+        return f"{name}({value.axis})"
 
     def visit_Partial(self, value: types.Partial, ctx=None) -> str:
         return f'P("{value.reduction}")'

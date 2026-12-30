@@ -8,12 +8,14 @@ otherwise the verbose ``ShardLayout(...)`` form is used.
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass
+from functools import partial
 
 from tilefoundry import services, utils
 from tilefoundry.interfaces import valuation
-from tilefoundry.ir import clause, core, expr, types
+from tilefoundry.ir import clause, core, dim, expr, types
 from tilefoundry.ir import utils as ir_utils
 from tilefoundry.ir.expr import op_registry
 from tilefoundry.ir.hir import tensor
@@ -35,6 +37,7 @@ class HirPrinter(PythonPrinter):
         self.param_alias: dict[int, expr.Expr] = {}
         self.mesh_results: dict[int, str] = {}
         self.moved_window = lambda start, size, stride: None
+        self.slice_arithmetic_indices = lambda call: ()
 
     def print(self, value, ctx=None, indent: str = "", *, options=None) -> str:
         """A whole HIR function under *options*; any other value as ``PythonPrinter`` does."""
@@ -63,11 +66,13 @@ class HirPrinter(PythonPrinter):
         names: dict[int, str],
         param_alias: dict[int, expr.Expr],
         moved_window,
+        slice_indices,
     ) -> None:
         """Install the value-naming environment for one function definition."""
         self.names = names
         self.param_alias = param_alias
         self.moved_window = moved_window
+        self.slice_arithmetic_indices = slice_indices
 
     def define(self, printer: HirPrinter, fn: core.Function, names: dict[int, str]) -> None:
         """Record *printer* as the owner of *fn* and of every value named in *names*."""
@@ -154,6 +159,7 @@ class HirPrinter(PythonPrinter):
             starts = node.args[1]
             if not isinstance(starts, expr.Tuple):
                 raise ValueError("canonical_source: Slice starts must be a Tuple")
+            arithmetic_indices = self.slice_arithmetic_indices(node)
             indexers: list[str] = []
             runtime_starts = False
             for axis, (start, size, stride) in enumerate(
@@ -162,9 +168,14 @@ class HirPrinter(PythonPrinter):
                 if self.moved_window(start, size, stride) is not None:
                     indexers.append(self.slice_start(start, size, stride))
                     continue
-                dim = node.args[0].type.shape[axis]
-                if isinstance(start, expr.Constant) and start.value == 0 and size == dim and stride == 1:
+                extent = node.args[0].type.shape[axis]
+                if isinstance(start, expr.Constant) and start.value == 0 and size == extent and stride == 1:
                     indexers.append(":")
+                    continue
+                if arithmetic_indices and not isinstance(start, expr.Constant):
+                    begin = self.visit(start, ctx) if axis in arithmetic_indices else self.reference(start, ctx)
+                    stop = f"({begin}) + {size * stride}"
+                    indexers.append(f"{begin}:{stop}" if stride == 1 else f"{begin}:{stop}:{stride}")
                     continue
                 if not (
                     isinstance(start, expr.Constant)
@@ -431,10 +442,64 @@ def projection_index(node: expr.Call) -> int:
     return index.value
 
 
+def slice_arithmetic_definitions(order, slice_indices) -> set[int]:
+    """Omit arithmetic definitions whose only uses are rendered in slice bounds."""
+    uses = Counter(id(child) for node in order for child in core.expr_children(node))
+    starts = {}
+    for node in order:
+        if (
+            isinstance(node, expr.Call)
+            and isinstance(node.target, tensor.Slice)
+            and isinstance(node.args[1], expr.Tuple)
+        ):
+            for axis in slice_indices(node):
+                starts[id(node.args[1]), axis] = node.args[1].elements[axis]
+    pending = list(starts.values())
+    inlined = set()
+    while pending:
+        node = pending.pop()
+        key = id(node)
+        uses[key] -= 1
+        if uses[key] or not (
+            isinstance(node, expr.Constant) or expr.is_dim_op_call(node)
+        ):
+            continue
+        inlined.add(key)
+        pending.extend(core.expr_children(node))
+    return inlined
+
+
 def capture_root(value, param_alias):
     while id(value) in param_alias:
         value = param_alias[id(value)]
     return value
+
+
+def in_slice_bound(value, param_alias, tile_window_steps):
+    if isinstance(value, expr.Var):
+        return id(capture_root(value, param_alias)) not in tile_window_steps
+    if expr.is_dim_op_call(value):
+        return all(in_slice_bound(operand, param_alias, tile_window_steps) for operand in value.args)
+    return isinstance(value, expr.Constant) or (
+        isinstance(value, expr.Call) and isinstance(value.target, dim.MeshCoord)
+    )
+
+
+def slice_arithmetic_indices(call, *, moved_window, param_alias, tile_window_steps):
+    """Keep arithmetic in slice bounds when every axis has a valid index form."""
+    if not all(isinstance(value, int) for value in (*call.target.sizes, *call.target.strides)):
+        return ()
+    arithmetic = []
+    for axis, (start, size, stride) in enumerate(
+        zip(call.args[1].elements, call.target.sizes, call.target.strides, strict=True)
+    ):
+        if moved_window(start, size, stride) is not None:
+            continue
+        if not in_slice_bound(start, param_alias, tile_window_steps):
+            return ()
+        if expr.is_dim_op_call(start):
+            arithmetic.append(axis)
+    return tuple(arithmetic)
 
 
 def window_base(start, stride, param_alias):
@@ -594,6 +659,12 @@ def emit_def(
             return window
         return None
 
+    slice_indices = partial(
+        slice_arithmetic_indices,
+        moved_window=moved_window,
+        param_alias=param_alias,
+        tile_window_steps=tile_window_steps,
+    )
     inlined_start_ids = {
         id(start)
         for node in order
@@ -606,6 +677,7 @@ def emit_def(
         )
         if moved_window(start, size, stride) is not None
     }
+    inlined_start_ids.update(slice_arithmetic_definitions(order, slice_indices))
     window_start_call_ids = {
         id(node)
         for node3 in order
@@ -677,14 +749,14 @@ def emit_def(
     for node2 in order:
         if isinstance(node2, core.LoopRegion):
             assign_name(node2.induction_var)
-    printer.bind_def(names, param_alias, moved_window)
+    printer.bind_def(names, param_alias, moved_window, slice_indices)
     shared = getattr(ctx, "value_printer", None) or printer
     shared.define(printer, fn, names)
     printer.share(fn, shared)
 
     return_type = fn.return_type
     arrow = ""
-    if isinstance(return_type, types.TensorType):
+    if isinstance(return_type, types.TensorType) or fn.body is None or fn.specializations or return_type == types.TupleType.Void:
         with printer.type_surface(indent=indent):
             arrow = " -> " + printer.visit(return_type, ctx)
     elif return_type == types.TupleType.Void or not isinstance(return_type, types.TupleType):
@@ -859,7 +931,10 @@ def emit_def(
             emit_expr(region.body, inner)
             if terminal:
                 lines.append(f"{inner}return {printer.reference(region.body, ctx)}")
-            elif len(lines) == body_start:
+            elif len(lines) == body_start or (
+                isinstance(region.body, expr.Tuple)
+                and any(isinstance(element, expr.Var) for element in region.body.elements)
+            ):
                 value = printer.reference(region.body, ctx)
                 lines.append(f"{inner}{printer.bind_mesh_result(region)} = {value}")
         finally:
@@ -963,6 +1038,19 @@ def emit_decorated_defs(
             emit_def(
                 variant,
                 variant_binding_name(variant),
+                ctx,
+                indent,
+                options,
+                line_offset=line_offset + physical_line_count(lines),
+                statements=statements,
+            )
+        )
+    for weight, converter in fn.converters:
+        lines.extend(("", f"@{fn.name}.converter({weight!r})"))
+        lines.extend(
+            emit_def(
+                converter,
+                identifier(f"_{fn.name}_converter_{weight}"),
                 ctx,
                 indent,
                 options,
