@@ -44,7 +44,6 @@ src/tilefoundry/
                       the runtime.
   interfaces/     9   One subpackage per interface: valuation, typeinfer,       visitor-registry,
                       cost, access, evaluator, schedule, autodiff.              evaluator
-  verifier/      11   Whole-function and whole-module verification.            visitor-registry §5
   analysis/      12   One module per analysis family over typed HIR.            analysis
   parser/        12   DSL to IR parsing and the authoring decorators.           parser
   inspection/    13   Printers, DOT, the viewer and analysis reports.           inspection

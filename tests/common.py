@@ -17,8 +17,8 @@ import torch
 
 import tilefoundry
 from tests import _program_cache
-from tilefoundry import analysis, cli, codegen, inspection, passes, runtime, verifier
-from tilefoundry.interfaces import autodiff, evaluator, valuation
+from tilefoundry import analysis, cli, codegen, inspection, passes, runtime
+from tilefoundry.interfaces import autodiff, evaluator, typeinfer, valuation
 from tilefoundry.ir import core, dim, expr, types, utils
 from tilefoundry.ir.hir import sharding
 from tilefoundry.passes import transforms
@@ -26,7 +26,17 @@ from tilefoundry.passes.transforms import differentiate as autodiff_pass
 from tilefoundry.schedule import finalize
 from tilefoundry.target import cpu
 
-verify = verifier.verify_module
+
+def verify(module: core.Module) -> None:
+    """Run type inference for every function in the selected Module tree."""
+    for ctx in valuation.collect_functions(module).values():
+        fn = ctx.function
+        if isinstance(fn, core.PrimFunction):
+            typeinfer.infer_prim_function(fn, ctx)
+        else:
+            typeinfer.inference_type(
+                fn, typeinfer.TypeInferContext(module=ctx.module, function=fn, target=ctx.target, topologies=ctx.topologies)
+            )
 
 
 def _program_scope(runs):

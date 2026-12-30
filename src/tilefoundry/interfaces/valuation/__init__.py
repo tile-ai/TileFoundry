@@ -1,6 +1,6 @@
 """Valuation: the lexical environment and the visitor every analysis builds on."""
 
-from .call_paths import collect_functions
+from .call_paths import collect_functions, reached_contexts
 from .context import Context
 from .isolation import verify_region_isolated
 from .specialize import (

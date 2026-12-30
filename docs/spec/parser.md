@@ -134,7 +134,7 @@ The scalars may carry any integer dtype, and the result is an `i64` dimension
 ([types §4](./types.md#4-dim--symbolic-shape-dimensions)). The rule that both
 operands of a `Binary` carry one dtype ([hir §1.3](./hir.md#13-op)) does not
 apply to this arithmetic. The parser reads `if` and `while` conditions as
-ordinary expressions in TIR mode, and verification requires a rank-0 `bool`.
+ordinary expressions in TIR mode, and type inference requires a rank-0 `bool`.
 
 ## 2. Syntax and Rules
 
@@ -463,7 +463,7 @@ flowchart TD
     MODULE -->|yes| FINALIZE["defer declaration"]
     FINALIZE --> CHILDREN["attach child Modules and bind module scope"]
     CHILDREN --> ORDERED["parse roots in source order; then variants/converters"]
-    ORDERED --> BUILT["construct final Module and verify"]
+    ORDERED --> BUILT["construct final Module and infer types"]
     BUILT --> RETURN
     MODULE -->|no| RETURN["return standalone result"]
 ```

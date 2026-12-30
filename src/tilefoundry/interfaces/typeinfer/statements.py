@@ -8,7 +8,7 @@ from itertools import combinations
 
 from tilefoundry import services, target
 from tilefoundry.interfaces import valuation
-from tilefoundry.ir import core, dim, expr, types, utils
+from tilefoundry.ir import core, dim, expr, pattern, types, utils
 
 from .context import TypeInferContext
 from .layouts import require_layouts
@@ -228,7 +228,21 @@ def match_signature(stmt, args, params, label, ctx, *, kind="arg"):
 
 
 def infer_prim_function(fn: core.PrimFunction, ctx: valuation.Context | None = None) -> None:
-    """Infer one primitive function body with its own scope and parameter types."""
+    """Check the primitive function and infer each body in its own scope."""
+    if fn.source_file is not None and (fn.variants or fn.body.body):
+        raise expr.VerifyError(
+            f"PrimFunction {fn.name!r}: a function with source_file has no statements and no variants"
+        )
+    for variant in fn.variants:
+        if len(variant.specializations) != 1 or not isinstance(variant.specializations[0], pattern.Range):
+            raise expr.VerifyError(f"PrimFunction {fn.name!r}: each variant must have one pattern.Range")
+        subject = variant.specializations[0].dim_var
+        if pattern.locate_dim_var(fn.params, subject) is None:
+            raise expr.VerifyError(
+                f"PrimFunction {fn.name!r}: specialization subject {subject!r} cannot be derived from parameters"
+            )
+        infer_prim_function(variant, ctx)
+
     for param in fn.params:
         require_layouts(param, param.type)
     function_target = fn.target if fn.target is not None or ctx is None else ctx.target

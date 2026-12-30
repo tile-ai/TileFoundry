@@ -4,23 +4,19 @@ from __future__ import annotations
 
 import pytest
 
-from tilefoundry import verifier
 from tilefoundry.dsl import *
+from tilefoundry.interfaces import typeinfer
 from tilefoundry.ir import core, expr, tir, types
 from tilefoundry.target import cpu
 
 
-def _launch_entry_with_grid_x(extent):
-    """A CPU host entry whose single launch uses *extent* as ``grid_x``.
-
-    A CPU host entry whose single launch uses *extent* as ``grid_x`` — for
-    exercising the grid/block extent verifier on constructed IR.
-    """
+def _launch_entry_with_grid_x(extent, *, ref=None):
+    """A standalone CPU entry whose launch uses *extent* as ``grid_x``."""
     t = TensorType(shape=(8,), dtype=DType.f32, layout=types.Layout((8,)), storage="gmem")
     a = expr.Var(type=t, name="a")
     i64 = TensorType.from_scalar(DType.i64, storage=StorageKind.RMEM)
     one = expr.Constant(type=i64, value=1)
-    ref = core.FunctionRef((), "dev")
+    ref = core.FunctionRef((), "dev") if ref is None else ref
     args = (ref, extent, one, one, one, one, one, a)
     body = core.Sequential(body=(core.Evaluate(callable=tir.launch.Launch(), args=args),))
     return core.PrimFunction(name="host", params=(a,), body=body, target=cpu.Target())
@@ -34,7 +30,7 @@ def test_launch_extent_rejects_raw_dimvar() -> None:
     """
     entry = _launch_entry_with_grid_x(DimVar("S", 1, 7))
     with pytest.raises(expr.VerifyError, match="non-IR node DimVar"):
-        verifier.verify_prim_function(entry)
+        typeinfer.infer_prim_function(entry)
 
 
 def test_launch_extent_rejects_external_shapeof() -> None:
@@ -50,7 +46,7 @@ def test_launch_extent_rejects_external_shapeof() -> None:
     )
     entry = _launch_entry_with_grid_x(bad)
     with pytest.raises(expr.VerifyError, match="y_external is used outside the scope that binds it"):
-        verifier.verify_prim_function(entry)
+        typeinfer.infer_prim_function(entry)
 
 
 @pytest.mark.parametrize("with_operand", (False, True))
@@ -61,4 +57,17 @@ def test_launch_requires_a_function_reference(with_operand) -> None:
     fn = core.PrimFunction("host", (var,), core.Sequential((stmt,)), target=cpu.Target())
 
     with pytest.raises(expr.VerifyError, match=r"args\[0\] must be a FunctionRef callee"):
-        verifier.verify_prim_function(fn)
+        typeinfer.infer_prim_function(fn)
+
+
+def test_standalone_launch_checks_abi_without_resolving_callee() -> None:
+    extent = expr.Constant(1, type=types.TensorType.from_scalar(DType.i64))
+    typeinfer.infer_prim_function(_launch_entry_with_grid_x(extent))
+
+
+def test_standalone_launch_rejects_dynamic_index() -> None:
+    extent = expr.Constant(1, type=types.TensorType.from_scalar(DType.i64))
+    entry = _launch_entry_with_grid_x(extent, ref=core.FunctionRef(("layers", None), "run"))
+
+    with pytest.raises(expr.VerifyError, match="a launch index must be a constant"):
+        typeinfer.infer_prim_function(entry)

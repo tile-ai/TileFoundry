@@ -16,6 +16,7 @@ from .layouts import require_layouts
 from .reachability import check_input_reachability
 from .registry import registry
 from .shard_propagate import induction_type, unite, unite_varying, varying_operands
+from .signatures import check_partition, check_return_dims, check_signature_dims, check_variant
 
 
 def require_axis_groups(node, type_, ctx):
@@ -350,9 +351,15 @@ class TypeInferVisitor(valuation.Visitor[types.Type]):
 
     def visit_Function(self, fn: core.Function, ctx: TypeInferContext) -> types.Type:
         """Refresh one complete function after binding its parameter types."""
-        ctx = replace(ctx, owner=fn)
-        if ctx.module is not None and ctx.function is not fn:
-            ctx = replace(ctx, function=fn)
+        ctx = replace(ctx, function=fn, owner=fn)
+        if not all(isinstance(param, expr.Var) for param in fn.params):
+            ctx.error(fn, f"hir Function {fn.name!r}: params must be Vars")
+        inputs = check_signature_dims(fn, ctx)
+        if fn.body is not None:
+            if fn.variants:
+                ctx.error(fn, "a function with variants must have no body (a dispatch prototype's body is None / `pass`)")
+            if not isinstance(fn.body, expr.Expr):
+                ctx.error(fn, f"body must be an Expr or None, got {type(fn.body).__name__}")
         for param in fn.params:
             require_axis_groups(param, param.annotation, ctx)
         memo = {
@@ -366,16 +373,22 @@ class TypeInferVisitor(valuation.Visitor[types.Type]):
             if self.owns_body:
                 param.restamp(param.annotation, param_type)
         if fn.body is not None:
-            TypeInferVisitor(
+            body_type = TypeInferVisitor(
                 memo=memo,
                 owns_body=self.owns_body,
                 ranges=self.ranges,
             ).visit(fn.body, replace(ctx, memo=memo))
+            if self.owns_body and body_type != fn.return_type:
+                check_return_dims(fn, body_type, inputs, ctx)
+        signatures = set()
         for nested in fn.variants:
+            check_variant(fn, nested, signatures, ctx)
             TypeInferVisitor(
                 owns_body=self.owns_body,
                 ranges=self.ranges,
             ).visit(nested, ctx)
+        if fn.variants:
+            check_partition(fn, inputs, ctx)
         return types.callable_type_for(fn.params, fn.return_type)
 
     def visit_leaf_ShapeOf(self, shape_of: core.ShapeOf, operands, ctx: TypeInferContext) -> types.Type:

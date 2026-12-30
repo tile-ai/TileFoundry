@@ -39,9 +39,8 @@ IR_OPERATIONS = {
     "schedule": {"check_call", "finalize"},
     "tensor": {"eval_bitcast"},
     "transforms": {"transfer_meshes"},
-    "typeinfer": {"derive_output_shard_layout", "inference_type"},
+    "typeinfer": {"derive_output_shard_layout", "infer_prim_function", "inference_type"},
     "utils": {"check_multilinear_partials"},
-    "verifier": {"verify_function", "verify_module", "verify_shape_of"},
 }
 
 

@@ -1,6 +1,6 @@
 # TileFoundry Spec — Visitor Registry
 
-The derived-visitor pattern: every `analysis` / `verify` / `codegen` walker is
+The derived-visitor pattern: each type inference, analysis, or code generation walker is
 one template, **base visitor + custom Context + per-class registry**. This spec
 defines the template and the generic `Registry`. Every instance is built on the
 generic one. The instances are `typeinfer` / `codegen` / `cost` /
@@ -33,7 +33,7 @@ flowchart LR
     subgraph registry["visitor-registry"]
         Reg["<b>Registry</b>"]
         TypeVis["<b>TypeInferVisitor</b>"]
-        VerifyVis["<b>verifier Visitor</b>"]
+        StmtInfer["<b>StatementInference</b>"]
         CodegenVis["<b>codegen.CppEmitter</b>"]
         CostVis["<b>cost.Visitor</b>"]
         TICtx["<b>TypeInferContext</b>"]
@@ -41,17 +41,18 @@ flowchart LR
     end
 
     ExprVis --> TypeVis
-    StmtExprVis --> VerifyVis
+    StmtVis --> StmtInfer
+    StmtInfer --> TypeVis
     StmtExprVis --> CodegenVis
     ExprVis --> CostVis
 
     Reg --> TypeVis
-    Reg --> VerifyVis
+    Reg --> StmtInfer
     Reg --> CodegenVis
     Reg --> CostVis
 
     TICtx --> TypeVis
-    TICtx --> VerifyVis
+    TICtx --> StmtInfer
     CCtx --> CodegenVis
 ```
 
@@ -114,9 +115,9 @@ class alongside the other two things the answer depends on
 
 The visitor base's `generic_visit` recurses the generic control-flow / binding
 Stmts (`For` / `If` / `While` / `LetStmt` / `Sequential` / `MeshScope` /
-`Return`). The verifier's program visitor has a dedicated method for each of
-them and `Evaluate`. It requires a type rule for any other Stmt
-([§5](#5-whole-program-verification)). Their semantic rules are owned by
+`Return`). `StatementInference` handles those
+statements and `Evaluate`. It requires a type rule for any other Stmt
+([§5](#5-inferring-tir-statements)). Their semantic rules are owned by
 [tir](./tir.md) / [hir](./hir.md).
 
 ## 3. `Registry`
@@ -155,8 +156,8 @@ class Registry[Key, Value]:
     this method.
   - `get` takes its default as a required argument, so a legal miss states
     its answer where it is asked. There is no implicit `None`.
-    The verifier's visitor and `cost.Visitor` take `get`. A typeinfer or evaluator
-    miss reaches `ctx.error` or `EvalError` naming the Op.
+    The type inference and cost visitors use `get`. A missing type rule
+    reaches `ctx.error` naming the Op.
   - `with registry.scope():` drops at exit every change made to the entries inside
     it. The Op registry has the same method for all its tables.
 
@@ -315,9 +316,8 @@ class TypeInferContext(valuation.Context):
     def error(self, node: Expr | Stmt, msg: str) -> NoReturn: ...
 ```
 
-`TypeInferContext` extends `valuation.Context`. `cost.Context` and the
-program verifier's internal context extend `TypeInferContext`. There is no capability-provider or
-request protocol.
+`TypeInferContext` extends `valuation.Context`, and `cost.Context` extends
+`TypeInferContext`.
 
 `valuation.Visitor(ExprVisitor)` supplies four overridable callbacks:
 `on_call_start`, `on_call_end`, `on_region_start`, and `on_region_end`.
@@ -383,10 +383,9 @@ inherited execution context ([core-ir §1](./core-ir.md#1-module)).
   - A shared access relation asks the context it is given. Inference passes its
     own context. Code that reads typed IR passes its stage's context (analysis
     its `AnalyzeContext`).
-  - The program verifier reads `expr.type` for statement checks. It passes a
-    memo of projected operand types when it delegates to a type rule in
-    instruction admission. `cost.Context.type_of` reads a selected type
-    first and falls back to `expr.type`.
+  - Instruction admission passes projected operand types in the rule's
+    memo. `cost.Context.type_of` reads a selected type first and falls back
+    to `expr.type`.
   - `local_type_of` is the same read in a context without a topology window;
     contexts with a window override it to project the read type.
 
@@ -413,9 +412,7 @@ Visitor:
 `tilefoundry.interfaces.typeinfer`, beside shard propagation. Each other
 visitor lives beside its registry: `cost.Visitor` in
 `tilefoundry.interfaces.cost`, and `codegen.CppEmitter` in
-`tilefoundry.codegen.emitter`. The verifier's program visitor and the HIR/TIR
-whole-program verification entry points are not an interface: they live in
-`tilefoundry.verifier` ([§5](#5-whole-program-verification)).
+`tilefoundry.codegen.emitter`.
 
 ```python
 class TypeInferVisitor(valuation.Visitor[Type]):
@@ -464,7 +461,7 @@ def inference_type(expr: Expr, ctx: TypeInferContext | None = None, *, ranges=Fa
     new visitor seeded from the region's entry bindings, in a replaced child
     context. So a rule reading `ctx.type_of` inside the body sees the types
     derived in it. The region result type is the body's type.
-  - `visit_leaf_ShapeOf` returns the node's declared rank-0 i32 type.
+  - `visit_leaf_ShapeOf` checks the referenced tensor axis and derives a rank-0 i32 type.
   - `inference_type` creates a fresh non-owning visitor and returns the inferred
     type without writing it to `expr.type` by default. With `ranges=True`, it
     replaces or removes each `RangeMetadata` over the complete tree without
@@ -607,45 +604,21 @@ def aliased_operand(call: Call, owners: StorageOwners) -> int | None: ...
     `StorageOwners()` without a target. `aliased_operand` answers `None` for an Op with no handler.
     The registry is partial, and an unregistered Op is a value of its own.
 
-## 5. Whole-program verification
+## 5. Inferring TIR statements
 
-The verifier's `visit_Evaluate` delegates device instruction admission to the
-`verify_call` service ([§3.2](#32-services)). The service runs `check_call`,
-which matches declarations and runs the Op's type rule with projected tile
-types in its memo. The caller's region chain supplies the enclosing meshes.
-The service reports admission refusals as `VerifyError`.
+`typeinfer.infer_prim_function(fn, ctx=None)` checks a primitive-function
+signature and visits its statements and variants. The statement visitor
+infers each statement's embedded expressions in the current bindings. It
+keeps the visible variables and the identities already bound in the function.
+`For` and `MeshScope` enter their bodies with `ctx.enter_region(stmt)`.
+[tir §1.3](./tir.md#13-primfunction) defines the checks.
 
-`verify_function`, `verify_prim_function`, `verify_module`,
-`verify_shape_of`, `verify_value_layouts` and `input_params` are the public whole-program entry
-points of `tilefoundry.verifier`. The package sits above `ir.hir` and `ir.tir`
-and reads both, so neither IR layer owns the driver. `verify_prim_function`
-runs one program visitor over a `PrimFunction` body. The visitor lives beside
-the rules and entry points in `verifier/verify.py`. The package does not export
-it.
-
-```python
-# tilefoundry.verifier.verify
-class Visitor(StmtExprVisitor[None]):
-    def __init__(self, function: PrimFunction): ...   # visible / ever-bound Vars of this function
-    def visit_Sequential(self, stmt, ctx): ...        # also Allocate, LetStmt, For, While, If, MeshScope, Return, Evaluate
-    def generic_visit(self, stmt, ctx): ...           # any other Stmt: its type rule, then its Expr fields
-    def visit_Var(self, var, ctx): ...                # every use must be visible
-    def visit_Call(self, call, ctx): ...              # bound values and embedded ShardLayout meshes
-```
-
-- constraints:
-  - One visit covers a statement's own rules and every use in its Expr fields
-    ([visitor-mutator §5](./visitor-mutator.md#5-stmtvisitort--stmtexprvisitort--stmtmutator)).
-    Another Stmt, such as an intrinsic, is a leaf. After its registered rule,
-    each field `stmt_expr_fields` names goes through the same use rules. The
-    verifier refuses a non-IR value by name.
-    The visitor visits `For` and `MeshScope` bodies in `ctx.enter_region(stmt)`.
-    Effect Ops go through `check_call` with `ctx.mesh_scope`.
-
-**Unregistered semantics.** The built-in control-flow / binding Stmts and
-`Evaluate` have dedicated methods. [tir](./tir.md) owns their constraints.
-Examples are a constant `For.step` of at least 1, `If.cond` of type `bool`, and `LetStmt`
-binding rules. Any other Stmt subclass needs a registered type rule.
+An `Evaluate` that names a function checks its signature. A host launch has
+its own statement type rule. Device instructions use the `verify_call` service
+([§3.2](#32-services)). The service runs `check_call`, which matches declarations
+and calls the type rule with projected operand types in its memo. Admission
+refusals become `VerifyError`. An intrinsic uses its registered statement
+type rule after its expression fields are inferred.
 
 ## 6. Instance 3 — `codegen`
 
@@ -679,7 +652,7 @@ def _(stmt: Evaluate, ctx: EmitContext) -> None: ...
 def _(node: Call, ctx: EmitContext) -> str: ...
 ```
 
-To add a TIR Op, define it and its verification rule in its IR module.
+To add a TIR Op, define it and its type rule in its IR module.
 A backend adds an emitter in its `codegen/tir` package and registers the
 handler with its concrete Target class.
 

@@ -12,8 +12,9 @@ from pathlib import Path
 from types import FunctionType
 from typing import Any, Literal, Mapping
 
-from tilefoundry import services, verifier
+from tilefoundry import services
 from tilefoundry import target as tilefoundry_target
+from tilefoundry.interfaces import typeinfer
 from tilefoundry.ir import core, pattern, tir, types
 
 from .ast_pattern import (
@@ -282,7 +283,9 @@ def func(fn=None, *, topologies=UNDECLARED, target=None):
             target=resolved_target,
             topologies=declared_topologies,
         )
-        verifier.verify_function(ir)
+        typeinfer.inference_type(
+            ir, typeinfer.TypeInferContext(function=ir, target=resolved_target, topologies=declared_topologies)
+        )
         if not declares_context:
             return ir
         return core.Module(
@@ -331,9 +334,12 @@ def specialize_function(self: core.Function, declared: Any):
             name = self.name
         ir.relabel(name, display_name=fn_inner.__name__)
         if dialect == "hir":
-            verifier.verify_function(ir)
+            owner = enclosing_declaration()
+            typeinfer.inference_type(
+                ir, typeinfer.TypeInferContext(function=ir, target=None if owner is None else owner.target)
+            )
         else:
-            verifier.verify_prim_function(ir)
+            typeinfer.infer_prim_function(ir)
         return ir
 
     return wrap_variant
@@ -364,7 +370,10 @@ def convert_function(self: core.Function, weight_name: str):
             raise TypeError("tilefoundry.converter: a converter must have a real body, not `pass`")
 
         ir.relabel(f"{self.name}.converter[{weight_name}]")
-        verifier.verify_function(ir)
+        owner = enclosing_declaration()
+        typeinfer.inference_type(
+            ir, typeinfer.TypeInferContext(function=ir, target=None if owner is None else owner.target)
+        )
         return ir
 
     return wrap_converter
@@ -421,7 +430,7 @@ def prim_func(fn=None, *, target=None, output_count=1, source_file=None):
             source_file=source,
         )
         if module_context is None:
-            verifier.verify_prim_function(ir)
+            typeinfer.infer_prim_function(ir)
         return ir
 
     if fn is not None:

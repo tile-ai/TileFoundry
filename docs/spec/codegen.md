@@ -1,6 +1,6 @@
 # TileFoundry Spec — Codegen
 
-Codegen turns verified, lowered `core.PrimFunction`s into a loadable artifact.
+Codegen turns checked, lowered `core.PrimFunction`s into a loadable artifact.
 It writes C++ for each target, then links it into one host-callable shared library.
 [runtime](./runtime.md) owns the loading of that artifact as a `runtime.Module`.
 
@@ -84,7 +84,7 @@ These rules keep one answer to each question. A change to codegen MUST keep them
    language structure, such as `MeshScope`, `Allocate` or `PrimFunction`, is a
    visit method of the target's emitter. An Op is a handler `(node, ctx)` in the
    registry ([visitor-registry §6](./visitor-registry.md#6-instance-3--codegen)).
-6. **The verifier refuses an invalid program; codegen refuses only valid TIR that it
+6. **Type inference rejects invalid TIR. Codegen rejects valid TIR that it
    cannot write.** Codegen MUST refuse it with an error. It MUST NOT write code
    whose result differs from the IR.
 

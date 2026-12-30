@@ -146,8 +146,7 @@ class Return(Stmt):
     inside `body`. When the function's target supplies topology facts, every
     topology in the mesh MUST be named in those facts.
   - `For` runs its body for each index from `start` by `step` while the index is
-    below `stop`. `step` MUST be at least 1. The verifier refuses a step that is an
-    integer literal below 1, also in a loop that runs no round. Any other step
+    below `stop`. `step` MUST be at least 1. Type inference rejects a known step below 1, also in a loop that runs no round. Any other step
     below 1 in a loop that is reached is an error that generated code does not
     check.
 
@@ -200,7 +199,7 @@ the name of the function. The path is relative to the Python file.
   - itself a `Stmt`, not a separate top-level node; returns no value.
   - `add_variant` MUST raise `RuntimeError` once `sealed`. Each variant carries
     exactly one `pattern.Range` in `specializations`. Its dimension variable
-    MUST be derivable from the base parameters. `verify_prim_function` checks
+    MUST be derivable from the base parameters. `infer_prim_function` checks
     each variant with the rules below.
   - A function with `source_file` MUST have the DSL body `...`, an empty `body`, and no
     variants. The C++ function receives the parameters in order, each as its typed tensor
@@ -266,14 +265,14 @@ class Evaluate(Stmt):
 ```
 
 - constraints:
-  - TIR's single Stmt-position wrapper for a no-result invocation; verify and
+  - TIR's single Stmt-position wrapper for a no-result invocation. Type inference and
     lowering dispatch on `type(callable)`.
 
 The `callable` is one of:
 
 - an effect-form `Op` (e.g. `tir.memory.Copy`,
   `tir.reduce.Reduce`, `tir.launch.Launch` [§2.3](#23-tir-ops)). `args` are
-  the Op's operands in `ParamDef` order; verification follows
+  the Op's operands in `ParamDef` order. Type inference follows
   [§1.3](#13-primfunction).
 - a `FunctionRef` ([§2.1](#21-functionref)) naming a callee `PrimFunction`
   in the caller's `Module` tree ([§1.3](#13-primfunction)). `args` follow
@@ -324,8 +323,8 @@ class Sync(Op):
   outer(coord)` over `outer`'s domain. For an un-sliced mesh, they are the plain `layout` at `offset 0`.
   `base` is the minimum. `count = size(outer)`. The block
   domain is the product of the topology extents. `classify` / `sync_scope`
-  are the single source of truth for verify and codegen.
-- **Legal-slice verification.** Verification accepts a mesh equal to an
+  supply the barrier kind to type inference and code generation.
+- **Legal slices.** The type rule accepts a mesh equal to an
   enclosing mesh, sliced or not: a sync on the current sliced scope names that
   scope. It accepts another sliced mesh only if its
   `ComposedLayout` `layout` reconstructs as a constant slice of an enclosing
@@ -336,7 +335,7 @@ class Sync(Op):
   The proof rebuilds `e[key]` and compares, so a forged
   slice cannot pass.
 
-The target's verifier determines which unit sets have a supported
+The target's type rule determines which unit sets have a supported
 barrier. Lowering MUST synchronize exactly those units; unsupported
 sets MUST be rejected rather than broadened or split. Hardware barrier choice,
 identifier allocation, and cross-device occupancy requirements belong to the
@@ -346,7 +345,7 @@ target implementation.
 
 The threads that execute are a compile-time constant, so the mesh and any
 slice of it is a descriptor, not an SSA value. One shared routine derives the
-barrier kind from that set, so verify and codegen cannot disagree.
+barrier kind from that set for both type inference and code generation.
 
 ### 1.7 `Abort`
 
@@ -760,7 +759,7 @@ definitions are [core-ir §4](./core-ir.md#4-shared-operation-kinds).
 `Binary`, `Unary`, `Where`, `Clamp`, `Cast`, `ReLU`, and `Reduce` are target-neutral
 instruction declarations (`OpCapability(None)`) with registered access
 relations. Schedule discovery and an explicit `tf.schedule` consume the same
-contracts as TIR verification. The five elementwise declarations use the
+contracts as TIR type inference. The five elementwise declarations use the
 thread mesh named by their rmem operands. `Reduce` instead walks the source
 coordinates and collapses its declared axes into the destination. Its optional
 workspace is an operand only when the call supplies it.
@@ -945,7 +944,7 @@ that executes one issue. A fixed instruction declaration MAY state a concrete
 pattern is a `pattern.Mesh`. An element-wise Op MAY point directly at the
 same `pattern.Mesh` used by its operand shard declarations. A declaration
 MAY use an `pattern.Or` of mesh patterns when it supports distinct execution
-topologies. The target's verifier enforces any topology-specific restrictions.
+topologies. The target's type rule enforces any topology-specific restrictions.
 These are the supported forms. An instruction whose `execution_mesh` has another form MUST be
 rejected by name rather than treated as running on arbitrary threads.
 
@@ -993,7 +992,7 @@ class CopyAsync(Op):
   - With `index`, only dim 0 is gathered: `dst[r] = src[index[r]]`.
     It is the third positional input: `T.copy_async(src, dst, index, fill=0)`.
     `src`, `dst`, and `index` MUST each have a plain layout or a pure
-    Broadcast ShardLayout. They MUST NOT have Split or Partial attributes. Verification
+    Broadcast ShardLayout. They MUST NOT have Split or Partial attributes. The type rule
     MUST reject other distributions and identify the operand. This restriction
     does not apply to transfers without an index.
     The index MUST be rank-1 i32 or i64, and `dst` MUST have shape

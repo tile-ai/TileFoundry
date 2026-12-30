@@ -12,7 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from enum import Enum
 
-from tilefoundry import dispatch, verifier
+from tilefoundry import dispatch
 from tilefoundry.interfaces import access, autodiff, typeinfer
 from tilefoundry.ir import core, expr, types
 from tilefoundry.ir import utils as ir_utils
@@ -563,7 +563,6 @@ class Differentiator:
                     module=generated, function=function, target=generated.target or self.target
                 )
                 typeinfer.infer_function(function, context)
-                verifier.verify_function(function, module=generated)
         if wrt is None:
             self.modules[id(module)] = (forward, backward)
         return forward, backward
