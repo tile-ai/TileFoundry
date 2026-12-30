@@ -72,9 +72,13 @@ CUTE_HOST_DEVICE constexpr auto offset_coords(Mesh<L, Topos...> const &mesh) {
         else
             return own;
     } else {
+        /// Indexed, so that one expansion expands one pack: nvcc 12.8 and 12.9
+        /// abort on or misread a pack of this function expanded together with
+        /// the lambda's own.
+        constexpr TopologyLevel topologies[] = {Topos...};
         return [&]<size_t... Is>(std::index_sequence<Is...>) {
             return cute::make_tuple([&] {
-                if constexpr (starts_at_own_v<View, Topos>)
+                if constexpr (starts_at_own_v<View, topologies[Is]>)
                     return cute::transform_leaf(cute::get<Is>(own), zero);
                 else
                     return cute::get<Is>(own);
