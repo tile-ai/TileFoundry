@@ -383,7 +383,7 @@ class CudaLowering(transforms.Lowering):
         else:
             locals_ = self.local_operands(op, issue, ctx)
             self.issue_at_points(call, op, issue, locals_, ctx, emit)
-        return self.result_value(call, issue)
+        return self.result_value(issue)
 
     def visit_T_TiledMma(self, call, op, operands, ctx):
         def emit(issued_op, issued):
@@ -535,15 +535,13 @@ class CudaLowering(transforms.Lowering):
             self.emit_steps(call, "issue", ctx)
             ctx.builder.add(core.Evaluate(lowered, args))
             self.emit_steps(call, "after", ctx)
-        return self.result_value(call, issue)
+        return self.result_value(issue)
 
-    def result_value(self, call: expr.Call, issue: Issue) -> expr.Expr:
-        """The value lowering gives *call*: the operand written in place, else its result."""
+    def result_value(self, issue: Issue) -> expr.Expr:
+        """Return the operand written in place or the result allocated for it."""
         result = analysis.result_param(issue.plan.params)
         if result.effect & expr.MemoryEffect.READ:
             return issue.read_values[result.name]
-        if issue.written is None:
-            raise transforms.LoweringError(f"{transforms.label(call)} produced no addressable result")
         return issue.written
 
     def prepare_operands(self, call: expr.Call, op, operands, ctx) -> Issue:

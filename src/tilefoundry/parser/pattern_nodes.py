@@ -59,7 +59,6 @@ from .ast_pattern import (
     ShapeDimRule,
     ShapeTupleRule,
     StorageValueRule,
-    TensorLayoutStorageRule,
     TensorPositionRule,
     attach_authored_metadata,
     authored_source_range,
@@ -349,7 +348,6 @@ class PlainLayoutPattern(ElementPattern):
         return runtime.Layout(shape)
 
     RULES: ClassVar[tuple[AstRule[Any], ...]] = (
-        LayoutShapeRule(),
         LayoutPositionRule(),
     )
 
@@ -857,20 +855,12 @@ class ShardLayoutConstructionRule:
 
 
 @dataclass(frozen=True)
-class ShardLayoutAnswerRule:
-    """Shard layout sugar answers both halves: the shape written, and where it goes."""
-
-    STATEMENT: ClassVar[str] = (
-        "Shard layout sugar states both the shape as written and the layout it implies."
-    )
+class ShardLayoutTupleShapeRule:
+    STATEMENT: ClassVar[str] = "A layout used in shard layout sugar must have a tuple shape."
 
     def apply(self, value, *, match, context):
-        if not isinstance(value, PlacedLayout):
-            raise ParseError.from_node(match.node, context, "shard layout sugar did not answer a shard layout")
         if not isinstance(value.shape, tuple):
             raise ParseError.from_node(match.node, context, "shard layout shape is not a tuple")
-        if not isinstance(value.layout, runtime.LayoutBase):
-            raise ParseError.from_node(match.node, context, "shard layout did not carry a LayoutBase")
         return value
 
 
@@ -1003,7 +993,7 @@ class PlacedLayoutPattern(ElementPattern):
         ShardLayoutTopologyRule(),
         ShardLayoutScopeRule(),
         ShardLayoutConstructionRule(),
-        ShardLayoutAnswerRule(),
+        ShardLayoutTupleShapeRule(),
     )
 
 
@@ -1583,7 +1573,6 @@ class TensorPattern(ElementPattern):
         return type_
 
     RULES: ClassVar[tuple[AstRule[Any], ...]] = (
-        TensorLayoutStorageRule(),
         TensorPositionRule(),
     )
 
@@ -2692,18 +2681,6 @@ class TupleExpressionPattern(ElementPattern):
 
 
 @dataclass(frozen=True)
-class CallBindingRule:
-    STATEMENT: ClassVar[str] = "A call must bind its arguments into a Call tuple."
-
-    def apply(self, value, *, match, context):
-        if not isinstance(value, runtime.Call):
-            raise ParseError.from_node(match.node, context, "call did not construct Call")
-        if not isinstance(value.args, tuple):
-            raise ParseError.from_node(match.node, context, "call arguments are not a tuple")
-        return value
-
-
-@dataclass(frozen=True)
 class AuthoredCallScopeRule:
     STATEMENT: ClassVar[str] = "An authored HIR call must run inside a mesh if its function opens one."
 
@@ -3497,7 +3474,6 @@ class CallPattern(ElementPattern):
 
     RULES: ClassVar[tuple[AstRule[Any], ...]] = (
         CallVariadicInputFormRule(),
-        CallBindingRule(),
         AuthoredCallScopeRule(),
         CallTypeInferenceRule(),
     )
@@ -3534,7 +3510,6 @@ def expression_operator_pattern(operator_type: type[ast.AST]) -> ChoicePattern:
 
 
 CALL_RESULT_RULES: tuple[AstRule[Any], ...] = (
-    CallBindingRule(),
     AuthoredCallScopeRule(),
     CallTypeInferenceRule(),
 )
@@ -3666,11 +3641,7 @@ class BinaryExpressionPattern(ElementPattern):
             args=args,
         )
 
-    RULES: ClassVar[tuple[AstRule[Any], ...]] = (
-        CallBindingRule(),
-        AuthoredCallScopeRule(),
-        CallTypeInferenceRule(),
-    )
+    RULES = CALL_RESULT_RULES
 
 
 def tir_dimensions(args, context) -> bool:
@@ -3727,11 +3698,7 @@ class UnaryExpressionPattern(ElementPattern):
             args=(operand,),
         )
 
-    RULES: ClassVar[tuple[AstRule[Any], ...]] = (
-        CallBindingRule(),
-        AuthoredCallScopeRule(),
-        CallTypeInferenceRule(),
-    )
+    RULES = CALL_RESULT_RULES
 
 
 class SliceEndpointBinaryPattern(ElementPattern):
@@ -5999,20 +5966,8 @@ class BlockPattern(ElementPattern):
 
 
 @dataclass(frozen=True)
-class FunctionSignatureRule:
-    STATEMENT: ClassVar[str] = "A function must construct an ordered parameter tuple."
-
-    def apply(self, value, *, match, context):
-        if not isinstance(getattr(value, "params", None), tuple):
-            raise ParseError.from_node(match.node, context, "function params were not constructed")
-        return value
-
-
-@dataclass(frozen=True)
 class FunctionDialectRule:
-    STATEMENT: ClassVar[str] = (
-        "A function kind and constructed value must agree with the active dialect."
-    )
+    STATEMENT: ClassVar[str] = "A function kind must agree with the active dialect."
 
     def apply(self, value, *, match, context):
         kind = context.function.function_kind
@@ -6024,13 +5979,6 @@ class FunctionDialectRule:
             and context.function.role is not FunctionRole.VARIANT
         ):
             raise ParseError.from_node(match.node, context, f"{kind} requires hir dialect")
-        expected = runtime.Function if context.function.dialect == "hir" else runtime.PrimFunction
-        if not isinstance(value, expected):
-            raise ParseError.from_node(
-                match.node,
-                context,
-                f"{context.function.dialect} context constructed {type(value).__name__}",
-            )
         return value
 
 
@@ -6298,7 +6246,6 @@ class FunctionPattern(ElementPattern):
         return function
 
     RULES: ClassVar[tuple[AstRule[Any], ...]] = (
-        FunctionSignatureRule(),
         FunctionDialectRule(),
         FunctionSourceFileRule(),
         FunctionReturnCompatibilityRule(),
@@ -6324,7 +6271,6 @@ def body_as_ast_module(body: object, *, strip_docstring: bool = False) -> ast.Mo
 __all__ = [
     "BinaryExpressionPattern",
     "BlockPattern",
-    "CallBindingRule",
     "CallPattern",
     "CallTypeInferenceRule",
     "ConstantPattern",
@@ -6337,7 +6283,6 @@ __all__ = [
     "FunctionRegistrationRule",
     "FunctionReturnCompatibilityRule",
     "FunctionRoleValidationRule",
-    "FunctionSignatureRule",
     "FunctionSourceFileRule",
     "IndexEndpointPattern",
     "IndexSlicePattern",

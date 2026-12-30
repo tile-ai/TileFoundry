@@ -1653,20 +1653,6 @@ class StorageValueRule:
 
 
 @dataclass(frozen=True)
-class TensorLayoutStorageRule:
-    STATEMENT: ClassVar[str] = "A tensor type must contain compatible layout and storage values."
-
-    def apply(self, value, *, match, context):
-        if not isinstance(value, runtime.TensorType):
-            raise ParseError.from_node(match.node, context, "tensor did not construct TensorType")
-        if not isinstance(value.storage, runtime.StorageKind):
-            raise ParseError.from_node(match.node, context, "tensor storage is not StorageKind")
-        if value.layout is not None and not isinstance(value.layout, runtime.LayoutBase):
-            raise ParseError.from_node(match.node, context, "tensor layout is not LayoutBase")
-        return value
-
-
-@dataclass(frozen=True)
 class TensorPositionRule:
     STATEMENT: ClassVar[str] = "A tensor type's storage must be legal for its dialect and position."
 
@@ -1751,7 +1737,6 @@ __all__ = [
     "ShapeTupleRule",
     "StorageValueRule",
     "TYPE_INFER_CONTEXT",
-    "TensorLayoutStorageRule",
     "TensorPositionRule",
     "UNARY_OPERATORS",
     "attach_authored_metadata",
