@@ -42,7 +42,12 @@ from tilefoundry_nvidia import cuda
 _S = DimVar("S", 1, 255)
 S = DimVar("S", 1, 255)
 
-@module(entry="square_host", target=cuda.Target("nvidia.h200_sxm"), topologies=(Topology("thread", 128),))
+
+@module(
+    entry="square_host",
+    target=cuda.Target("nvidia.h200_sxm"),
+    topologies=(Topology("thread", 128),),
+)
 class TirSquare:
     @prim_func(target=cuda.Target("nvidia.h200_sxm"))
     def square_device(x: Tensor[(_S,), "f32"]):

@@ -5,12 +5,10 @@ from __future__ import annotations
 from types import MappingProxyType
 
 from tilefoundry import dispatch, services
-from tilefoundry.interfaces import valuation
 from tilefoundry.ir import core, expr, tir, types
 from tilefoundry.ir.expr import op_registry
 from tilefoundry.ir.hir import tensor
 
-from .module_names import definition_names, slot_binding
 from .print_context import DimNames, TirPrintContext, identifier, with_dim_names
 from .printer_base import PythonPrinter, call_head
 
@@ -431,89 +429,6 @@ def tir_function_source(fn: core.PrimFunction, dims: DimNames) -> str:
     return "\n".join([*ctx.header(), "", *lines]) + "\n"
 
 
-def single_module_to_python(mod: core.Module, module_name: str, names, dims: DimNames) -> str:
-    name = module_name or mod.name
-    lines: list[str] = []
-    ctx = TirPrintContext(dims=dims)
-    kwargs = []
-    if mod.entry is not None:
-        kwargs.append(f'entry="{identifier(mod.entry)}"')
-    if mod.target is not None:
-        target = mod.target.to_python()
-        ctx.imports.update(target.imports)
-        kwargs.append(f"target={target.text}")
-    if mod.topologies is not None:
-        printer = TirPrinter(context=ctx)
-        rendered = ", ".join(
-            f'Topology("{t.name}", {printer.dim_entry(t.size, ctx)})' for t in mod.topologies
-        )
-        kwargs.append(f"topologies=({rendered},)" if rendered else "topologies=()")
-    decorator = f"@module({', '.join(kwargs)})"
-    if len(decorator) > LINE_LENGTH:
-        packed = f"    {', '.join(kwargs)}"
-        if len(packed) <= LINE_LENGTH:
-            lines.extend(("@module(", packed, ")"))
-        else:
-            lines.extend(("@module(", *(f"    {item}," for item in kwargs), ")"))
-    else:
-        lines.append(decorator)
-    lines.append(f"class {name}:")
-    blocks: list[list[str]] = []
-    bindings = [slot_binding(key, slot, names) for key, slot in mod.children.items()]
-    if bindings:
-        blocks.append(bindings)
-    for fn in mod.functions:
-        if not isinstance(fn, core.PrimFunction):
-            if isinstance(fn, core.Function):
-                raise NotImplementedError("mixed HIR/TIR module printing is not yet supported")
-            raise TypeError(f"TIR printer cannot serialize {type(fn).__name__}")
-        block = function_block(fn, dims, ctx=valuation.Context(mod, fn))
-        ctx.imports.update(block.imports)
-        blocks.append(block)
-    for index, block in enumerate(blocks):
-        if index:
-            lines.append("")
-        lines.extend(("    " + line) if line else "" for line in block)
-    header = ctx.header()
-    header.append("")
-    return "\n".join(header + lines) + "\n"
-
-
-def tir_module_to_python(mod: core.Module, module_name: str | None = None) -> str:
-    """Print shared TIR definitions once, with slots referring to those definitions."""
-    return with_dim_names(tir_module_source, mod, module_name)
-
-
-def tir_module_source(mod: core.Module, module_name: str | None, dims: DimNames) -> str:
-    names = definition_names((mod, module_name or mod.name))
-    ctx = TirPrintContext(dims=dims)
-    lines = []
-    for node in core.module_definition_order(mod):
-        source = single_module_to_python(node, names[id(node)], names, dims).splitlines()
-        start = next(index for index, line in enumerate(source) if line.startswith("@module"))
-        for line in source[:start]:
-            if line.startswith(("from ", "import ")) and line not in (
-                "from __future__ import annotations",
-                "from tilefoundry.dsl import *",
-            ):
-                ctx.imports.add(line)
-        if lines:
-            lines.append("")
-        lines.extend(source[start:])
-        if node is not mod and names[id(node)] != node.name:
-            lines.append(f"{names[id(node)]}.name = {node.name!r}")
-    if mod.children:
-        lines.extend(
-            (
-                "",
-                f"del {', '.join(names[id(node)] for node in core.module_definition_order(mod) if node is not mod)}",
-            )
-        )
-    header = ctx.header()
-    header.append("")
-    return "\n".join([*header, *lines]) + "\n"
-
-
 def render(node: object) -> str:
     """An IR expression as TIR text."""
     return TirPrinter().visit(node)
@@ -522,11 +437,11 @@ def render(node: object) -> str:
 services.registry.register(services.render, render)
 
 __all__ = [
+    "LINE_LENGTH",
     "TirPrinter",
     "function_block",
     "register_tir_printer",
     "registry",
     "render",
     "tir_function_to_python",
-    "tir_module_to_python",
 ]
