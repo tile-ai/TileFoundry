@@ -66,6 +66,9 @@
 # LAUNCH-NOT: launch(
 # LAUNCH: dynamic_smem=213088{{[,)]}}
 
+# RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LOWER --match-full-lines
+# LOWER: {{.*}}layout={{.*}} + ({{[0-9]+}} * {{[A-Za-z_][A-Za-z0-9_]*}}) | Swizzle(3, 3, 3),
+
 # RUN: filecheck %s --input-file %t.lowered.py --check-prefix=SYNC0 --strict-whitespace --match-full-lines
 
 # SYNC0:    def gemm({{.*}}

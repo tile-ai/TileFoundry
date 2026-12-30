@@ -180,6 +180,9 @@ def insert_default_host_entry(module: Module) -> Module:
     shared-memory peak of the entry function. It MUST state 0 when that
     function has no memory analysis. When the entry's `SyncPlanMetadata.barriers` is `(offset, count)`,
     it states `offset + 8 * count` instead.
+  - When that size is larger than the capacity of the `smem` peak, the pass MUST
+    raise `LoweringError` with both byte counts. An authored `dynamic_smem` is not
+    checked. CUDA refuses such a launch.
   - Mixed HIR/TIR device trees MUST be rejected.
   - A TIR Module MUST pass through unchanged; it supplies its own CPU entry.
   - It MUST NOT rewrite the Target any function records. Which target a
