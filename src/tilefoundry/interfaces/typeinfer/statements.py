@@ -6,11 +6,12 @@ from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 from itertools import combinations
 
-from tilefoundry import services, target
+from tilefoundry import target
 from tilefoundry.interfaces import valuation
 from tilefoundry.ir import core, dim, expr, pattern, types, utils
 
 from .context import TypeInferContext
+from .instruction import RefusalError, check_call
 from .layouts import require_layouts
 from .registry import registry
 from .visitor import TypeInferVisitor
@@ -196,7 +197,10 @@ class StatementInference(core.StmtVisitor[None]):
             if rule(stmt, inner).type != types.TupleType.Void:
                 inner.error(stmt, "a statement invocation must return Void")
         elif isinstance(op, expr.Op):
-            services.verify_call(op, stmt.args, inner.mesh_scope, ctx=inner)
+            try:
+                check_call(op, stmt.args, inner.mesh_scope, ctx=inner)
+            except RefusalError as error:
+                raise expr.VerifyError(str(error)) from error
         else:
             inner.error(stmt, f"non-IR node {type(op).__name__}")
 

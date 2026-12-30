@@ -5,7 +5,7 @@ fragments. Their operand addresses locate bytes in the C emulator's scratch stat
 """
 
 from tilefoundry import utils
-from tilefoundry.interfaces import access, cost, evaluator, schedule, typeinfer
+from tilefoundry.interfaces import access, cost, evaluator, typeinfer
 from tilefoundry.ir import expr
 
 from .common import access as common_access
@@ -32,7 +32,7 @@ def evaluate(ctx):
     types = tuple(value.type for value in ctx.args)
     check_types(op, types)
     bindings = operand_addresses(op, types)
-    params = schedule.call_params(op, len(ctx.args))
+    params = typeinfer.call_params(op, len(ctx.args))
     roles = tuple(p.name for p in params)
     values = dict(zip(roles, ctx.args, strict=True))
     if set(bindings) != set(roles):

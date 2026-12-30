@@ -17,7 +17,7 @@ from typing import ClassVar
 
 from tilefoundry import analysis
 from tilefoundry import utils as tf_utils
-from tilefoundry.interfaces import schedule
+from tilefoundry.interfaces import typeinfer
 from tilefoundry.ir import core, dim, expr, tir, types, utils
 from tilefoundry.ir.tir import memory
 from tilefoundry.passes import transforms
@@ -596,7 +596,7 @@ class Planner:
         """
         if mesh is not None and (scope.mesh is None or not utils.within_mesh_scope(mesh, scope.mesh)):
             raise analysis.Error(f"sync: {name} is issued on a mesh not within its scope's")
-        params = schedule.call_params(op, len(args))
+        params = typeinfer.call_params(op, len(args))
         leaves = {
             param.name: (() if arg is None else core.ssa_leaves(arg))
             + (tuple(result) if param.name in filled else ())
@@ -690,7 +690,7 @@ class Planner:
         op = transforms.selected_op(call, self.context.target)
         if op is None:
             return None
-        params = schedule.call_params(op, len(transforms.operand_types(call, op)))
+        params = typeinfer.call_params(op, len(transforms.operand_types(call, op)))
         result = result_param(params)
         supplied, _ = operand_roles(call, params)
         if not result.effect & expr.MemoryEffect.READ or result not in supplied:
@@ -776,7 +776,7 @@ class Planner:
         type_list = transforms.operand_types(call, op)
         if tensor_map_load(op, type_list):
             self.loads = True
-        params = schedule.call_params(op, len(type_list))
+        params = typeinfer.call_params(op, len(type_list))
         supplied, produced = operand_roles(call, params)
         given = dict(zip((param.name for param in supplied), call.args, strict=True))
         return [

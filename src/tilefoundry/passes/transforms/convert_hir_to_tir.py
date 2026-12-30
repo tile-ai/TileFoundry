@@ -1357,9 +1357,9 @@ class IssuePlan:
         else:
             repeat = order = None
         try:
-            projection = schedule.project(op, type_list, mesh, repeat=repeat, order=order)
+            projection = typeinfer.project(op, type_list, mesh, repeat=repeat, order=order)
             return projection, type_list, issue_owner(type_list)
-        except (schedule.RefusalError, ValueError) as error:
+        except (typeinfer.RefusalError, ValueError) as error:
             raise LoweringError(str(error)) from error
 
     def points(self, plan):

@@ -17,7 +17,7 @@ import pytest
 
 from tilefoundry import analysis, inspection
 from tilefoundry.dsl import *
-from tilefoundry.interfaces import access, cost, schedule
+from tilefoundry.interfaces import access, cost, typeinfer
 from tilefoundry.ir import core, dim, expr, pattern, types, utils
 from tilefoundry.ir.hir import tensor
 from tilefoundry.ir.tir import memory as tir_memory
@@ -83,7 +83,7 @@ def test_unstated_op_relation_refused() -> None:
     held = TensorType.from_shape((4,), DType.f32)
     call = expr.Call(type=held, target=Unstated(), args=(expr.Var(type=held, name="x"),))
     with pytest.raises(ValueError, match="Unstated states no access relations"):
-        schedule.operand_relations(Unstated(), (held,))
+        typeinfer.operand_relations(Unstated(), (held,))
 
     walked = access.Relation(isl.map("{ [d0] -> [d0] : 0 <= d0 < 4 }"))
     for stated, asked, message in (

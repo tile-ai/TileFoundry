@@ -6,9 +6,8 @@ from dataclasses import dataclass, field, replace
 from typing import Callable, Mapping
 
 from tilefoundry import dispatch
+from tilefoundry.interfaces import typeinfer
 from tilefoundry.ir import expr, pattern
-
-from .instruction import RefusalError
 
 
 @dataclass(frozen=True)
@@ -181,7 +180,7 @@ def candidate_operands(call, op_type):
     try:
         return next(candidate_bindings(call, op_type))
     except StopIteration:
-        raise RefusalError(f"{op_type.__name__} has no applicable HIR declaration") from None
+        raise typeinfer.RefusalError(f"{op_type.__name__} has no applicable HIR declaration") from None
 
 
 def legacy_operands(call, op_type):

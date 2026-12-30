@@ -73,10 +73,12 @@ to find the per-class handler and call it). A walk follows one template:
 know nothing about any registry. The caller decides when to dispatch a rule.
 
 `typeinfer.register(Fill)` registers the effect Op's type rule. The parser runs
-it on whole operand types while building the Call. Instruction admission
-(`check_call` in `interfaces/schedule`) runs it on the projected tile types
-after checking the operation's declaration. The program visitor dispatches
-a Stmt subclass without a dedicated method to its type rule.
+it on whole operand types while building the Call. For instruction admission,
+`typeinfer.check_call` first checks the Op's `ParamDef` declaration, matching
+whole operand fields and projected tiles. It then applies the registered type
+rule, if present, to the projected operand types. The declaration supplies
+operand constraints even when the type rule only returns `Void`. The program
+visitor dispatches a Stmt subclass without a dedicated method to its type rule.
 
 ### 1.2 Two ways to write a visitor
 
@@ -227,7 +229,6 @@ def evaluate(target: object, *args: object, context: object | None = None) -> ob
 def prepare(module: object, raw: object, out_dir: str, *, device: str = "cpu") -> None: ...
 def render(expr: object) -> str: ...
 def report_json(result: object) -> str: ...
-def verify_call(op: object, args: tuple, mesh: object, *, ctx: object) -> None: ...
 def describe_refusal(instruction: str, path: tuple, reason: object) -> str: ...
 def refusal_reason(refusal: object, parameter: str | None) -> object: ...
 def builtin_analyzer(selector: str) -> object: ...
@@ -252,8 +253,6 @@ def converter(base: object, weight_name: str) -> object: ...
       `analysis.json` without importing `inspection`.
     - `describe_refusal` and `refusal_reason` in the pattern printer of
       `inspection`.
-    - `verify_call` in `interfaces/schedule`. It turns a
-      `schedule.RefusalError` into a `VerifyError`.
     - `builtin_analyzer` in `analysis/registry.py`.
     - `simplify_dim` in `ir/dim/simplify.py`.
     - `normalize_dim` and `dim_range` in `ir/dim/isl_interop.py`.
@@ -614,11 +613,11 @@ keeps the visible variables and the identities already bound in the function.
 [tir §1.3](./tir.md#13-primfunction) defines the checks.
 
 An `Evaluate` that names a function checks its signature. A host launch has
-its own statement type rule. Device instructions use the `verify_call` service
-([§3.2](#32-services)). The service runs `check_call`, which matches declarations
-and calls the type rule with projected operand types in its memo. Admission
-refusals become `VerifyError`. An intrinsic uses its registered statement
-type rule after its expression fields are inferred.
+its own statement type rule. For a device instruction, the statement visitor
+calls `typeinfer.check_call` to match the `ParamDef` declaration and apply the
+registered type rule with projected operand types in its memo. The visitor
+turns `typeinfer.RefusalError` into `VerifyError`. An intrinsic uses its
+registered statement type rule after its expression fields are inferred.
 
 ## 6. Instance 3 — `codegen`
 

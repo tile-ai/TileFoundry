@@ -67,7 +67,7 @@ Each single-issue operand MUST match the corresponding instruction parameter
 pattern. `hir.schedule.match_instruction(op_type, attributes, operand_types, mesh, *, ctx,
 repeat=None, order=None)` returns a tuple of frozen `hir.schedule.InstructionMatch(op, path)`
 records. Each op uses the existing constructor. Its path contains every binding
-from the closed matcher in binding order. A `schedule.RefusalError` carries the
+from the closed matcher in binding order. A `typeinfer.RefusalError` carries the
 rejected path and the failed-node reason. Type inference only validates the
 matches. Inspection renders their paths. The operand types include every input
 parameter in schema order, including the destination. An atom class in
@@ -98,7 +98,7 @@ closed check supplies the refusal. `ctx` is required. The type rule retains the 
 uses this same matcher with the authored instruction attributes, context, repeat,
 and order.
 
-Operand, tiling, pattern, and type-rule rejections raise `schedule.RefusalError`.
+Operand, tiling, pattern, and type-rule rejections raise `typeinfer.RefusalError`.
 Errors from implementation code propagate to the caller. This includes
 `TypeError` and ISL errors.
 

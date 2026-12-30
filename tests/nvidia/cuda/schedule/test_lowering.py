@@ -7,7 +7,7 @@ import pytest
 
 from tests.common import _lower_for_build
 from tilefoundry import analysis, cli, services
-from tilefoundry.interfaces import schedule
+from tilefoundry.interfaces import typeinfer
 from tilefoundry.ir import core, dim, expr, hir, types
 from tilefoundry.ir.hir import tensor
 from tilefoundry.passes import transforms
@@ -46,8 +46,8 @@ def test_projection_names_bad_repeat_mode(failure):
         assert stored.layout.layout.shape[1] is rows
         operands = (stored, lhs, rhs)
         reason = "acc axis 0: repeat is not leftmost at mode 0"
-    with pytest.raises(schedule.RefusalError, match=reason):
-        schedule.project(sched.target.op, operands, None)
+    with pytest.raises(typeinfer.RefusalError, match=reason):
+        typeinfer.project(sched.target.op, operands, None)
 
 
 def _m1_analysis():

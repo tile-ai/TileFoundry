@@ -9,9 +9,13 @@ from math import prod
 
 from tilefoundry import services
 from tilefoundry import target as tilefoundry_target
-from tilefoundry.interfaces import access, typeinfer
+from tilefoundry.interfaces import access
 from tilefoundry.ir import expr, pattern, types, utils
 from tilefoundry.ir.types import int_tuple, layout_algebra
+
+from .context import TypeInferContext
+from .reachability import check_input_reachability
+from .registry import registry
 
 
 class RefusalError(ValueError):
@@ -476,10 +480,10 @@ def admit_fields(op, operands, mesh, matcher, *, target=None):
 
 
 def check_call(op, operands, mesh, *, ctx, repeat=None, order=None, projection=None):
-    """Match whole fields, project atom tiles, then check one closed declaration.
+    """Check the Op's ParamDef declaration, then run its registered type rule.
 
-    Operands may be types for candidate admission or typed expressions for
-    verification; expressions retain literal values needed by type rules.
+    The declaration matches whole operand fields and projected tiles. The type
+    rule, when registered, sees the projected types and retains literal operands.
     """
     params = call_params(op, len(operands))
     if not access.relation_registry.has(type(op)):
@@ -487,7 +491,7 @@ def check_call(op, operands, mesh, *, ctx, repeat=None, order=None, projection=N
             f"{type(op).__name__} states no access relations; register one with register_access_relation",
             op=op,
         )
-    type_rule = typeinfer.registry.get(type(op), None)
+    type_rule = registry.get(type(op), None)
     if (
         type_rule is None
         and not any(param.pattern is not None for param in params)
@@ -523,7 +527,7 @@ def check_call(op, operands, mesh, *, ctx, repeat=None, order=None, projection=N
     except ValueError as error:
         raise RefusalError(str(error), path=matcher.bindings, op=op) from error
     try:
-        typeinfer.check_input_reachability(op, whole, mesh, ctx)
+        check_input_reachability(op, whole, mesh, ctx)
     except ValueError as error:
         raise RefusalError(str(error), path=matcher.bindings, op=op) from error
     declaration = getattr(op, "atom", op)
@@ -592,7 +596,7 @@ def check_call(op, operands, mesh, *, ctx, repeat=None, order=None, projection=N
         )
         call = expr.Call(op, args, type=types.TupleType.Void)
         rule_ctx = replace(
-            ctx if ctx is not None else typeinfer.TypeInferContext(),
+            ctx if ctx is not None else TypeInferContext(),
             memo={id(arg): (arg, type_) for arg, type_ in zip(args, tiles.tiles, strict=True)},
             mesh_scope=mesh,
         )
@@ -601,14 +605,6 @@ def check_call(op, operands, mesh, *, ctx, repeat=None, order=None, projection=N
         except expr.VerifyError as error:
             raise RefusalError(str(error), path=matcher.bindings, op=op) from error
     return dict(matcher.bindings), tiles
-
-
-def verify_call(op, args, mesh, *, ctx):
-    """Verify one scheduled TIR call; a schedule refusal becomes a ``VerifyError``."""
-    try:
-        check_call(op, args, mesh, ctx=ctx)
-    except RefusalError as error:
-        raise expr.VerifyError(str(error)) from error
 
 
 __all__ = [
@@ -620,6 +616,3 @@ __all__ = [
     "operand_relations",
     "project",
 ]
-
-services.registry.register(services.verify_call, verify_call)
-

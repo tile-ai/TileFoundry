@@ -13,7 +13,7 @@ import isl
 from tilefoundry import target, utils
 from tilefoundry.interfaces import access as interfaces_access
 from tilefoundry.interfaces import cost as interfaces_cost
-from tilefoundry.interfaces import schedule
+from tilefoundry.interfaces import typeinfer
 from tilefoundry.ir import expr, pattern, types
 
 emulator = utils.LazyModule("tilefoundry_apple.amx.emulator")
@@ -308,7 +308,7 @@ def validate(op):
 
 def check_types(op, type_list):
     matcher = pattern.Matcher(op.bindings)
-    params = schedule.call_params(op, len(type_list))
+    params = typeinfer.call_params(op, len(type_list))
     if hasattr(op, "index_mode"):
         expected = (
             1
@@ -383,7 +383,7 @@ def operand_addresses(op, type_list):
     index = getattr(op, "index_mode", IndexMode.NONE)
     repeat = int(getattr(op, "repeat", Repeat.ONE))
     step = 64 // repeat
-    for param, t in zip(schedule.call_params(op, len(type_list)), type_list):
+    for param, t in zip(typeinfer.call_params(op, len(type_list)), type_list):
         role = param.name
         bank = op.register_roles[role]
         if bank == "indexed_bank":
