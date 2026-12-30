@@ -33,6 +33,7 @@ class HirPrinter(PythonPrinter):
         self.function: core.Function | None = None
         self.statements: dict[int, PrintedStatement] = {}
         self.param_alias: dict[int, expr.Expr] = {}
+        self.mesh_results: dict[int, str] = {}
         self.moved_window = lambda start, size, stride: None
 
     def print(self, value, ctx=None, indent: str = "", *, options=None) -> str:
@@ -87,6 +88,11 @@ class HirPrinter(PythonPrinter):
         """Record the Call statements a rendering located."""
         self.statements.update(statements)
 
+    def bind_mesh_result(self, region: core.MeshRegion) -> str:
+        name = self.names[id(region)]
+        self.mesh_results[id(region)] = name
+        return name
+
     def tuple_reference(self, elements, ctx=None) -> str:
         inner = ", ".join(
             self.print(element.value, ctx) if isinstance(element, expr.Constant) else self.reference(element, ctx)
@@ -115,8 +121,12 @@ class HirPrinter(PythonPrinter):
             )
             return carried[0] if len(carried) == 1 else "(" + ", ".join(carried) + ")"
         if isinstance(projection, core.MeshRegion):
+            if (name := self.mesh_results.get(id(projection))) is not None:
+                return f"{name}[{projection_index(node)}]"
             return self.reference(projection.body.elements[projection_index(node)], ctx)
         if isinstance(node, core.MeshRegion):
+            if (name := self.mesh_results.get(id(node))) is not None:
+                return name
             return self.reference(node.body, ctx)
         return self.names.get(id(node)) or expr.binding_name(node) or self.visit(node, ctx)
 
@@ -845,9 +855,13 @@ def emit_def(
             if terminal and isinstance(region.body, core.MeshRegion):
                 emit_mesh_region(region.body, inner, terminal=True)
                 return
+            body_start = len(lines)
             emit_expr(region.body, inner)
             if terminal:
                 lines.append(f"{inner}return {printer.reference(region.body, ctx)}")
+            elif len(lines) == body_start:
+                value = printer.reference(region.body, ctx)
+                lines.append(f"{inner}{printer.bind_mesh_result(region)} = {value}")
         finally:
             ctx.pop_mesh()
 

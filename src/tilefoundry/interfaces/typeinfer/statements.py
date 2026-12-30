@@ -36,9 +36,19 @@ def require_variable(value, type_, ctx):
 
 def require_mesh(mesh, call, ctx):
     meshes = ctx.enclosing_meshes()
+    topologies = utils.topology_names(mesh)
     for first, last in combinations(range(len(meshes) + 1), 2):
         try:
-            if utils.same_mesh(mesh, utils.from_meshes(*meshes[first:last])):
+            scope = utils.from_meshes(*meshes[first:last])
+            scope_topologies = utils.topology_names(scope)
+            if scope_topologies != topologies:
+                parts = tuple(
+                    utils.topology_mesh(scope, name) for name in scope_topologies if name in topologies
+                )
+                if len(parts) != len(topologies):
+                    continue
+                scope = parts[0] if len(parts) == 1 else utils.from_meshes(*parts)
+            if utils.same_mesh(mesh, scope):
                 return
         except ValueError:
             continue
