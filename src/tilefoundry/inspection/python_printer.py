@@ -18,10 +18,9 @@ from tilefoundry.ir import utils as ir_utils
 from tilefoundry.ir.expr import op_registry
 from tilefoundry.ir.hir import tensor
 
-from .module_names import definition_names, slot_binding
-from .print_context import HirPrintContext, MeshBinding, with_dim_names
-from .printer_base import PARTS, PythonPrinter, call_head
-from .tir_printer import function_block, tir_function_to_python, tir_module_to_python
+from .print_context import HirPrintContext, MeshBinding, identifier, with_dim_names
+from .printer_base import INDENT, LINE_LENGTH, PARTS, PythonPrinter, call_head
+from .tir_printer import TirPrinter, function_bindings, function_block, tir_function_to_python
 
 
 class HirPrinter(PythonPrinter):
@@ -189,7 +188,7 @@ class HirPrinter(PythonPrinter):
         attrs = self.op_attributes(
             target,
             ctx,
-            self.type_indent + "    ",
+            self.type_indent + INDENT,
             suppressed=suppressed,
             storage=getattr(node.type, "storage", None),
         )
@@ -304,14 +303,12 @@ def sanitize_name(name: str) -> str:
 
 
 def constraint_value_str(value: object) -> str:
-    if clause.is_layout_wildcard(value):
-        return "_"
     if isinstance(value, str) and re.fullmatch(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*", value):
         return value
     return repr(value)
 
 
-def layout_constraint_str(constraint: clause.Layout) -> str:
+def layout_constraint_str(constraint: clause.Layout, printer: PythonPrinter, ctx: HirPrintContext) -> str:
     split_bindings = {
         attr.axis: (topology, attr)
         for topology, attr in constraint.bindings
@@ -319,11 +316,11 @@ def layout_constraint_str(constraint: clause.Layout) -> str:
     }
     dims: list[str] = []
     for index, extent in enumerate(constraint.layout.shape):
+        text = "_" if clause.is_layout_wildcard(extent) else printer.dim_entry(extent, ctx)
         if index in split_bindings:
             topology, _ = split_bindings[index]
-            dims.append(f"{constraint_value_str(extent)} @ {constraint_value_str(topology)}")
-        else:
-            dims.append(constraint_value_str(extent))
+            text = f"{text} @ {constraint_value_str(topology)}"
+        dims.append(text)
     dims_str = "(" + ", ".join(dims) + ("," if len(dims) == 1 else "") + ")"
     bindings = [
         (topology, attr) for topology, attr in constraint.bindings if not isinstance(attr, types.Split)
@@ -341,27 +338,40 @@ def layout_constraint_str(constraint: clause.Layout) -> str:
     return f"{dims_str} @ {{{', '.join(binding_str)}}}"
 
 
-def where_str(metadata: clause.WhereMetadata) -> str:
-    layout = next(
-        (item for item in metadata.constraints if isinstance(item, clause.Layout)),
-        None,
-    )
+def where_str(metadata: clause.WhereMetadata, printer: PythonPrinter, ctx: HirPrintContext, bound) -> str:
+    """The ``where(...)`` of one value; *ctx* or *bound* names the mesh in it."""
     fields: list[str] = []
-    if layout is not None:
-        fields.append(f"layout={layout_constraint_str(layout)}")
     for item in metadata.constraints:
-        if isinstance(item, clause.Mesh):
-            fields.append(f"mesh={PythonPrinter().visit(item.mesh, HirPrintContext())}")
+        if isinstance(item, clause.Layout):
+            fields.append(f"layout={layout_constraint_str(item, printer, ctx)}")
+        elif isinstance(item, clause.Mesh):
+            local = (binding.name for binding in bound if binding.mesh == item.mesh)
+            fields.append(f"mesh={ctx.mesh_alias(item.mesh) or next(local)}")
         elif isinstance(item, clause.Storage):
             fields.append(f'storage="{item.storage.name.lower()}"')
     return "where(" + ", ".join(fields) + ")"
 
 
-def constraint_line(node: expr.Expr, indent: str, name: str) -> str | None:
-    metadata = clause.metadata(node)
-    if metadata is None:
-        return None
-    return f"{indent}{name}: {where_str(metadata)}"
+def authored_names(functions) -> set[str]:
+    """The names *functions* state for themselves, their callees, parameters and values."""
+    found: set[str] = set()
+    for fn in functions:
+        found.add(identifier(fn.name))
+        for definition in (fn, *fn.variants):
+            if isinstance(fn, core.PrimFunction):
+                found.update(binding.name for binding in function_bindings(definition))
+                continue
+            values = [*definition.params, *iter_exprs(definition.body)]
+            values.extend(
+                param for value in values if isinstance(value, (core.LoopRegion, core.MeshRegion))
+                for param in value.params
+            )
+            for value in values:
+                if isinstance(value, expr.Call) and isinstance(value.target, core.FunctionRef):
+                    found.add(str((*value.target.path, value.target.name)[0]))
+                if name := value.name if isinstance(value, expr.Var) else expr.binding_name(value):
+                    found.add(sanitize_name(name))
+    return found
 
 
 def iter_exprs(root: expr.Expr | None, seen: set[int] | None = None) -> Iterator[expr.Expr]:
@@ -503,7 +513,7 @@ def emit_def(
     }
 
     grid_internal_ids: set[int] = set()
-    mesh_region_internal_ids: set[int] = set()
+    enclosing_meshes: dict[int, list[types.Mesh]] = {}
     nested_grid_ids: set[int] = set()
     for node2 in order:
         if not isinstance(node2, core.LoopRegion):
@@ -564,8 +574,8 @@ def emit_def(
 
     for node2 in order:
         if isinstance(node2, core.MeshRegion):
-            for _ in iter_exprs(node2.body, mesh_region_internal_ids):
-                pass
+            for inner in iter_exprs(node2.body, set()):
+                enclosing_meshes.setdefault(id(inner), []).append(node2.mesh)
 
     def moved_window(start, size, stride):
         """The tile window and offset *start* moves it by, else ``None``."""
@@ -685,10 +695,28 @@ def emit_def(
         lines.extend((text + suffix).split("\n"))
     lines.append(f"){arrow}:")
 
+    bound: list[MeshBinding] = []
+    for node2 in order:
+        for item in getattr(clause.metadata(node2), "constraints", ()):
+            if (
+                isinstance(item, clause.Mesh)
+                and item.mesh not in enclosing_meshes.get(id(node2), ())
+                and ctx.mesh_alias(item.mesh) is None
+                and all(binding.mesh != item.mesh for binding in bound)
+            ):
+                name = ctx.mesh_name(item.mesh)
+                lines.append(f"{indent}{name} = {printer.mesh_text(item.mesh, ctx)}")
+                bound.append(MeshBinding(item.mesh, name))
+
+    def defined(node: expr.Expr) -> str:
+        """What the line that defines *node* assigns to: its name, and its ``where(...)`` if any."""
+        metadata = clause.metadata(node)
+        name = names[id(node)]
+        return name if metadata is None else f"{name}: {where_str(metadata, printer, ctx, bound)}"
+
     for param in fn.params:
-        line = constraint_line(param, indent, names[id(param)])
-        if line is not None:
-            lines.append(line)
+        if clause.metadata(param) is not None:
+            lines.append(f"{indent}{defined(param)} = {names[id(param)]}")
     if fn.body is None:
         lines.append(f"{indent}pass")
         return lines
@@ -704,7 +732,7 @@ def emit_def(
             )
         with printer.type_surface(indent=prefix):
             rendered = printer.visit(node, ctx)
-        lines.append(f"{prefix}{name} = {rendered}{metadata_comments(node, options, printer, ctx)}")
+        lines.append(f"{prefix}{defined(node)} = {rendered}{metadata_comments(node, options, printer, ctx)}")
         printed.add(id(node))
 
     def emit_expr(node: expr.Expr, prefix: str) -> None:
@@ -719,7 +747,7 @@ def emit_def(
             return
         if isinstance(node, expr.Constant):
             lines.append(
-                f"{prefix}{names[id(node)]} = {printer.print(node.value, ctx)}"
+                f"{prefix}{defined(node)} = {printer.print(node.value, ctx)}"
                 f"{metadata_comments(node, options, printer, ctx)}"
             )
             printed.add(key)
@@ -788,7 +816,7 @@ def emit_def(
                     value=names[id(carry)], line=line_offset + physical_line_count(lines)
                 )
         printed.add(key)
-        inner = prefix + "    "
+        inner = prefix + INDENT
         emit_expr(region.body, inner)
         for value in region.yield_values:
             emit_expr(value, inner)
@@ -811,7 +839,7 @@ def emit_def(
             bound = ctx.mesh_name(region.mesh)
             lines.append(f"{prefix}with {mesh_text} as {bound}:{comments}")
         printed.add(key)
-        inner = prefix + "    "
+        inner = prefix + INDENT
         ctx.push_mesh(region.mesh, bound, sliced=sliced)
         try:
             if terminal and isinstance(region.body, core.MeshRegion):
@@ -827,7 +855,7 @@ def emit_def(
         if (
             isinstance(node2, expr.Var)
             or id(node2) in grid_internal_ids
-            or id(node2) in mesh_region_internal_ids
+            or id(node2) in enclosing_meshes
         ):
             continue
         if id(node2) in inlined_start_ids:
@@ -843,31 +871,12 @@ def emit_def(
             printed.add(id(node2))
             continue
         if isinstance(node2, expr.Constant):
-            name = names[id(node2)]
-            lines.append(
-                f"{indent}{name} = {printer.print(node2.value, ctx)}{metadata_comments(node2, options, printer, ctx)}"
-            )
-            line = constraint_line(node2, indent, name)
-            if line is not None:
-                lines.append(line)
-            printed.add(id(node2))
+            emit_expr(node2, indent)
             continue
         if isinstance(node2, expr.Tuple):
             continue
         if isinstance(node2, expr.Call):
-            name = names[id(node2)]
-            if statements is not None:
-                statements[id(node2)] = PrintedStatement(
-                    value=name,
-                    line=line_offset + physical_line_count(lines) + 1,
-                )
-            with printer.type_surface(indent=indent):
-                rendered = printer.visit(node2, ctx)
-            lines.append(f"{indent}{name} = {rendered}{metadata_comments(node2, options, printer, ctx)}")
-            line = constraint_line(node2, indent, name)
-            if line is not None:
-                lines.append(line)
-            printed.add(id(node2))
+            emit_inline_call(node2, indent)
 
     if not isinstance(fn.body, core.MeshRegion):
         if isinstance(fn.body, expr.Tuple):
@@ -971,28 +980,28 @@ def render_hir_function(
 
 
 def hir_function_rendering(fn, options, printer, target, module, dims) -> PythonRendering:
-    indent = "    "
     ctx = HirPrintContext(target=target, value_printer=printer, dims=dims)
+    ctx.take(authored_names((fn,)))
     statements: dict[int, PrintedStatement] = {}
     meshes = class_meshes((fn,)) if module is not None else []
     prefix: list[str] = []
     if meshes:
         ctx.enter_module(module.target, module.topologies)
         try:
-            decorator = module_decorator_line(module, module.entry, ctx)
+            decorator = module_decorator_lines(module, module.entry, ctx)
         except TypeError:
-            decorator = "@module()" if module.entry is None else f'@module(entry="{module.entry}")'
-        prefix = [decorator, f"class {module.name}:", *(indent + line for line in declare_meshes(meshes, ctx)), ""]
+            decorator = ["@module()" if module.entry is None else f'@module(entry="{module.entry}")']
+        prefix = [*decorator, f"class {module.name}:", *(INDENT + line for line in declare_meshes(meshes, ctx)), ""]
     lines = emit_decorated_defs(
         fn,
         ctx,
-        indent,
+        INDENT,
         options or PythonPrintOptions(),
         line_offset=len(prefix),
         statements=statements,
     )
     if meshes:
-        lines = prefix + [f"{indent}{line}" if line else line for line in lines]
+        lines = prefix + [f"{INDENT}{line}" if line else line for line in lines]
     header = ctx.header()
     header_lines = physical_line_count(header)
     statements = {
@@ -1021,29 +1030,113 @@ def as_script(
     """Convert an HIR function or module to Python DSL source.
 
     Without *module*, emit a standalone decorated function. With *module*, emit
-    a named module-class wrapper with entry and mesh definitions. A tuple of HIR
+    a named module-class wrapper with entry and mesh definitions. A tuple of
     Modules is emitted as one file. *options* controls canonical-source rendering.
     """
     if isinstance(fn, tuple):
-        return modules_source(tuple((each, each.name) for each in fn), options=options)
+        return modules_source(tuple((each, each.name) for each in fn), options)
     if isinstance(fn, core.Module):
-        if fn.functions and all(isinstance(item, core.PrimFunction) for item in fn.functions):
-            return tir_module_to_python(fn, module)
-        return module_source(fn, module, options=options)
-    if isinstance(fn, core.PrimFunction) and module is None:
-        return tir_function_to_python(fn)
+        return modules_source(((fn, module or fn.name),), options)
     if module is not None:
-        if isinstance(fn, core.PrimFunction):
-            return tir_module_to_python(
-                core.Module(name=module, functions=(fn,), entry=fn.name)
-            )
-        return module_source(fn, module, options=options)
+        return modules_source(((core.Module(name=module, functions=(fn,), entry=fn.name), module),), options)
+    if isinstance(fn, core.PrimFunction):
+        return tir_function_to_python(fn)
     return hir_function_to_python(fn, options=options)
 
 
 def module_to_python(fn: core.Function, module_name: str = "M") -> str:
     """Backward-compat alias for ``as_script(fn, module=module_name)``."""
     return as_script(fn, module=module_name)
+
+
+class ModulePrinter(expr.Functor[list[str]]):
+    """Write Module trees as one file: each Module once, its children before it.
+
+    A class body holds the child slots, the meshes its signatures name, then the functions.
+    The printer of its dialect writes each function.
+    """
+
+    def __init__(self, named_roots, options: PythonPrintOptions | None, dims) -> None:
+        super().__init__()
+        self.roots = tuple(root for root, _ in named_roots)
+        self.names = definition_names(named_roots)
+        self.options = options or PythonPrintOptions()
+        self.ctx = new_hir_context(target=self.roots[0].target, dims=dims)
+        self.ctx.take(self.names.values())
+        for node in core.module_definition_order(*self.roots):
+            self.ctx.take((*node.children, *authored_names(node.functions)))
+        self.printed: dict[int, core.Module] = {}
+
+    def file(self) -> str:
+        """The header, the class of every Module, and the removal of the child names."""
+        lines = [line for root in self.roots for line in self.visit(root)]
+        children = [self.names[id(node)] for node in self.printed.values() if not self.is_root(node)]
+        if children:
+            lines.extend((f"del {', '.join(children)}", ""))
+        return "\n".join([*self.ctx.header(), "", *lines[:-1]]) + "\n"
+
+    def is_root(self, node: core.Module) -> bool:
+        return any(node is root for root in self.roots)
+
+    def visit_Module(self, node: core.Module, ctx=None) -> list[str]:
+        """The classes of *node* and of the Modules under it that the file does not hold yet."""
+        if id(node) in self.printed:
+            return []
+        lines = [
+            line
+            for slot in node.children.values() for child in core.instances(slot)
+            for line in self.visit(child)
+        ]
+        self.printed[id(node)] = node
+        name = self.names[id(node)]
+        previous = self.ctx.enter_module(node.target, node.topologies)
+        lines.extend((*module_decorator_lines(node, node.entry, self.ctx), f"class {name}:"))
+        functions = emission_order(node)
+        slots = [f"{key} = {self.slot_text(slot)}" for key, slot in node.children.items()]
+        meshes = declare_meshes(
+            class_meshes(fn for fn in functions if isinstance(fn, core.Function)), self.ctx
+        )
+        for block in (slots, meshes, *(self.visit(fn, node) for fn in functions)):
+            if block:
+                lines.extend((*(INDENT + line if line else line for line in block), ""))
+        self.ctx.class_bindings.clear()
+        self.ctx.leave_module(previous)
+        if not self.is_root(node) and name != node.name:
+            lines[-1:] = (f"{name}.name = {node.name!r}", "")
+        return lines
+
+    def visit_Function(self, fn: core.Function, owner: core.Module) -> list[str]:
+        return emit_decorated_defs(fn, self.ctx, INDENT, self.options)
+
+    def visit_PrimFunction(self, fn: core.PrimFunction, owner: core.Module) -> list[str]:
+        block = function_block(fn, self.ctx.dims, ctx=valuation.Context(owner, fn))
+        self.ctx.imports.update(block.imports)
+        return block
+
+    def slot_text(self, slot) -> str:
+        """The class a child slot holds, or the ``ModuleList`` of its instances."""
+        classes = [self.names[id(element)] for element in core.instances(slot)]
+        if not isinstance(slot, tuple):
+            return classes[0]
+        if all(element is slot[0] for element in slot):
+            return f"ModuleList({classes[0]}, {len(slot)})"
+        return f"ModuleList(({', '.join(classes)},))"
+
+
+def definition_names(named_roots) -> dict[int, str]:
+    """A class name per Module: a root keeps the name given for it, a child takes a free one."""
+    names = {id(root): name for root, name in named_roots}
+    taken = set(names.values())
+    for node in core.module_definition_order(*(root for root, _ in named_roots), before_children=True):
+        if id(node) in names:
+            continue
+        name, suffix = node.name, 2
+        while name in taken:
+            name = f"{node.name}_{suffix}"
+            suffix += 1
+        taken.add(name)
+        names[id(node)] = name
+    return names
 
 
 def emission_order(mod: core.Module) -> tuple:
@@ -1066,14 +1159,16 @@ def emission_order(mod: core.Module) -> tuple:
     return (*ordered, entry)
 
 
-def module_decorator_line(mod: core.Module, entry_name: str | None, ctx: HirPrintContext) -> str:
-    """Render the context this Module declares as an ``@module(...)`` line.
+def module_decorator_lines(mod: core.Module, entry_name: str | None, ctx: HirPrintContext) -> list[str]:
+    """Render the context this Module declares as an ``@module(...)`` line, wrapped past the limit.
 
     Always the called form. A bare decorator has not run while the class body
-    is evaluated, so a body naming a child call could not resolve it.
+    is evaluated, so a body naming a child call could not resolve it. A dimension is
+    named as in TIR when every function is a ``PrimFunction``, and as in HIR otherwise.
     """
-    kwargs: list[str] = [] if entry_name is None else [f'entry="{entry_name}"']
-    printer = HirPrinter()
+    kwargs: list[str] = [] if entry_name is None else [f'entry="{identifier(entry_name)}"']
+    tir = mod.functions and all(isinstance(fn, core.PrimFunction) for fn in mod.functions)
+    printer = TirPrinter(context=ctx) if tir else HirPrinter()
     if mod.target is not None:
         rendered: utils.PythonExpr = mod.target.to_python()
         ctx.imports.update(rendered.imports)
@@ -1082,46 +1177,12 @@ def module_decorator_line(mod: core.Module, entry_name: str | None, ctx: HirPrin
         topo_strs = [f'Topology("{t.name}", {printer.visit(t.size, ctx)})' for t in mod.topologies]
         rendered_topologies = f"({', '.join(topo_strs)},)" if topo_strs else "()"
         kwargs.append(f"topologies={rendered_topologies}")
-    return f"@module({', '.join(kwargs)})"
-
-
-def emit_module_class(
-    mod: core.Module,
-    module_name: str,
-    ctx: HirPrintContext,
-    indent: str,
-    options: PythonPrintOptions,
-    names_by_id,
-) -> list[str]:
-    """One ``@module`` class block: its instance slots, then its functions.
-
-    Children first, because a body calling one names the attribute it is bound
-    to and a class body binds in the order it is written.
-    """
-    previous = ctx.enter_module(mod.target, mod.topologies)
-    lines = [module_decorator_line(mod, mod.entry, ctx), f"class {module_name}:"]
-    ordered = emission_order(mod)
-    bindings = [slot_binding(key, slot, names_by_id) for key, slot in mod.children.items()]
-    blocks: list[list[str]] = [bindings] if bindings else []
-    meshes = class_meshes(ordered)
-    if meshes:
-        blocks.append(declare_meshes(meshes, ctx))
-    for fn in ordered:
-        if isinstance(fn, core.Function):
-            blocks.append(emit_decorated_defs(fn, ctx, indent, options))
-        elif isinstance(fn, core.PrimFunction):
-            tir_block = function_block(fn, ctx.dims, ctx=valuation.Context(mod, fn))
-            ctx.imports.update(tir_block.imports)
-            blocks.append(tir_block)
-        else:
-            raise TypeError(f"Python printer cannot serialize {type(fn).__name__}")
-    for index, block in enumerate(blocks):
-        if index:
-            lines.append("")
-        lines.extend(f"{indent}{ln}" if ln else ln for ln in block)
-    ctx.class_bindings.clear()
-    ctx.leave_module(previous)
-    return lines
+    line = f"@module({', '.join(kwargs)})"
+    if len(line) <= LINE_LENGTH:
+        return [line]
+    packed = INDENT + ", ".join(kwargs)
+    fields = [packed] if len(packed) <= LINE_LENGTH else [f"{INDENT}{item}," for item in kwargs]
+    return ["@module(", *fields, ")"]
 
 
 def declare_meshes(meshes, ctx) -> list[str]:
@@ -1129,7 +1190,7 @@ def declare_meshes(meshes, ctx) -> list[str]:
     lines = []
     for mesh in meshes:
         name = ctx.mesh_name(mesh)
-        lines.append(f"{name} = {HirPrinter().mesh_text(mesh, ctx, layout_position=len(mesh.topologies) == 1)}")
+        lines.append(f"{name} = {HirPrinter().mesh_text(mesh, ctx)}")
         ctx.class_bindings.append(MeshBinding(mesh, name))
     return lines
 
@@ -1153,62 +1214,18 @@ def class_meshes(functions) -> list[types.Mesh]:
     return found
 
 
-def module_source(
-    fn_or_module: core.Function | core.Module,
-    module_name: str | None = None,
-    *,
-    options: PythonPrintOptions | None = None,
-) -> str:
-    """Render a function or a whole Module tree as ``@module`` source."""
-    if isinstance(fn_or_module, core.Module):
-        root = fn_or_module
-        module_name = root.name if module_name is None else module_name
-    else:
-        root = core.Module(
-            name="M" if module_name is None else module_name,
-            functions=(fn_or_module,),
-            entry=fn_or_module.name,
-        )
-        module_name = root.name
-    return modules_source(((root, module_name),), options=options)
-
-
 def modules_source(
-    named_roots: tuple[tuple[core.Module, str], ...], *, options: PythonPrintOptions | None = None
+    named_roots: tuple[tuple[core.Module, str], ...], options: PythonPrintOptions | None = None
 ) -> str:
     """Render Module trees as one file: one header, and each definition once."""
     roots = tuple(root for root, _ in named_roots)
-    order = core.module_definition_order(*roots)
-    if not any(node.functions for node in order):
+    if not any(node.functions for node in core.module_definition_order(*roots)):
         raise TypeError("Module printer requires at least one function")
     for root in roots:
         entry = root.entry_function() if root.entry is not None else None
         if entry is not None and not isinstance(entry, (core.Function, core.PrimFunction)):
             raise TypeError("Module printer requires a function entry")
-    return with_dim_names(modules_text, named_roots, order, options)
-
-
-def modules_text(named_roots, order, options, dims) -> str:
-    roots = tuple(root for root, _ in named_roots)
-    indent4 = "    "
-    ctx = new_hir_context(target=roots[0].target, dims=dims)
-    names = definition_names(*named_roots)
-    lines = []
-    for node in order:
-        if lines:
-            lines.append("")
-        lines.extend(
-            emit_module_class(
-                node, names[id(node)], ctx, indent4, options or PythonPrintOptions(), names
-            )
-        )
-        if not any(node is root for root in roots) and names[id(node)] != node.name:
-            lines.append(f"{names[id(node)]}.name = {node.name!r}")
-    children = [names[id(node)] for node in order if not any(node is root for root in roots)]
-    if children:
-        lines.extend(("", f"del {', '.join(children)}"))
-    header = ctx.header()
-    return "\n".join(header + lines) + "\n"
+    return with_dim_names(lambda dims: ModulePrinter(named_roots, options, dims).file())
 
 
 __all__ = [

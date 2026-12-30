@@ -148,6 +148,7 @@ class Registry[Key, Value]:
     def require(self, key: Key) -> Value: ...
     def get(self, key: Key, default: Value | None) -> Value | None: ...
     def has(self, key: Key) -> bool: ...
+    def scope(self) -> AbstractContextManager[None]: ...
 
 ```
 
@@ -165,6 +166,8 @@ class Registry[Key, Value]:
     its answer where it is asked. There is no implicit `None`.
     The verifier's visitor and `cost.Visitor` take `get`. A typeinfer or evaluator
     miss reaches `ctx.error` or `EvalError` naming the Op.
+  - `with registry.scope():` drops at exit every change made to the entries inside
+    it. The Op registry has the same method for all its tables.
 
 ### 3.1 Registry instances
 

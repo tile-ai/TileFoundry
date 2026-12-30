@@ -69,9 +69,7 @@
 # RUN: filecheck %s --input-file %t.lowered.py --check-prefix=SYNC0 --strict-whitespace --match-full-lines
 
 # SYNC0:    def gemm({{.*}}
-# SYNC0:            with Mesh(
-# SYNC0-NEXT:                (Topology("thread", 384),), layout=(3, 128), names=("warpgroup", "participant")
-# SYNC0-NEXT:            ) as [[MESH:[a-zA-Z_][a-zA-Z0-9_]*]]:
+# SYNC0:            with Mesh(("thread",), layout=(3, 128), names=("warpgroup", "participant")) as [[MESH:[a-zA-Z_][a-zA-Z0-9_]*]]:
 # SYNC0:                T.fill({{.*}}
 # SYNC0-NOT:{{ *T\.(copy|fill|sync|fence_proxy_async|cuda\.copy_async_tensor_store).*}}
 # SYNC0:                T.fence_proxy_async(storage="gmem")

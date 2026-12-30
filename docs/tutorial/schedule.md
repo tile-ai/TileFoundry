@@ -374,7 +374,7 @@ analysis report, persistent loops, and buffer placements:
 ```bash
 set -euo pipefail
 tilefoundry schedule finalize optimal.py optimal_tir.py
-sed -n '1,109p' optimal_tir.py
+sed -n '1,107p' optimal_tir.py
 ```
 
 ```text
@@ -395,10 +395,8 @@ class GEMM_8192X17408X5120_OPTIMAL:
     def gemm(
         a: Tensor[(8192, 5120), "bf16"], b: Tensor[(5120, 17408), "bf16"], out: Tensor[(8192, 17408), "bf16"], a_map: Object["cuda.tensor_map"], b_map: Object["cuda.tensor_map"], out_map: Object["cuda.tensor_map"]
     ):
-        with Mesh((Topology("cta", 132),), layout=(132,), names=("persistent",)) as cta:
-            with Mesh(
-                (Topology("thread", 384),), layout=(3, 128), names=("warpgroup", "participant")
-            ) as scope:
+        with Mesh(("cta",), layout=(132,), names=("persistent",)) as cta:
+            with Mesh(("thread",), layout=(3, 128), names=("warpgroup", "participant")) as scope:
                 lhs_ring_1 = T.tensor_view(
                     98304,
                     dtype="bf16",

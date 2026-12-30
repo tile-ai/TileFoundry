@@ -42,7 +42,12 @@ from tilefoundry_nvidia import cuda
 _S = DimVar("S", 1, 255)
 S = DimVar("S", 1, 255)
 
-@module(entry="square_host", target=cuda.Target("nvidia.h200_sxm"), topologies=(Topology("thread", 128),))
+
+@module(
+    entry="square_host",
+    target=cuda.Target("nvidia.h200_sxm"),
+    topologies=(Topology("thread", 128),),
+)
 class TirSquare:
     @prim_func(target=cuda.Target("nvidia.h200_sxm"))
     def square_device(x: Tensor[(_S,), "f32"]):
@@ -50,7 +55,7 @@ class TirSquare:
 
     @square_device.specialize(pattern.Range("S", 1, 127))
     def square_small(x: Tensor[(_S,), "f32"]):
-        with Mesh((Topology("thread", 128),), layout=(128,), names=("t",)) as thread:
+        with Mesh(("thread",), layout=(128,), names=("t",)) as thread:
             for index in range(thread.t, shape_of(x, axis=0), 128):
                 view = T.tensor_view(T.ptr_of(x[index:index + 1]), layout=(1,), shape=(1,))
                 reg = T.alloc_tensor(tensor_type=Tensor[(1,), "f32", "rmem"])
@@ -64,7 +69,7 @@ class TirSquare:
 
     @square_device.specialize(pattern.Range("S", 128, 255))
     def square_large(x: Tensor[(_S,), "f32"]):
-        with Mesh((Topology("thread", 128),), layout=(128,), names=("t",)) as thread:
+        with Mesh(("thread",), layout=(128,), names=("t",)) as thread:
             for index in range(thread.t, shape_of(x, axis=0), 128):
                 view = T.tensor_view(T.ptr_of(x[index:index + 1]), layout=(1,), shape=(1,))
                 reg = T.alloc_tensor(tensor_type=Tensor[(1,), "f32", "rmem"])

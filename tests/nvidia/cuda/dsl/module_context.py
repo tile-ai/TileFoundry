@@ -8,7 +8,10 @@
 # CHECK-NEXT: class topology_free:
 # CHECK: @module()
 # CHECK-NEXT: class nominates_nothing:
-# CHECK: @module(entry="forward", target=cuda.Target("nvidia.h200_sxm"), topologies=(Topology("cta", 132), Topology("warp", 4),))
+# CHECK: entry="forward",
+# CHECK-NEXT: target=cuda.Target("nvidia.h200_sxm"),
+# CHECK-NEXT: topologies=(Topology("cta", 132), Topology("warp", 4),),
+# CHECK-NEXT: )
 # CHECK-NEXT: class ContextTree:
 # CHECK: def spare(
 # CHECK: def forward(

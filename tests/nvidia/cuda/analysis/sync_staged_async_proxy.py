@@ -6,13 +6,11 @@
 # SYNC0-NOT:{{.*}}T.copy_async({{.*}}
 # SYNC0-NOT:{{.*}}T.cp_async_wait(n={{[1-9][0-9]*}}){{.*}}
 # SYNC0:    def rows({{.*}}
-# SYNC0:        with Mesh((Topology("cta", 1),), layout=(1,), names=("block",)) as cta:
-# SYNC0:            with Mesh((Topology("thread", 128),), layout=(128,), names=("lane",)) as [[MESH0:[a-zA-Z_][a-zA-Z0-9_]*]]:
+# SYNC0:        with Mesh(("cta",), layout=(1,), names=("block",)) as cta:
+# SYNC0:            with Mesh(("thread",), layout=(128,), names=("lane",)) as [[MESH0:[a-zA-Z_][a-zA-Z0-9_]*]]:
 # SYNC0:                with [[MESH0]][:32] as scope_1:
 # SYNC0:                    for i in range(0, 4, 1):
-# SYNC0:                        with Mesh(
-# SYNC0:                            (Topology("thread", 128),), layout=(32,), names=("thread",)
-# SYNC0:                        ) as [[MESH1:[a-zA-Z_][a-zA-Z0-9_]*]]:
+# SYNC0:                        with Mesh(("thread",), layout=(32,), names=("thread",)) as [[MESH1:[a-zA-Z_][a-zA-Z0-9_]*]]:
 # SYNC0:                            with [[MESH1]][:1] as scope_3:
 # SYNC0:                                T.copy_async({{.*}}
 # SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
@@ -25,22 +23,14 @@
 # SYNC1-NOT:{{.*}}T.copy_async({{.*}}
 # SYNC1-NOT:{{.*}}T.cp_async_wait(n={{[1-9][0-9]*}}){{.*}}
 # SYNC1:    def gemm({{.*}}
-# SYNC1:        with Mesh((Topology("cta", 1),), layout=(1,), names=("block",)) as cta:
-# SYNC1:            with Mesh(
-# SYNC1:                (Topology("thread", 128),), layout=(4, 8, 4), names=("warp", "lane8", "lane4")
-# SYNC1:            ) as scope:
+# SYNC1:        with Mesh(("cta",), layout=(1,), names=("block",)) as cta:
+# SYNC1:            with Mesh(("thread",), layout=(4, 8, 4), names=("warp", "lane8", "lane4")) as scope:
 # SYNC1:                for k in range(0, 64, 16):
-# SYNC1:                    with Mesh(
-# SYNC1:                        (Topology("thread", 128),), layout=(128,), names=("thread",)
-# SYNC1:                    ) as [[MESH0:[a-zA-Z_][a-zA-Z0-9_]*]]:
+# SYNC1:                    with Mesh(("thread",), layout=(128,), names=("thread",)) as [[MESH0:[a-zA-Z_][a-zA-Z0-9_]*]]:
 # SYNC1:                        with [[MESH0]][:1] as scope_2:
 # SYNC1:                            T.copy_async({{.*}}
 # SYNC1-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
-# SYNC1:                    with Mesh(
-# SYNC1-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
-# SYNC1:                        (Topology("thread", 128),), layout=(128,), names=("thread",)
-# SYNC1-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
-# SYNC1:                    ) as [[MESH1:[a-zA-Z_][a-zA-Z0-9_]*]]:
+# SYNC1:                    with Mesh(("thread",), layout=(128,), names=("thread",)) as [[MESH1:[a-zA-Z_][a-zA-Z0-9_]*]]:
 # SYNC1-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
 # SYNC1:                        with [[MESH1]][:1] as scope_4:
 # SYNC1-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}

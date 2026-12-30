@@ -18,10 +18,8 @@ class WGMMA_CTA_GRID_4X17:
     def gemm(
         a: Tensor[(128, 64), "bf16"], b: Tensor[(64, 16), "bf16"], out: Tensor[(512, 272), "bf16"], a_map: Object["cuda.tensor_map"], b_map: Object["cuda.tensor_map"]
     ):
-        with Mesh((Topology("cta", 68),), layout=(4, 17), names=("bm", "bn")) as cta:
-            with Mesh(
-                (Topology("thread", 384),), layout=(3, 128), names=("warpgroup", "participant")
-            ) as scope:
+        with Mesh(("cta",), layout=(4, 17), names=("bm", "bn")) as cta:
+            with Mesh(("thread",), layout=(3, 128), names=("warpgroup", "participant")) as scope:
                 acc = T.alloc_tensor(
                     tensor_type=Tensor[
                         (128, 16),

@@ -62,11 +62,12 @@ class DimNames:
     in TIR, so one `DimVar` printed by both has two names. A variable gets the name it
     prefers unless the file binds that name to another variable, as a same-name one with
     other bounds; it then takes the first free `_2`, `_3`, … suffix. No suffix is one of
-    the *reserved* names.
+    the *reserved* names, and no name is one of ``taken``, the other names the file binds.
     """
 
     def __init__(self, reserved: frozenset[str] = frozenset()) -> None:
         self.reserved = reserved
+        self.taken: set[str] = set()
         self.names: dict[tuple[str, str, int, int], str] = {}
         self.variables: dict[str, object] = {}
 
@@ -74,7 +75,10 @@ class DimNames:
         key = (preferred, var.name, var.lo, var.hi)
         if key not in self.names:
             name, suffix = preferred, 2
-            while name in self.variables or (name != preferred and name in self.reserved):
+            while (
+                name in self.variables or name in self.taken
+                or (name != preferred and name in self.reserved)
+            ):
                 name = f"{preferred}_{suffix}"
                 suffix += 1
             self.names[key] = name
@@ -140,6 +144,13 @@ class PrintContext:
         """The name *var* is written as: *name*, or the suffixed name the file's table gives it."""
         return name if self.dims is None else self.dims.name(name, var)
 
+    def take(self, names) -> None:
+        """Keep *names*, which the file binds to something else, from its dimensions and meshes."""
+        names = tuple(names)
+        self.used_mesh_names.update(names)
+        if self.dims is not None:
+            self.dims.taken.update(names)
+
     def header(self) -> list[str]:
         """Render file imports and declarations reached while rendering the body."""
         lines = [
@@ -159,10 +170,10 @@ class PrintContext:
         base = base if base.isidentifier() else "mesh"
         name = base
         suffix = 2
-        while name in self.used_mesh_names:
+        while name in self.used_mesh_names or (self.dims is not None and name in self.dims.variables):
             name = f"{base}_{suffix}"
             suffix += 1
-        self.used_mesh_names.add(name)
+        self.take((name,))
         return name
 
     def push_mesh(self, mesh: types.Mesh, name: str, *, sliced: bool = False) -> None:
@@ -284,8 +295,9 @@ class TirPrintContext(PrintContext):
         self.valuation = None
 
     def bind_function(self, ctx, target) -> None:
-        """Take the call-path context and target of the PrimFunction about to print."""
+        """Take the call-path context, its topologies, and the target of the function to print."""
         self.valuation = ctx
+        self.topologies = () if ctx is None else ctx.topologies
         self.target = target
 
     @contextmanager

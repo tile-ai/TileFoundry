@@ -3,9 +3,9 @@
 
 # SYNC0-NOT:{{.*T\.(sync|cp_async_commit|cp_async_wait|wgmma_fence|wgmma_commit_group|wgmma_wait_group|fence_proxy_async)\(.*}}
 # SYNC0:    def gemm({{.*}}
-# SYNC0:        with Mesh((Topology("cta", 1),), layout=(1,), names=("block",)) as cta:
+# SYNC0:        with Mesh(("cta",), layout=(1,), names=("block",)) as cta:
 # SYNC0:            with Mesh(
-# SYNC0:                (Topology("thread", 256),), layout=(2, 4, 8, 4), names=("group", "warp", "lane8", "lane4")
+# SYNC0:                ("thread",), layout=(2, 4, 8, 4), names=("group", "warp", "lane8", "lane4")
 # SYNC0:            ) as [[MESH0:[a-zA-Z_][a-zA-Z0-9_]*]]:
 # SYNC0:                T.fence_proxy_async()
 # SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}

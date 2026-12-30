@@ -5,8 +5,8 @@
 # SYNC5-NOT:{{.*}}T.copy_async({{.*}}
 # SYNC5-NOT:{{.*}}T.cp_async_wait(n={{[1-9][0-9]*}}){{.*}}
 # SYNC5:    def rows({{.*}}
-# SYNC5:        with Mesh((Topology("cta", 1),), layout=(1,), names=("block",)) as cta:
-# SYNC5:            with Mesh((Topology("thread", 32),), layout=(32,), names=("lane",)) as [[MESH0:[a-zA-Z_][a-zA-Z0-9_]*]]:
+# SYNC5:        with Mesh(("cta",), layout=(1,), names=("block",)) as cta:
+# SYNC5:            with Mesh(("thread",), layout=(32,), names=("lane",)) as [[MESH0:[a-zA-Z_][a-zA-Z0-9_]*]]:
 # SYNC5:                for i in range(0, 4, 1):
 # SYNC5:                    with [[MESH0]][:1] as scope_1:
 # SYNC5:                        T.copy_async({{.*}}

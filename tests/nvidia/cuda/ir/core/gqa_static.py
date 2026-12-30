@@ -3,7 +3,7 @@
 # RUN: filecheck %s --input-file %t.py --check-prefix=CARRY --strict-whitespace
 
 # LOOP-NOT:{{^ +for }}
-# LOOP:target=cuda.Target("nvidia.h200_sxm"), topologies=(Topology("cta", 132),))
+# LOOP:topologies=(Topology("cta", 132),),
 # LOOP-NOT:{{^ +for }}
 # LOOP:for {{[a-z_][a-z_0-9]*}} in range(4096):{{$}}
 # LOOP-NOT:{{^ +for }}

@@ -19,8 +19,8 @@ class LoopOutputs:
     def gemm(
         x: Tensor[(2, 4), "bf16"], scratch: Tensor[(8,), "bf16"], out: Tensor[(2, 4), "bf16"], out_1: Tensor[(2, 4), "bf16"], out_2: Tensor[(2, 4), "bf16"]
     ):
-        with Mesh((Topology("cta", 1),), layout=(1,), names=("d0",)) as cta:
-            with Mesh((Topology("thread", 32),), layout=(32,), names=("d0",)) as scope:
+        with Mesh(("cta",), layout=(1,), names=("d0",)) as cta:
+            with Mesh(("thread",), layout=(32,), names=("d0",)) as scope:
                 T.fill(out, 0.0)
                 for row in range(0, 2, 1):
                     value = T.tensor_view(

@@ -79,8 +79,10 @@ def var_names(value: object) -> tuple[str, ...]:
     return tuple(vars_by_name(value))
 
 
-def vars_by_name(value: object) -> dict[str, "expr.DimVar"]:
+def vars_by_name(value: object, *, strides: bool = True) -> dict[str, "expr.DimVar"]:
     """Every distinct `DimVar` reachable from *value*, by name, first-seen first.
+
+    Without *strides*, a `DimVar` that only the strides of a layout read is left out.
 
     The declarations themselves, for a caller that needs to restate them rather
     than only check whether they are there -- printing a program back as source
@@ -88,28 +90,36 @@ def vars_by_name(value: object) -> dict[str, "expr.DimVar"]:
     what they were.
     """
     found: dict[str, "expr.DimVar"] = {}
-    collect_vars(value, found)
+    collect_vars(value, found, strides)
     return found
 
 
-def collect_vars(value: object, found: dict[str, "expr.DimVar"]) -> None:
+def collect_vars(value: object, found: dict[str, "expr.DimVar"], strides: bool = True) -> None:
     """Add every `DimVar` reachable from *value* to *found*, by name.
 
     *value* may be a type, a tuple of entries or one entry; anything else holds none.
     """
     if isinstance(value, tuple):
         for entry in value:
-            collect_vars(entry, found)
+            collect_vars(entry, found, strides)
     elif isinstance(value, expr.DimVar):
         found[value.name] = value
     elif isinstance(value, expr.Call) and isinstance(value.target, expr.DIM_OP_TYPES):
         expr.dim_variables(value, found)
     else:
-        DimCollector().visit_part(value, found)
+        DimCollector(strides).visit_part(value, found)
 
 
 class DimCollector(types.TypeVisitor[None]):
     """Read every dimension of a type into the ``found`` dict passed as context."""
+
+    def __init__(self, strides: bool = True) -> None:
+        self.strides = strides
+
+    def visit_Layout(self, value, found) -> None:
+        self.visit_entries(value.shape, found)
+        if self.strides:
+            self.visit_entries(value.strides, found)
 
     def visit_dim(self, entry, found) -> None:
         collect_vars(entry, found)
