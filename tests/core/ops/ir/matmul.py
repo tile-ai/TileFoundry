@@ -50,17 +50,17 @@
 # TYPE5: result =
 # TYPE5: # Tensor[(64, 32), "f32", "smem"]{{$}}
 # TYPE5-NEXT: return result
-# ERROR7: {{^}}VerifyError: {{.*}}{{mesh axis 0}}
-# ERROR8: {{^}}VerifyError: {{.*}}{{dtype mismatch}}
+# ERROR7: {{^}}IRError: {{.*}}{{mesh axis 0}}
+# ERROR8: {{^}}IRError: {{.*}}{{dtype mismatch}}
 # TYPE9: result =
 # TYPE9: # Tensor[(0, 8), "bf16"]{{$}}
 # TYPE9-NEXT: return result
 # TYPE11: result =
 # TYPE11: # Tensor[(16, 32), "f32"]{{$}}
 # TYPE11-NEXT: return result
-# ERROR12: {{^}}VerifyError: {{.*}}{{incompatible|more than one}}
-# ERROR14: {{^}}VerifyError: {{.*}}{{contraction}}
-# ERROR15: {{^}}VerifyError: {{.*}}{{MatMul}}
+# ERROR12: {{^}}IRError: {{.*}}{{incompatible|more than one}}
+# ERROR14: {{^}}IRError: {{.*}}{{contraction}}
+# ERROR15: {{^}}IRError: {{.*}}{{MatMul}}
 
 
 from __future__ import annotations

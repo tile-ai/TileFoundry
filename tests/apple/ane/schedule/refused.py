@@ -6,19 +6,19 @@
 # RUN: not as_script %s:WeightOnChip 2>&1 | filecheck %s --check-prefix=CASE5
 # RUN: not as_script %s:WrongResultShape 2>&1 | filecheck %s --check-prefix=CASE6
 
-# CASE0: VerifyError:
+# CASE0: IRError:
 # CASE0: {{clamp_low <= clamp_high}}
-# CASE1: VerifyError:
+# CASE1: IRError:
 # CASE1: {{src: could not satisfy}}
-# CASE2: VerifyError:
+# CASE2: IRError:
 # CASE2: {{groups 3 must divide the input channels 4}}
-# CASE3: VerifyError:
+# CASE3: IRError:
 # CASE3: {{keepdim: could not satisfy}}
-# CASE4: VerifyError:
+# CASE4: IRError:
 # CASE4: {{src: gmem does not match smem}}
-# CASE5: VerifyError:
+# CASE5: IRError:
 # CASE5: {{weight: smem does not match gmem}}
-# CASE6: VerifyError:
+# CASE6: IRError:
 # CASE6: {{differs from the pooled shape}}
 
 """Scheduled instructions that a load refuses; each module breaks one rule."""

@@ -7,7 +7,7 @@
 # TYPE: arg[0] type
 # DEVICE: a launch must be in a CPU function
 # SHARED: must be in global or host memory
-# INDEX: VerifyError: {{.*}}index must be an integer scalar
+# INDEX: IRError: {{.*}}index must be an integer scalar
 
 from tilefoundry.dsl import *
 from tilefoundry.ir import core, expr, types

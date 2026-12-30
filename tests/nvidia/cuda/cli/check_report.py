@@ -32,7 +32,6 @@
 # ZERO: one side is entirely zero
 # ZERO-NOT: e+12
 # QUIET-NOT: {{.+}}
-# JSON-NOT: verification
 # JSON: $.passed = true
 # JSON: $.runs[0].outputs length = 2
 # JSON: $.runs[0].outputs[0].fns[0] keys = ["fn", "max", "passed", "rel_l2"]
@@ -43,18 +42,15 @@
 # JSON: $.runs[0].outputs[0].path = "output[0]"
 # JSON: $.runs[0].outputs[0].ref_norm = {{[1-9][0-9]*(\.[0-9]+)?}}
 # JSON: $.runs[0].outputs[1].path = "output[1]"
-# JSON-NOT: verification
 # AGGREGATE: output[1] is i64; cosine is not meaningful on a discrete output
 # NONE: no comparison requested
 # BOUND: --fn allclose needs ['--rtol']
 # UNJUDGED: no comparison requested for output 'output[1]'
-# PASSING-NOT: verification on record
 # PASSING-NOT: usable as an oracle
 # PASSING-NOT: --inputs random makes each activation independently
 # PASSING-NOT: FAIL says the candidate and reference differ
 # PASSING-NOT: {{L[123]}}
 # PASSING: {{^}}PASS
-# PASSING-NOT: verification on record
 # PASSING-NOT: usable as an oracle
 # PASSING-NOT: {{L[123]}}
 # PASSING-NOT: --inputs random makes each activation independently

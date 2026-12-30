@@ -311,7 +311,7 @@ class Expr:
     introduced per Op (value-producing Ops appear as `Call` nodes).
   - `type` and `metadata` may be updated by the authorised typing and analysis
     passes; expression equality remains structural and metadata is excluded.
-  - `metadata` contains only `IRMetadata` values. It contains at most one value of each exact concrete metadata class. Invalid entries or duplicate classes raise `VerifyError`. The error includes `SourceSpanMetadata` or `BindingMetadata` context when it is available.
+  - `metadata` contains only `IRMetadata` values. It contains at most one value of each exact concrete metadata class. Invalid entries or duplicate classes raise `IRError`. The error includes `SourceSpanMetadata` or `BindingMetadata` context when it is available.
   - `metadata` MUST NOT participate in expression equality, hashing, or repr.
 
 ```python

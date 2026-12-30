@@ -1,6 +1,6 @@
 # RUN: roundtrip %s:ExtraTopology
 # RUN: not as_script %s:UnsupportedTopology 2>&1 | filecheck %s
-# CHECK: {{^}}VerifyError: MeshScope: in 'scoped': topology 'warp'{{.*}}supports {gpu, cta, thread, custom, unknown}{{$}}
+# CHECK: {{^}}IRError: MeshScope: in 'scoped': topology 'warp'{{.*}}supports {gpu, cta, thread, custom, unknown}{{$}}
 
 from tilefoundry import target
 from tilefoundry.dsl import *

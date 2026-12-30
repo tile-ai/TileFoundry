@@ -200,7 +200,7 @@ class StatementInference(core.StmtVisitor[None]):
             try:
                 check_call(op, stmt.args, inner.mesh_scope, ctx=inner)
             except RefusalError as error:
-                raise expr.VerifyError(str(error)) from error
+                raise expr.IRError(str(error)) from error
         else:
             inner.error(stmt, f"non-IR node {type(op).__name__}")
 
@@ -244,15 +244,15 @@ def match_signature(stmt, args, params, label, ctx, *, kind="arg"):
 def infer_prim_function(fn: core.PrimFunction, ctx: valuation.Context | None = None) -> None:
     """Check the primitive function and infer each body in its own scope."""
     if fn.source_file is not None and (fn.variants or fn.body.body):
-        raise expr.VerifyError(
+        raise expr.IRError(
             f"PrimFunction {fn.name!r}: a function with source_file has no statements and no variants"
         )
     for variant in fn.variants:
         if len(variant.specializations) != 1 or not isinstance(variant.specializations[0], pattern.Range):
-            raise expr.VerifyError(f"PrimFunction {fn.name!r}: each variant must have one pattern.Range")
+            raise expr.IRError(f"PrimFunction {fn.name!r}: each variant must have one pattern.Range")
         subject = variant.specializations[0].dim_var
         if pattern.locate_dim_var(fn.params, subject) is None:
-            raise expr.VerifyError(
+            raise expr.IRError(
                 f"PrimFunction {fn.name!r}: specialization subject {subject!r} cannot be derived from parameters"
             )
         infer_prim_function(variant, ctx)

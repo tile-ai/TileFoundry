@@ -27,7 +27,7 @@ from .dim import (
     static_dim_value,
 )
 from .dtype import BoolDType, DType, FloatDType, IntegerDType, PaletteDType, dtype_members
-from .errors import VerifyError
+from .errors import IRError
 from .expr import Call, Constant, Expr, Tuple, Var, child_exprs, integer_scalar
 from .kinds import BinaryKind, PoolKind, ReduceKind, UnaryKind
 from .metadata import (

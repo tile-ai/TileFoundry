@@ -13,7 +13,7 @@ from dataclasses import dataclass, field, fields
 from tilefoundry import services
 
 from .dtype import IntegerDType
-from .errors import VerifyError
+from .errors import IRError
 from .metadata import Annotated, IRMetadata, diagnostic_location
 from .op import Op
 
@@ -49,7 +49,7 @@ class Expr(Annotated):
             if not isinstance(value, IRMetadata):
                 location = diagnostic_location(self)
                 where = f"\n  at {location}" if location else ""
-                raise VerifyError(
+                raise IRError(
                     f"{type(self).__name__} metadata entries must be IRMetadata, "
                     f"got {type(value).__name__}{where}"
                 )
@@ -57,7 +57,7 @@ class Expr(Annotated):
             if value_cls in seen:
                 location = diagnostic_location(self)
                 where = f"\n  at {location}" if location else ""
-                raise VerifyError(
+                raise IRError(
                     f"{type(self).__name__} has duplicate {value_cls.__name__} metadata{where}"
                 )
             seen.add(value_cls)

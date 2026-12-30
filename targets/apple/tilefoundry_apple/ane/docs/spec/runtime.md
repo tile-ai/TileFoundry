@@ -91,7 +91,7 @@ fields, coefficient base relocation addends, lane symbols, and the kernel sectio
 and segment sizes. It MUST preserve the container alignment and compiler size
 metadata. A lane larger than the limit in the plan MUST be refused.
 
-`set_image` MUST verify the owning entry and reject changes outside the exact
+`set_image` MUST check the owning entry and reject changes outside the exact
 coefficient section for fixed layouts. For sparse layouts it MUST derive the lane
 sizes from the packed passes and regenerate the weight-dependent fields using the
 compiled plan. Header, TD, symbol and relocation bytes MUST match that regenerated
@@ -133,7 +133,7 @@ It performs no host tensor allocation or transfer. Its stage log line has zero n
 in both copy fields. Duplicate IDs are rejected by default. Opt-in permits a shared ID
 across one input and one output with equal dtype, physical shape, strides and storage
 reservation. The caller must first establish that the program reads the input before
-overwriting it. The registered bound operations verify the creation function before
+overwriting it. The registered bound operations check the creation function before
 looking up the token to keep the operations local to the owning library.
 
 ## 3. Validation boundary

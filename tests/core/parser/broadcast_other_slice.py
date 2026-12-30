@@ -15,5 +15,5 @@ class BroadcastOtherSlice:
                 return tf.add(held, held)
 
 # RUN: not as_script %s 2>&1 | filecheck %s
-# CHECK: VerifyError: Binary: input 0 is laid out more finely than the scope it runs in; write it inside that scope, or reshard it back first
+# CHECK: IRError: Binary: input 0 is laid out more finely than the scope it runs in; write it inside that scope, or reshard it back first
 # CHECK: at {{.*}}/broadcast_other_slice.py:[[# @LINE - 4]]:24

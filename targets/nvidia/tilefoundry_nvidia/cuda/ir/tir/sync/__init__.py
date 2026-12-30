@@ -6,7 +6,7 @@ from .mbarrier import (
     MBarrierInit,
     MBarrierInvalidate,
     MBarrierWaitParity,
+    check_shared_word,
     mbarrier_words,
-    verify_word,
 )
 from .wgmma import FenceProxyAsync, WgmmaCommitGroup, WgmmaFence, WgmmaWaitGroup, whole_groups

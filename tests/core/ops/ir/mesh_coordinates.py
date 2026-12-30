@@ -8,7 +8,7 @@
 # SCALAR: result = {{[a-z_][a-z_0-9]*}}.t  # Tensor[(), "i64", ((), ()) @ {{\{[a-z_][a-z_0-9]*}}.t @ V()}, "umat"]{{$}}
 # INNER: result = {{[a-z_][a-z_0-9]*}}.t  # Tensor[(), "i64", ShardLayout( layout=Layout((), ()), attrs=(V(),), mesh={{[a-z_][a-z_0-9]*}}, ), "umat"]{{$}}
 # VECTOR: result = tf.meshcoord((0,), mesh={{[a-z_][a-z_0-9]*}})  # Tensor[(1,), "i64", ((1,), (0,)) @ {{\{[a-z_][a-z_0-9]*}}.t @ V()}, "umat"]{{$}}
-# UNBOUND: {{^}}VerifyError: {{.*}}MeshCoord.mesh must be bound by the current mesh scope
+# UNBOUND: {{^}}IRError: {{.*}}MeshCoord.mesh must be bound by the current mesh scope
 
 """Mesh coordinates are i64 UMAT values that vary on the axes they read."""
 

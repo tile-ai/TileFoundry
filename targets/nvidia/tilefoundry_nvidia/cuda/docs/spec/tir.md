@@ -7,7 +7,7 @@ CUDA-owned instructions and the device lowering of shared TIR operations.
 ### Supported slices and the barrier mapping
 
 The unit set MUST be a single contiguous thread interval `[base,
-base+count)`. Verify MUST reject (never broaden or split):
+base+count)`. Type inference MUST reject (never broaden or split):
 
 - a non-contiguous slice (e.g. a lane subset spanning warps);
 - a cross-warp range that is not warp-aligned (`base` and `count` not both
@@ -34,7 +34,7 @@ set is the contiguous thread interval above. A mesh whose topologies are all the
 `cta` topology synchronizes **CTAs across the grid**. `unit_id<cta>`
 ranges over the blocks of the launch. This mesh maps to the grid-wide software barrier.
 Only the **full** cta mesh participates. A cta slice (a subset of CTAs) has no
-supported barrier, and verify MUST reject it. The grid barrier requires every CTA
+supported barrier, and type inference MUST reject it. The grid barrier requires every CTA
 of the launch to be co-resident. That co-residency is the occupancy contract of
 the launch. The barrier cannot enforce it. The
 grid-barrier device helper and its counter protocol are specified in
@@ -195,7 +195,7 @@ def variants(
     operand shapes and layouts, but MUST NOT repeat that axis map.
   - `execution_mesh_pattern()` MUST require the declaration's exact unit
     count at an aligned offset. `mesh`, when present, binds the atom to one
-    concrete execution mesh. It MUST match the active execution mesh at verify.
+    concrete execution mesh. It MUST match the active execution mesh during type inference.
   - `capability` MUST use the emitted instruction-family name and be present in
     the active CUDA architecture's `capabilities`. `resource` MUST name the
     execution engine with an `_engine` suffix. These are separate axes: support
@@ -454,7 +454,7 @@ publishes no `ops::` entry for any of them, and none of it is an op
 ([runtime §2.6](./runtime.md#26-cudaops)). An mbarrier is one shared-memory
 word that every unit of the mesh shares. For these Ops and `CopyAsyncBulk`,
 any shard attributes in the physical projection of the barrier layout MUST be
-`Broadcast`. Verification enforces this rule. `CopyAsyncBulk` arrives once
+`Broadcast`. Type inference enforces this rule. `CopyAsyncBulk` arrives once
 per CTA, so a word that differed between units would leave the others waiting.
 Each entry below names the `mbarrier.*` instruction that its emitter writes at
 the call site. The entry also names the generic-to-shared conversion that the
@@ -539,7 +539,7 @@ class MBarrierWaitParity(Op):
   - `barrier` is smem.
   - The parity alternates `0, 1, 0, ...` across successive completions. This lets a fixed ring of barriers serve a
     pipeline of any length. Stage `t` of a ring of `n` waits on parity `(t // n) % 2 == 1`.
-  - `phase` is the constant 0 or 1, or a bool. PTX defines no other parity. Verification
+  - `phase` is the constant 0 or 1, or a bool. PTX defines no other parity. Type inference
     reads a value computed at run time only by its type, so it refuses an integer one:
     a comparison such as `k == 1` states the parity as a bool.
   - It requires the target's `mbarrier.try_wait` capability.
@@ -599,11 +599,11 @@ class FenceProxyAsync(Op):
 - constraints:
   - The three WGMMA Ops are `.sync.aligned`: every thread of each warpgroup
     involved runs them together. The `sync` plan places them only where whole
-    warpgroups reach that point alike, and verification refuses one whose
+    warpgroups reach that point alike, and type inference refuses one whose
     scope's threads are not whole, aligned warpgroups. `FenceProxyAsync` acts
     per thread and runs on any threads.
   - `n` is a non-negative compile-time count.
   - They lower to `wgmma.fence.sync.aligned`, `wgmma.commit_group.sync.aligned`,
     `wgmma.wait_group.sync.aligned n` and `fence.proxy.async.shared::cta`, or
-    `fence.proxy.async.global` for a `FenceProxyAsync` over gmem. Verification
+    `fence.proxy.async.global` for a `FenceProxyAsync` over gmem. Type inference
     refuses a `storage` other than None and GMEM.

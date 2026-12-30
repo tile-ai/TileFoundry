@@ -283,7 +283,7 @@ def alone(mesh: types.Mesh | None) -> bool:
         return False
     try:
         return tir.sync.sync_scope(mesh).count == 1
-    except expr.VerifyError:
+    except expr.IRError:
         return False
 
 
@@ -1198,7 +1198,7 @@ class Planner:
         mesh = innermost_mesh(scope)
         try:
             barrier = None if mesh is None else tir.sync.classify(mesh)
-        except expr.VerifyError as error:
+        except expr.IRError as error:
             raise analysis.Error(f"sync: {error}") from None
         if barrier is None or barrier is tir.sync.SyncBarrier.GRID:
             raise analysis.Error("sync: a barrier is needed in a scope that no thread mesh binds")
@@ -1216,7 +1216,7 @@ class Planner:
             size = tir.sync.sync_scope(unit).count
             held, needed = tir.sync.sync_scope(mesh), tir.sync.sync_scope(threads or mesh)
             whole = sync.whole_groups(mesh, size)
-        except expr.VerifyError as error:
+        except expr.IRError as error:
             raise analysis.Error(f"sync: {error}") from None
         if not whole:
             raise analysis.Error(

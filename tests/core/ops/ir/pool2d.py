@@ -44,14 +44,14 @@
 # RUN: not as_script %s:KindNotPoolKind 2>&1 | filecheck %s --check-prefix=ERROR8
 
 
-# ERROR1: {{^}}VerifyError: {{.*}}{{kernel_size must be length-2.*\(2,\)}}
-# ERROR2: {{^}}VerifyError: {{.*}}{{output height extent must be positive, got 0}}
-# ERROR3: {{^}}VerifyError: {{.*}}{{padding \(2, 0\) must be at most half of kernel_size \(2, 2\)}}
-# ERROR4: {{^}}VerifyError: {{.*}}{{Partial\(max\).*does not commute}}
-# ERROR5: {{^}}VerifyError: {{.*}}{{expects rank-4 NCHW input.*\(4, 7, 7\)}}
-# ERROR6: {{^}}VerifyError: {{.*}}{{input 0.*non-projection.*Reshard}}
-# ERROR7: {{^}}VerifyError: {{.*}}{{input height and width must be static}}
-# ERROR8: {{^}}VerifyError: {{.*}}Pool2D: kind must be PoolKind, got <class 'int'>
+# ERROR1: {{^}}IRError: {{.*}}{{kernel_size must be length-2.*\(2,\)}}
+# ERROR2: {{^}}IRError: {{.*}}{{output height extent must be positive, got 0}}
+# ERROR3: {{^}}IRError: {{.*}}{{padding \(2, 0\) must be at most half of kernel_size \(2, 2\)}}
+# ERROR4: {{^}}IRError: {{.*}}{{Partial\(max\).*does not commute}}
+# ERROR5: {{^}}IRError: {{.*}}{{expects rank-4 NCHW input.*\(4, 7, 7\)}}
+# ERROR6: {{^}}IRError: {{.*}}{{input 0.*non-projection.*Reshard}}
+# ERROR7: {{^}}IRError: {{.*}}{{input height and width must be static}}
+# ERROR8: {{^}}IRError: {{.*}}Pool2D: kind must be PoolKind, got <class 'int'>
 
 
 from __future__ import annotations

@@ -8,12 +8,12 @@
 # RUN: tilefoundry analyze %s:ShardedScoresAnchorDistribution | filecheck %s --check-prefix=TYPE4
 
 
-# ERROR0: {{^}}VerifyError: {{.*}}{{cannot broadcast}}
-# ERROR1: {{^}}VerifyError: {{.*}}{{data branch dtype mismatch}}
+# ERROR0: {{^}}IRError: {{.*}}{{cannot broadcast}}
+# ERROR1: {{^}}IRError: {{.*}}{{data branch dtype mismatch}}
 # TYPE2: result =
 # TYPE2: # Tensor[(2, 8, 8), "f32", "rmem"]{{$}}
 # TYPE2-NEXT: return result
-# ERROR3: {{^}}VerifyError: {{.*}}{{condition must have bool dtype}}
+# ERROR3: {{^}}IRError: {{.*}}{{condition must have bool dtype}}
 # TYPE4: result =
 # TYPE4: # Tensor[(2, 16, 8, 8), "f32", ShardLayout( layout=Layout((2, 4, 4, 8, 8), (1024, 256, 64, 8, 1)), attrs=(S(1),), mesh=Mesh((Topology("gpu", 4),), layout=(4,), names=("g",)), ), "smem"]{{$}}
 # TYPE4-NEXT: return result

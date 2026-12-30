@@ -3,9 +3,9 @@
 # RUN: not as_script %s:Rank2WeightRejected 2>&1 | filecheck %s --check-prefix=ERROR2
 
 
-# ERROR0: {{^}}VerifyError: {{.*}}{{last dim}}
-# ERROR1: {{^}}VerifyError: {{.*}}{{x carries Partial}}
-# ERROR2: {{^}}VerifyError: {{.*}}{{weight must be rank-1}}
+# ERROR0: {{^}}IRError: {{.*}}{{last dim}}
+# ERROR1: {{^}}IRError: {{.*}}{{x carries Partial}}
+# ERROR2: {{^}}IRError: {{.*}}{{weight must be rank-1}}
 
 
 from __future__ import annotations

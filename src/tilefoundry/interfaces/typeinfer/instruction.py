@@ -602,7 +602,7 @@ def check_call(op, operands, mesh, *, ctx, repeat=None, order=None, projection=N
         )
         try:
             type_rule(call, rule_ctx)
-        except expr.VerifyError as error:
+        except expr.IRError as error:
             raise RefusalError(str(error), path=matcher.bindings, op=op) from error
     return dict(matcher.bindings), tiles
 

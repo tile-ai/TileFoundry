@@ -219,7 +219,7 @@ class TypeInferVisitor(valuation.Visitor[types.Type]):
             ctx.error(call, f"no typeinfer registered for {op_cls.__name__}")
         try:
             return fn(call, ctx)
-        except expr.VerifyError:
+        except expr.IRError:
             raise
         except ValueError as error:
             ctx.error(call, str(error))
@@ -244,7 +244,7 @@ class TypeInferVisitor(valuation.Visitor[types.Type]):
         """
         arg_types = tuple(self.visit(arg, ctx) for arg in region.args)
 
-        valuation.verify_region_isolated(region, ctx)
+        valuation.check_region_isolated(region, ctx)
         bindings = {}
         for param, arg_type in zip(region.params, arg_types, strict=True):
             require_layouts(param, arg_type)

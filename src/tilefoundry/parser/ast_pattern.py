@@ -1377,7 +1377,7 @@ class AstMatch(Generic[T]):
         return attach_authored_metadata(value, self.node, context)
 
 
-class ParseError(expr.VerifyError):
+class ParseError(expr.IRError):
     """A grammar or context rule failure anchored to an authored AST node."""
 
     def __init__(

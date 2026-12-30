@@ -1,7 +1,7 @@
 # RUN: not as_script %s:PartialSumErrors 2>&1 | filecheck %s --check-prefix=ERROR0
 
 
-# ERROR0: {{^}}VerifyError: {{.*}}{{Sigmoid}}
+# ERROR0: {{^}}IRError: {{.*}}{{Sigmoid}}
 
 
 from __future__ import annotations

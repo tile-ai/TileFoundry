@@ -1,11 +1,11 @@
 # RUN: not as_script %s:Repeated 2>&1 | filecheck %s --check-prefix=REPEAT
 # RUN: not as_script %s:BadOrder 2>&1 | filecheck %s --check-prefix=ORDER
 # RUN: not as_script %s:SharedSource 2>&1 | filecheck %s --check-prefix=SOURCE
-# REPEAT: {{^}}VerifyError:
+# REPEAT: {{^}}IRError:
 # REPEAT: transfer tiling is not yet supported
-# ORDER: {{^}}VerifyError:
+# ORDER: {{^}}IRError:
 # ORDER: is not a permutation
-# SOURCE: {{^}}VerifyError:
+# SOURCE: {{^}}IRError:
 # SOURCE: src:
 
 from tilefoundry.dsl import *

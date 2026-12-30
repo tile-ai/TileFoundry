@@ -1,7 +1,7 @@
 """Shared static-AST evaluator, parameterized over caller policy.
 
 Shared static-AST evaluator, parameterized over caller policy (legal
-node set, name lookup, ``ast.Div`` semantics). Raises ``VerifyError``;
+node set, name lookup, ``ast.Div`` semantics). Raises ``IRError``;
 callers needing another error contract translate at the call site.
 """
 
@@ -34,7 +34,7 @@ def default_attr_resolver(owner: Any, attr: str) -> Any:
     try:
         return getattr(owner, attr)
     except AttributeError as exc:
-        raise expr.VerifyError(
+        raise expr.IRError(
             f"unknown attribute {attr!r} on {type(owner).__name__}"
         ) from exc
 
@@ -55,7 +55,7 @@ def apply_binop(op: ast.operator, left: Any, right: Any, *, div: DivMode) -> Any
             return left % right
         case ast.Pow():
             return left ** right
-    raise expr.VerifyError(f"static BinOp {type(op).__name__} not supported")
+    raise expr.IRError(f"static BinOp {type(op).__name__} not supported")
 
 
 def eval_index(node: ast.AST, ev: Callable[[ast.AST], Any]) -> Any:
@@ -101,7 +101,7 @@ def eval_static(
     *lookup* precedes closure fallback; *attr_resolver* customizes attribute
     access and *on_closure_name* observes closure resolutions. *div* selects
     true or floor division while ``FloorDiv`` always floors. Disallowed nodes,
-    unresolved names, and unsupported operators raise ``VerifyError``.
+    unresolved names, and unsupported operators raise ``IRError``.
     """
 
     def ev(n: ast.AST) -> Any:
@@ -130,7 +130,7 @@ def eval_static(
                 value = closure.get(name)
                 from_closure = True
             if value is None:
-                raise expr.VerifyError(f"undefined name {name!r}")
+                raise expr.IRError(f"undefined name {name!r}")
             if from_closure and on_closure_name is not None:
                 on_closure_name(value, name)
             return value
@@ -143,7 +143,7 @@ def eval_static(
             return owner[eval_index(slice_, ev)]
         case ast.Call(func=func, args=args, keywords=keywords) if ast.Call in allowed_nodes:
             if any(kw.arg is None for kw in keywords):
-                raise expr.VerifyError("static call does not accept **kwargs")
+                raise expr.IRError("static call does not accept **kwargs")
             fn = ev(func)
             values = tuple(ev(a) for a in args)
             kwargs = {kw.arg: ev(kw.value) for kw in keywords}
@@ -160,20 +160,20 @@ def eval_static(
                 for operand in (left, right)
             )
             if not numeric and not (dim_operands or runtime_operands):
-                raise expr.VerifyError(
+                raise expr.IRError(
                     f"static BinOp requires numeric or dimension operands, got "
                     f"{type(left).__name__} / {type(right).__name__}"
                 )
             if not numeric:
                 kind = DIM_BINOPS.get(type(op))
                 if kind is None:
-                    raise expr.VerifyError(
+                    raise expr.IRError(
                         f"static dimension BinOp {type(op).__name__} not supported "
                         f"(use + - * // %)"
                     )
                 return services.simplify_dim(kind, (left, right))
             return apply_binop(op, left, right, div=div)
-    raise expr.VerifyError(f"cannot statically evaluate AST node {type(node).__name__}")
+    raise expr.IRError(f"cannot statically evaluate AST node {type(node).__name__}")
 
 
 __all__ = ["eval_static", "ALL_NODES", "DivMode"]

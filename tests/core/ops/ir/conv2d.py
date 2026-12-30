@@ -41,26 +41,26 @@
 # RUN: not as_script %s:WeightInputChannels 2>&1 | filecheck %s --check-prefix=ERROR22
 
 
-# ERROR1: {{^}}VerifyError: {{.*}}{{bias dtype.*must match input dtype}}
-# ERROR2: {{^}}VerifyError: {{.*}}{{bias extent 5 must equal output channels 6}}
-# ERROR3: {{^}}VerifyError: {{.*}}{{bias must be rank-1.*\(1, 6\)}}
-# ERROR4: {{^}}VerifyError: {{.*}}{{bias must carry Partial\(sum\).*Reshard}}
-# ERROR5: {{^}}VerifyError: {{.*}}{{dilation must be length-2.*\(1,\)}}
-# ERROR6: {{^}}VerifyError: {{.*}}{{dilation values must be positive.*\(-1, 1\)}}
-# ERROR9: {{^}}VerifyError: {{.*}}{{input 0.*non-projection.*Reshard}}
-# ERROR10: {{^}}VerifyError: {{.*}}{{groups must be positive, got 0}}
-# ERROR11: {{^}}VerifyError: {{.*}}{{weight must carry a matching.*mesh axis 0.*Reshard}}
-# ERROR12: {{^}}VerifyError: {{.*}}{{input channels 4 must be divisible by groups 3}}
-# ERROR13: {{^}}VerifyError: {{.*}}{{output channels 5 must be divisible by groups 2}}
-# ERROR14: {{^}}VerifyError: {{.*}}{{padding must be length-2.*\(0,\)}}
-# ERROR15: {{^}}VerifyError: {{.*}}{{padding values must be non-negative.*\(-1, 0\)}}
-# ERROR16: {{^}}VerifyError: {{.*}}{{rank-4 input and weight}}
-# ERROR17: {{^}}VerifyError: {{.*}}{{input 0.*non-projection.*Reshard}}
-# ERROR18: {{^}}VerifyError: {{.*}}{{stride must be length-2.*\(1,\)}}
-# ERROR19: {{^}}VerifyError: {{.*}}{{stride values must be positive.*\(0, 1\)}}
-# ERROR20: {{^}}VerifyError: {{.*}}{{input 0.*non-projection.*Reshard}}
-# ERROR21: {{^}}VerifyError: {{.*}}{{weight dtype.*must match input dtype}}
-# ERROR22: {{^}}VerifyError: {{.*}}{{weight input-channel extent 3.*channels/groups 2}}
+# ERROR1: {{^}}IRError: {{.*}}{{bias dtype.*must match input dtype}}
+# ERROR2: {{^}}IRError: {{.*}}{{bias extent 5 must equal output channels 6}}
+# ERROR3: {{^}}IRError: {{.*}}{{bias must be rank-1.*\(1, 6\)}}
+# ERROR4: {{^}}IRError: {{.*}}{{bias must carry Partial\(sum\).*Reshard}}
+# ERROR5: {{^}}IRError: {{.*}}{{dilation must be length-2.*\(1,\)}}
+# ERROR6: {{^}}IRError: {{.*}}{{dilation values must be positive.*\(-1, 1\)}}
+# ERROR9: {{^}}IRError: {{.*}}{{input 0.*non-projection.*Reshard}}
+# ERROR10: {{^}}IRError: {{.*}}{{groups must be positive, got 0}}
+# ERROR11: {{^}}IRError: {{.*}}{{weight must carry a matching.*mesh axis 0.*Reshard}}
+# ERROR12: {{^}}IRError: {{.*}}{{input channels 4 must be divisible by groups 3}}
+# ERROR13: {{^}}IRError: {{.*}}{{output channels 5 must be divisible by groups 2}}
+# ERROR14: {{^}}IRError: {{.*}}{{padding must be length-2.*\(0,\)}}
+# ERROR15: {{^}}IRError: {{.*}}{{padding values must be non-negative.*\(-1, 0\)}}
+# ERROR16: {{^}}IRError: {{.*}}{{rank-4 input and weight}}
+# ERROR17: {{^}}IRError: {{.*}}{{input 0.*non-projection.*Reshard}}
+# ERROR18: {{^}}IRError: {{.*}}{{stride must be length-2.*\(1,\)}}
+# ERROR19: {{^}}IRError: {{.*}}{{stride values must be positive.*\(0, 1\)}}
+# ERROR20: {{^}}IRError: {{.*}}{{input 0.*non-projection.*Reshard}}
+# ERROR21: {{^}}IRError: {{.*}}{{weight dtype.*must match input dtype}}
+# ERROR22: {{^}}IRError: {{.*}}{{weight input-channel extent 3.*channels/groups 2}}
 
 
 from __future__ import annotations

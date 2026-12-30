@@ -16,9 +16,9 @@
 # RUN: tilefoundry analyze %s:VaryingKeepsItsMeshOnTheNewShape | filecheck %s --check-prefix=TYPE7
 
 
-# ERROR0: {{^}}VerifyError: {{.*}}{{out of range}}
-# ERROR1: {{^}}VerifyError: {{.*}}{{axis 0 is split, but not in contiguous blocks}}
-# ERROR2: {{^}}VerifyError: {{.*}}{{axis 0 is split, but not in contiguous blocks}}
+# ERROR0: {{^}}IRError: {{.*}}{{out of range}}
+# ERROR1: {{^}}IRError: {{.*}}{{axis 0 is split, but not in contiguous blocks}}
+# ERROR2: {{^}}IRError: {{.*}}{{axis 0 is split, but not in contiguous blocks}}
 # TYPE3: result =
 # TYPE3: # Tensor[(4, 16), "f32", ShardLayout( layout=Layout((4, 16), (16, 1)), attrs=(P("sum"),), mesh=Mesh((Topology("gpu", 4),), layout=(4,), names=("g",)), )]{{$}}
 # TYPE3-NEXT: return result

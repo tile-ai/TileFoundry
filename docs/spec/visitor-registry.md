@@ -446,7 +446,7 @@ def inference_type(expr: Expr, ctx: TypeInferContext | None = None, *, ranges=Fa
   - `visit_leaf_Tuple` derives a structural `TupleType` directly from its
     already-derived operands, never the Tuple node's stamped `.type`.
   - `visit_LoopRegion` and `visit_MeshRegion` derive all `args` outside the
-    region, verify isolation, and bind each parameter to its argument's type. A
+    region, check isolation, and bind each parameter to its argument's type. A
     type stored on a parameter is never read as a constraint. An owning visitor
     stores that type on every parameter, including captures the body does not
     read; a non-owning one stores nothing.
@@ -616,7 +616,7 @@ An `Evaluate` that names a function checks its signature. A host launch has
 its own statement type rule. For a device instruction, the statement visitor
 calls `typeinfer.check_call` to match the `ParamDef` declaration and apply the
 registered type rule with projected operand types in its memo. The visitor
-turns `typeinfer.RefusalError` into `VerifyError`. An intrinsic uses its
+turns `typeinfer.RefusalError` into `IRError`. An intrinsic uses its
 registered statement type rule after its expression fields are inferred.
 
 ## 6. Instance 3 — `codegen`
@@ -796,7 +796,7 @@ def error(self, node: Expr | Stmt, msg: str) -> NoReturn: ...   # node: the offe
 
 - constraints:
   - `TypeInferContext` and every Context that inherits it provide this helper.
-    It raises `VerifyError` with a stable format.
+    It raises `IRError` with a stable format.
 
 ### 8.2 Other helpers
 

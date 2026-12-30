@@ -19,11 +19,11 @@
 # TUPLE-LABEL: def forward(
 # TUPLE: ) -> Tensor[(8,), "f32", "rmem"]:
 
-# SLICE: {{^}}VerifyError: InsertSlice: input 0 is laid out more coarsely and kept in rmem, which does not reach the units this runs on
+# SLICE: {{^}}IRError: InsertSlice: input 0 is laid out more coarsely and kept in rmem, which does not reach the units this runs on
 
 # REACHABLE: result = tf.reshape(x, new_shape=(4,))
 
-# UNREACHABLE: {{^}}VerifyError: Reshape: input 0 is laid out more finely than the scope it runs in
+# UNREACHABLE: {{^}}IRError: Reshape: input 0 is laid out more finely than the scope it runs in
 
 """Values a loop or a tuple field makes Varying or leaves Broadcast, and a lane-Varying tile.
 

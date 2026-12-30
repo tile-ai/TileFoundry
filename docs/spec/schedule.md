@@ -73,7 +73,7 @@ matches. Inspection renders their paths. The operand types include every input
 parameter in schema order, including the destination. An atom class in
 `attributes` leaves its parameters open. An atom instance requests that exact
 instruction. The execution mesh matches first. Then the shared input scope check
-verifies each operand holder and storage. ScheduleOp skips that check in the
+checks each operand holder and storage. ScheduleOp skips that check in the
 outer type-inference visitor. Every explicit schedule reaches it through this
 matcher.
 

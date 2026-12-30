@@ -12,7 +12,7 @@ class ViewArgumentInline:
 
 # RUN: not as_script %s:ViewArgumentInline 2>&1 | filecheck %s
 # RUN: not as_script %s:ScalarViewArgumentInline 2>&1 | filecheck %s
-# CHECK: VerifyError:
+# CHECK: IRError:
 # CHECK-SAME: TensorView: bind this value with a LetStmt and use its Var
 
 

@@ -27,8 +27,8 @@
 # ROWCOL: rows = {{.*}} # Tensor[(256, 2048), "{{[^"]+}}"{{(?:, "[^"]+")?}}]{{$}}
 # ROWCOL: cols = {{.*}} # Tensor[{{.*}}, ((1024, 512), (2048, 1)){{(?:, "[^"]+")?}}]{{$}}
 # ROWCOL: dynamic = {{.*}} # Tensor[(256, 2048), "{{[^"]+}}"{{(?:, "[^"]+")?}}]{{$}}
-# SPLIT: {{^}}VerifyError: {{.*}}Slice narrows axis 0, which mesh axis 0 splits{{.*}}Slice before placing, or reshard to a layout that leaves axis 0 whole
-# NARROW: {{^}}VerifyError: {{.*}}Slice narrows axis 0
+# SPLIT: {{^}}IRError: {{.*}}Slice narrows axis 0, which mesh axis 0 splits{{.*}}Slice before placing, or reshard to a layout that leaves axis 0 whole
+# NARROW: {{^}}IRError: {{.*}}Slice narrows axis 0
 
 from __future__ import annotations
 

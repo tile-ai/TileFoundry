@@ -1,6 +1,6 @@
 # RUN: not as_script %s:ConvStridedGrouped 2>&1 | filecheck %s
 
-# CHECK: VerifyError:
+# CHECK: IRError:
 # CHECK: stride (2,2) is outside the decoded convolution forms
 
 from tilefoundry.dsl import *

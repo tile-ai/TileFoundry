@@ -26,7 +26,7 @@ def test_loop_cannot_yield_more_values_than_parameters():
         step=1,
     )
 
-    with pytest.raises(expr.VerifyError, match="LoopRegion yields 5 values but has 4 params"):
+    with pytest.raises(expr.IRError, match="LoopRegion yields 5 values but has 4 params"):
         typeinfer.inference_type(region)
 
 
@@ -35,5 +35,5 @@ def test_hir_body_rejects_nested_statement() -> None:
     body = expr.Tuple((core.Return(),), type=result)
     fn = core.Function.from_parts(name="broken", params=(), body=body, return_type=result)
 
-    with pytest.raises(expr.VerifyError, match="expected an Expr, got Stmt node Return"):
+    with pytest.raises(expr.IRError, match="expected an Expr, got Stmt node Return"):
         typeinfer.inference_type(fn)

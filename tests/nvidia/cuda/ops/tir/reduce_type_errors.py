@@ -9,22 +9,22 @@
 # RUN: roundtrip %s:WorkspaceHoldsSlotPerWarpSplitAxis10
 # RUN: not as_script %s:WorkspaceHoldsSlotPerWarpWorkspaceNotATensor0 2>&1 | filecheck %s --check-prefix=REFUSED8
 
-# MESH: {{^}}VerifyError: T.reduce
+# MESH: {{^}}IRError: T.reduce
 # MESH: does not match *mesh_shape
 
-# REFUSED0: {{^}}VerifyError:
+# REFUSED0: {{^}}IRError:
 # REFUSED0: {{could not satisfy src_dtype in [{]f32, f16, bf16[}]}}
-# REFUSED1: {{^}}VerifyError:
+# REFUSED1: {{^}}IRError:
 # REFUSED1: {{does not match Layout\(\(\*_\,\), \(\*_\,\)\)}}
-# REFUSED2: {{^}}VerifyError:
+# REFUSED2: {{^}}IRError:
 # REFUSED2: {{workspace \(2,\) must be rank-1 with at least 4 slots}}
-# REFUSED3: {{^}}VerifyError:
+# REFUSED3: {{^}}IRError:
 # REFUSED3: {{workspace \(2, 2\) must be rank-1}}
-# REFUSED4: {{^}}VerifyError:
+# REFUSED4: {{^}}IRError:
 # REFUSED4: {{workspace: rmem does not match smem}}
-# REFUSED5: {{^}}VerifyError:
+# REFUSED5: {{^}}IRError:
 # REFUSED5: {{src: Tuple\[\(\)\] does not match Tensor\(dtype=src_dtype}}
-# REFUSED8: {{^}}VerifyError:
+# REFUSED8: {{^}}IRError:
 # REFUSED8: {{workspace: Tuple\[\(\)\] does not match Tensor\(storage=smem}}
 
 from __future__ import annotations
