@@ -41,20 +41,16 @@ def check_return_dims(fn, return_type, inputs, ctx):
 def check_signature_dims(fn, ctx):
     """Check consistency and specialization bounds; return the input envelope.
 
-    An instantiated implementation retains its range as provenance. Its bound
-    dimension can have disappeared from the current signature.
+    An instantiated implementation retains its range as provenance. The
+    original signature already checked the range for a bound dimension.
     """
     inputs = input_dims(fn, ctx)
     check_return_dims(fn, fn.return_type, inputs, ctx)
-    origin = valuation.origin_of(fn)
     bound = dict(valuation.bound_dims_of(fn) or ())
-    declared = input_dims(origin, ctx) if origin is not None and bound and fn.specializations else {}
     for pat in fn.specializations:
-        if not isinstance(pat, pattern.Range):
+        if not isinstance(pat, pattern.Range) or pat.dim_var in bound:
             continue
         envelope = inputs.get(pat.dim_var)
-        if envelope is None and pat.dim_var in bound:
-            envelope = declared.get(pat.dim_var)
         if envelope is None:
             ctx.error(
                 fn,

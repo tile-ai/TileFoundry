@@ -321,7 +321,7 @@ class ConvertHIRToTIR(ModulePass):
     projection implementation with lowering. It infers `repeat`, `order`,
     local issue shapes and `bind`. Type inference and candidates additionally
     call `check_call` to check the declared execution mesh, operand reachability,
-    projected atom patterns, `between` relations and registered leaf verifiers.
+    projected atom patterns, `between` relations and registered type rules.
     Lowering only consumes the projection; it does not repeat admission checks.
     An unscheduled HIR operation MUST have exactly one registered candidate;
     its operand hook supplies any explicit source view (including Transpose).

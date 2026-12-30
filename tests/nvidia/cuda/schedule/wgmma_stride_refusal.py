@@ -3,7 +3,7 @@
 # ROW: lhs:{{.*}}a_stride_00
 # LEADING: lhs:{{.*}}a_stride_11
 
-"""The WGMMA verifier names the stride that violates its shared A layout."""
+"""The WGMMA type rule names the stride that violates its shared A layout."""
 
 from tilefoundry.dsl import *
 from tilefoundry_nvidia import cuda
