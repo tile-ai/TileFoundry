@@ -4974,27 +4974,24 @@ class LaunchPattern(ElementPattern):
 def carry_statement_names(node: object, context: MatchContext) -> tuple[str, ...]:
     """Names a statement binds that the loop carries rather than the loop itself.
 
-    An assignment states its own; a `with` states what its body binds,
-    because a region delimits who runs the work and not who owns the value.
-    Every other statement binds nothing the loop carries.
+    An assignment states its own, annotated or not; a `with` states what its
+    body assigns, because a region delimits who runs the work and not who owns
+    the value. Every other statement binds nothing the loop carries.
     """
+    if isinstance(node, ast.AnnAssign):
+        return carry_target_names(node, context)
     if not isinstance(node, ast.With):
         return ()
     found: list[str] = []
     for child in ast.walk(node):
-        if not isinstance(child, ast.Assign):
-            continue
-        target = child.targets[0]
-        targets = target.elts if isinstance(target, ast.Tuple) else (target,)
-        found.extend(
-            item.id for item in targets if isinstance(item, ast.Name) and item.id not in found
-        )
+        if isinstance(child, (ast.Assign, ast.AnnAssign)):
+            found.extend(name for name in carry_target_names(child, context) if name not in found)
     return tuple(found)
 
 
 def carry_target_names(node: object, context: MatchContext) -> tuple[str, ...]:
-    assert isinstance(node, ast.Assign)
-    target = node.targets[0]
+    assert isinstance(node, (ast.Assign, ast.AnnAssign))
+    target = node.targets[0] if isinstance(node, ast.Assign) else node.target
     targets = target.elts if isinstance(target, ast.Tuple) else (target,)
     return tuple(item.id for item in targets if isinstance(item, ast.Name))
 

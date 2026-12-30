@@ -382,7 +382,7 @@ multiply by `step`.
   statically recoverable from the node alone.
 
 **Carry-out semantics.** The parser populates the carry chain when an HIR
-grid-loop body contains an `ast.Assign` whose single
+grid-loop body contains an `ast.Assign` or `ast.AnnAssign` whose single
 `Name` target binds an outer-scope name:
 
 - the carried name becomes a phi `Var` in `params`,
