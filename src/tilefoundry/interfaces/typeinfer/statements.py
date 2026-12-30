@@ -25,10 +25,12 @@ def is_selection(value):
 
 
 def require_variable(value, type_, ctx):
-    structured = isinstance(type_, types.TupleType) or (
-        isinstance(type_, types.TensorType) and type_.shape
+    needs_binding = (
+        isinstance(type_, (types.TupleType, types.ObjectType))
+        or (isinstance(type_, types.TensorType) and type_.shape)
+        or (isinstance(value, expr.Call) and getattr(value.target, "result_rule", None) == "view")
     )
-    if structured and not isinstance(value, (expr.Var, expr.Constant)):
+    if needs_binding and not isinstance(value, (expr.Var, expr.Constant)):
         ctx.error(value, "bind this value with a LetStmt and use its Var")
 
 
@@ -173,8 +175,7 @@ class StatementInference(core.StmtVisitor[None]):
         op = stmt.callable
         rule = (
             registry.get(type(op), None)
-            if isinstance(op, expr.Op) and stmt.args and isinstance(stmt.args[0], core.FunctionRef)
-            and expr.schema_of(type(op)) is None
+            if isinstance(op, expr.Op) and expr.schema_of(type(op)) is None
             else None
         )
         for arg in stmt.args[1:] if rule is not None else stmt.args:
@@ -182,7 +183,8 @@ class StatementInference(core.StmtVisitor[None]):
         if isinstance(op, core.FunctionRef):
             self.call_function(stmt, inner)
         elif rule is not None:
-            rule(stmt, inner)
+            if rule(stmt, inner).type != types.TupleType.Void:
+                inner.error(stmt, "a statement invocation must return Void")
         elif isinstance(op, expr.Op):
             services.verify_call(op, stmt.args, inner.mesh_scope, ctx=inner)
         else:
@@ -229,11 +231,12 @@ def infer_prim_function(fn: core.PrimFunction, ctx: valuation.Context | None = N
     """Infer one primitive function body with its own scope and parameter types."""
     for param in fn.params:
         require_layouts(param, param.type)
+    function_target = fn.target if fn.target is not None or ctx is None else ctx.target
     inner = TypeInferContext(
         module=None if ctx is None else ctx.module,
         function=fn,
         owner=fn.body,
-        target=fn.target if ctx is None else ctx.target,
+        target=function_target,
         topologies=None if ctx is None else ctx.topologies,
         memo={id(param): (param, param.type) for param in fn.params},
     )

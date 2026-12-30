@@ -40,6 +40,8 @@ def _(stmt, ctx) -> types.TupleType:
     """Check the CPU launch ABI and the signature of a resolved device callee."""
     if not isinstance(ctx.function.target, cpu.Target):
         ctx.error(stmt, f"Launch in {ctx.function.name!r}: a launch must be in a CPU function")
+    if not stmt.args or not isinstance(stmt.args[0], core.FunctionRef):
+        ctx.error(stmt, "Launch: args[0] must be a FunctionRef callee")
     ref = stmt.args[0]
     label = f"Launch of {ref.qualified_name!r}"
     if None in ref.path:

@@ -51,3 +51,14 @@ def test_launch_extent_rejects_external_shapeof() -> None:
     entry = _launch_entry_with_grid_x(bad)
     with pytest.raises(expr.VerifyError, match="y_external is used outside the scope that binds it"):
         verifier.verify_prim_function(entry)
+
+
+@pytest.mark.parametrize("with_operand", (False, True))
+def test_launch_requires_a_function_reference(with_operand) -> None:
+    var = expr.Var(type=types.TensorType.from_scalar(DType.i64), name="callee")
+    args = (var,) if with_operand else ()
+    stmt = core.Evaluate(tir.launch.Launch(), args)
+    fn = core.PrimFunction("host", (var,), core.Sequential((stmt,)), target=cpu.Target())
+
+    with pytest.raises(expr.VerifyError, match=r"args\[0\] must be a FunctionRef callee"):
+        verifier.verify_prim_function(fn)

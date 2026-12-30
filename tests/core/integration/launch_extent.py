@@ -4,10 +4,12 @@
 # RUN: roundtrip %s:AuthoredExtent
 # RUN: not as_script %s:BoolAxis 2>&1 | filecheck %s --check-prefix=BOOL
 # RUN: not as_script %s:OutOfRangeAxis 2>&1 | filecheck %s --check-prefix=AXIS
+# RUN: not as_script %s:InlineTensorMap 2>&1 | filecheck %s --check-prefix=MAP
 # RAW: launch extent references dimension variable 'S', which is not a bare axis of any forwarded tensor argument
 # EXTERNAL: ParseError: Var has no attribute 'shape'
 # BOOL: ShapeOf.axis must be a non-negative int, got True
 # AXIS: ShapeOf axis 9 is out of range for 'a'
+# MAP: VerifyError: {{.*}}bind this value with a LetStmt and use its Var
 
 from tilefoundry.dsl import *
 from tilefoundry.target import cpu
@@ -83,3 +85,17 @@ class OutOfRangeAxis:
     @prim_func(target=cpu.Target())
     def host(a: Tensor[(N, 4), "f32"]):
         launch(dev, a, grid=(shape_of(a, axis=9), 1, 1), block=(32, 1, 1))
+
+
+@module(entry="host", target=CUDA, topologies=(Topology("thread", 32),))
+class InlineTensorMap:
+    @prim_func(target=CUDA)
+    def dev(a: Tensor[(64, 32), "f32"], map_: Object["cuda.tensor_map"]):
+        pass
+
+    @prim_func(target=cpu.Target())
+    def host(a: Tensor[(64, 32), "f32"]):
+        launch(
+            dev, a, T.cuda.tensor_map(a, layout=((64, 32), (32, 1)), box=(8, 8)),
+            grid=(1, 1, 1), block=(32, 1, 1),
+        )

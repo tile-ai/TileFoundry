@@ -14,6 +14,8 @@ from tilefoundry.ir.types import int_tuple, layout_algebra
 
 @expr.register_op(dialect='tf', category='tensor')
 class Slice(expr.Op):
+    result_rule = "view"
+
     x = expr.ParamDef(kind="input", pattern=pattern.is_ranked_tensor())
     starts = expr.ParamDef(kind="input")
     sizes = expr.ParamDef(kind="attribute", annotation=tuple)

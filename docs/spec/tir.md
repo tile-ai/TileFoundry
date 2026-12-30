@@ -227,8 +227,8 @@ resolved and an `Evaluate(FunctionRef)` is rejected):
   whose storage is other than `umat`.
 - **`Allocate` typing**. `Allocate.var.type` MUST be a `TensorType` with
   concrete storage other than `umat`.
-- **Bound values**. A rank-one or higher tensor or a tuple MUST be a
-  `Var` or `Constant` when it appears as an `Evaluate` argument, a `Tuple`
+- **Bound values**. A rank-one or higher tensor, a memory view, a tuple, or an
+  opaque object MUST be a `Var` or `Constant` when it appears as an `Evaluate` argument, a `Tuple`
   element, the tuple selected by `TupleGetItem`, or the result of
   `TupleGetItem` used as another Op's argument. Scalar arithmetic may nest.
   Coordinate tuples and pointers may nest in Ops such as `PtrOf`, `TensorView`

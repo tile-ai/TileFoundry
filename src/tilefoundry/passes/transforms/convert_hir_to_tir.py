@@ -291,9 +291,9 @@ class TirScope:
         """Keep the Var that materialized *view* in this scope."""
         self.views[id(view)] = (view, var)
 
-    def remember_coordinate(self, call, var) -> None:
+    def remember_coordinate(self, key, call, var) -> None:
         """Reuse a coordinate already bound in this scope."""
-        self.coordinates[id(call)] = (call, var)
+        self.coordinates[key] = (call, var)
 
     def take(self, start: int) -> tuple:
         """Remove and return this scope's entries from index *start* on."""
@@ -587,14 +587,15 @@ class ScopeCoordinates(core.ExprCloner):
                 continue
             if scope is self.builder.blocks[-1]:
                 return call
-            key = id(call)
+            axis = expr.static_dim_value(call.args[0])
+            key = id(call) if axis is None else (call.target.mesh, axis)
             if key not in scope.coordinates:
                 inferred = typeinfer.inference_type(
                     call, typeinfer.TypeInferContext(target=self.ctx.target, mesh_scope=scope.mesh_scope)
                 )
                 var = expr.Var(self.ctx.names.fresh("coord"), type=inferred)
                 bound = self.builder.bind(var, replace(call, type=inferred), scope=scope)
-                scope.remember_coordinate(call, bound)
+                scope.remember_coordinate(key, call, bound)
             return scope.coordinates[key][1]
         return call
 
