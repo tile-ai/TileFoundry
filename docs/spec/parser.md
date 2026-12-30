@@ -177,9 +177,11 @@ common field type for every possible result.
 mesh-axis             ::= identifier
                           | identifier '[' expression ']'
                           | (identifier | identifier '[' expression ']') '.' identifier
+mesh-coordinate       ::= identifier '.' string-literal
 dim-expr              ::= integer-literal
                           | '-' integer-literal
                           | identifier
+                          | mesh-coordinate
                           | primary '.' identifier
                           | dim-expr ('+' | '-' | '*' | '//' | '%') dim-expr
                           | (identifier | primary '.' identifier) '(' (dim-expr (',' dim-expr)*)?
@@ -265,7 +267,6 @@ type-annotation       ::= tensor
 signature             ::= (name ':' type-annotation (',' name ':' type-annotation)*)?
 return-type           ::= type-annotation
 slice-endpoint-binary ::= index-endpoint dim-op index-endpoint
-mesh-coordinate       ::= identifier '.' string-literal
 index-endpoint        ::= literal
                           | primary
                           | slice-endpoint-binary

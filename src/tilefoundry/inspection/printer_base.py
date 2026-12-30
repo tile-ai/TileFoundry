@@ -726,8 +726,16 @@ class PythonPrinter(core.PrinterBase, expr.Functor[str], types.TypeFunctor[str])
         )
         topologies = f"({topologies}{',' if len(value.topologies) == 1 else ''})"
         written = value.layout
-        if len(value.topologies) == 1 or not isinstance(written, types.ComposedLayout):
+        if len(value.topologies) == 1:
             written = ir_utils.flat_layout(value)
+        elif isinstance(written, types.Layout):
+            flat = ir_utils.flat_layout(value)
+            try:
+                regrouped = types.Mesh(value.topologies, flat).layout
+            except ValueError:
+                regrouped = None
+            if regrouped == written:
+                written = flat
         if isinstance(written, types.Layout) and written.strides == types.compact_row_major(written.shape):
             rendered = self.shape_tuple(written.shape, ctx)
         else:

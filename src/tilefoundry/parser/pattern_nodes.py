@@ -123,6 +123,17 @@ class DimExprPattern(ElementPattern):
                     pattern_id="dim.name",
                 ),
                 BranchPattern(
+                    "dim_coordinate",
+                    ConditionPattern(
+                        "lexical mesh coordinate",
+                        lambda node, context: isinstance(node, ast.Attribute)
+                        and isinstance(node.value, ast.Name)
+                        and isinstance(context.lexical_scope.lookup(node.value.id), runtime.Mesh),
+                        ChildPattern("coordinate", MeshCoordinatePattern(), "expression", "layout_offset"),
+                    ),
+                    pattern_id="dim.coordinate",
+                ),
+                BranchPattern(
                     "dim_reference",
                     AstNodePattern(ast.Attribute),
                     pattern_id="dim.reference",
@@ -197,6 +208,8 @@ class DimExprPattern(ElementPattern):
             return match.captures["value"]
         if match.branch_id == "dim_name":
             return resolve_reference(match.node, context)
+        if match.branch_id == "dim_coordinate":
+            return children["coordinate"]
         if match.branch_id == "dim_reference":
             return resolve_reference(match.node, context)
         if match.branch_id == "dim_binary":
