@@ -293,17 +293,16 @@ register_tir_printer = registry.register_for
 @register_tir_printer(tir.launch.Launch)
 def print_launch(stmt: core.Evaluate, printer: TirPrinter) -> list[str]:
     indent = printer.indent
-    callee, grid = stmt.args[0], stmt.args[1:4]
-    block = stmt.args[4:7]
-    forwarded = stmt.args[7:]
-    options = "".join(
-        f", {param.name}={printer.print(getattr(stmt.callable, param.name), printer.context)}"
+    callee, grid, block, forwarded = stmt.args[0], stmt.args[1:4], stmt.args[4:7], stmt.args[7:]
+    arguments = [printer.visit(argument) for argument in (callee, *forwarded)]
+    for name, extents in (("grid", grid), ("block", block)):
+        arguments.append(f"{name}={printer.visit(expr.Tuple(type=types.TupleType.Void, elements=extents))}")
+    arguments.extend(
+        f"{param.name}={printer.print(getattr(stmt.callable, param.name), printer.context)}"
         for param in expr.collect_param_defs(tir.launch.Launch)
         if getattr(stmt.callable, param.name) != param.default
     )
-    return [
-        f"{indent}launch({printer.visit(callee)}, {printer.join_args(forwarded)}, grid={printer.visit(expr.Tuple(type=grid[0].type, elements=tuple(grid)))}, block={printer.visit(expr.Tuple(type=block[0].type, elements=tuple(block)))}{options})"
-    ]
+    return [f"{indent}launch({', '.join(arguments)})"]
 
 
 @register_tir_printer(core.FunctionRef)

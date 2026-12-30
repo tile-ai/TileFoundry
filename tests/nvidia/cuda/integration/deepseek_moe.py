@@ -1,4 +1,4 @@
-# RUN: as_script %s:deepseek_v4_flash_module | filecheck %s
+# RUN: roundtrip %s:deepseek_v4_flash_module | filecheck %s
 # RUN: dot %s:deepseek_v4_flash_module.moe_experts_core | filecheck %s --check-prefix=BATCH
 # RUN: dot %s:deepseek_v4_flash_module.moe_topk | filecheck %s --check-prefix=TOPK
 

@@ -1,4 +1,5 @@
 # REQUIRES: sm89
+# RUN: roundtrip %s:AsyncStage
 # RUN: execute %s:AsyncStage %s:Reference --writes b
 # RUN: execute %s:AsyncStageAda %s:Reference --writes b
 

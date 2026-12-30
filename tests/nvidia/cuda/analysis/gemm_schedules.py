@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:Gemm_MK_NN64x128x32_w1x132.gemm
 # RUN: tilefoundry analyze %s:Gemm_MK_NN64x128x32_w1x132.gemm %t.analysis1.json --compute-cost --memory --roofline --performance --json
 # RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=CASE0 --match-full-lines
 # RUN: tilefoundry analyze %s:Gemm_MNK_NN128.gemm %t.analysis2.json --compute-cost --memory --roofline --performance --json

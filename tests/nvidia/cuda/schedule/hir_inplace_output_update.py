@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:InplaceOutputUpdate
 # RUN: tilefoundry schedule finalize %s %t.storage.py
 # RUN: not tilefoundry schedule candidates %s:InplaceOutputUpdate %t.candidates2.json --json 2>&1 | filecheck %s --check-prefix=SCHEDULE_CANDIDATES
 # SCHEDULE_CANDIDATES: source has no unscheduled candidate site

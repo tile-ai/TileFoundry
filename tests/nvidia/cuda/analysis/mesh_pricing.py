@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:PlacedWindow.f
 # RUN: tilefoundry analyze %s:PlacedWindow.f %t.analysis1.json --compute-cost --memory --roofline --performance --json
 # RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=CASE0 --match-full-lines
 # RUN: tilefoundry analyze %s:SharedWindow.f %t.analysis2.json --compute-cost --memory --roofline --performance --json

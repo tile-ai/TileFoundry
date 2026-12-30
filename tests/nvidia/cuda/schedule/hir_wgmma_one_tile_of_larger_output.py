@@ -16,7 +16,7 @@
 
 # RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=SCHEDULE --match-full-lines
 # RUN: tilefoundry schedule finalize %s:WGMMA_ONE_TILE_OF_LARGER_OUTPUT %t.lowered.py
-# RUN: verify %t.lowered.py
+# RUN: roundtrip %t.lowered.py
 # RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
 
 # LAUNCH: launch(gemm,

@@ -1,13 +1,13 @@
-# RUN: not verify %s:DifferentOperandMeshes 2>&1 | filecheck %s --check-prefix=MESH
-# RUN: not verify %s:ReduceRefusesNonfloatDtype0 2>&1 | filecheck %s --check-prefix=REFUSED0
-# RUN: not verify %s:ReduceRefusesSwizzledSource0 2>&1 | filecheck %s --check-prefix=REFUSED1
-# RUN: not verify %s:WorkspaceHoldsSlotPerWarpFewerSlotsThanWarps0 2>&1 | filecheck %s --check-prefix=REFUSED2
-# RUN: not verify %s:WorkspaceHoldsSlotPerWarpNotRankOne0 2>&1 | filecheck %s --check-prefix=REFUSED3
-# RUN: not verify %s:WorkspaceHoldsSlotPerWarpOutsideSharedMemory0 2>&1 | filecheck %s --check-prefix=REFUSED4
-# RUN: not verify %s:WorkspaceHoldsSlotPerWarpSourceNotATensor0 2>&1 | filecheck %s --check-prefix=REFUSED5
-# RUN: verify %s:WorkspaceHoldsSlotPerWarpSplitAxis0WiderWorkspace0
-# RUN: verify %s:WorkspaceHoldsSlotPerWarpSplitAxis10
-# RUN: not verify %s:WorkspaceHoldsSlotPerWarpWorkspaceNotATensor0 2>&1 | filecheck %s --check-prefix=REFUSED8
+# RUN: not as_script %s:DifferentOperandMeshes 2>&1 | filecheck %s --check-prefix=MESH
+# RUN: not as_script %s:ReduceRefusesNonfloatDtype0 2>&1 | filecheck %s --check-prefix=REFUSED0
+# RUN: not as_script %s:ReduceRefusesSwizzledSource0 2>&1 | filecheck %s --check-prefix=REFUSED1
+# RUN: not as_script %s:WorkspaceHoldsSlotPerWarpFewerSlotsThanWarps0 2>&1 | filecheck %s --check-prefix=REFUSED2
+# RUN: not as_script %s:WorkspaceHoldsSlotPerWarpNotRankOne0 2>&1 | filecheck %s --check-prefix=REFUSED3
+# RUN: not as_script %s:WorkspaceHoldsSlotPerWarpOutsideSharedMemory0 2>&1 | filecheck %s --check-prefix=REFUSED4
+# RUN: not as_script %s:WorkspaceHoldsSlotPerWarpSourceNotATensor0 2>&1 | filecheck %s --check-prefix=REFUSED5
+# RUN: roundtrip %s:WorkspaceHoldsSlotPerWarpSplitAxis0WiderWorkspace0
+# RUN: roundtrip %s:WorkspaceHoldsSlotPerWarpSplitAxis10
+# RUN: not as_script %s:WorkspaceHoldsSlotPerWarpWorkspaceNotATensor0 2>&1 | filecheck %s --check-prefix=REFUSED8
 
 # MESH: {{^}}VerifyError: T.reduce
 # MESH: does not match *mesh_shape

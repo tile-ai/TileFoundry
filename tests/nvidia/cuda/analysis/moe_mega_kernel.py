@@ -5,6 +5,7 @@
 # BRANCH: with cta[120:] as [[S:[a-z_0-9]+]]:
 # BRANCH: placed = tf.square(local)  # Tensor[(120, 64), "f32", (12 @ [[S]].tile, 10, 64)]
 
+# RUN: roundtrip %s:MoEMegaKernel.experts
 # RUN: tilefoundry analyze %s:MoEMegaKernel.experts %t.analysis1.json --compute-cost --memory --roofline --performance --json
 # RUN: json_facts %t.analysis1.json --key /source | filecheck %s --check-prefix=BRANCH
 # RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=CASE0 --match-full-lines

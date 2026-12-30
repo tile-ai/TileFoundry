@@ -5,7 +5,7 @@
 # RUN: json_facts %t.memory.json | filecheck %s --check-prefix=SCHEDULE --match-full-lines
 # SCHEDULE-NOT: $.functions[0].function_records.memory.peaks[{{[0-9]+}}].memory_level = "smem"
 
-# RUN: verify %t.lowered.py
+# RUN: roundtrip %t.lowered.py
 # RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
 
 """Give a carry initialized from a function parameter its own writable buffer.

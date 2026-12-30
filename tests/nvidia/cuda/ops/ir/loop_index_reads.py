@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:LiteralBounds
 # RUN: tilefoundry analyze %s:LiteralBounds | filecheck %s --check-prefix=PLAIN
 # RUN: tilefoundry analyze %s:PlainCount | filecheck %s --check-prefix=PLAIN
 # RUN: tilefoundry analyze %s:DimVarExtent --dim N=5 | filecheck %s --check-prefix=PLAIN

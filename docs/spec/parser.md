@@ -220,8 +220,17 @@ expression            ::= literal
                           | call
                           | slice
                           | subscript
-composed-layout       ::= (placed-layout | plain-layout | expression) '+' dim-expr
-                          | ((placed-layout | plain-layout | expression) '+' dim-expr |
+mesh-coordinate       ::= identifier '.' string-literal
+tensor-layout-offset  ::= integer-literal
+                          | '-' integer-literal
+                          | identifier
+                          | mesh-coordinate
+                          | primary '.' identifier
+                          | tensor-layout-offset ('+' | '-' | '*' | '//' | '%') tensor-layout-offset
+                          | (identifier | primary '.' identifier) '(' (tensor-layout-offset (','
+                            tensor-layout-offset)*)? ')'
+composed-layout       ::= (placed-layout | plain-layout | expression) '+' tensor-layout-offset
+                          | ((placed-layout | plain-layout | expression) '+' tensor-layout-offset |
                             placed-layout | plain-layout | expression) '|' expression
 shard-layout-operand  ::= '(' layout-dims ',' layout-strides ')'
                           | layout-dims
@@ -265,7 +274,6 @@ type-annotation       ::= tensor
 signature             ::= (name ':' type-annotation (',' name ':' type-annotation)*)?
 return-type           ::= type-annotation
 slice-endpoint-binary ::= index-endpoint dim-op index-endpoint
-mesh-coordinate       ::= identifier '.' string-literal
 index-endpoint        ::= literal
                           | primary
                           | slice-endpoint-binary
@@ -352,6 +360,12 @@ function              ::= 'def' name '(' signature ')' ('->' return-type)? ':' b
 ```
 <!-- parser-grammar:end -->
 
+The mesh-coordinate alternative in `tensor-layout-offset` applies to tensor
+layouts. A mesh coordinate such as `cta.block` is an integer operand in the
+offset, including in arithmetic such as `layout + (cta.block * 8)`. Shape
+dimensions, strides, and offsets in a `Mesh` layout resolve dimension
+expressions without this alternative.
+
 ### 2.2 Rules
 
 <!-- parser-constraints:start -->
@@ -365,7 +379,7 @@ function              ::= 'def' name '(' signature ')' ('->' return-type)? ':' b
 | composed_layout | call_attribute, layout, tensor_optional_slot | ComposedLayoutInnerRule | A composed layout's inner is a Swizzle or LayoutBase. | src/tilefoundry/parser/pattern_nodes.py |
 | composed_layout | call_attribute, layout, tensor_optional_slot | ComposedLayoutOffsetRule | A composed layout has one offset before its inner layout; compound offsets are parenthesized. | src/tilefoundry/parser/pattern_nodes.py |
 | composed_layout | call_attribute, layout, tensor_optional_slot | ComposedLayoutOuterRule | A composed layout's outer is a plain Layout without a shard layout. | src/tilefoundry/parser/pattern_nodes.py |
-| dim_expr | call_attribute, dim_expr, layout, layout_extent, layout_offset, mesh_layout, tensor_dim_expr, tensor_optional_slot, tensor_shape | ShapeDimRule | A shape dimension must be an integer, DimVar, or expression. | src/tilefoundry/parser/ast_pattern.py |
+| dim_expr, tensor_layout_offset | call_attribute, dim_expr, layout, layout_extent, layout_offset, mesh_layout, tensor_dim_expr, tensor_optional_slot, tensor_shape | ShapeDimRule | A shape dimension must be an integer, DimVar, or expression. | src/tilefoundry/parser/ast_pattern.py |
 | dtype | call_attribute, tensor_dtype | CanonicalDTypeRule | A dtype must resolve to a canonical DType. | src/tilefoundry/parser/ast_pattern.py |
 | function | function | FunctionDialectRule | A function kind must agree with the active dialect. | src/tilefoundry/parser/pattern_nodes.py |
 | function | function | FunctionRegistrationRule | A validated function must be registered exactly once in its owning scope. | src/tilefoundry/parser/pattern_nodes.py |

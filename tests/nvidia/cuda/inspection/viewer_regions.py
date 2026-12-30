@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:InstanceCalls
 # RUN: dot %s:InstanceCalls --viewer | filecheck %s --check-prefix=CALLS
 # RUN: dot %s:InstanceCalls | filecheck %s --check-prefix=SIMPLE
 # RUN: dot %s:DimensionNames --viewer | filecheck %s --check-prefix=DIMS

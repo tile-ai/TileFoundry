@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:Pull
 # RUN: execute %s:Pull %s:Swapped --writes out
 # RUN: execute %s:Push %s:Swapped --writes out
 # RUN: execute %s:PullColumns %s:SwappedColumns --writes out

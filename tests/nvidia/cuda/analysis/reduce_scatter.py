@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:ReduceScatter
 # RUN: tilefoundry analyze %s:ReduceScatter %t.analysis1.json --compute-cost --memory --roofline --performance --json
 # RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=CASE0 --match-full-lines
 # RUN: tilefoundry analyze %s:ReduceScatter %t.analysis2.json --compute-cost --memory --roofline --performance --json --topology gpu

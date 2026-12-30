@@ -12,6 +12,7 @@ class RuntimeStart:
                 result = tf.reshard(x[n * 4 : n * 4 + 4], (4,), "rmem")
             return result
 
+# RUN: roundtrip %s:RuntimeStart
 # RUN: not tilefoundry analyze %s %t --memory 2>&1 | filecheck %s
 # CHECK: loop 'n' takes its start from 'start'
 # CHECK-SAME: analysis needs a literal start or a stated value range

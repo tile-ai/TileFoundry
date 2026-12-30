@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:DynWindowOffset
 # RUN: tilefoundry analyze %s:DynWindowOffset %t.analysis1.json --memory --json
 # RUN: not tilefoundry schedule candidates %s:DynWindowOffset %t.candidates1.json --json 2>&1 | filecheck %s --check-prefix=SCHEDULE_CANDIDATES
 # SCHEDULE_CANDIDATES: source has no unscheduled candidate site
@@ -10,7 +11,7 @@
 
 # RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=SCHEDULE --match-full-lines
 # RUN: tilefoundry schedule finalize %s:DynWindowOffset %t.lowered.py
-# RUN: verify %t.lowered.py
+# RUN: roundtrip %t.lowered.py
 
 """Lower arithmetic on a scalar register index through a dynamic slice window."""
 from tilefoundry.dsl import *

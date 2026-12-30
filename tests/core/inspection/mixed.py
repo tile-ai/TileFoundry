@@ -1,4 +1,4 @@
-# RUN: verify %s:Mixed
+# RUN: roundtrip %s:Mixed
 # RUN: roundtrip %s:Mixed | filecheck %s
 
 # CHECK-DAG: @func

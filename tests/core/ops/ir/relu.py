@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:PartialMaxPasses
 # RUN: tilefoundry analyze %s:PartialMaxPasses | filecheck %s --check-prefix=TYPE0
 # RUN: not as_script %s:PartialSumErrors 2>&1 | filecheck %s --check-prefix=ERROR1
 

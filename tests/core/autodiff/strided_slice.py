@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:StridedSlice
 # RUN: not tilefoundry autodiff %s --wrt x 2>&1 | filecheck %s --check-prefix=REFUSED8
 
 # REFUSED8: {{^}}tilefoundry: error: {{.*}}Slice with strides (2, 1) has no autodiff rule

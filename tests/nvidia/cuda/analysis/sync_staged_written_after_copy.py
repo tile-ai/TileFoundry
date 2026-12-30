@@ -1,4 +1,5 @@
 # REQUIRES: sm89
+# RUN: roundtrip %s:ReferenceWrittenAfterCopy
 # RUN: execute %s:WrittenAfterCopy %s:ReferenceWrittenAfterCopy
 # RUN: tilefoundry schedule finalize %s:WrittenAfterCopy %t.finalized1.py
 # RUN: filecheck %s --check-prefix=SYNC8 --strict-whitespace --match-full-lines --input-file %t.finalized1.py

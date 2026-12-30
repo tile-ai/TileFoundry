@@ -1,22 +1,22 @@
-# RUN: verify %s:ExpectTxAcceptsPositiveBytes
-# RUN: not verify %s:ExpectTxRefusesZeroBytes 2>&1 | filecheck %s --check-prefix=REFUSED1
-# RUN: not verify %s:ExpectTxRefusesNegativeBytes 2>&1 | filecheck %s --check-prefix=REFUSED2
-# RUN: verify %s:MbarrierInitAcceptsSharedBarrier
-# RUN: not verify %s:MbarrierInitRefusesZeroCount 2>&1 | filecheck %s --check-prefix=REFUSED4
-# RUN: not verify %s:MbarrierInitRefusesNegativeCount 2>&1 | filecheck %s --check-prefix=REFUSED5
-# RUN: verify %s:MbarrierInvalidateAcceptsSharedBarrier
-# RUN: not verify %s:MbarrierRefusesGmemBarrierArriveExpectTx 2>&1 | filecheck %s --check-prefix=REFUSED7
-# RUN: not verify %s:MbarrierRefusesGmemBarrierInit 2>&1 | filecheck %s --check-prefix=REFUSED8
-# RUN: not verify %s:MbarrierRefusesGmemBarrierInvalidate 2>&1 | filecheck %s --check-prefix=REFUSED9
-# RUN: not verify %s:MbarrierRefusesGmemBarrierWaitParity 2>&1 | filecheck %s --check-prefix=REFUSED10
-# RUN: verify %s:WaitParityAcceptsIntegerZero
-# RUN: verify %s:WaitParityAcceptsIntegerOne
-# RUN: verify %s:WaitParityAcceptsBooleanTrue
-# RUN: verify %s:WaitParityAcceptsSharedBarrier
-# RUN: not verify %s:WaitParityRefusesFloatPhase 2>&1 | filecheck %s --check-prefix=REFUSED15
-# RUN: not verify %s:WaitParityRefusesNegativePhase 2>&1 | filecheck %s --check-prefix=REFUSED16
-# RUN: not verify %s:WaitParityRefusesPhaseTwo 2>&1 | filecheck %s --check-prefix=REFUSED17
-# RUN: not verify %s:WaitParityRefusesIntegerComputedAtRunTime 2>&1 | filecheck %s --check-prefix=REFUSED18
+# RUN: roundtrip %s:ExpectTxAcceptsPositiveBytes
+# RUN: not as_script %s:ExpectTxRefusesZeroBytes 2>&1 | filecheck %s --check-prefix=REFUSED1
+# RUN: not as_script %s:ExpectTxRefusesNegativeBytes 2>&1 | filecheck %s --check-prefix=REFUSED2
+# RUN: roundtrip %s:MbarrierInitAcceptsSharedBarrier
+# RUN: not as_script %s:MbarrierInitRefusesZeroCount 2>&1 | filecheck %s --check-prefix=REFUSED4
+# RUN: not as_script %s:MbarrierInitRefusesNegativeCount 2>&1 | filecheck %s --check-prefix=REFUSED5
+# RUN: roundtrip %s:MbarrierInvalidateAcceptsSharedBarrier
+# RUN: not as_script %s:MbarrierRefusesGmemBarrierArriveExpectTx 2>&1 | filecheck %s --check-prefix=REFUSED7
+# RUN: not as_script %s:MbarrierRefusesGmemBarrierInit 2>&1 | filecheck %s --check-prefix=REFUSED8
+# RUN: not as_script %s:MbarrierRefusesGmemBarrierInvalidate 2>&1 | filecheck %s --check-prefix=REFUSED9
+# RUN: not as_script %s:MbarrierRefusesGmemBarrierWaitParity 2>&1 | filecheck %s --check-prefix=REFUSED10
+# RUN: roundtrip %s:WaitParityAcceptsIntegerZero
+# RUN: roundtrip %s:WaitParityAcceptsIntegerOne
+# RUN: roundtrip %s:WaitParityAcceptsBooleanTrue
+# RUN: roundtrip %s:WaitParityAcceptsSharedBarrier
+# RUN: not as_script %s:WaitParityRefusesFloatPhase 2>&1 | filecheck %s --check-prefix=REFUSED15
+# RUN: not as_script %s:WaitParityRefusesNegativePhase 2>&1 | filecheck %s --check-prefix=REFUSED16
+# RUN: not as_script %s:WaitParityRefusesPhaseTwo 2>&1 | filecheck %s --check-prefix=REFUSED17
+# RUN: not as_script %s:WaitParityRefusesIntegerComputedAtRunTime 2>&1 | filecheck %s --check-prefix=REFUSED18
 
 # REFUSED1: {{^}}VerifyError:
 # REFUSED1: {{tx_bytes: could not satisfy tx_bytes > 0}}

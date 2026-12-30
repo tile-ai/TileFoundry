@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:ScalarBoundsValue
 # RUN: evaluate %s:ScalarBoundsValue %s:ScalarBoundsValueReference --rtol 1e-05 --atol 1e-05
 
 # RUN: tilefoundry analyze %s:PartialMaxPasses | filecheck %s --check-prefix=TYPE0

@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:_Agreeing
 # RUN: tilefoundry analyze %s:_Agreeing %t.json --compute-cost --memory --dim child_topology_extent=132 --json
 # RUN: json_facts %t.json | filecheck %s --match-full-lines
 

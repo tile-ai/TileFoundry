@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:UnstatedWave
 # RUN: not tilefoundry analyze %s --memory 2>&1 | filecheck %s --match-full-lines
 # CHECK-NOT: Traceback
 # CHECK: tilefoundry: error: memory: visitor context is missing cost contexts

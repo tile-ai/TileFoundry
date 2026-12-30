@@ -1,34 +1,26 @@
 # RUN: tilefoundry schedule finalize %s:OneInOneOut %t.case0.py
-# RUN: as_script %t.case0.py > %t.case0.printed.py
-# RUN: diff %t.case0.py %t.case0.printed.py
+# RUN: roundtrip %t.case0.py
 # RUN: image_sha256 %t.case0.py | filecheck %s --check-prefix=CASE0_IMAGE
 # RUN: tilefoundry schedule finalize %s:TwoInOneOut %t.case1.py
-# RUN: as_script %t.case1.py > %t.case1.printed.py
-# RUN: diff %t.case1.py %t.case1.printed.py
+# RUN: roundtrip %t.case1.py
 # RUN: image_sha256 %t.case1.py | filecheck %s --check-prefix=CASE1_IMAGE
 # RUN: tilefoundry schedule finalize %s:ThreeInThreeOut %t.case2.py
-# RUN: as_script %t.case2.py > %t.case2.printed.py
-# RUN: diff %t.case2.py %t.case2.printed.py
+# RUN: roundtrip %t.case2.py
 # RUN: image_sha256 %t.case2.py | filecheck %s --check-prefix=CASE2_IMAGE
 # RUN: tilefoundry schedule finalize %s:FourInOneOut %t.case3.py
-# RUN: as_script %t.case3.py > %t.case3.printed.py
-# RUN: diff %t.case3.py %t.case3.printed.py
+# RUN: roundtrip %t.case3.py
 # RUN: image_sha256 %t.case3.py | filecheck %s --check-prefix=CASE3_IMAGE
 # RUN: tilefoundry schedule finalize %s:SevenBytes %t.case4.py
-# RUN: as_script %t.case4.py > %t.case4.printed.py
-# RUN: diff %t.case4.py %t.case4.printed.py
+# RUN: roundtrip %t.case4.py
 # RUN: image_sha256 %t.case4.py | filecheck %s --check-prefix=CASE4_IMAGE
 # RUN: tilefoundry schedule finalize %s:MissingStore %t.case5.py
-# RUN: as_script %t.case5.py > %t.case5.printed.py
-# RUN: diff %t.case5.py %t.case5.printed.py
+# RUN: roundtrip %t.case5.py
 # RUN: not emit %t.case5.py 2>&1 | filecheck %s --check-prefix=CASE5_REFUSED
 # RUN: tilefoundry schedule finalize %s:EightBytes %t.case6.py
-# RUN: as_script %t.case6.py > %t.case6.printed.py
-# RUN: diff %t.case6.py %t.case6.printed.py
+# RUN: roundtrip %t.case6.py
 # RUN: not emit %t.case6.py 2>&1 | filecheck %s --check-prefix=CASE6_REFUSED
 # RUN: tilefoundry schedule finalize %s:NineBytes %t.case7.py
-# RUN: as_script %t.case7.py > %t.case7.printed.py
-# RUN: diff %t.case7.py %t.case7.printed.py
+# RUN: roundtrip %t.case7.py
 # RUN: not emit %t.case7.py 2>&1 | filecheck %s --check-prefix=CASE7_REFUSED
 
 # CASE0_IMAGE: 8118c1e58a796c30300d0ae7b110add86ba4595f5f75f679813255314a01ab33

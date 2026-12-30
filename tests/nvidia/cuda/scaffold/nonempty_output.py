@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:Root
 # RUN: as_script %s:Root > %t.authored
 # RUN: as_script %s:Root > %t.expected
 # RUN: not tilefoundry scaffold %s:Root . 2>&1 | filecheck %s

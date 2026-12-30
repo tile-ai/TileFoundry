@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:Owner
 # RUN: evaluate %s:Owner %s:Reference
 
 """Two slots referencing one leaf definition use their own weight paths."""

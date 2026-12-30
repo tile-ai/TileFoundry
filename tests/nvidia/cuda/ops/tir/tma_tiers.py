@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:TmaTiers
 # RUN: execute %s:TmaTiers %s:Reference --writes bulk_b,odd_b
 # RUN: execute %s:SecondWarpTiers %s:SecondWarpTiersReference --writes bulk_b,odd_b
 

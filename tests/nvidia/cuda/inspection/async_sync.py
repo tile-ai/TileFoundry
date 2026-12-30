@@ -1,6 +1,5 @@
-# RUN: verify %s:AsyncStage
-# RUN: canonical %s
 # RUN: roundtrip %s:AsyncStage
+# RUN: canonical %s
 
 from __future__ import annotations
 

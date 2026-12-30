@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:SymbolicArange
 # RUN: tilefoundry analyze %s:SymbolicArange --dim arange_n=8 | filecheck %s
 # RUN: evaluate %s:SymbolicArange %s:Reference --dim arange_n=8
 

@@ -26,5 +26,5 @@ class TupleDispatch:
     ) -> Tuple[Tensor[(size,), "f32"], Tensor[(size,), "f32"]]:
         return x, x
 
-# RUN: as_script %s:TupleDispatch | filecheck %s
+# RUN: roundtrip %s:TupleDispatch | filecheck %s
 # CHECK: return (x, x)

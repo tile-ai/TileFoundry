@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:TwoLevelReduce
 # RUN: execute %s:TwoLevelReduce %s:Reference --writes out_two --rtol 1e-5 --atol 1e-6
 
 """A mean reduce on a composed cta x thread mesh, launched one CTA per two rows."""

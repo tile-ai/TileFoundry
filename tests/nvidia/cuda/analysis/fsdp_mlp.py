@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:Training
 # RUN: evaluate %s:Training %s:Reference --rtol 0.00001 --atol 0.000001
 # RUN: evaluate %s:Training.retain_step %s:Reference --rtol 0.00001 --atol 0.000001
 # RUN: tilefoundry analyze %s:Training.release_step %t.analysis1.json --compute-cost --memory --roofline --performance --json

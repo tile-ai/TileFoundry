@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:ParameterDivision
 # RUN: not tilefoundry schedule finalize %s:PaddedReshape %t.lowered.py 2>&1 | filecheck %s
 # CHECK: non-affine address
 # RUN: tilefoundry schedule finalize %s:ParameterDivision %t.parameter.py

@@ -1,7 +1,6 @@
 # RUN: evaluate %s:Program %s:Reference
 # RUN: tilefoundry schedule finalize %s:Program %t.case0.py
-# RUN: as_script %t.case0.py > %t.case0.printed.py
-# RUN: diff %t.case0.py %t.case0.printed.py
+# RUN: roundtrip %t.case0.py
 # RUN: not emit %t.case0.py 2>&1 | filecheck %s --check-prefix=CASE0_REFUSED
 # RUN: filecheck %s --input-file %t.case0.py --check-prefix=CASE0_TIR
 

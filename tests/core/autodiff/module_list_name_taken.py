@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:Stack
 # RUN: not tilefoundry autodiff %s:Stack --wrt x --recompute Stack.layers.1:h 2>&1 | filecheck %s --check-prefix=REFUSED32
 
 # REFUSED32: {{^}}tilefoundry: error: {{.*}}'layers_0' is already a name in 'Stack'

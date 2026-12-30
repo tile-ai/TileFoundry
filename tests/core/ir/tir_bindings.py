@@ -4,15 +4,15 @@
 # RUN: not as_script %s:ExtraAllocationArgument 2>&1 | filecheck %s --check-prefix=ARITY
 # RUN: not as_script %s:WrongAllocationKeyword 2>&1 | filecheck %s --check-prefix=ARITY
 # RUN: not as_script %s:MissingAllocationArgument 2>&1 | filecheck %s --check-prefix=ARITY
-# RUN: not verify %s:AllocateUmat 2>&1 | filecheck %s --check-prefix=UMAT
-# RUN: not verify %s:AliasTensor 2>&1 | filecheck %s --check-prefix=ALIAS
-# RUN: not verify %s:AliasScalar 2>&1 | filecheck %s --check-prefix=ALIAS
-# RUN: not verify %s:ZeroStep 2>&1 | filecheck %s --check-prefix=ZERO
-# RUN: not verify %s:NegativeStep 2>&1 | filecheck %s --check-prefix=NEGATIVE
-# RUN: not verify %s:ReusedVar 2>&1 | filecheck %s --check-prefix=FRESH
-# RUN: not verify %s:WrongLetType 2>&1 | filecheck %s --check-prefix=LET-TYPE
-# RUN: not verify %s:NonTensorAllocation 2>&1 | filecheck %s --check-prefix=ALLOC-TYPE
-# RUN: not verify %s:LeakedViewRecipe 2>&1 | filecheck %s --check-prefix=NON-IR
+# RUN: not as_script %s:AllocateUmat 2>&1 | filecheck %s --check-prefix=UMAT
+# RUN: not as_script %s:AliasTensor 2>&1 | filecheck %s --check-prefix=ALIAS
+# RUN: not as_script %s:AliasScalar 2>&1 | filecheck %s --check-prefix=ALIAS
+# RUN: not as_script %s:ZeroStep 2>&1 | filecheck %s --check-prefix=ZERO
+# RUN: not as_script %s:NegativeStep 2>&1 | filecheck %s --check-prefix=NEGATIVE
+# RUN: not roundtrip %s:ReusedVar 2>&1 | filecheck %s --check-prefix=FRESH
+# RUN: not roundtrip %s:WrongLetType 2>&1 | filecheck %s --check-prefix=LET-TYPE
+# RUN: not roundtrip %s:NonTensorAllocation 2>&1 | filecheck %s --check-prefix=ALLOC-TYPE
+# RUN: not roundtrip %s:LeakedViewRecipe 2>&1 | filecheck %s --check-prefix=NON-IR
 
 # PLACEMENT: {{^}}ParseError: {{.*}}entire right-hand side of an assignment
 # ARITY: {{^}}ParseError: {{.*}}one tensor type argument, positional or tensor_type=

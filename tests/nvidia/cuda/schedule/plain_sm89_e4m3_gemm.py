@@ -10,7 +10,7 @@
 # SCHEDULE_CANDIDATES-DAG: $.lines[2].candidates = []
 # SCHEDULE_CANDIDATES-DAG: $.lines[4].op = "tf.reshard"
 
-# RUN: verify %t.printed.py:SM89_E4M3_GEMM
+# RUN: roundtrip %t.printed.py:SM89_E4M3_GEMM
 
 """An E4M3 GEMM for one sm_89 warp as plain HIR.
 

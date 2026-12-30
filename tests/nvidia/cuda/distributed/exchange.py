@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:Exchange
 # RUN: execute %s:Exchange %s:Reference --writes out,buf,flag --launches 20
 
 """Two cards swap a block four times inside one kernel.

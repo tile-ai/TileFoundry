@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:TmaLoadFromInputCopies
 # RUN: tilefoundry analyze %s:TmaLoadFromInputCopies %t.analysis1.json --memory --json
 # RUN: not tilefoundry schedule candidates %s:TmaLoadFromInputCopies %t.candidates1.json --json 2>&1 | filecheck %s --check-prefix=SCHEDULE_CANDIDATES
 # SCHEDULE_CANDIDATES: source has no unscheduled candidate site

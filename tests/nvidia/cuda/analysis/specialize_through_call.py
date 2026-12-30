@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:Direct.pick
 # RUN: tilefoundry analyze %s:Direct.pick %t.analysis1.json --compute-cost --memory --roofline --performance --json --dim n=128
 # RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=CASE0 --match-full-lines
 # RUN: tilefoundry analyze %s:Direct.run %t.analysis2.json --compute-cost --memory --roofline --performance --json --dim n=128

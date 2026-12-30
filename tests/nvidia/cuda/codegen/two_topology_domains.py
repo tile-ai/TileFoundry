@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:_Parent
 # RUN: execute %s:_Parent %s:Reference --writes o0,o1
 
 """A host that launches two child kernels, each on its own thread topology."""

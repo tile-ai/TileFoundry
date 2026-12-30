@@ -2,8 +2,7 @@
 # RUN: tilefoundry autodiff %s:Pipeline %t.case48.py --wrt x,w0,w1
 # RUN: roundtrip %t.case48.py:PipelineForward
 # RUN: roundtrip %t.case48.py:PipelineBackward
-# RUN: as_script %t.case48.py:PipelineForward %t.case48.py:PipelineBackward > %t.printed
-# RUN: diff %t.case48.py %t.printed
+# RUN: roundtrip %t.case48.py:PipelineForward %t.case48.py:PipelineBackward
 
 """Two pipeline stages, each on one slice of the mesh, joined by a Reshard over the whole mesh."""
 

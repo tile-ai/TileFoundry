@@ -1,6 +1,6 @@
 # RUN: tilefoundry target show apple.m2_pro.ane | filecheck %s --check-prefix=SHOW
 # RUN: tilefoundry target list | filecheck %s --check-prefix=LIST
-# RUN: as_script %s:Default | filecheck %s --check-prefix=PRINTED
+# RUN: roundtrip %s:Default | filecheck %s --check-prefix=PRINTED
 # RUN: roundtrip %s:Default
 # RUN: not as_script %s:Unknown 2>&1 | filecheck %s --check-prefix=UNKNOWN
 # RUN: not tilefoundry analyze %s:TwoEngines --memory 2>&1 | filecheck %s --check-prefix=TWO

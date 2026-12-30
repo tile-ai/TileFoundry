@@ -2,8 +2,7 @@
 # RUN: tilefoundry autodiff %s:Stack %t.case33.py --wrt x,w --recompute Stack.layers.1:h
 # RUN: roundtrip %t.case33.py:StackForward
 # RUN: roundtrip %t.case33.py:StackBackward
-# RUN: as_script %t.case33.py:StackForward %t.case33.py:StackBackward > %t.printed
-# RUN: diff %t.case33.py %t.printed
+# RUN: roundtrip %t.case33.py:StackForward %t.case33.py:StackBackward
 
 # CASE33: slots keys = ["layers_0", "layers_1", "layers_2"]
 # CASE33: slots.layers_0 length = 1

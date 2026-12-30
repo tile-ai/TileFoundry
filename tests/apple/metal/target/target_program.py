@@ -1,5 +1,5 @@
 # RUN: tilefoundry target show apple.m2_pro.gpu | filecheck %s --check-prefix=SHOW
-# RUN: as_script %s:Default | filecheck %s --check-prefix=PRINTED
+# RUN: roundtrip %s:Default | filecheck %s --check-prefix=PRINTED
 # RUN: roundtrip %s:Default
 # RUN: not as_script %s:Unknown 2>&1 | filecheck %s --check-prefix=UNKNOWN
 

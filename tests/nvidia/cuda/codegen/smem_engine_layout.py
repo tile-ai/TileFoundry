@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:Engines
 # RUN: emit %s:Engines | filecheck %s
 # RUN: emit %s:SymbolicRows | filecheck %s --check-prefix=SYMBOLIC
 # RUN: not emit %s:OtherBlocks 2>&1 | filecheck %s --check-prefix=UNDIVIDABLE

@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:AddScalar
 # RUN: evaluate %s:AddScalar %s:AddScalarReference
 # RUN: evaluate %s:CallerCallee %s:CallerCalleeReference
 # RUN: evaluate %s:CarrySum %s:CarrySumReference

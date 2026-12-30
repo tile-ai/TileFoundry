@@ -1,8 +1,7 @@
 # RUN: tilefoundry analyze %s:FsdpGqaLoop %t.analysis1.json --compute-cost --memory --roofline --performance --json
 # RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=CASE0 --match-full-lines
 # RUN: tilefoundry autodiff %s:FsdpGqaLoop %t.py --wrt x,wq,wk,wv,wo
-# RUN: as_script %t.py:FsdpGqaLoopForward %t.py:FsdpGqaLoopBackward > %t.reprinted.py
-# RUN: diff %t.py %t.reprinted.py
+# RUN: roundtrip %t.py:FsdpGqaLoopForward %t.py:FsdpGqaLoopBackward
 # RUN: gradients %s:FsdpGqaLoop %t.py:FsdpGqaLoopForward %t.py:FsdpGqaLoopBackward --wrt x,wq,wk,wv,wo --rtol 0.0001 --atol 0.00001
 # RUN: roundtrip %t.py:FsdpGqaLoopForward
 # RUN: tilefoundry analyze %t.py:FsdpGqaLoopForward %t.analysis2.json --compute-cost --memory --roofline --performance --json

@@ -1,4 +1,3 @@
-# RUN: verify %s:SymbolicMeshParameter
 # RUN: roundtrip %s:SymbolicMeshParameter
 
 

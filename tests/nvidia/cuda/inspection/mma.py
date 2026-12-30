@@ -1,6 +1,5 @@
-# RUN: verify %s:MmHandwritten
-# RUN: canonical %s
 # RUN: roundtrip %s:MmHandwritten
+# RUN: canonical %s
 
 from __future__ import annotations
 

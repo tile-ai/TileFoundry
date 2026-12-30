@@ -2,8 +2,7 @@
 # RUN: tilefoundry autodiff %s:SliceConcat %t.case58.py --wrt x,y
 # RUN: roundtrip %t.case58.py:SliceConcatForward
 # RUN: roundtrip %t.case58.py:SliceConcatBackward
-# RUN: as_script %t.case58.py:SliceConcatForward %t.case58.py:SliceConcatBackward > %t.printed
-# RUN: diff %t.case58.py %t.printed
+# RUN: roundtrip %t.case58.py:SliceConcatForward %t.case58.py:SliceConcatBackward
 
 """A window of the input, and a concatenation of two pieces."""
 

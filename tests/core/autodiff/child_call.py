@@ -5,31 +5,26 @@
 # RUN: tilefoundry autodiff %s:ChildCall %t.case5.py --wrt x,w1,w2
 # RUN: roundtrip %t.case5.py:ChildCallForward
 # RUN: roundtrip %t.case5.py:ChildCallBackward
-# RUN: as_script %t.case5.py:ChildCallForward %t.case5.py:ChildCallBackward > %t.printed
-# RUN: diff %t.case5.py %t.printed
+# RUN: roundtrip %t.case5.py:ChildCallForward %t.case5.py:ChildCallBackward > %t.printed
 # RUN: gradients %s:ChildCall --wrt x,w1,w2 --recompute ChildCall.first:h,ChildCall.rest.1:h --details | filecheck %s --check-prefix=CASE6 --match-full-lines
 # RUN: tilefoundry autodiff %s:ChildCall %t.case6.py --wrt x,w1,w2 --recompute ChildCall.first:h --recompute ChildCall.rest.1:h
 # RUN: roundtrip %t.case6.py:ChildCallForward
 # RUN: roundtrip %t.case6.py:ChildCallBackward
-# RUN: as_script %t.case6.py:ChildCallForward %t.case6.py:ChildCallBackward > %t.printed
-# RUN: diff %t.case6.py %t.printed
+# RUN: roundtrip %t.case6.py:ChildCallForward %t.case6.py:ChildCallBackward > %t.printed
 # RUN: gradients %s:ChildCall --wrt x,w1,w2 --recompute ChildCall.first --details | filecheck %s --check-prefix=CASE7 --match-full-lines
 # RUN: tilefoundry autodiff %s:ChildCall %t.case7.py --wrt x,w1,w2 --recompute ChildCall.first
 # RUN: roundtrip %t.case7.py:ChildCallForward
 # RUN: roundtrip %t.case7.py:ChildCallBackward
-# RUN: as_script %t.case7.py:ChildCallForward %t.case7.py:ChildCallBackward > %t.printed
-# RUN: diff %t.case7.py %t.printed
+# RUN: roundtrip %t.case7.py:ChildCallForward %t.case7.py:ChildCallBackward > %t.printed
 # RUN: gradients %s:ChildCall --wrt x,w1,w2 --recompute ChildCall.rest.1:h --details | filecheck %s --check-prefix=CASE8 --match-full-lines
 # RUN: roundtrip %t.cli.py:ChildCallForward
 # RUN: roundtrip %t.cli.py:ChildCallBackward
-# RUN: as_script %t.cli.py:ChildCallForward %t.cli.py:ChildCallBackward > %t.printed
-# RUN: diff %t.cli.py %t.printed
+# RUN: roundtrip %t.cli.py:ChildCallForward %t.cli.py:ChildCallBackward > %t.printed
 # RUN: gradients %s:ChildCall --wrt x,w1,w2 --recompute Layer,ChildCall.rest.0:None --details | filecheck %s --check-prefix=CASE9 --match-full-lines
 # RUN: tilefoundry autodiff %s:ChildCall %t.case9.py --wrt x,w1,w2 --recompute Layer --recompute ChildCall.rest.0:None
 # RUN: roundtrip %t.case9.py:ChildCallForward
 # RUN: roundtrip %t.case9.py:ChildCallBackward
-# RUN: as_script %t.case9.py:ChildCallForward %t.case9.py:ChildCallBackward > %t.printed
-# RUN: diff %t.case9.py %t.printed
+# RUN: roundtrip %t.case9.py:ChildCallForward %t.case9.py:ChildCallBackward
 # RUN: not tilefoundry autodiff %s:ChildCall --wrt x --recompute ChildCall.nope.0 2>&1 | filecheck %s --check-prefix=REFUSED19
 # RUN: not tilefoundry autodiff %s:ChildCall --wrt x --recompute ChildCall.rest.5 2>&1 | filecheck %s --check-prefix=REFUSED20
 # RUN: not tilefoundry autodiff %s:ChildCall --wrt x --recompute ChildCall.rest 2>&1 | filecheck %s --check-prefix=REFUSED21

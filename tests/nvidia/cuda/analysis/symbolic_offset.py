@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:_LiteralStoreOffset
 # RUN: tilefoundry analyze %s:_LiteralStoreOffset %t.lit.json --compute-cost --roofline --performance --json --dim seq_len=8192
 # RUN: json_facts %t.lit.json | filecheck %s --check-prefix=LITERAL --match-full-lines
 # RUN: tilefoundry analyze %s:_SymbolicStoreOffset %t.sym.json --compute-cost --roofline --performance --json --dim seq_len=8192

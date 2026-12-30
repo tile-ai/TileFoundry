@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:Model
 # RUN: tilefoundry analyze %s:Model --compute-cost --json > %t.json
 # RUN: json_facts %t.json --key /target | filecheck %s --match-full-lines
 

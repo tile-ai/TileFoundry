@@ -1,4 +1,4 @@
-# RUN: verify %s:NanValue
+# RUN: roundtrip %s:NanValue
 # RUN: roundtrip %s:NanValue | filecheck %s
 
 # CHECK-DAG: math.nan

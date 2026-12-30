@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:NoRule
 # RUN: not tilefoundry autodiff %s --wrt x 2>&1 | filecheck %s --check-prefix=REFUSED4
 
 # REFUSED4: {{^}}tilefoundry: error: {{.*}}Tanh has no autodiff rule

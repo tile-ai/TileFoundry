@@ -1,5 +1,6 @@
+# RUN: roundtrip %s:Window
 # RUN: roundtrip %s --prepare lower > %t.lowered.py
-# RUN: verify %t.lowered.py
+# RUN: roundtrip %t.lowered.py
 # RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LOWER --match-full-lines
 
 # LOWER: {{ *}}T.ptr_of({{.*}}[{{[^:]*[+*%-][^:]*}}:{{[^,]*}}, 0:0 + 1]), layout=(8, 8), shape=(8, 8)

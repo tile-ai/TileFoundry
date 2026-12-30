@@ -2,8 +2,7 @@
 # RUN: tilefoundry autodiff %s:CastFullLike %t.case4.py --wrt x
 # RUN: roundtrip %t.case4.py:CastFullLikeForward
 # RUN: roundtrip %t.case4.py:CastFullLikeBackward
-# RUN: as_script %t.case4.py:CastFullLikeForward %t.case4.py:CastFullLikeBackward > %t.printed
-# RUN: diff %t.case4.py %t.printed
+# RUN: roundtrip %t.case4.py:CastFullLikeForward %t.case4.py:CastFullLikeBackward
 
 """A cast to f16 and back, and a constant shaped like the input."""
 

@@ -1,9 +1,9 @@
-# RUN: not verify %s:ExpectTx 2>&1 | filecheck %s --check-prefix=EXPECT
-# RUN: not verify %s:WaitParity 2>&1 | filecheck %s --check-prefix=WAIT
-# RUN: not verify %s:Bulk 2>&1 | filecheck %s --check-prefix=BULK
+# RUN: not as_script %s:ExpectTx 2>&1 | filecheck %s --check-prefix=EXPECT
+# RUN: not as_script %s:WaitParity 2>&1 | filecheck %s --check-prefix=WAIT
+# RUN: not as_script %s:Bulk 2>&1 | filecheck %s --check-prefix=BULK
 # EXPECT: needs mbarrier.expect_tx, which nvidia.rtx_6000_ada does not list
 # WAIT: needs mbarrier.try_wait, which nvidia.rtx_6000_ada does not list
-# RUN: not verify %s:SelectedWgmma 2>&1 | filecheck %s --check-prefix=WGMMA
+# RUN: not as_script %s:SelectedWgmma 2>&1 | filecheck %s --check-prefix=WGMMA
 # RUN: not tilefoundry schedule finalize %s:OpenWgmma %t.finalized.py 2>&1 | filecheck %s --check-prefix=WGMMA
 # WGMMA: needs wgmma.mma_async, which nvidia.rtx_6000_ada does not list
 # BULK: needs cp.async.bulk, which nvidia.rtx_6000_ada does not list

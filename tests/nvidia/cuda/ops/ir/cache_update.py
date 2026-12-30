@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:VaryingNewMakesAPlainCacheVarying
 # RUN: tilefoundry analyze %s:VaryingNewMakesAPlainCacheVarying | filecheck %s --check-prefix=TYPE0
 
 

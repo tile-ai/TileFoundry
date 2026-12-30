@@ -6,11 +6,12 @@ See [passes §7.1](targets/nvidia/tilefoundry_nvidia/cuda/docs/spec/passes.md#71
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
-from math import prod
+from math import isnan, nan, prod
 from types import MappingProxyType
 
 from tilefoundry import services, target
-from tilefoundry.interfaces import schedule, typeinfer, valuation
+from tilefoundry import utils as tf_utils
+from tilefoundry.interfaces import evaluator, schedule, typeinfer, valuation
 from tilefoundry.ir import core, dim, expr, hir, tir, types, utils
 from tilefoundry.ir.tir import memory
 from tilefoundry.passes import transforms
@@ -356,10 +357,22 @@ class CudaLowering(transforms.Lowering):
 
     def fill(self, call: expr.Call, ctx) -> expr.Expr:
         """Declare *call*'s result and fill it with the call's value, else zero."""
+        dtype = call.type.dtype
+        number = 0.0
+        if isinstance(call.target, hir.tensor.FullLike):
+            value = call.target.value
+            try:
+                number = tf_utils.torch.full(
+                    (), float(value), dtype=evaluator.to_torch_dtype(dtype), device="cpu"
+                ).item()
+            except (evaluator.EvalError, OverflowError, RuntimeError, TypeError, ValueError) as error:
+                raise transforms.LoweringError(
+                    f"FullLike value {value!r} cannot be converted to {dtype.name}"
+                ) from error
+            if isinstance(number, float) and isnan(number):
+                number = nan
+        scalar = expr.Constant(number, type=types.TensorType.from_scalar(dtype))
         result = ctx.result(call)
-        scalar = expr.Constant(
-            getattr(call.target, "value", 0.0), type=types.TensorType.from_scalar(call.type.dtype)
-        )
         self.emit_steps(call, None, ctx)
         ctx.builder.transfer(scalar, result, op=memory.Fill(), ctx=ctx)
         return result

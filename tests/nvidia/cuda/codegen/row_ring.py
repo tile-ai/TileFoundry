@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:RowRing
 # RUN: emit %s:RowRing | filecheck %s --check-prefix=INDEX
 # RUN: execute %s:RowRing %s:Reference --writes out
 

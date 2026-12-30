@@ -24,7 +24,7 @@
 # STORAGE:    def gemm_host(
 
 # RUN: roundtrip %s --prepare lower > %t.lowered.py
-# RUN: verify %t.lowered.py
+# RUN: roundtrip %t.lowered.py
 
 """Read the output through an identity call before the callee update."""
 

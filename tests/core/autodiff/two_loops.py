@@ -2,8 +2,7 @@
 # RUN: tilefoundry autodiff %s:TwoLoops %t.case67.py --wrt x,w
 # RUN: roundtrip %t.case67.py:TwoLoopsForward
 # RUN: roundtrip %t.case67.py:TwoLoopsBackward
-# RUN: as_script %t.case67.py:TwoLoopsForward %t.case67.py:TwoLoopsBackward > %t.printed
-# RUN: diff %t.case67.py %t.printed
+# RUN: roundtrip %t.case67.py:TwoLoopsForward %t.case67.py:TwoLoopsBackward
 
 """Two loops one after the other: the second carries what the first returns."""
 

@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:Fixed.scan
 # RUN: tilefoundry analyze %s:Fixed.scan %t.analysis1.json --compute-cost --memory --roofline --performance --json
 # RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=CASE0 --match-full-lines
 # RUN: tilefoundry analyze %s:OutOfWindow.oob %t.analysis2.json --compute-cost --memory --roofline --performance --json

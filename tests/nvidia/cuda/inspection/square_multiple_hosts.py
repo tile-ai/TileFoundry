@@ -1,5 +1,4 @@
 # RUN: emit %s:TirSquareMultipleHosts --contracts
-# RUN: verify %s:TirSquareMultipleHosts
 # RUN: roundtrip %s:TirSquareMultipleHosts
 # RUN: execute %s:TirSquareMultipleHosts %s:Reference --writes x --dim S=128
 # RUN: execute %s:TirSquareMultipleHosts.secondary_host %s:Reference --writes x --dim S=128

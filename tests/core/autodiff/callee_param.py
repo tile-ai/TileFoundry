@@ -2,20 +2,17 @@
 # RUN: tilefoundry autodiff %s:GatheredLayer %t.case1.py --wrt x,w
 # RUN: roundtrip %t.case1.py:GatheredLayerForward
 # RUN: roundtrip %t.case1.py:GatheredLayerBackward
-# RUN: as_script %t.case1.py:GatheredLayerForward %t.case1.py:GatheredLayerBackward > %t.printed
-# RUN: diff %t.case1.py %t.printed
+# RUN: roundtrip %t.case1.py:GatheredLayerForward %t.case1.py:GatheredLayerBackward > %t.printed
 # RUN: gradients %s:GatheredLayer --wrt x,w --recompute GatheredLayer:w_full --details | filecheck %s --check-prefix=CASE2 --match-full-lines
 # RUN: tilefoundry autodiff %s:GatheredLayer %t.case2.py --wrt x,w --recompute GatheredLayer:w_full
 # RUN: roundtrip %t.case2.py:GatheredLayerForward
 # RUN: roundtrip %t.case2.py:GatheredLayerBackward
-# RUN: as_script %t.case2.py:GatheredLayerForward %t.case2.py:GatheredLayerBackward > %t.printed
-# RUN: diff %t.case2.py %t.printed
+# RUN: roundtrip %t.case2.py:GatheredLayerForward %t.case2.py:GatheredLayerBackward > %t.printed
 # RUN: gradients %s:ReshapedLayer --wrt x,w --recompute ReshapedLayer:w_full,ReshapingKernel:w_view --details | filecheck %s --check-prefix=CASE3 --match-full-lines
 # RUN: tilefoundry autodiff %s:ReshapedLayer %t.case3.py --wrt x,w --recompute ReshapedLayer:w_full --recompute ReshapingKernel:w_view
 # RUN: roundtrip %t.case3.py:ReshapedLayerForward
 # RUN: roundtrip %t.case3.py:ReshapedLayerBackward
-# RUN: as_script %t.case3.py:ReshapedLayerForward %t.case3.py:ReshapedLayerBackward > %t.printed
-# RUN: diff %t.case3.py %t.printed
+# RUN: roundtrip %t.case3.py:ReshapedLayerForward %t.case3.py:ReshapedLayerBackward
 
 # CASE1: reshards length = 1
 # CASE1: reshards[0] = "(Partial(reduction='sum'),) -> (Split(axis=0),)"

@@ -1,7 +1,7 @@
-# RUN: not verify %s:VerifyRejectsInvalidAsyncCopyDtypeMismatch0 2>&1 | filecheck %s --check-prefix=REFUSED0
-# RUN: not verify %s:VerifyRejectsInvalidAsyncCopyNegativeWait0 2>&1 | filecheck %s --check-prefix=REFUSED1
-# RUN: not verify %s:VerifyRejectsInvalidAsyncCopyNonGmemSource0 2>&1 | filecheck %s --check-prefix=REFUSED2
-# RUN: not verify %s:VerifyRejectsInvalidAsyncCopyNonSmemDestination0 2>&1 | filecheck %s --check-prefix=REFUSED3
+# RUN: not as_script %s:VerifyRejectsInvalidAsyncCopyDtypeMismatch0 2>&1 | filecheck %s --check-prefix=REFUSED0
+# RUN: not as_script %s:VerifyRejectsInvalidAsyncCopyNegativeWait0 2>&1 | filecheck %s --check-prefix=REFUSED1
+# RUN: not as_script %s:VerifyRejectsInvalidAsyncCopyNonGmemSource0 2>&1 | filecheck %s --check-prefix=REFUSED2
+# RUN: not as_script %s:VerifyRejectsInvalidAsyncCopyNonSmemDestination0 2>&1 | filecheck %s --check-prefix=REFUSED3
 
 # REFUSED0: {{^}}VerifyError:
 # REFUSED0: {{reads src.dtype = dst.dtype}}

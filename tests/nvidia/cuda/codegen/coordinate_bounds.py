@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:CoordinateBounds
 # RUN: build %s
 # RUN: emit %s | filecheck %s --check-prefix=BOUNDS
 

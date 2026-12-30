@@ -33,7 +33,7 @@
 # STATIC-NOT: for o_
 # STATIC: {{\w+}}[0:0 + 64, 192:192 + 64]
 # STATIC-NOT: for o_
-# RUN: verify %t.lowered.py
+# RUN: roundtrip %t.lowered.py
 # RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
 
 # LAUNCH: launch(gemm,

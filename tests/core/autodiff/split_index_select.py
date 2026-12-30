@@ -2,8 +2,7 @@
 # RUN: tilefoundry autodiff %s:SplitIndexSelect %t.case60.py --wrt table
 # RUN: roundtrip %t.case60.py:SplitIndexSelectForward
 # RUN: roundtrip %t.case60.py:SplitIndexSelectBackward
-# RUN: as_script %t.case60.py:SplitIndexSelectForward %t.case60.py:SplitIndexSelectBackward > %t.printed
-# RUN: diff %t.case60.py %t.printed
+# RUN: roundtrip %t.case60.py:SplitIndexSelectForward %t.case60.py:SplitIndexSelectBackward
 
 """IndexSelect of a table split on the axis it does not index; the backward writes rows into it."""
 

@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:SyncSquare
 # RUN: execute %s:SyncSquare %s:Reference --writes a
 
 from __future__ import annotations

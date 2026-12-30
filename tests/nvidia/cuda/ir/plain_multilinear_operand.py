@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:BroadcastAcrossThreadAndGpu
 # RUN: tilefoundry analyze %s:BroadcastAcrossThreadAndGpu | filecheck %s
 # RUN: tilefoundry analyze %s:BroadcastAcrossGpuAndThread | filecheck %s
 # CHECK: result = tf.add(partial, plain)  # Tensor[(8,), "f32", ShardLayout( layout=Layout((8,), (1,)), attrs=(P("max"), P("max")), mesh=Mesh((Topology("gpu", 2), Topology("thread", 2)), layout=(2, 2)), ), "smem"]{{$}}

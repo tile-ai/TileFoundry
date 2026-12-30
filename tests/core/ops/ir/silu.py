@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:SiluValue
 # RUN: evaluate %s:SiluValue %s:SiluValueReference --rtol 1e-05 --atol 1e-06
 # RUN: evaluate %s:SiluBf16Value %s:SiluBf16ValueReference --rtol 0 --atol 0
 

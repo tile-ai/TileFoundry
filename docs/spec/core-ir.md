@@ -675,6 +675,10 @@ and `&`, `|`, and `~` combine formulas. `In`, `Table`, `Bits`, `ForAll`,
 `Sum`, and `Count` cover membership, lookup, dtype width, and tuple captures.
 When a `Table` index is bound and outside `[0, len)`, including a negative
 index, the whole formula that reads it MUST be false, including under `~` or `|`.
+When a name is bound to a runtime value such as a mesh coordinate or dimension
+variable, a formula that cannot be proved true MUST be treated as unsatisfied.
+Negation does not make an unproven condition satisfied. A disjunction remains
+satisfied if either branch can be proved true.
 Python truth testing and chained comparisons are rejected. Callers must use the formula operators, not `and`, `or`, or Python `in`.
 
 `Predicate.holds(subject, bindings)` returns true, false, or `None` when names

@@ -2,8 +2,7 @@
 # RUN: tilefoundry autodiff %s:ExpertParallel %t.case12.py --wrt tokens,w
 # RUN: roundtrip %t.case12.py:ExpertParallelForward
 # RUN: roundtrip %t.case12.py:ExpertParallelBackward
-# RUN: as_script %t.case12.py:ExpertParallelForward %t.case12.py:ExpertParallelBackward > %t.printed
-# RUN: diff %t.case12.py %t.printed
+# RUN: roundtrip %t.case12.py:ExpertParallelForward %t.case12.py:ExpertParallelBackward
 
 """Expert parallel on two GPUs, one expert each: bucket locally, all-to-all, apply, all-to-all back.
 

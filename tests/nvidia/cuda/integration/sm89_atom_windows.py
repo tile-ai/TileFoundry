@@ -1,4 +1,5 @@
 # REQUIRES: sm89
+# RUN: roundtrip %s:OneWarp
 # RUN: execute %s:OneWarp %s:ReferenceOneWarp
 # RUN: execute %s:FourWarps %s:ReferenceFourWarps
 

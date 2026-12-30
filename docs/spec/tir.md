@@ -234,7 +234,10 @@ resolved and an `Evaluate(FunctionRef)` is rejected):
   and `Slice` ([§2.3](#23-tir-ops)).
 - **`MeshScope` mesh in scope**. Any embedded `ShardLayout` MUST
   reference one of three meshes. The first is a mesh on the active TIR `MeshScope` traversal cache.
-  The second is the composition of consecutive meshes of that stack. The third is a parameter's `ShardLayout.mesh`.
+  The second is the composition of consecutive meshes of that stack. Either
+  can be projected onto the topologies named by the layout, keeping the
+  projected mesh axes and unit selection. The third is a parameter's
+  `ShardLayout.mesh`.
 - **Loop and branch typing**. `For.start`, `.stop`, `.step`, and the induction
   variable MUST be integer scalars. A constant step MUST be at least 1.
   `MeshCoord` in a loop bound follows the same type rule as any other coordinate
@@ -626,8 +629,10 @@ class Fill(Op):
 ```
 - constraints:
   - `tensor` declares `WRITE`; `value` declares `READ` and MUST be scalar.
-  - a nonconstant value's dtype MUST equal the destination dtype. Constant zero
-    is convertible and MAY use the parser's default scalar dtype.
+  - `value`'s dtype MUST equal the destination dtype. The parser assigns authored
+    numeric constants the destination dtype. An integer destination MUST reject
+    constants that cannot be represented exactly. A floating-point destination
+    rounds to its dtype. Boolean literals retain their boolean dtype.
   - `execution_mesh` is the same mesh referenced by `tensor` when it is rmem;
     the scalar carries no shard mesh.
 

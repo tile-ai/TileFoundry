@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:MixedDeviceTargets
 # RUN: not build %s:MixedDeviceTargets 2>&1 | filecheck %s
 # CHECK: {{^}}ValueError: codegen: expected one device Target, found 2{{$}}
 

@@ -1,4 +1,5 @@
 # REQUIRES: sm89
+# RUN: roundtrip %s:MiddleBlock
 # RUN: execute %s:MiddleBlock %s:Reference
 
 """Slice a register tensor along two axes that each lane holds in full."""

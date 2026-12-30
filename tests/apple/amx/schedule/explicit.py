@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:Program
 # RUN: tilefoundry analyze %s | filecheck %s
 
 # CHECK: indices: Tensor[(4,), "u8"{{.*}}]

@@ -1,4 +1,5 @@
 # REQUIRES: sm89
+# RUN: roundtrip %s:ParameterStage
 # RUN: execute %s:ParameterStage %s:Reference --writes out
 # RUN: execute %s:ParameterStageAda %s:Reference --writes out
 

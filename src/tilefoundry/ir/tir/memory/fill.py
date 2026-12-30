@@ -30,11 +30,19 @@ access.register_relation(Fill)(access.identity_relations)
 @typeinfer.register(Fill)
 def _(call: "Call", ctx: "typeinfer.TypeInferContext") -> types.TupleType:
     t_ty = ctx.type_of(call.args[0])
-    v_ty = ctx.type_of(call.args[1])
-    if v_ty.dtype != t_ty.dtype and not (
-        isinstance(call.args[1], expr.Constant) and call.args[1].value == 0
-    ):
-        ctx.error(call, f"Fill dtype mismatch: {v_ty.dtype} vs {t_ty.dtype}")
+    value = call.args[1]
+    v_ty = ctx.type_of(value)
+    dtype = t_ty.dtype
+    if v_ty.dtype != dtype:
+        ctx.error(call, f"Fill dtype mismatch: {v_ty.dtype} vs {dtype}")
+    if isinstance(dtype, expr.IntegerDType) and isinstance(value, expr.Constant):
+        number = value.value
+        limit = 1 << (dtype.bit_width - int(dtype.signed))
+        lower = -limit if dtype.signed else 0
+        if not isinstance(number, (int, float)) or not lower <= number < limit or (
+            isinstance(number, float) and not number.is_integer()
+        ):
+            ctx.error(call, f"Fill literal {number!r} cannot be represented exactly as {dtype.name}")
     return types.TupleType.Void
 
 

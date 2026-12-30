@@ -13,8 +13,7 @@
 # RUN: tilefoundry autodiff %s:Layers %t.case20.py --wrt x,wn0,norms,up,down
 # RUN: roundtrip %t.case20.py:LayersForward
 # RUN: roundtrip %t.case20.py:LayersBackward
-# RUN: as_script %t.case20.py:LayersForward %t.case20.py:LayersBackward > %t.printed
-# RUN: diff %t.case20.py %t.printed
+# RUN: roundtrip %t.case20.py:LayersForward %t.case20.py:LayersBackward
 
 # CASE20: saved keys = ["down", "h", "layer.saved[2]", "layer.saved[5]", "layer.saved[6]", "norms", "up", "v8", "v9", "wn0", "x", "x0"]
 """Three layers in a loop; the body calls a sibling layer with the weights the induction picks."""

@@ -14,7 +14,7 @@
 # SCHEDULE_CANDIDATES-DAG: $.lines[5].op = "tf.reshard"
 # SCHEDULE_CANDIDATES-DAG: $.lines[9].op = "tf.reshard"
 
-# RUN: verify %t.printed.py:FP8_BLOCK_SCALED_GEMM
+# RUN: roundtrip %t.printed.py:FP8_BLOCK_SCALED_GEMM
 
 """A DeepSeek-V3 style block-scaled FP8 GEMM as plain HIR.
 

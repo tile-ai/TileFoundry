@@ -2,8 +2,7 @@
 # RUN: tilefoundry autodiff %s:MeshBody %t.case31.py --wrt x,w
 # RUN: roundtrip %t.case31.py:MeshBodyForward
 # RUN: roundtrip %t.case31.py:MeshBodyBackward
-# RUN: as_script %t.case31.py:MeshBodyForward %t.case31.py:MeshBodyBackward > %t.printed
-# RUN: diff %t.case31.py %t.printed
+# RUN: roundtrip %t.case31.py:MeshBodyForward %t.case31.py:MeshBodyBackward
 
 """Two Mesh regions: the values the backward reads leave each region as extra results."""
 

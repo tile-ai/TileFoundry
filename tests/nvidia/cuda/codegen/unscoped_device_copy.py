@@ -10,5 +10,6 @@ class UnscopedDeviceCopy:
     def copy(x: Tensor[(16,), "f32"], out: Tensor[(16,), "f32"]):
         T.copy(x, out)
 
+# RUN: roundtrip %s:UnscopedDeviceCopy
 # RUN: not emit %s 2>&1 | filecheck %s
 # CHECK: CUDA device Copy requires an execution mesh

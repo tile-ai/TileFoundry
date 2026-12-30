@@ -25,9 +25,9 @@
 # STATIC-NOT: for o_
 # STATIC: T.ptr_of(tile[0:0 + 64, 16:16 + 16])
 # STATIC-NOT: for o_
-# RUN: verify %t.lowered.py
+# RUN: roundtrip %t.lowered.py
 # RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
-# RUN: execute %s:WGMMA_K_SLICES_OF_WIDE_RUN --reload
+# RUN: execute %s:WGMMA_K_SLICES_OF_WIDE_RUN
 
 # LAUNCH: launch(gemm,
 # LAUNCH-NOT: launch(

@@ -1,6 +1,7 @@
 # TRIPS: $.functions[0].calls[2].performance.timeline.trips = 30
 # TRIPS: $.functions[0].calls[7].performance.timeline.trips = 128
 
+# RUN: roundtrip %s:PersistentGemmFlat.gemm
 # RUN: tilefoundry analyze %s:PersistentGemmFlat.gemm %t.analysis1.json --compute-cost --memory --roofline --performance --json
 # RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=TRIPS --match-full-lines
 # RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=CASE0 --match-full-lines

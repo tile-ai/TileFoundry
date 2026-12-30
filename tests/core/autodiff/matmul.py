@@ -2,8 +2,7 @@
 # RUN: tilefoundry autodiff %s:Matmul %t.case28.py --wrt x,a,b,c
 # RUN: roundtrip %t.case28.py:MatmulForward
 # RUN: roundtrip %t.case28.py:MatmulBackward
-# RUN: as_script %t.case28.py:MatmulForward %t.case28.py:MatmulBackward > %t.printed
-# RUN: diff %t.case28.py %t.printed
+# RUN: roundtrip %t.case28.py:MatmulForward %t.case28.py:MatmulBackward
 
 """MatMul in each operand layout, and with a batch axis only one operand has."""
 
