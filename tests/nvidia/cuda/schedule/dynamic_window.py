@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:Window
 # RUN: roundtrip %s --prepare lower > %t.lowered.py
 # RUN: roundtrip %t.lowered.py
 # RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LOWER --match-full-lines

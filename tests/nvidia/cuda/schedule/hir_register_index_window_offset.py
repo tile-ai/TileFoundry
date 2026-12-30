@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:DynWindowOffset
 # RUN: tilefoundry analyze %s:DynWindowOffset %t.analysis1.json --memory --json
 # RUN: not tilefoundry schedule candidates %s:DynWindowOffset %t.candidates1.json --json 2>&1 | filecheck %s --check-prefix=SCHEDULE_CANDIDATES
 # SCHEDULE_CANDIDATES: source has no unscheduled candidate site

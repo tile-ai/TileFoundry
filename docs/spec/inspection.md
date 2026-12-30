@@ -312,6 +312,9 @@ dispatch prototype has a `DimVar` parameter, its rendering is a
 **display-only** surface ([§2.7](#27-round-trip-contract)): human-readable, not a round-trip
 validation artifact.
 
+The printer MUST emit a function's weight converters after its definitions using
+`@<name>.converter(weight)` with the corresponding weight name.
+
 ### 2.7 Round-trip contract
 
 For authored TIR, canonical fixture source is the contract:

@@ -38,6 +38,7 @@ class HirPrinter(PythonPrinter):
         self.mesh_results: dict[int, str] = {}
         self.moved_window = lambda start, size, stride: None
         self.slice_arithmetic_indices = lambda call: ()
+        self.in_slice_arithmetic = False
 
     def print(self, value, ctx=None, indent: str = "", *, options=None) -> str:
         """A whole HIR function under *options*; any other value as ``PythonPrinter`` does."""
@@ -139,6 +140,23 @@ class HirPrinter(PythonPrinter):
         held, index = node.args
         return f"{self.reference(held)}[{self.visit(index, ctx)}]"
 
+    def dim_entry(self, value, ctx=None, *, nested: bool = False) -> str:
+        if (
+            self.in_slice_arithmetic
+            and isinstance(value, expr.Call)
+            and not isinstance(value.target, dim.MeshCoord)
+            and not expr.is_dim_op_call(value)
+        ):
+            return self.reference(value, ctx)
+        return super().dim_entry(value, ctx, nested=nested)
+
+    def slice_arithmetic_text(self, start, ctx) -> str:
+        self.in_slice_arithmetic = True
+        try:
+            return self.visit(start, ctx)
+        finally:
+            self.in_slice_arithmetic = False
+
     def slice_start(self, start, size, stride) -> str:
         moved = self.moved_window(start, size, stride)
         if moved is None:
@@ -173,7 +191,10 @@ class HirPrinter(PythonPrinter):
                     indexers.append(":")
                     continue
                 if arithmetic_indices and not isinstance(start, expr.Constant):
-                    begin = self.visit(start, ctx) if axis in arithmetic_indices else self.reference(start, ctx)
+                    begin = (
+                        self.slice_arithmetic_text(start, ctx)
+                        if axis in arithmetic_indices else self.reference(start, ctx)
+                    )
                     stop = f"({begin}) + {size * stride}"
                     indexers.append(f"{begin}:{stop}" if stride == 1 else f"{begin}:{stop}:{stride}")
                     continue
@@ -481,7 +502,10 @@ def in_slice_bound(value, param_alias, tile_window_steps):
     if expr.is_dim_op_call(value):
         return all(in_slice_bound(operand, param_alias, tile_window_steps) for operand in value.args)
     return isinstance(value, expr.Constant) or (
-        isinstance(value, expr.Call) and isinstance(value.target, dim.MeshCoord)
+        isinstance(value, expr.Call)
+        and isinstance(value.type, types.TensorType)
+        and value.type.shape == ()
+        and isinstance(value.type.dtype, expr.IntegerDType)
     )
 
 
@@ -691,7 +715,8 @@ def emit_def(
         )
         if moved_window(start, size, stride) is not None
     }
-    inlined_start_ids.update(slice_arithmetic_definitions(order, slice_indices))
+    inlined_arithmetic_ids = slice_arithmetic_definitions(order, slice_indices)
+    inlined_start_ids.update(inlined_arithmetic_ids)
     window_start_call_ids = {
         id(node)
         for node3 in order
@@ -763,6 +788,7 @@ def emit_def(
     for node2 in order:
         if isinstance(node2, core.LoopRegion):
             assign_name(node2.induction_var)
+    used_names = reserved_names | set(names.values())
     printer.bind_def(names, param_alias, moved_window, slice_indices)
     shared = getattr(ctx, "value_printer", None) or printer
     shared.define(printer, fn, names)
@@ -836,6 +862,13 @@ def emit_def(
         if key in printed:
             return
         if key in inlined_start_ids:
+            if key in inlined_arithmetic_ids and isinstance(node, expr.Call):
+                for operand in node.args:
+                    if (
+                        isinstance(operand, expr.Call)
+                        and not isinstance(operand.target, dim.MeshCoord)
+                    ):
+                        emit_expr(operand, prefix)
             printed.add(key)
             return
         if isinstance(node, expr.Var):
@@ -875,6 +908,15 @@ def emit_def(
             emit_inline_call(node, prefix)
             return
         printed.add(key)
+
+    def yield_reads(value: expr.Expr) -> Iterator[str]:
+        """List the names referenced when printing a loop yield."""
+        if isinstance(value, expr.Tuple):
+            for element in value.elements:
+                if not isinstance(element, expr.Constant):
+                    yield from yield_reads(element)
+        else:
+            yield printer.reference(value)
 
     def emit_loop_region(region: core.LoopRegion, prefix: str) -> None:
         key = id(region)
@@ -916,8 +958,28 @@ def emit_def(
         emit_expr(region.body, inner)
         for value in region.yield_values:
             emit_expr(value, inner)
+        updated = set()
+        updates = []
         for carry, value in zip(region.params[: len(region.yield_values)], region.yield_values):
-            lines.append(f"{inner}{names[id(carry)]} = {printer.reference(value)}")
+            name = names[id(carry)]
+            source = printer.reference(value)
+            if any(reference in updated for reference in yield_reads(value)):
+                base = f"{name}_yield"
+                saved = base
+                suffix = 2
+                while (
+                    saved in used_names or saved in ctx.used_mesh_names
+                    or (ctx.dims is not None and saved in ctx.dims.variables)
+                ):
+                    saved = f"{base}_{suffix}"
+                    suffix += 1
+                used_names.add(saved)
+                ctx.take((saved,))
+                lines.append(f"{inner}{saved} = {source}")
+                source = saved
+            updates.append(f"{inner}{name} = {source}")
+            updated.add(name)
+        lines.extend(updates)
 
     def emit_mesh_region(region: core.MeshRegion, prefix: str, *, terminal: bool = False) -> None:
         key = id(region)

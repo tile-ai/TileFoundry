@@ -1,6 +1,7 @@
 # REQUIRES: sm89
 # RUN: execute %s:CountDown %s:Identity
 # RUN: execute %s:SwapTwice %s:Identity
+# RUN: roundtrip %s:SwapTwice
 # RUN: execute %s:StepAlongside %s:Identity
 # RUN: execute %s:StepPastFloat %s:FirstFourRows
 # RUN: execute %s:ResetPastFloat %s:FirstFourRows

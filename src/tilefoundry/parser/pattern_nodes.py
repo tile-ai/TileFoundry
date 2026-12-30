@@ -86,122 +86,114 @@ def integer_literal(node: ast.Constant, context) -> bool:
     return isinstance(node.value, int) and not isinstance(node.value, bool)
 
 
+def dim_expression_syntax(recursive, *offset_atoms):
+    return AstNodePattern(
+        ast.expr,
+        ChoicePattern(
+            BranchPattern(
+                "dim_literal",
+                AstNodePattern(
+                    ast.Constant,
+                    PredicatePattern("integer-literal", integer_literal),
+                    CapturePattern("value", lambda node, context: node.value),
+                ),
+                pattern_id="dim.literal",
+            ),
+            BranchPattern(
+                "dim_signed_literal",
+                AstNodePattern(
+                    ast.UnaryOp,
+                    FieldPattern("op", AstNodePattern(ast.USub)),
+                    FieldPattern(
+                        "operand",
+                        AstNodePattern(ast.Constant, PredicatePattern("integer-literal", integer_literal)),
+                    ),
+                    CapturePattern("value", lambda node, context: -node.operand.value),
+                ),
+                pattern_id="dim.signed_literal",
+            ),
+            BranchPattern(
+                "dim_name",
+                AstNodePattern(
+                    ast.Name,
+                    FieldPattern("id", CapturePattern("name", lambda value, context: value)),
+                ),
+                pattern_id="dim.name",
+            ),
+            *offset_atoms,
+            BranchPattern(
+                "dim_reference",
+                AstNodePattern(ast.Attribute),
+                pattern_id="dim.reference",
+            ),
+            BranchPattern(
+                "dim_binary",
+                AstNodePattern(
+                    ast.BinOp,
+                    FieldPattern(
+                        "op",
+                        ChoicePattern(
+                            AstNodePattern(ast.Add),
+                            AstNodePattern(ast.Sub),
+                            AstNodePattern(ast.Mult),
+                            AstNodePattern(ast.FloorDiv),
+                            AstNodePattern(ast.Mod),
+                        ),
+                    ),
+                    FieldPattern(
+                        "left",
+                        ChildPattern("left", recursive, "dim_expr", "left"),
+                    ),
+                    FieldPattern(
+                        "right",
+                        ChildPattern("right", recursive, "dim_expr", "right"),
+                    ),
+                    CapturePattern(
+                        "operator",
+                        lambda node, context: BINARY_OPERATORS[type(node.op)],
+                    ),
+                ),
+                pattern_id="dim.binary",
+            ),
+            BranchPattern(
+                "dim_call",
+                AstNodePattern(
+                    ast.Call,
+                    FieldPattern(
+                        "func",
+                        ChoicePattern(
+                            AstNodePattern(
+                                ast.Name,
+                                FieldPattern(
+                                    "id",
+                                    CapturePattern("callee", lambda value, context: value),
+                                ),
+                            ),
+                            AstNodePattern(ast.Attribute),
+                        ),
+                    ),
+                    FieldPattern(
+                        "args",
+                        RepeatPattern(
+                            ChildPattern(
+                                "arg_{index}",
+                                recursive,
+                                "dim_expr",
+                                "argument",
+                            )
+                        ),
+                    ),
+                    FieldPattern("keywords", SequencePattern()),
+                ),
+                pattern_id="dim.call",
+            ),
+        ),
+    )
+
+
 class DimExprPattern(ElementPattern):
     element_name = "dim_expr"
-    syntax = LazyPattern(
-        lambda: AstNodePattern(
-            ast.expr,
-            ChoicePattern(
-                BranchPattern(
-                    "dim_literal",
-                    AstNodePattern(
-                        ast.Constant,
-                        PredicatePattern("integer-literal", integer_literal),
-                        CapturePattern("value", lambda node, context: node.value),
-                    ),
-                    pattern_id="dim.literal",
-                ),
-                BranchPattern(
-                    "dim_signed_literal",
-                    AstNodePattern(
-                        ast.UnaryOp,
-                        FieldPattern("op", AstNodePattern(ast.USub)),
-                        FieldPattern(
-                            "operand",
-                            AstNodePattern(ast.Constant, PredicatePattern("integer-literal", integer_literal)),
-                        ),
-                        CapturePattern("value", lambda node, context: -node.operand.value),
-                    ),
-                    pattern_id="dim.signed_literal",
-                ),
-                BranchPattern(
-                    "dim_name",
-                    AstNodePattern(
-                        ast.Name,
-                        FieldPattern("id", CapturePattern("name", lambda value, context: value)),
-                    ),
-                    pattern_id="dim.name",
-                ),
-                BranchPattern(
-                    "dim_coordinate",
-                    ConditionPattern(
-                        "lexical mesh coordinate",
-                        lambda node, context: isinstance(node, ast.Attribute)
-                        and isinstance(node.value, ast.Name)
-                        and isinstance(context.lexical_scope.lookup(node.value.id), runtime.Mesh),
-                        ChildPattern("coordinate", MeshCoordinatePattern(), "expression", "layout_offset"),
-                    ),
-                    pattern_id="dim.coordinate",
-                ),
-                BranchPattern(
-                    "dim_reference",
-                    AstNodePattern(ast.Attribute),
-                    pattern_id="dim.reference",
-                ),
-                BranchPattern(
-                    "dim_binary",
-                    AstNodePattern(
-                        ast.BinOp,
-                        FieldPattern(
-                            "op",
-                            ChoicePattern(
-                                AstNodePattern(ast.Add),
-                                AstNodePattern(ast.Sub),
-                                AstNodePattern(ast.Mult),
-                                AstNodePattern(ast.FloorDiv),
-                                AstNodePattern(ast.Mod),
-                            ),
-                        ),
-                        FieldPattern(
-                            "left",
-                            ChildPattern("left", lambda: DimExprPattern(), "dim_expr", "left"),
-                        ),
-                        FieldPattern(
-                            "right",
-                            ChildPattern("right", lambda: DimExprPattern(), "dim_expr", "right"),
-                        ),
-                        CapturePattern(
-                            "operator",
-                            lambda node, context: BINARY_OPERATORS[type(node.op)],
-                        ),
-                    ),
-                    pattern_id="dim.binary",
-                ),
-                BranchPattern(
-                    "dim_call",
-                    AstNodePattern(
-                        ast.Call,
-                        FieldPattern(
-                            "func",
-                            ChoicePattern(
-                                AstNodePattern(
-                                    ast.Name,
-                                    FieldPattern(
-                                        "id",
-                                        CapturePattern("callee", lambda value, context: value),
-                                    ),
-                                ),
-                                AstNodePattern(ast.Attribute),
-                            ),
-                        ),
-                        FieldPattern(
-                            "args",
-                            RepeatPattern(
-                                ChildPattern(
-                                    "arg_{index}",
-                                    lambda: DimExprPattern(),
-                                    "dim_expr",
-                                    "argument",
-                                )
-                            ),
-                        ),
-                        FieldPattern("keywords", SequencePattern()),
-                    ),
-                    pattern_id="dim.call",
-                ),
-            ),
-        )
-    )
+    syntax = LazyPattern(lambda: dim_expression_syntax(DimExprPattern))
 
     def construct(self, match, children, context):
         if match.branch_id in ("dim_literal", "dim_signed_literal"):
@@ -236,6 +228,27 @@ class DimExprPattern(ElementPattern):
         raise RuntimeError(f"no constructor branch for {match.branch_id!r}")
 
     RULES: ClassVar[tuple[AstRule[Any], ...]] = (ShapeDimRule(),)
+
+
+class TensorLayoutOffsetPattern(DimExprPattern):
+    element_name = "tensor_layout_offset"
+    syntax = LazyPattern(
+        lambda: dim_expression_syntax(
+            TensorLayoutOffsetPattern,
+            BranchPattern(
+                "dim_coordinate",
+                ConditionPattern(
+                    "lexical mesh coordinate in a tensor layout offset",
+                    lambda node, context: not context.values.get("mesh_declaration_layout")
+                    and isinstance(node, ast.Attribute)
+                    and isinstance(node.value, ast.Name)
+                    and isinstance(context.lexical_scope.lookup(node.value.id), runtime.Mesh),
+                    ChildPattern("coordinate", MeshCoordinatePattern(), "expression", "layout_offset"),
+                ),
+                pattern_id="dim.coordinate",
+            ),
+        )
+    )
 
 
 class ShapePattern(ElementPattern):
@@ -1192,7 +1205,10 @@ def composed_offset_syntax():
         ast.BinOp,
         FieldPattern("left", composed_outer_syntax()),
         FieldPattern("op", AstNodePattern(ast.Add)),
-        FieldPattern("right", ChildPattern("offset", DimExprPattern(), "layout_offset")),
+        FieldPattern(
+            "right",
+            ChildPattern("offset", TensorLayoutOffsetPattern(), "layout_offset"),
+        ),
     )
 
 
@@ -4353,6 +4369,7 @@ def enter_mesh_context(
             shape_node if selecting else layout_node,
             "mesh_shape" if selecting else "mesh_layout",
             "shape" if selecting else "layout",
+            values={"mesh_declaration_layout": True},
         ),
     ]
     if strides_node is not None:

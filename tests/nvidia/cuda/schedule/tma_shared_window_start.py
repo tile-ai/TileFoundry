@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:AlignedRuntime
 # RUN: not tilefoundry schedule finalize %s:UnalignedConstant %t.finalized1.py 2>&1 | filecheck %s --check-prefix=ALIGNMENT
 # RUN: not tilefoundry schedule finalize %s:UnalignedRuntime %t.finalized2.py 2>&1 | filecheck %s --check-prefix=ALIGNMENT
 # RUN: tilefoundry schedule finalize %s:AlignedRuntime %t.aligned.py
