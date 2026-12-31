@@ -505,6 +505,16 @@ def on_execution_mesh(type_, required):
     return replace(type_, layout=types.ShardLayout(address, source.attrs[dropped:], mesh))
 
 
+def check_relations(op, params, operand_types, matcher):
+    """Check the declared relations between matched operands."""
+    named = dict(zip((param.name for param in params), operand_types, strict=True))
+    for rule in pattern.between_rules(type(op)):
+        if not rule.holds(named):
+            raise RefusalError(rule.refused(named), path=matcher.bindings, op=op)
+    if matcher.solve() is not True:
+        raise pattern_refusal(matcher, op)
+
+
 def match_declaration(op, operand_types, ctx, *, has_rule):
     """Match input declarations using the operand types of a single Call."""
     schema = expr.schema_of(type(op))
@@ -517,8 +527,6 @@ def match_declaration(op, operand_types, ctx, *, has_rule):
         if len(inputs) == 1 and expr.variadic_item_annotation(inputs[0]) is not None
         else call_params(op, len(operand_types))
     )
-    rules = pattern.between_rules(type(op))
-    matched_operands = operand_types
     if not instruction:
         matcher = pattern.Matcher(getattr(op, "bindings", {}))
         for param, type_ in zip(params, operand_types, strict=True):
@@ -527,97 +535,95 @@ def match_declaration(op, operand_types, ctx, *, has_rule):
                 if isinstance(matcher.refusal.pattern, pattern.Ranked):
                     raise ValueError(f"{param.name} must be at least rank-1")
                 raise pattern_refusal(matcher, op, param.name)
-    else:
-        if not access.relation_registry.has(type(op)):
-            raise RefusalError(
-                f"{type(op).__name__} states no access relations; register one with register_access_relation",
-                op=op,
-            )
-        if not has_rule and not any(param.pattern is not None for param in params) and not rules:
-            raise RefusalError(
-                f"{type(op).__name__} has no input pattern, between relation, or type rule",
-                op=op,
-            )
-        mesh = ctx.mesh_scope
-        atom = getattr(op, "atom", None)
-        matcher = pattern.Matcher(
-            dict(getattr(atom, "bindings", {})),
-            mesh=mesh,
-            owners=ctx.target.storage_owners
-            if mesh is not None and ctx.target is not None
-            else tilefoundry_target.StorageOwners(),
+        check_relations(op, params, operand_types, matcher)
+        return {}, False
+
+    if not access.relation_registry.has(type(op)):
+        raise RefusalError(
+            f"{type(op).__name__} states no access relations; register one with register_access_relation",
+            op=op,
         )
-        admit_fields(op, operand_types, mesh, matcher, target=ctx.target)
-        patterns = tuple(operand_pattern(param, op, matcher.bindings, mesh) for param in params)
+    if not has_rule and not any(param.pattern is not None for param in params) and not pattern.between_rules(type(op)):
+        raise RefusalError(
+            f"{type(op).__name__} has no input pattern, between relation, or type rule",
+            op=op,
+        )
+    mesh = ctx.mesh_scope
+    atom = getattr(op, "atom", None)
+    matcher = pattern.Matcher(
+        dict(getattr(atom, "bindings", {})),
+        mesh=mesh,
+        owners=ctx.target.storage_owners
+        if mesh is not None and ctx.target is not None
+        else tilefoundry_target.StorageOwners(),
+    )
+    admit_fields(op, operand_types, mesh, matcher, target=ctx.target)
+    patterns = tuple(operand_pattern(param, op, matcher.bindings, mesh) for param in params)
+    try:
+        check_input_reachability(op, operand_types, mesh, ctx)
+    except ValueError as error:
+        raise RefusalError(str(error), path=matcher.bindings, op=op) from error
+    declaration = getattr(op, "atom", op)
+    required_execution_mesh = getattr(
+        declaration, "required_execution_mesh", getattr(declaration, "execution_mesh", None)
+    )
+    held = operand_types
+    if isinstance(required_execution_mesh, types.Mesh):
         try:
-            check_input_reachability(op, operand_types, mesh, ctx)
+            held = tuple(on_execution_mesh(type_, required_execution_mesh) for type_ in operand_types)
         except ValueError as error:
             raise RefusalError(str(error), path=matcher.bindings, op=op) from error
-        declaration = getattr(op, "atom", op)
-        required_execution_mesh = getattr(
-            declaration, "required_execution_mesh", getattr(declaration, "execution_mesh", None)
-        )
-        if isinstance(required_execution_mesh, types.Mesh):
-            try:
-                matched_operands = tuple(on_execution_mesh(type_, required_execution_mesh) for type_ in operand_types)
-            except ValueError as error:
-                raise RefusalError(str(error), path=matcher.bindings, op=op) from error
-        needs_execution_mesh = any(
-            isinstance(declared, pattern.Tensor)
-            and isinstance(declared.layout, pattern.ShardLayout)
-            and types.shard_layout_of(type_.layout) is None
-            for declared, type_ in zip(patterns, matched_operands, strict=True)
-        )
-        if needs_execution_mesh and isinstance(required_execution_mesh, types.Mesh) and mesh is not None:
-            selected = utils.filter_topologies(
-                types.ShardLayout(
-                    types.Layout(()),
-                    tuple(types.Broadcast() for _ in types.flatten_to_tuple(mesh.layout.shape)),
-                    mesh,
-                ),
-                required_execution_mesh,
-            ).mesh
-            try:
-                execution_mesh, _ = utils.find_execution_mesh(selected, required_execution_mesh)
-            except ValueError as error:
-                raise RefusalError(
-                    f"scope {mesh!r} does not contain execution mesh {required_execution_mesh!r}",
-                    path=matcher.bindings,
-                    op=op,
-                ) from error
-            matcher.use_mesh(execution_mesh)
-        view = getattr(atom, "match_view", None)
-        for param, declared, type_ in zip(params, patterns, matched_operands, strict=True):
-            match_type = type_ if view is None else view(param.name, type_)
-            if declared is not None and not matcher.match(declared, match_type):
-                refusal = pattern_refusal(matcher, op, param.name)
-                if (
-                    isinstance(declared, pattern.Tensor)
-                    and isinstance(declared.layout, pattern.ShardLayout)
-                    and isinstance(declared.layout.attrs, tuple)
-                    and matcher.mesh is not None
+    needs_execution_mesh = any(
+        isinstance(declared, pattern.Tensor)
+        and isinstance(declared.layout, pattern.ShardLayout)
+        and types.shard_layout_of(type_.layout) is None
+        for declared, type_ in zip(patterns, held, strict=True)
+    )
+    if needs_execution_mesh and isinstance(required_execution_mesh, types.Mesh) and mesh is not None:
+        selected = utils.filter_topologies(
+            types.ShardLayout(
+                types.Layout(()),
+                tuple(types.Broadcast() for _ in types.flatten_to_tuple(mesh.layout.shape)),
+                mesh,
+            ),
+            required_execution_mesh,
+        ).mesh
+        try:
+            execution_mesh, _ = utils.find_execution_mesh(selected, required_execution_mesh)
+        except ValueError as error:
+            raise RefusalError(
+                f"scope {mesh!r} does not contain execution mesh {required_execution_mesh!r}",
+                path=matcher.bindings,
+                op=op,
+            ) from error
+        matcher.use_mesh(execution_mesh)
+    view = getattr(atom, "match_view", None)
+    for param, declared, type_ in zip(params, patterns, held, strict=True):
+        match_type = type_ if view is None else view(param.name, type_)
+        if declared is not None and not matcher.match(declared, match_type):
+            refusal = pattern_refusal(matcher, op, param.name)
+            if (
+                isinstance(declared, pattern.Tensor)
+                and isinstance(declared.layout, pattern.ShardLayout)
+                and isinstance(declared.layout.attrs, tuple)
+                and matcher.mesh is not None
+            ):
+                states = utils.attrs_by_axis(match_type, matcher.mesh, matcher.owners)
+                for mesh_axis, (required, (key, held)) in enumerate(
+                    zip(declared.layout.attrs, states.items())
                 ):
-                    states = utils.attrs_by_axis(match_type, matcher.mesh, matcher.owners)
-                    for mesh_axis, (required, (key, held)) in enumerate(
-                        zip(declared.layout.attrs, states.items())
-                    ):
-                        topology = key[0]
-                        if required == types.Broadcast() and isinstance(held, types.Varying):
-                            refusal = RefusalError(
-                                f"{refusal.reason}; mesh axis {mesh_axis} ({topology}) is Varying; "
-                                f"bitcast({param.name}, <its layout>) to declare equal values",
-                                path=refusal.path,
-                                op=op,
-                            )
-                            break
-                raise refusal
-    named = dict(zip((p.name for p in params), matched_operands, strict=True))
-    for rule in rules:
-        if not rule.holds(named):
-            raise RefusalError(rule.refused(named), path=matcher.bindings, op=op)
-    if matcher.solve() is not True:
-        raise pattern_refusal(matcher, op)
-    return (dict(matcher.bindings) if instruction else {}), instruction
+                    topology = key[0]
+                    if required == types.Broadcast() and isinstance(held, types.Varying):
+                        refusal = RefusalError(
+                            f"{refusal.reason}; mesh axis {mesh_axis} ({topology}) is Varying; "
+                            f"bitcast({param.name}, <its layout>) to declare equal values",
+                            path=refusal.path,
+                            op=op,
+                        )
+                        break
+            raise refusal
+    check_relations(op, params, held, matcher)
+    return dict(matcher.bindings), True
 
 
 __all__ = [

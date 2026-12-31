@@ -102,13 +102,15 @@ def require_mesh(mesh, call, ctx):
 class TypeInferVisitor(core.StmtExprVisitor[types.Type]):
     """Infer expressions and check statements in one lexical context."""
 
-    def visit(self, node, ctx: TypeInferContext, *, as_expr: bool = False) -> types.Type:
-        if isinstance(node, core.Stmt):
-            if ctx.bound_vars is None and (as_expr or not isinstance(node, core.PrimFunction)):
+    def visit(self, node, ctx: TypeInferContext) -> types.Type:
+        if isinstance(node, core.PrimFunction) or (isinstance(node, core.Stmt) and ctx.bound_vars is not None):
+            return core.StmtVisitor.visit(self, node, ctx)
+        return self.visit_expr(node, ctx)
+
+    def visit_expr(self, node, ctx: TypeInferContext) -> types.Type:
+        if not isinstance(node, expr.Expr):
+            if ctx.bound_vars is None and isinstance(node, core.Stmt):
                 raise expr.IRError(f"expected an Expr, got Stmt node {type(node).__name__}")
-            if not as_expr:
-                return core.StmtVisitor.visit(self, node, ctx)
-        if as_expr and not isinstance(node, expr.Expr):
             ctx.error(ctx.owner, f"non-IR node {type(node).__name__}")
         hit = ctx.memo.get(id(node))
         if hit is None:
@@ -145,9 +147,6 @@ class TypeInferVisitor(core.StmtExprVisitor[types.Type]):
         if ctx.ranges and hit is None:
             record_range(node, results)
         return held
-
-    def visit_expr(self, node, ctx):
-        return self.visit(node, ctx, as_expr=True)
 
     def visit_operands(self, node: expr.Expr, ctx: TypeInferContext) -> tuple[types.Type, ...]:
         children = core.expr_children(node)
