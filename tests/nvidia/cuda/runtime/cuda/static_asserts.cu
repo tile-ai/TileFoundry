@@ -256,8 +256,8 @@ __global__ void k_same_order(float *p, float *q) {
     copy_async_bulk_impl::check_operands<decltype(src), decltype(dst)>();
 }
 
-/// The order check takes layouts of any rank and nesting without a template
-/// error. It compares plain ones by value and a swizzled one by its type.
+/// The one-block check takes layouts of any rank and nesting without a template
+/// error. CuTe answers it for plain and swizzled layouts.
 template <class L>
 using gview = decltype(cute::make_tensor(
     cute::make_gmem_ptr(static_cast<float *>(nullptr)), L{}));
@@ -267,24 +267,48 @@ using row8 = cute::Layout<cute::Shape<cute::Int<8>, cute::Int<8>>,
                           cute::Stride<cute::Int<8>, cute::Int<1>>>;
 using swizzled =
     cute::ComposedLayout<cute::Swizzle<3, 0, 3>, cute::Int<0>, row8>;
-static_assert(copy_async_bulk_impl::same_order_v<
+static_assert(copy_async_bulk_impl::one_block_v<
                   gview<cute::Layout<cute::C<64L>, cute::Int<1>>>, gview<col8>>,
               "a run of one mode and a column major tile of one order");
 static_assert(
-    copy_async_bulk_impl::same_order_v<
+    copy_async_bulk_impl::one_block_v<
         gview<cute::Layout<
             cute::Shape<cute::Shape<cute::Int<8>, cute::Int<1>>, cute::Int<8>>,
             cute::Stride<cute::Stride<cute::Int<1>, cute::Int<0>>,
                          cute::Int<8>>>>,
         gview<col8>>,
     "a nested mode of one element and the same order");
-static_assert(!copy_async_bulk_impl::same_order_v<gview<row8>, gview<col8>>,
+static_assert(!copy_async_bulk_impl::one_block_v<gview<row8>, gview<col8>>,
               "row major against column major");
 static_assert(
-    copy_async_bulk_impl::same_order_v<gview<swizzled>, gview<swizzled>>,
+    copy_async_bulk_impl::one_block_v<gview<swizzled>, gview<swizzled>>,
     "a swizzled layout against its own type");
-static_assert(!copy_async_bulk_impl::same_order_v<gview<swizzled>, gview<row8>>,
+static_assert(!copy_async_bulk_impl::one_block_v<gview<swizzled>, gview<row8>>,
               "a swizzled layout against a plain one");
+using swizzled_at_8 =
+    cute::ComposedLayout<cute::Swizzle<3, 0, 3>, cute::Int<8>, row8>;
+static_assert(
+    !copy_async_bulk_impl::one_block_v<gview<swizzled_at_8>, gview<swizzled>>,
+    "one swizzle from two offsets");
+static_assert(!copy_async_bulk_impl::one_block_v<gview<swizzled_at_8>,
+                                                 gview<swizzled_at_8>>,
+              "a swizzled view whose first element is not its first byte");
+/// 16 elements, cosize 16: offsets 1 and 14 are skipped, 6 and 9 held twice.
+using gapped = cute::Layout<cute::Shape<cute::Int<4>, cute::Int<4>>,
+                            cute::Stride<cute::Int<2>, cute::Int<3>>>;
+using gapped_nested = cute::Layout<
+    cute::Shape<cute::Shape<cute::Int<2>, cute::Int<2>>, cute::Int<4>>,
+    cute::Stride<cute::Stride<cute::Int<4>, cute::Int<2>>, cute::Int<3>>>;
+using gapped_swizzled =
+    cute::ComposedLayout<cute::Swizzle<1, 0, 1>, cute::Int<0>, gapped>;
+static_assert(!copy_async_bulk_impl::one_block_v<gview<gapped>, gview<gapped>>,
+              "gaps and repeats on both sides");
+static_assert(
+    !copy_async_bulk_impl::one_block_v<gview<gapped>, gview<gapped_nested>>,
+    "gaps and repeats under another nesting");
+static_assert(!copy_async_bulk_impl::one_block_v<gview<gapped_swizzled>,
+                                                 gview<gapped_swizzled>>,
+              "gaps and repeats under a swizzle");
 #endif
 
 #if CASE == 1 || CASE == ALL
