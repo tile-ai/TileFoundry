@@ -256,6 +256,14 @@ static_assert(
     "a swizzled layout against its own type");
 static_assert(!copy_async_bulk_impl::one_block_v<gview<swizzled>, gview<row8>>,
               "a swizzled layout against a plain one");
+using swizzled_at_8 =
+    cute::ComposedLayout<cute::Swizzle<3, 0, 3>, cute::Int<8>, row8>;
+static_assert(
+    !copy_async_bulk_impl::one_block_v<gview<swizzled_at_8>, gview<swizzled>>,
+    "one swizzle from two offsets");
+static_assert(!copy_async_bulk_impl::one_block_v<gview<swizzled_at_8>,
+                                                 gview<swizzled_at_8>>,
+              "a swizzled view whose first element is not its first byte");
 /// 16 elements, cosize 16: offsets 1 and 14 are skipped, 6 and 9 held twice.
 using gapped = cute::Layout<cute::Shape<cute::Int<4>, cute::Int<4>>,
                             cute::Stride<cute::Int<2>, cute::Int<3>>>;

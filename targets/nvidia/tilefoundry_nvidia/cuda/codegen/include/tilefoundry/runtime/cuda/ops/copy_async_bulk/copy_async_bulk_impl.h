@@ -12,7 +12,8 @@ using elem_t = cute::remove_cvref_t<decltype(tilefoundry::local_tensor(
     std::declval<T const &>())(0))>;
 
 /// Whether two static views are one block of memory in one order, so a copy of
-/// bytes pairs the same elements as a copy by coordinate.
+/// bytes pairs the same elements as a copy by coordinate. CuTe does not look at
+/// the offset of a swizzled layout, so the first element must be at offset 0.
 template <class S, class D>
 inline constexpr bool one_block_v = [] {
     using SL = typename cute::remove_cvref_t<S>::layout_type;
@@ -20,7 +21,8 @@ inline constexpr bool one_block_v = [] {
     if constexpr (cute::is_static<SL>::value && cute::is_static<DL>::value) {
         constexpr int n = decltype(cute::max_common_vector(SL{}, DL{}))::value;
         return n == int(decltype(cute::size(SL{}))::value) &&
-               n == int(decltype(cute::size(DL{}))::value);
+               n == int(decltype(cute::size(DL{}))::value) &&
+               int(SL{}(0)) == 0 && int(DL{}(0)) == 0;
     } else {
         return false;
     }
