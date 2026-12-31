@@ -248,8 +248,8 @@ resolved and an `Evaluate(FunctionRef)` is rejected):
   [core-ir §2.1](./core-ir.md#21-call), and `ref.arguments(args)` MUST strictly
   equal, in count and canonical type, the parameters the call supplies.
   When `callable` is
-  an `Op`, it MUST pass the same `check_call` used by ScheduleOp type inference,
-  candidate admission, and lowering. Its declared execution mesh MUST match
+  an `Op`, it MUST pass the same `typeinfer.check_call` used by ScheduleOp type
+  inference and candidate admission. Its declared execution mesh MUST match
   the enclosing mesh and its operands MUST be reachable from that scope.
   For atom calls, operand patterns apply to the shared projected issue tiles.
   A context-dependent operand pattern MAY resolve itself against the callable

@@ -17,7 +17,7 @@ def _call(op: nn.MatMul, lhs: types.TensorType, rhs: types.TensorType) -> expr.C
 @pytest.mark.parametrize("attribute", ("a_layout", "b_layout"))
 def test_matmul_rejects_invalid_layout(attribute):
     """DSL Literal validation rejects these before the API's matmul_axes check."""
-    with pytest.raises(expr.VerifyError, match=f"{attribute} must be"):
+    with pytest.raises(expr.IRError, match=f"{attribute} must be"):
         call = _call(
             nn.MatMul(**{attribute: "bad"}),
             types.TensorType.from_shape((2, 3), expr.DType.f32),

@@ -74,13 +74,13 @@ def candidates(
                         attributes[capability.attribute] = capability.declaration
                     try:
                         instances.extend(hir.schedule.match_instruction(op_type, attributes, type_list, mesh, ctx=ctx))
-                    except (schedule.RefusalError, ValueError, TypeError) as error:
+                    except (typeinfer.RefusalError, ValueError, TypeError) as error:
                         rejection = error
                 if not instances:
-                    raise rejection if isinstance(rejection, schedule.RefusalError) else schedule.RefusalError(
+                    raise rejection if isinstance(rejection, typeinfer.RefusalError) else typeinfer.RefusalError(
                         str(rejection) if rejection is not None else "no applicable HIR declaration"
                     )
-            except schedule.RefusalError as error:
+            except typeinfer.RefusalError as error:
                 refused.append(
                     {"id": identifier, **pattern_printer.match_data((error.path,), error.reason)}
                 )

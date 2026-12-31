@@ -17,7 +17,7 @@ from typing import ClassVar
 
 from tilefoundry import analysis
 from tilefoundry import utils as tf_utils
-from tilefoundry.interfaces import schedule
+from tilefoundry.interfaces import typeinfer
 from tilefoundry.ir import core, dim, expr, tir, types, utils
 from tilefoundry.ir.tir import memory
 from tilefoundry.passes import transforms
@@ -283,7 +283,7 @@ def alone(mesh: types.Mesh | None) -> bool:
         return False
     try:
         return tir.sync.sync_scope(mesh).count == 1
-    except expr.VerifyError:
+    except expr.IRError:
         return False
 
 
@@ -596,7 +596,7 @@ class Planner:
         """
         if mesh is not None and (scope.mesh is None or not utils.within_mesh_scope(mesh, scope.mesh)):
             raise analysis.Error(f"sync: {name} is issued on a mesh not within its scope's")
-        params = schedule.call_params(op, len(args))
+        params = typeinfer.call_params(op, len(args))
         leaves = {
             param.name: (() if arg is None else core.ssa_leaves(arg))
             + (tuple(result) if param.name in filled else ())
@@ -690,7 +690,7 @@ class Planner:
         op = transforms.selected_op(call, self.context.target)
         if op is None:
             return None
-        params = schedule.call_params(op, len(transforms.operand_types(call, op)))
+        params = typeinfer.call_params(op, len(transforms.operand_types(call, op)))
         result = result_param(params)
         supplied, _ = operand_roles(call, params)
         if not result.effect & expr.MemoryEffect.READ or result not in supplied:
@@ -776,7 +776,7 @@ class Planner:
         type_list = transforms.operand_types(call, op)
         if tensor_map_load(op, type_list):
             self.loads = True
-        params = schedule.call_params(op, len(type_list))
+        params = typeinfer.call_params(op, len(type_list))
         supplied, produced = operand_roles(call, params)
         given = dict(zip((param.name for param in supplied), call.args, strict=True))
         return [
@@ -1198,7 +1198,7 @@ class Planner:
         mesh = innermost_mesh(scope)
         try:
             barrier = None if mesh is None else tir.sync.classify(mesh)
-        except expr.VerifyError as error:
+        except expr.IRError as error:
             raise analysis.Error(f"sync: {error}") from None
         if barrier is None or barrier is tir.sync.SyncBarrier.GRID:
             raise analysis.Error("sync: a barrier is needed in a scope that no thread mesh binds")
@@ -1216,7 +1216,7 @@ class Planner:
             size = tir.sync.sync_scope(unit).count
             held, needed = tir.sync.sync_scope(mesh), tir.sync.sync_scope(threads or mesh)
             whole = sync.whole_groups(mesh, size)
-        except expr.VerifyError as error:
+        except expr.IRError as error:
             raise analysis.Error(f"sync: {error}") from None
         if not whole:
             raise analysis.Error(

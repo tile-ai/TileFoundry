@@ -13,19 +13,19 @@
 # RUN: not as_script %s:RsqrtPartialMaxErrors 2>&1 | filecheck %s --check-prefix=ERROR6
 
 
-# ERROR0: {{^}}VerifyError: {{.*}}{{carries Partial}}
+# ERROR0: {{^}}IRError: {{.*}}{{carries Partial}}
 # TYPE1: result =
 # TYPE1: # Tensor[(16, 8), "f32", ShardLayout( layout=Layout((16, 8), (8, 1)), attrs=(P("max"),), mesh=Mesh((Topology("gpu", 4),), layout=(4,), names=("g",)), )]{{$}}
 # TYPE1-NEXT: return result
-# ERROR2: {{^}}VerifyError: {{.*}}{{carries Partial}}
+# ERROR2: {{^}}IRError: {{.*}}{{carries Partial}}
 # TYPE3: result =
 # TYPE3: # Tensor[(4, 8), "fp8e4m3"]{{$}}
 # TYPE3-NEXT: return result
-# ERROR4: {{^}}VerifyError: {{.*}}{{carries Partial}}
+# ERROR4: {{^}}IRError: {{.*}}{{carries Partial}}
 # TYPE5: result =
 # TYPE5: # Tensor[(16, 8), "f32", ShardLayout( layout=Layout((16, 8), (8, 1)), attrs=(P("sum"),), mesh=Mesh((Topology("gpu", 4),), layout=(4,), names=("g",)), )]{{$}}
 # TYPE5-NEXT: return result
-# ERROR6: {{^}}VerifyError: {{.*}}{{carries Partial}}
+# ERROR6: {{^}}IRError: {{.*}}{{carries Partial}}
 
 
 from __future__ import annotations

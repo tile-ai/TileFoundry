@@ -1,6 +1,6 @@
 # RUN: not as_script %s:BinaryRefusesSmemOperand0 2>&1 | filecheck %s --check-prefix=REFUSED0
 
-# REFUSED0: {{^}}VerifyError:
+# REFUSED0: {{^}}IRError:
 # REFUSED0: {{lhs: smem does not match rmem}}
 
 from __future__ import annotations

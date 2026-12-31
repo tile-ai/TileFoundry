@@ -54,7 +54,7 @@ class Pass(ABC):
     function changed, and otherwise a `dataclasses.replace` copy.
   - Passes MUST NOT depend on global state. All configuration enters
     through constructor parameters or pass-local attributes.
-  - Pass failures raise named exceptions (e.g. `VerifyError`); they
+  - Pass failures raise named exceptions (e.g. `IRError`); they
     do not swallow errors.
 
 ## 3. Three pass granularities
@@ -320,7 +320,7 @@ class ConvertHIRToTIR(ModulePass):
   - Schedule type inference and candidate admission MUST share one geometric
     projection implementation with lowering. It infers `repeat`, `order`,
     local issue shapes and `bind`. Type inference and candidates additionally
-    call `check_call` to check the declared execution mesh, operand reachability,
+    call `typeinfer.check_call` to check the declared execution mesh, operand reachability,
     projected atom patterns, `between` relations and registered type rules.
     Lowering only consumes the projection; it does not repeat admission checks.
     An unscheduled HIR operation MUST have exactly one registered candidate;

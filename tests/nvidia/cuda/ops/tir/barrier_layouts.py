@@ -2,7 +2,7 @@
 # RUN: execute %s:SlicedBarrierStage %s:Reference --writes out
 # RUN: not as_script %s:SplitBarrierStage 2>&1 | filecheck %s
 
-# CHECK: {{^}}VerifyError:
+# CHECK: {{^}}IRError:
 # CHECK: one word every unit of the mesh shares
 
 """A parameter staged by warps that share a barrier, or that each hold a part of one."""

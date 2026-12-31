@@ -26,10 +26,10 @@ def test_launch_extent_rejects_raw_dimvar() -> None:
     """A grid/block extent slot must be an Expr.
 
     A grid/block extent slot must be an Expr; a raw ``DimVar`` Op (which is
-    not an Expr) is rejected by verify ([tir §1.3](docs/spec/tir.md#13-primfunction)).
+    not an Expr) is rejected by type inference ([tir §1.3](docs/spec/tir.md#13-primfunction)).
     """
     entry = _launch_entry_with_grid_x(DimVar("S", 1, 7))
-    with pytest.raises(expr.VerifyError, match="non-IR node DimVar"):
+    with pytest.raises(expr.IRError, match="non-IR node DimVar"):
         typeinfer.infer_prim_function(entry)
 
 
@@ -45,7 +45,7 @@ def test_launch_extent_rejects_external_shapeof() -> None:
         axis=0,
     )
     entry = _launch_entry_with_grid_x(bad)
-    with pytest.raises(expr.VerifyError, match="y_external is used outside the scope that binds it"):
+    with pytest.raises(expr.IRError, match="y_external is used outside the scope that binds it"):
         typeinfer.infer_prim_function(entry)
 
 
@@ -56,7 +56,7 @@ def test_launch_requires_a_function_reference(with_operand) -> None:
     stmt = core.Evaluate(tir.launch.Launch(), args)
     fn = core.PrimFunction("host", (var,), core.Sequential((stmt,)), target=cpu.Target())
 
-    with pytest.raises(expr.VerifyError, match=r"args\[0\] must be a FunctionRef callee"):
+    with pytest.raises(expr.IRError, match=r"args\[0\] must be a FunctionRef callee"):
         typeinfer.infer_prim_function(fn)
 
 
@@ -69,5 +69,5 @@ def test_standalone_launch_rejects_dynamic_index() -> None:
     extent = expr.Constant(1, type=types.TensorType.from_scalar(DType.i64))
     entry = _launch_entry_with_grid_x(extent, ref=core.FunctionRef(("layers", None), "run"))
 
-    with pytest.raises(expr.VerifyError, match="a launch index must be a constant"):
+    with pytest.raises(expr.IRError, match="a launch index must be a constant"):
         typeinfer.infer_prim_function(entry)

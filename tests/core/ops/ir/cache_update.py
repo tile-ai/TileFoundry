@@ -12,8 +12,8 @@
 # RUN: not as_script %s:PartialCachePlainNewRejected 2>&1 | filecheck %s --check-prefix=ERROR3
 
 
-# ERROR2: {{^}}VerifyError: {{.*}}{{new carries Partial}}
-# ERROR3: {{^}}VerifyError: {{.*}}{{cache carries a Partial}}
+# ERROR2: {{^}}IRError: {{.*}}{{new carries Partial}}
+# ERROR3: {{^}}IRError: {{.*}}{{cache carries a Partial}}
 
 
 from __future__ import annotations

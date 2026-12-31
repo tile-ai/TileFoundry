@@ -22,5 +22,5 @@ class CalleeOutsideCaller:
                 return put(x)
 
 # RUN: not as_script %s 2>&1 | filecheck %s
-# CHECK: VerifyError: MeshRegion: replacement scope selects runs {'thread': (128, 0)}, outside parent scope runs {'thread': (32, 0)}; both must be continuous and each replacement selection must be contained in its parent selection
+# CHECK: IRError: MeshRegion: replacement scope selects runs {'thread': (128, 0)}, outside parent scope runs {'thread': (32, 0)}; both must be continuous and each replacement selection must be contained in its parent selection
 # CHECK: at {{.*}}/typeinfer_callee_mesh_outside.py:[[# @LINE - 12]]:9

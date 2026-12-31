@@ -15,10 +15,10 @@
 # RUN: not as_script %s:UnswizzledCoordinateOffset 2>&1 | filecheck %s --check-prefix=UNSWIZZLED-OFFSET
 # RUN: not as_script %s:UnprovenSwizzleOffset 2>&1 | filecheck %s --check-prefix=UNPROVEN-OFFSET
 
-# UNSWIZZLED-OFFSET: VerifyError: ScheduleOp: T.copy_async_tensor
+# UNSWIZZLED-OFFSET: IRError: ScheduleOp: T.copy_async_tensor
 # UNSWIZZLED-OFFSET: dst: swizzle has no matching branch
 # UNSWIZZLED-OFFSET: offset=Mesh((Topology("cta", 2),), layout=(2,), names=("block",)).block,
-# UNPROVEN-OFFSET: VerifyError: ScheduleOp: T.copy_async_tensor
+# UNPROVEN-OFFSET: IRError: ScheduleOp: T.copy_async_tensor
 # UNPROVEN-OFFSET-SAME: offset=Mesh((Topology("cta", 2),), layout=(2,), names=("block",)).block,
 # UNPROVEN-OFFSET: could not satisfy {{.*}}offset{{.*}}128
 

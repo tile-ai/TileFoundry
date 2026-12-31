@@ -13,5 +13,5 @@ class Invalid:
         return helper(x)
 
 # RUN: not as_script %s 2>&1 | filecheck %s
-# CHECK: VerifyError: FunctionRef: hir Function call 'helper': arity mismatch — callee declares 2 parameter(s), call passed 1
+# CHECK: IRError: FunctionRef: hir Function call 'helper': arity mismatch — callee declares 2 parameter(s), call passed 1
 # CHECK: at {{.*}}/module_instance_missing_weight.py:[[# @LINE - 4]]:16

@@ -15,7 +15,7 @@ __all__ = [
     "MBarrierWaitParity",
     "MBarrierInvalidate",
     "mbarrier_words",
-    "verify_word",
+    "check_shared_word",
 ]
 
 MBARRIER_DTYPE = expr.DType.i64
@@ -82,7 +82,7 @@ def _(call, ctx) -> types.TupleType:
     A value computed at run time reaches the check only by its type, so an
     integer one is refused rather than trusted to stay 0 or 1.
     """
-    verify_word(call, ctx)
+    check_shared_word(call, ctx)
     phase = call.args[1]
     if isinstance(phase, expr.Constant):
         if not (isinstance(phase.value, int) and phase.value in (0, 1)):
@@ -107,7 +107,7 @@ class MBarrierInvalidate(expr.Op):
     )
 
 
-def verify_word(call, ctx, index=0) -> None:
+def check_shared_word(call, ctx, index=0) -> None:
     """Require the physical layout of the barrier to share one word across the mesh."""
     layout = ctx.type_of(call.args[index]).layout
     if not isinstance(layout, types.ShardLayout):
@@ -124,7 +124,7 @@ def verify_word(call, ctx, index=0) -> None:
 @typeinfer.register(MBarrierArriveExpectTx)
 @typeinfer.register(MBarrierInvalidate)
 def _(call, ctx) -> types.TupleType:
-    verify_word(call, ctx)
+    check_shared_word(call, ctx)
     return types.TupleType.Void
 
 

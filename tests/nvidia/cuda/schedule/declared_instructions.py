@@ -1,6 +1,6 @@
 # RUN: not tilefoundry analyze %s:Unstated %t.json --memory --json 2>&1 | filecheck %s --check-prefix=RELATIONS
 # RUN: not tilefoundry analyze %s:PartTile %t.json --memory --json 2>&1 | filecheck %s --check-prefix=TILES
-# RUN: not tilefoundry analyze %s:Unverified %t.json --memory --json 2>&1 | filecheck %s --check-prefix=TYPE-RULE
+# RUN: not tilefoundry analyze %s:MissingTypeRule %t.json --memory --json 2>&1 | filecheck %s --check-prefix=TYPE-RULE
 # RUN: not tilefoundry analyze %s:Meshless %t.json --memory --json 2>&1 | filecheck %s --check-prefix=MESH
 # RUN: not tilefoundry analyze %s:NoOperands %t.json --memory --json 2>&1 | filecheck %s --check-prefix=OPERANDS
 # RUN: roundtrip %s:Whole | filecheck %s --check-prefix=WHOLE
@@ -53,7 +53,7 @@ def program(op):
 
 Unstated = program(declare("audit_unstated", relations=False))
 PartTile = program(declare("audit_part_tile", relations=True, shape=(3,)))
-Unverified = program(declare("audit_unverified", relations=True, stated=False))
+MissingTypeRule = program(declare("audit_missing_type_rule", relations=True, stated=False))
 Meshless = program(declare("audit_meshless", relations=True, mesh=False))
 Whole = program(declare("audit_whole", relations=True))
 

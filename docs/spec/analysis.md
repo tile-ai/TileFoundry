@@ -1519,7 +1519,7 @@ class CheckContext(valuation.Context):
     resolved through the current family context and accumulated like primitive
     records. The entry is the final definition, without a second aggregation;
     enclosing trip counts multiply work and traffic. Recursion and a callee
-    without a body MUST raise `VerifyError` naming the function and call path.
+    without a body MUST raise `IRError` naming the function and call path.
   - One definition MUST receive one argument-type signature and one current
     mesh. Different shape, dtype, layout, storage, or mesh MUST raise
     `analysis.Error` naming the callee, both call paths, and both signatures.
@@ -1666,7 +1666,7 @@ def analyze(
     caller's selector. The other is a broken Target capability.
   - Type inference and structural validation belong to `check_program` and
     MUST complete before Analyze receives the program. Analysis reads those
-    inferred types and assumes a verified function.
+    inferred types and assumes the function has passed type inference.
   - Family-specific readiness MUST be checked on that derived program before the
     first analysis in the dependency closure runs. A target can state no physical
     units for a topology. A performance request for that topology MUST fail before

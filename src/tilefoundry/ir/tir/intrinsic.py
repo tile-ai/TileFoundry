@@ -64,7 +64,7 @@ def intrinsic(fn):
         bound = {n: getattr(stmt, n) for n in param_names}
         try:
             fn(**bound)
-        except expr.VerifyError:
+        except expr.IRError:
             raise
         except Exception as exc:
             ctx.error(stmt, str(exc) or type(exc).__name__)

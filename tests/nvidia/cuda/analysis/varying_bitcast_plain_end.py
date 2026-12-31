@@ -14,5 +14,5 @@ class BitcastPlainEnd:
                 return tf.bitcast(rows, Layout((8, 16), (1, 8)))
 
 # RUN: not as_script %s 2>&1 | filecheck %s
-# CHECK: VerifyError: Bitcast: the source is Varying on mesh axis n; end the layout with '@ {<mesh>.n @ V()}', where <mesh> is your binding of the cta mesh (axes n)
+# CHECK: IRError: Bitcast: the source is Varying on mesh axis n; end the layout with '@ {<mesh>.n @ V()}', where <mesh> is your binding of the cta mesh (axes n)
 # CHECK: at {{.*}}/varying_bitcast_plain_end.py:[[# @LINE - 4]]:24

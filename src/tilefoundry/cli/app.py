@@ -51,7 +51,7 @@ TARGET_COMMANDS = MappingProxyType({
 })
 
 SCHEDULE_COMMANDS = MappingProxyType({
-    "finalize": "lower scheduled HIR to verified TIR",
+    "finalize": "lower scheduled HIR to TIR and infer its types",
     "facts": "describe the instructions admitted by one target",
     "candidates": "report instruction choices for unscheduled HIR sites",
 })
@@ -383,7 +383,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "autodiff":
         try:
             return run_autodiff(args.source, args.wrt, args.recompute, args.out, saved=args.saved)
-        except (expr.VerifyError, OSError, TypeError, ValueError) as error:
+        except (expr.IRError, OSError, TypeError, ValueError) as error:
             print(f"tilefoundry: error: {error}", file=sys.stderr)
             return 1
     if args.command == "schedule":
@@ -418,7 +418,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             operands=args.operands,
             dims=args.dim,
         )
-    except (AnalysisTimeout, analysis.Error, expr.VerifyError, target_api.FactsError, OSError, TypeError, ValueError) as error:
+    except (AnalysisTimeout, analysis.Error, expr.IRError, target_api.FactsError, OSError, TypeError, ValueError) as error:
         print(f"tilefoundry: error: {error}", file=sys.stderr)
         return 1
 

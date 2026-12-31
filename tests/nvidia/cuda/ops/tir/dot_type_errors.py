@@ -5,13 +5,13 @@
 # RUN: not as_script %s:DotRefusesUnshardedBlockLhs0 2>&1 | filecheck %s --check-prefix=REFUSED4
 # RUN: not as_script %s:DotRefusesWideDestination0 2>&1 | filecheck %s --check-prefix=REFUSED5
 
-# REFUSED2: {{^}}VerifyError:
+# REFUSED2: {{^}}IRError:
 # REFUSED2: {{workspace: gmem does not match smem}}
-# REFUSED3: {{^}}VerifyError:
+# REFUSED3: {{^}}IRError:
 # REFUSED3: {{contract over different lengths}}
-# REFUSED4: {{^}}VerifyError:
+# REFUSED4: {{^}}IRError:
 # REFUSED4: {{must carry a ShardLayout}}
-# REFUSED5: {{^}}VerifyError:
+# REFUSED5: {{^}}IRError:
 # REFUSED5: {{must be one cell}}
 
 from __future__ import annotations

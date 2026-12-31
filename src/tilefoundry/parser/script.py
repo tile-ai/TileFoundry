@@ -1,7 +1,7 @@
 """Define parser-backed ``@func`` and ``@prim_func`` decorators.
 
 The surface follows [parser §2](docs/spec/parser.md#2-syntax-and-rules). A decorator
-returns the parsed and verified IR node, not the original Python function.
+returns the IR node after parsing and type inference.
 """
 
 from __future__ import annotations

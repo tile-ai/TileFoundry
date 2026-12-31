@@ -90,5 +90,5 @@ def test_check_program_rejects_a_recursive_callee_in_raw_ir():
         return_type=held,
     )
     module = core.Module("Recursive", (helper, entry), "root", target=cuda.Target("nvidia.h200_sxm"))
-    with pytest.raises(expr.VerifyError, match="recursive call path through 'root/helper/helper'"):
+    with pytest.raises(expr.IRError, match="recursive call path through 'root/helper/helper'"):
         tilefoundry_analysis.check_program(module, entry)

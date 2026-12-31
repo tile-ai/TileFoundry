@@ -14,10 +14,10 @@
 # COST: $.functions[0].calls[0].memory.operands[2].read = 0
 # COST: $.functions[0].calls[0].memory.operands[2].write = 0
 
-# FROM: {{^}}VerifyError: ScheduleOp: T.copy_async_tensor
+# FROM: {{^}}IRError: ScheduleOp: T.copy_async_tensor
 # FROM-NEXT: src: swizzle has no matching branch for ShardLayout(
 # FROM: attrs=(P("sum"),)
-# INTO: {{^}}VerifyError: ScheduleOp: T.copy_async_tensor
+# INTO: {{^}}IRError: ScheduleOp: T.copy_async_tensor
 # INTO-NEXT: dst: swizzle has no matching branch for ShardLayout(
 # INTO: attrs=(P("sum"),)
 

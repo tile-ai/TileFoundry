@@ -4,9 +4,9 @@
 # RUN: roundtrip %s:HostSame
 # RUN: not as_script %s:HostShape 2>&1 | filecheck %s --check-prefix=SHAPE
 # RUN: not as_script %s:HostDtype 2>&1 | filecheck %s --check-prefix=DTYPE
-# SHAPE: {{^}}VerifyError:
+# SHAPE: {{^}}IRError:
 # SHAPE: reads src.shape = dst.shape
-# DTYPE: {{^}}VerifyError:
+# DTYPE: {{^}}IRError:
 # DTYPE: reads src.dtype = dst.dtype
 
 from tilefoundry.dsl import *

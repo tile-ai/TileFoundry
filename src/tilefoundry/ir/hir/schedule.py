@@ -8,7 +8,7 @@ from typing import Tuple
 import isl
 
 from tilefoundry import utils
-from tilefoundry.interfaces import access, cost, evaluator, schedule, typeinfer
+from tilefoundry.interfaces import access, cost, evaluator, typeinfer
 from tilefoundry.ir import expr, pattern, types
 from tilefoundry.ir import utils as ir_utils
 
@@ -119,7 +119,7 @@ def outer_band(
 @access.register_relation(ScheduleOp)
 def schedule_access_relation(call: expr.Call, ctx) -> tuple[access.Relation, ...]:
     sched = call.target
-    tiles = schedule.project(
+    tiles = typeinfer.project(
         sched.op,
         tuple(ctx.type_of(arg) for arg in call.args),
         ctx.mesh_scope,
@@ -128,7 +128,7 @@ def schedule_access_relation(call: expr.Call, ctx) -> tuple[access.Relation, ...
         fragments=False,
     )
     scheduled = outer_band(
-        schedule.operand_relations(sched.op, tiles.tiles), tiles.repeat, tiles.order, tiles.shape
+        typeinfer.operand_relations(sched.op, tiles.tiles), tiles.repeat, tiles.order, tiles.shape
     )
     return scheduled
 
@@ -181,19 +181,19 @@ def match_instruction(op_type, attributes, operand_types, mesh, *, ctx, repeat=N
     op = op_type(**attributes)
     params, _ = instruction_schema(op, len(operand_types))
     if not all(isinstance(type_, types.TensorType) for type_ in operand_types):
-        raise schedule.RefusalError(f"{op_type.__name__} schedule operands must be tensors", op=op)
+        raise typeinfer.RefusalError(f"{op_type.__name__} schedule operands must be tensors", op=op)
     atom = getattr(op, "atom", None)
     if not isinstance(atom, type):
         matcher = pattern.Matcher(dict(getattr(atom, "bindings", {})))
-        schedule.admit_fields(op, operand_types, mesh, matcher, target=None if ctx is None else ctx.target)
-        tiles = schedule.project(op, operand_types, mesh, bindings=matcher.bindings, repeat=repeat, order=order)
-        bindings, _ = schedule.check_call(
+        typeinfer.admit_fields(op, operand_types, mesh, matcher, target=None if ctx is None else ctx.target)
+        tiles = typeinfer.project(op, operand_types, mesh, bindings=matcher.bindings, repeat=repeat, order=order)
+        bindings, _ = typeinfer.check_call(
             op, operand_types, mesh, ctx=ctx, repeat=repeat, order=order, projection=tiles
         )
         return (InstructionMatch(op, tuple(bindings.items())),)
     atom_param = next(param for param in expr.schema_of(op_type).signature if param.name == "atom")
     if atom not in atom_param.pattern.declarations:
-        raise schedule.RefusalError(
+        raise typeinfer.RefusalError(
             f"{atom.__name__} is not a declared atom of {op_type.__name__}", op=op
         )
     largest = max(
@@ -210,8 +210,8 @@ def match_instruction(op_type, attributes, operand_types, mesh, *, ctx, repeat=N
     for seed in partial:
         matcher = pattern.Matcher(seed)
         try:
-            schedule.admit_fields(op, operand_types, mesh, matcher, target=None if ctx is None else ctx.target)
-        except schedule.RefusalError as error:
+            typeinfer.admit_fields(op, operand_types, mesh, matcher, target=None if ctx is None else ctx.target)
+        except typeinfer.RefusalError as error:
             refusal = refusal or error
             continue
         held = [seed]
@@ -237,8 +237,8 @@ def match_instruction(op_type, attributes, operand_types, mesh, *, ctx, repeat=N
     for state in states:
         instance = op_type(**{**attributes, "atom": atom(**state)})
         try:
-            tiles = schedule.project(instance, operand_types, mesh, repeat=repeat, order=order)
-            bindings, _ = schedule.check_call(
+            tiles = typeinfer.project(instance, operand_types, mesh, repeat=repeat, order=order)
+            bindings, _ = typeinfer.check_call(
                 instance,
                 operand_types,
                 mesh,
@@ -247,12 +247,12 @@ def match_instruction(op_type, attributes, operand_types, mesh, *, ctx, repeat=N
                 order=order,
                 projection=tiles,
             )
-        except schedule.RefusalError as error:
+        except typeinfer.RefusalError as error:
             refusal = refusal or error
         else:
             accepted.append(InstructionMatch(instance, tuple(bindings.items())))
     if not accepted:
-        raise refusal or schedule.RefusalError(
+        raise refusal or typeinfer.RefusalError(
             f"{expr.get_registered_name(atom)} has no admitted tile parameters", op=op
         )
     return tuple(accepted)
@@ -280,21 +280,21 @@ def infer_schedule(call: expr.Call, ctx) -> types.TensorType:
                 order=call.target.order,
             )
         else:
-            schedule.admit_fields(
+            typeinfer.admit_fields(
                 op,
                 tuple(ctx.type_of(arg) for arg in call.args),
                 ctx.mesh_scope,
                 pattern.Matcher(dict(getattr(getattr(op, "atom", None), "bindings", {}))),
                 target=ctx.target,
             )
-            tiles = schedule.project(
+            tiles = typeinfer.project(
                 op,
                 tuple(ctx.type_of(arg) for arg in call.args),
                 ctx.mesh_scope,
                 repeat=call.target.repeat,
                 order=call.target.order,
             )
-            schedule.check_call(
+            typeinfer.check_call(
                 op,
                 tuple(ctx.type_of(arg) for arg in call.args),
                 ctx.mesh_scope,
@@ -303,7 +303,7 @@ def infer_schedule(call: expr.Call, ctx) -> types.TensorType:
                 order=call.target.order,
                 projection=tiles,
             )
-    except schedule.RefusalError as error:
+    except typeinfer.RefusalError as error:
         ctx.error(call, str(error))
     params, writes = instruction_schema(op, len(call.args))
     written = ctx.type_of(call.args[params.index(writes[0])])

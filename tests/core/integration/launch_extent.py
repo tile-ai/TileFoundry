@@ -11,7 +11,7 @@
 # BOOL: ShapeOf.axis must be a non-negative int, got True
 # NEGATIVE: ShapeOf.axis must be a non-negative int, got -1
 # AXIS: ShapeOf axis 9 is out of range for 'a'
-# MAP: VerifyError: {{.*}}bind this value with a LetStmt and use its Var
+# MAP: IRError: {{.*}}bind this value with a LetStmt and use its Var
 
 from tilefoundry.dsl import *
 from tilefoundry.target import cpu

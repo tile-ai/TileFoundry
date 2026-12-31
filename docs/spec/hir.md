@@ -224,7 +224,7 @@ rules when it visits a function.
 - `Function.params` entries MUST be `Var`s.
 - Within a `Function` signature, every occurrence of a same-name
   `DimVar` across `params` and `return_type` MUST agree on its
-  `(lo, hi)` bounds. A disagreement raises `VerifyError`. A
+  `(lo, hi)` bounds. A disagreement raises `IRError`. A
   `pattern.Range` specialization MUST anchor to a `DimVar` reachable
   from an input parameter. It MUST lie within that `DimVar`'s envelope
   (see **Shape dispatch and specializations** below).

@@ -495,6 +495,6 @@ class Store(Op):
 | The architecture does not list the capability name | all | the capability name |
 
 - constraints:
-  - `tf.schedule` raises `VerifyError` with the refusal. A pairing lists the refusal in the candidate report.
+  - `tf.schedule` raises `IRError` with the refusal. A pairing lists the refusal in the candidate report.
   - Pairing refuses a failed HIR condition, an operand dtype or an operand storage with "no applicable HIR declaration". That refusal names no word.
   - Pairing refuses every other row with the word of the row.

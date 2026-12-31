@@ -216,7 +216,7 @@ def call_traffic(
     for topology, ctx in ((None, whole), *locals_by_unit.items()):
         try:
             cost_value = cost.Visitor().visit(node, ctx)
-        except (ValueError, expr.VerifyError) as error:
+        except (ValueError, expr.IRError) as error:
             raise Error(str(error)) from None
         type_list = (
             *(ctx.local_type_of(arg) for arg in node.args),

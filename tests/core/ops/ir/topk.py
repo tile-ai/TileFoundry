@@ -44,11 +44,11 @@
 # RUN: not as_script %s:SymbolicKHiBoundExceedsStaticAxisRejected 2>&1 | filecheck %s --check-prefix=ERROR5
 
 
-# ERROR1: {{^}}VerifyError: {{.*}}{{DimVar, or dim expression}}
-# ERROR2: {{^}}VerifyError: {{.*}}{{exceeds axis}}
-# ERROR3: {{^}}VerifyError: {{.*}}{{x carries Partial}}
-# ERROR4: {{^}}VerifyError: {{.*}}{{must not be Split-sharded}}
-# ERROR5: {{^}}VerifyError: {{.*}}{{upper bound}}
+# ERROR1: {{^}}IRError: {{.*}}{{DimVar, or dim expression}}
+# ERROR2: {{^}}IRError: {{.*}}{{exceeds axis}}
+# ERROR3: {{^}}IRError: {{.*}}{{x carries Partial}}
+# ERROR4: {{^}}IRError: {{.*}}{{must not be Split-sharded}}
+# ERROR5: {{^}}IRError: {{.*}}{{upper bound}}
 
 
 """Draw concrete arguments from the first module and bind POS in the second at evaluation.

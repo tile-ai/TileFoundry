@@ -23,19 +23,19 @@
 # RUN: not as_script %s:WeightBroadcastShapeRejected 2>&1 | filecheck %s --check-prefix=ERROR10
 
 
-# ERROR0: {{^}}VerifyError: {{.*}}{{weight dtype.*bias dtype}}
-# ERROR1: {{^}}VerifyError: {{.*}}{{axis 2 out of range for rank 2}}
-# ERROR2: {{^}}VerifyError: {{.*}}{{bias shape \(1, 4\).*x\.shape\[1:\].*\(3, 4\)}}
-# ERROR3: {{^}}VerifyError: {{.*}}{{affine dtype.*must match x dtype}}
-# ERROR4: {{^}}VerifyError: {{.*}}{{bias normalized axis 0.*Split-sharded.*Reshard}}
-# ERROR5: {{^}}VerifyError: {{.*}}{{weight normalized axis 0.*Split-sharded.*Reshard}}
-# ERROR6: {{^}}VerifyError: {{.*}}{{x normalized axis 1.*Split-sharded.*Reshard}}
-# ERROR7: {{^}}VerifyError: {{.*}}{{LayerNorm}}
-# ERROR8: {{^}}VerifyError: {{.*}}{{weight.*Partial.*mesh axis 0}}
+# ERROR0: {{^}}IRError: {{.*}}{{weight dtype.*bias dtype}}
+# ERROR1: {{^}}IRError: {{.*}}{{axis 2 out of range for rank 2}}
+# ERROR2: {{^}}IRError: {{.*}}{{bias shape \(1, 4\).*x\.shape\[1:\].*\(3, 4\)}}
+# ERROR3: {{^}}IRError: {{.*}}{{affine dtype.*must match x dtype}}
+# ERROR4: {{^}}IRError: {{.*}}{{bias normalized axis 0.*Split-sharded.*Reshard}}
+# ERROR5: {{^}}IRError: {{.*}}{{weight normalized axis 0.*Split-sharded.*Reshard}}
+# ERROR6: {{^}}IRError: {{.*}}{{x normalized axis 1.*Split-sharded.*Reshard}}
+# ERROR7: {{^}}IRError: {{.*}}{{LayerNorm}}
+# ERROR8: {{^}}IRError: {{.*}}{{weight.*Partial.*mesh axis 0}}
 # TYPE9: result =
 # TYPE9: # Tensor[(4, 8), "f32"]{{$}}
 # TYPE9-NEXT: return result
-# ERROR10: {{^}}VerifyError: {{.*}}{{weight shape \(1, 4\).*x\.shape\[1:\].*\(3, 4\)}}
+# ERROR10: {{^}}IRError: {{.*}}{{weight shape \(1, 4\).*x\.shape\[1:\].*\(3, 4\)}}
 
 
 from __future__ import annotations

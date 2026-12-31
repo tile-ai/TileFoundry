@@ -1,9 +1,9 @@
 # RUN: not as_script %s 2>&1 | filecheck %s --check-prefix=CASE0
 
-# CASE0: VerifyError:
+# CASE0: IRError:
 # CASE0: {{src: gmem does not match rmem}}
 
-"""Two SIMD groups cannot reduce lanes held in device memory; verification refuses the source."""
+"""Two SIMD groups cannot reduce lanes held in device memory; type inference refuses the source."""
 from tilefoundry.dsl import *
 from tilefoundry_apple import metal
 

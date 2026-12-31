@@ -6,8 +6,8 @@
 # RUN: not as_script %s:PartialSumErrors 2>&1 | filecheck %s --check-prefix=ERROR1
 
 
-# ERROR0: {{^}}VerifyError: {{.*}}{{Silu}}
-# ERROR1: {{^}}VerifyError: {{.*}}{{Silu}}
+# ERROR0: {{^}}IRError: {{.*}}{{Silu}}
+# ERROR1: {{^}}IRError: {{.*}}{{Silu}}
 
 
 from __future__ import annotations

@@ -18,29 +18,29 @@
 # RUN: not as_script %s:WaitParityRefusesPhaseTwo 2>&1 | filecheck %s --check-prefix=REFUSED17
 # RUN: not as_script %s:WaitParityRefusesIntegerComputedAtRunTime 2>&1 | filecheck %s --check-prefix=REFUSED18
 
-# REFUSED1: {{^}}VerifyError:
+# REFUSED1: {{^}}IRError:
 # REFUSED1: {{tx_bytes: could not satisfy tx_bytes > 0}}
-# REFUSED2: {{^}}VerifyError:
+# REFUSED2: {{^}}IRError:
 # REFUSED2: {{tx_bytes: could not satisfy tx_bytes > 0}}
-# REFUSED4: {{^}}VerifyError:
+# REFUSED4: {{^}}IRError:
 # REFUSED4: {{arrive_count: could not satisfy arrive_count > 0}}
-# REFUSED5: {{^}}VerifyError:
+# REFUSED5: {{^}}IRError:
 # REFUSED5: {{arrive_count: could not satisfy arrive_count > 0}}
-# REFUSED7: {{^}}VerifyError:
+# REFUSED7: {{^}}IRError:
 # REFUSED7: {{barrier: gmem does not match smem}}
-# REFUSED8: {{^}}VerifyError:
+# REFUSED8: {{^}}IRError:
 # REFUSED8: {{barrier: gmem does not match smem}}
-# REFUSED9: {{^}}VerifyError:
+# REFUSED9: {{^}}IRError:
 # REFUSED9: {{barrier: gmem does not match smem}}
-# REFUSED10: {{^}}VerifyError:
+# REFUSED10: {{^}}IRError:
 # REFUSED10: {{barrier: gmem does not match smem}}
-# REFUSED15: {{^}}VerifyError:
+# REFUSED15: {{^}}IRError:
 # REFUSED15: {{phase is 0 or 1, got 1.0}}
-# REFUSED16: {{^}}VerifyError:
+# REFUSED16: {{^}}IRError:
 # REFUSED16: {{phase is 0 or 1, got -1}}
-# REFUSED17: {{^}}VerifyError:
+# REFUSED17: {{^}}IRError:
 # REFUSED17: {{phase is 0 or 1, got 2}}
-# REFUSED18: {{^}}VerifyError:
+# REFUSED18: {{^}}IRError:
 # REFUSED18: {{must be a bool}}
 
 from __future__ import annotations
