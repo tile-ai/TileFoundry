@@ -12,5 +12,5 @@ class Invalid:
         return layers(x, x)
 
 # RUN: not as_script %s 2>&1 | filecheck %s
-# CHECK: VerifyError: FunctionRef: hir Function call 'run': arity mismatch — callee declares 1 activation(s), call passed 2
+# CHECK: IRError: FunctionRef: hir Function call 'run': arity mismatch — callee declares 1 activation(s), call passed 2
 # CHECK: at {{.*}}/module_instance_extra_activation.py:[[# @LINE - 4]]:16

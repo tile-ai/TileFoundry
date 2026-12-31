@@ -10,7 +10,7 @@ def require_layout(layout: object, node: expr.Expr) -> None:
     """Require *layout*, and every layout inside it, to be stated on *node*."""
     if layout is None:
         where = expr.diagnostic_location(node)
-        raise expr.VerifyError(
+        raise expr.IRError(
             f"value {getattr(node, 'name', type(node).__name__)!r} has no tensor layout"
             + (f"\n  at {where}" if where else "")
         )

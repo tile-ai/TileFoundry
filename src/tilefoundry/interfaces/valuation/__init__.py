@@ -2,7 +2,7 @@
 
 from .call_paths import collect_functions, reached_contexts
 from .context import Context
-from .isolation import verify_region_isolated
+from .isolation import check_region_isolated
 from .specialize import (
     BOUND_DIMS,
     DISPLAY_NAME,

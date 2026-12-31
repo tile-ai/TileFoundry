@@ -48,7 +48,7 @@ def _run(argv: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
 
 @pytest.fixture(scope="session", autouse=True)
 def installation() -> Path:
-    """Use the wheel environment supplied by the verification driver."""
+    """Use the wheel environment supplied by ``tilefoundry-verify``."""
     supplied = os.environ.get("TF_SMOKE_VENV")
     if not supplied:
         pytest.fail("Set TF_SMOKE_VENV to an environment with the TileFoundry wheels already installed")

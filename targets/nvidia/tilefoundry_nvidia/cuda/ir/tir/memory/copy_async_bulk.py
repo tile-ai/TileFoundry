@@ -31,7 +31,7 @@ class CopyAsyncBulk(expr.Op):
 
 @typeinfer.register(CopyAsyncBulk)
 def _(call: "Call", ctx: "TypeInferContext") -> types.TupleType:
-    sync.verify_word(call, ctx, 2)
+    sync.check_shared_word(call, ctx, 2)
     return types.TupleType.Void
 
 

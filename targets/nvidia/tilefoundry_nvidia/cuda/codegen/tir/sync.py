@@ -6,7 +6,7 @@ must agree and never which instruction does it — and a mesh reshaped upstream
 cannot leave a stale barrier behind at the call site.
 
 ``classify`` still runs here for its refusals: a partial grid sync and a ragged
-cross-warp subset are deadlocks, and a ``VerifyError`` before codegen says so
+cross-warp subset are deadlocks, and a ``IRError`` before codegen says so
 better than the ``static_assert`` that backs it up inside nvcc.
 """
 

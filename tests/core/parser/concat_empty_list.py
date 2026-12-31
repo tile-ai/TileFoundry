@@ -13,5 +13,5 @@ class ConcatEmptyList:
         return tf.concat([], axis=0)
 
 # RUN: not as_script %s 2>&1 | filecheck %s
-# CHECK: VerifyError: Concat: Concat requires at least one input
+# CHECK: IRError: Concat: Concat requires at least one input
 # CHECK: at {{.*}}/concat_empty_list.py:[[# @LINE - 4]]:16

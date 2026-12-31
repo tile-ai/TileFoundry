@@ -1,7 +1,7 @@
 """Define parser-backed ``@func`` and ``@prim_func`` decorators.
 
 The surface follows [parser §2](docs/spec/parser.md#2-syntax-and-rules). A decorator
-returns the parsed and verified IR node, not the original Python function.
+returns the IR node after parsing and type inference.
 """
 
 from __future__ import annotations
@@ -334,7 +334,7 @@ def specialize_function(self: core.Function, declared: Any):
                 ir, typeinfer.TypeInferContext(function=ir, target=None if owner is None else owner.target)
             )
         else:
-            typeinfer.infer_prim_function(ir)
+            typeinfer.inference_type(ir)
         return ir
 
     return wrap_variant
@@ -423,7 +423,7 @@ def prim_func(fn=None, *, target=None, output_count=1, source_file=None):
             source_file=source,
         )
         if module_context is None:
-            typeinfer.infer_prim_function(ir)
+            typeinfer.inference_type(ir)
         return ir
 
     if fn is not None:

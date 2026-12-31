@@ -195,7 +195,7 @@ def test_analyze_reports_requested_analyses(tf, cwide, tmp_path) -> None:
 
 
 def test_analyze_failure_reports_source_line(tf, dynamic_trip_count, tmp_path) -> None:
-    bad = Path(__file__).parents[1] / 'ir/verify_dtype_mismatch.py'
+    bad = Path(__file__).parents[1] / 'ir/dtype_mismatch.py'
 
     done = tf("analyze", f"{bad}:Bad", str(tmp_path / "bad_report.py"))
     assert done.returncode == 1

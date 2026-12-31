@@ -18,5 +18,5 @@ class ValueEscapes:
             return tf.add(value, value)
 
 # RUN: not as_script %s 2>&1 | filecheck %s
-# CHECK: VerifyError: Binary: input 0 is laid out more finely than the scope it runs in; write it inside that scope, or reshard it back first
+# CHECK: IRError: Binary: input 0 is laid out more finely than the scope it runs in; write it inside that scope, or reshard it back first
 # CHECK: at {{.*}}/value_escapes.py:[[# @LINE - 4]]:20

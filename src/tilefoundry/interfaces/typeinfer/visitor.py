@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
-import typing
+from contextlib import ExitStack, contextmanager
 from dataclasses import replace
+from itertools import combinations
 
 from tilefoundry import services
 from tilefoundry import target as tilefoundry_target
 from tilefoundry.interfaces import valuation
-from tilefoundry.ir import core, dim, expr, types, utils
+from tilefoundry.ir import core, dim, expr, pattern, types, utils
 from tilefoundry.ir.types import int_tuple
 
 from .context import TypeInferContext, TypeInferResults
+from .instruction import match_declaration
 from .layouts import require_layouts
 from .reachability import check_input_reachability
 from .registry import registry
@@ -54,145 +56,115 @@ def record_range(node: expr.Expr, results: TypeInferResults) -> None:
         node.attach_metadata(expr.RangeMetadata(*results.value_range))
 
 
-def target_rule(op_cls: type, ctx: TypeInferContext):
-    """The rule registered for this Op under the walk's Target, if any."""
-    target = ctx.resolve_target()
-    if target is None:
-        return None
-    return registry.get((type(target), op_cls), None)
+def canonical(type_):
+    return utils.canonical(dim.canonicalize_dims(type_))
 
 
-def call_function(
-    call: expr.Call,
-    arg_types: tuple[types.Type, ...],
-    ctx: TypeInferContext,
-    callee_ctx: valuation.Context,
-) -> types.Type:
-    callee = callee_ctx.function
-    child = call.target.name is None
-    supplied = tuple(param for param in callee.params if not (child and param.is_const))
-    if len(arg_types) != len(supplied):
-        kind = "activation(s)" if child else "parameter(s)"
-        ctx.error(
-            call,
-            f"hir Function call {callee.name!r}: arity mismatch — "
-            f"callee declares {len(supplied)} {kind}, call passed {len(arg_types)}",
-        )
+def is_selection(value):
+    return isinstance(value, expr.Call) and getattr(value.target, "result_rule", None) == "field"
 
-    caller_target = ctx.resolve_target()
-    inherits = caller_target is not None and (callee_ctx.module is None or callee_ctx.module.target is None)
-    given = iter(enumerate(arg_types))
-    memo = {}
-    for param in callee.params:
-        if child and param.is_const:
-            memo[id(param)] = (param, param.type)
-            continue
-        index, arg_type = next(given)
-        declared = (
-            utils.owner_annotation(param.annotation, caller_target.storage_owners) if inherits else param.annotation
-        )
-        if not utils.types_compatible(declared, arg_type):
-            varying = utils.varying_axis(declared, arg_type)
-            ctx.error(
-                call,
-                f"argument {index} is Varying on {varying[0]}; parameter {param.name} is Broadcast. "
-                f"Write the parameter as {varying[1]}, or state equal copies with tf.bitcast"
-                if varying
-                else f"hir Function call {callee.name!r}: arg {index} type mismatch — "
-                f"callee param {param.name!r} expects {declared!r}, got {arg_type!r}",
-            )
-        memo[id(param)] = (param, arg_type)
 
-    if callee.body is None or callee.variants:
-        return (
-            utils.owner_annotation(callee.return_type, caller_target.storage_owners)
-            if inherits
-            else callee.return_type
-        )
-
-    for param, arg_type in memo.values():
-        require_layouts(param, arg_type)
-    inner = replace(callee_ctx, function=callee, owner=callee, parent=None, call_site=None, memo={})
-    context = (
-        None
-        if inner.module is None
-        else (id(inner.module), inner.target, inner.topologies)
+def require_variable(value, type_, ctx):
+    needs_binding = (
+        isinstance(type_, (types.TupleType, types.ObjectType))
+        or (isinstance(type_, types.TensorType) and type_.shape)
+        or (isinstance(value, expr.Call) and getattr(value.target, "result_rule", None) == "view")
     )
-    key = (id(callee), arg_types, ctx.mesh_scope, context)
-    cached = ctx.instantiated_memo.get(key)
-    if cached is not None:
-        return cached
-    result = TypeInferVisitor(memo=memo, owns_body=False, ranges=False).visit(
-        callee.body, inner
-    )
-    ctx.remember_instance(key, result)
-    return result
+    if needs_binding and not isinstance(value, (expr.Var, expr.Constant)):
+        ctx.error(value, "bind this value with a LetStmt and use its Var")
 
 
-class TypeInferVisitor(valuation.Visitor[types.Type]):
-    """Derive one type for each ``Expr`` kind.
-
-    See [hir §1.1](docs/spec/hir.md#11-function) and
-    [visitor-registry §4](docs/spec/visitor-registry.md#4-instance-1--typeinfer).
-
-    The context owns one identity memo for the current inference scope. A
-    missing leaf raises through ``default_visit_leaf`` rather than trusting a
-    stale ``expr.type``.
-    """
-
-    def __init__(self, *, memo=None, owns_body: bool = True, ranges: bool = False) -> None:
-        super().__init__(memo=memo)
-        self.memo_supplied = memo is not None
-        self.visit_depth = 0
-        self.owns_body = owns_body
-        self.ranges = ranges
-
-    def visit(self, node: expr.Expr, ctx: TypeInferContext) -> types.Type:
-        """Derive one type while preserving the active execution domain."""
-        outermost = self.visit_depth == 0
-        if outermost:
-            if self.memo_supplied:
-                ctx = replace(ctx, memo=self.memo)
-            else:
-                self.memo = ctx.memo
-        cached = id(node) in self.memo
-        self.visit_depth += 1
+def require_mesh(mesh, call, ctx):
+    meshes = ctx.enclosing_meshes()
+    topologies = utils.topology_names(mesh)
+    for first, last in combinations(range(len(meshes) + 1), 2):
         try:
-            results = super().visit(node, ctx)
-            if not isinstance(results, TypeInferResults):
-                results = TypeInferResults(results)
-            result = dim.canonicalize_dims(results.type)
-            if (
-                not cached
-                and isinstance(node, expr.Call)
-                and not isinstance(node.target, core.FunctionRef)
-                and getattr(node.target, "result_rule", None) != "stated"
-            ):
-                try:
-                    result = unite_varying(node, result, ctx)
-                except ValueError as error:
-                    ctx.error(node, str(error))
-            result = utils.canonical(result)
-            require_layouts(node, result)
-            if isinstance(node, expr.Call):
-                require_axis_groups(node, result, ctx)
-            self.memo[id(node)] = (node, result)
-            if self.owns_body:
-                node.retype(result)
-            if self.ranges and not cached:
-                record_range(node, results)
-            return result
-        finally:
-            self.visit_depth -= 1
+            scope = utils.from_meshes(*meshes[first:last])
+            scope_topologies = utils.topology_names(scope)
+            if scope_topologies != topologies:
+                parts = tuple(
+                    utils.topology_mesh(scope, name) for name in scope_topologies if name in topologies
+                )
+                if len(parts) != len(topologies):
+                    continue
+                scope = parts[0] if len(parts) == 1 else utils.from_meshes(*parts)
+            if utils.same_mesh(mesh, scope):
+                return
+        except ValueError:
+            continue
+    for param in ctx.function.params:
+        layout = getattr(param.type, "layout", None)
+        if isinstance(layout, types.ShardLayout) and layout.mesh == mesh:
+            return
+    ctx.error(call, f"ShardLayout references mesh {mesh!r} that is not in current MeshScope stack nor bound by any param")
+
+
+class TypeInferVisitor(core.StmtExprVisitor[types.Type]):
+    """Infer expressions and check statements in one lexical context."""
+
+    def visit(self, node, ctx: TypeInferContext) -> types.Type:
+        if isinstance(node, core.PrimFunction) or (isinstance(node, core.Stmt) and ctx.bound_vars is not None):
+            return core.StmtVisitor.visit(self, node, ctx)
+        return self.visit_expr(node, ctx)
+
+    def visit_expr(self, node, ctx: TypeInferContext) -> types.Type:
+        if not isinstance(node, expr.Expr):
+            if ctx.bound_vars is None and isinstance(node, core.Stmt):
+                raise expr.IRError(f"expected an Expr, got Stmt node {type(node).__name__}")
+            ctx.error(ctx.owner, f"non-IR node {type(node).__name__}")
+        hit = ctx.memo.get(id(node))
+        if hit is None:
+            inner = ctx.enter_call(node) if isinstance(node, expr.Call) else ctx
+            name = type(node).__name__
+            leaf = getattr(self, f"visit_leaf_{name}", None)
+            if leaf is not None:
+                result = leaf(node, self.visit_operands(node, ctx), inner)
+            elif (method := getattr(self, f"visit_{name}", None)) is not None:
+                result = method(node, inner)
+            else:
+                result = self.default_visit_leaf(node, (), inner)
+        else:
+            result = hit[1]
+        results = result if isinstance(result, TypeInferResults) else TypeInferResults(result)
+        held = dim.canonicalize_dims(results.type)
+        if (
+            hit is None
+            and isinstance(node, expr.Call)
+            and not isinstance(node.target, core.FunctionRef)
+            and getattr(node.target, "result_rule", None) != "stated"
+        ):
+            try:
+                held = unite_varying(node, held, ctx)
+            except ValueError as error:
+                ctx.error(node, str(error))
+        held = utils.canonical(held)
+        require_layouts(node, held)
+        if isinstance(node, expr.Call):
+            require_axis_groups(node, held, ctx)
+        ctx.remember(node, held)
+        if ctx.owns_body:
+            node.retype(held)
+        if ctx.ranges and hit is None:
+            record_range(node, results)
+        return held
 
     def visit_operands(self, node: expr.Expr, ctx: TypeInferContext) -> tuple[types.Type, ...]:
-        """Infer Expr operands while treating symbolic dimensions as meta-scalars."""
-        return tuple(
-            types.TensorType.from_umat_scalar() if isinstance(child, expr.DimVar) else self.visit(child, ctx)
-            for child in core.expr_children(node)
+        children = core.expr_children(node)
+        held = tuple(
+            types.TensorType.from_umat_scalar() if isinstance(child, expr.DimVar) else self.visit_expr(child, ctx)
+            for child in children
         )
+        if ctx.bound_vars is not None:
+            for index, (child, type_) in enumerate(zip(children, held, strict=True)):
+                if isinstance(node, expr.Tuple) or (
+                    isinstance(node, expr.Call) and (is_selection(child) or (index == 0 and is_selection(node)))
+                ):
+                    require_variable(child, type_, ctx)
+        return held
 
     def visit_leaf_Var(self, var: expr.Var, operands, ctx: TypeInferContext) -> types.Type:
+        if ctx.bound_vars is not None:
+            ctx.error(var, f"{var.name} is used outside the scope that binds it")
         return var.type
 
     def visit_leaf_Constant(self, c: expr.Constant, operands, ctx: TypeInferContext) -> types.Type:
@@ -200,6 +172,12 @@ class TypeInferVisitor(valuation.Visitor[types.Type]):
 
     def visit_leaf_Call(self, call: expr.Call, arg_types, ctx: TypeInferContext) -> types.Type:
         target = call.target
+        if ctx.bound_vars is not None:
+            for info in expr.parameters_of(type(target)):
+                if info.kind == "attribute":
+                    layout = getattr(target, info.name, None)
+                    if isinstance(layout, types.ShardLayout):
+                        require_mesh(layout.mesh, call, ctx)
         if isinstance(target, core.FunctionRef):
             try:
                 target.check_indices(target.indices(arg_types))
@@ -208,21 +186,98 @@ class TypeInferVisitor(valuation.Visitor[types.Type]):
                 check_input_reachability(callee_ctx.function, arg_types, ctx.mesh_scope, ctx)
             except (KeyError, ValueError) as error:
                 ctx.error(call, str(error))
-            return call_function(call, arg_types, ctx, callee_ctx)
-        try:
-            check_input_reachability(target, arg_types, ctx.mesh_scope, ctx)
-        except ValueError as error:
-            ctx.error(call, str(error))
+            return self.call_function(call, arg_types, ctx, callee_ctx)
         op_cls = type(target)
-        fn = target_rule(op_cls, ctx) or registry.get(op_cls, None)
+        current_target = ctx.resolve_target()
+        fn = registry.get((type(current_target), op_cls), None) if current_target is not None else None
+        fn = fn or registry.get(op_cls, None)
+        try:
+            bindings, instruction = match_declaration(target, arg_types, ctx, has_rule=fn is not None)
+            if not instruction:
+                check_input_reachability(target, arg_types, ctx.mesh_scope, ctx)
+        except ValueError as error:
+            ctx.error(call, str(error), cause=error)
+        if ctx.instruction_bindings is not None:
+            ctx.instruction_bindings.update(bindings)
+        if fn is None and instruction:
+            return types.TupleType.Void
         if fn is None:
             ctx.error(call, f"no typeinfer registered for {op_cls.__name__}")
         try:
             return fn(call, ctx)
-        except expr.VerifyError:
+        except expr.IRError:
             raise
         except ValueError as error:
-            ctx.error(call, str(error))
+            ctx.error(call, str(error), cause=error)
+
+    def call_function(
+        self,
+        call: expr.Call,
+        arg_types: tuple[types.Type, ...],
+        ctx: TypeInferContext,
+        callee_ctx: valuation.Context,
+    ) -> types.Type:
+        callee = callee_ctx.function
+        child = call.target.name is None
+        supplied = tuple(param for param in callee.params if not (child and param.is_const))
+        if len(arg_types) != len(supplied):
+            kind = "activation(s)" if child else "parameter(s)"
+            ctx.error(
+                call,
+                f"hir Function call {callee.name!r}: arity mismatch — "
+                f"callee declares {len(supplied)} {kind}, call passed {len(arg_types)}",
+            )
+
+        caller_target = ctx.resolve_target()
+        inherits = caller_target is not None and (callee_ctx.module is None or callee_ctx.module.target is None)
+        given = iter(enumerate(arg_types))
+        memo = {}
+        for param in callee.params:
+            if child and param.is_const:
+                memo[id(param)] = (param, param.type)
+                continue
+            index, arg_type = next(given)
+            declared = (
+                utils.owner_annotation(param.annotation, caller_target.storage_owners) if inherits else param.annotation
+            )
+            if not utils.types_compatible(declared, arg_type):
+                varying = utils.varying_axis(declared, arg_type)
+                ctx.error(
+                    call,
+                    f"argument {index} is Varying on {varying[0]}; parameter {param.name} is Broadcast. "
+                    f"Write the parameter as {varying[1]}, or state equal copies with tf.bitcast"
+                    if varying
+                    else f"hir Function call {callee.name!r}: arg {index} type mismatch — "
+                    f"callee param {param.name!r} expects {declared!r}, got {arg_type!r}",
+                )
+            memo[id(param)] = (param, arg_type)
+
+        if callee.body is None or callee.variants:
+            return (
+                utils.owner_annotation(callee.return_type, caller_target.storage_owners)
+                if inherits
+                else callee.return_type
+            )
+
+        for param, arg_type in memo.values():
+            require_layouts(param, arg_type)
+        inner = replace(
+            callee_ctx, function=callee, owner=callee, parent=None, call_site=None,
+            memo=memo, owns_body=False, ranges=False,
+        )
+        context = (
+            None
+            if inner.module is None
+            else (id(inner.module), inner.target, inner.topologies)
+        )
+        key = (id(callee), arg_types, ctx.mesh_scope, context)
+        cached = ctx.instantiated_memo.get(key)
+        if cached is not None:
+            return cached
+        result = self.visit(callee.body, inner)
+        ctx.remember_instance(key, result)
+        return result
+
 
     def visit_leaf_Tuple(self, tup: expr.Tuple, operands, ctx: TypeInferContext) -> types.Type:
         """Visit Tuple.
@@ -244,11 +299,11 @@ class TypeInferVisitor(valuation.Visitor[types.Type]):
         """
         arg_types = tuple(self.visit(arg, ctx) for arg in region.args)
 
-        valuation.verify_region_isolated(region, ctx)
+        valuation.check_region_isolated(region, ctx)
         bindings = {}
         for param, arg_type in zip(region.params, arg_types, strict=True):
             require_layouts(param, arg_type)
-            if self.owns_body:
+            if ctx.owns_body:
                 param.restamp(param.annotation, arg_type)
             bindings[id(param)] = (param, arg_type)
         return {**ctx.memo, **bindings}
@@ -277,24 +332,19 @@ class TypeInferVisitor(valuation.Visitor[types.Type]):
         )
         require_layouts(region.induction_var, index_type)
         memo[id(region.induction_var)] = (region.induction_var, index_type)
-        if self.ranges:
+        if ctx.ranges:
             record_range(
                 region.induction_var,
                 TypeInferResults(
                     index_type, value_range=loop_range(region.start, region.extent, region.step)
                 ),
             )
-        inner = TypeInferVisitor(
-            memo=memo,
-            owns_body=self.owns_body,
-            ranges=self.ranges,
-        )
         ctx = replace(ctx.enter_region(region), memo=memo)
-        body_type = inner.visit(region.body, ctx)
+        body_type = self.visit(region.body, ctx)
         carried = region.params[: len(region.yield_values)]
         for index, (phi, y) in enumerate(zip(carried, region.yield_values, strict=True)):
             entry_type = memo[id(phi)][1]
-            yield_type = inner.visit(y, ctx)
+            yield_type = self.visit(y, ctx)
             if not utils.types_compatible(entry_type, yield_type):
                 hint = ""
                 for entry, yielded in zip(
@@ -320,9 +370,9 @@ class TypeInferVisitor(valuation.Visitor[types.Type]):
         if not carried:
             return body_type
         result = (
-            inner.visit(carried[0], ctx)
+            self.visit(carried[0], ctx)
             if len(carried) == 1
-            else types.TupleType(fields=tuple(inner.visit(phi, ctx) for phi in carried))
+            else types.TupleType(fields=tuple(self.visit(phi, ctx) for phi in carried))
         )
         if ctx.target is None:
             return result
@@ -338,19 +388,15 @@ class TypeInferVisitor(valuation.Visitor[types.Type]):
         produced, and what one unit costs is cost's question.
         """
         memo = self.region_memo(node, ctx)
-        inner = TypeInferVisitor(
-            memo=memo,
-            owns_body=self.owns_body,
-            ranges=self.ranges,
-        )
         try:
             entered = ctx.enter_region(node)
         except ValueError as error:
             ctx.error(node, str(error))
-        return inner.visit(node.body, replace(entered, memo=memo))
+        return self.visit(node.body, replace(entered, memo=memo))
 
     def visit_Function(self, fn: core.Function, ctx: TypeInferContext) -> types.Type:
         """Refresh one complete function after binding its parameter types."""
+        is_entry = ctx.function is fn
         ctx = replace(ctx, function=fn, owner=fn)
         if not all(isinstance(param, expr.Var) for param in fn.params):
             ctx.error(fn, f"hir Function {fn.name!r}: params must be Vars")
@@ -370,23 +416,19 @@ class TypeInferVisitor(valuation.Visitor[types.Type]):
         }
         for param, param_type in memo.values():
             require_layouts(param, param_type)
-            if self.owns_body:
+            if ctx.owns_body:
                 param.restamp(param.annotation, param_type)
         if fn.body is not None:
-            body_type = TypeInferVisitor(
-                memo=memo,
-                owns_body=self.owns_body,
-                ranges=self.ranges,
-            ).visit(fn.body, replace(ctx, memo=memo))
-            if self.owns_body and body_type != fn.return_type:
-                check_return_dims(fn, body_type, inputs, ctx)
+            body_type = self.visit(fn.body, replace(ctx, memo=memo))
+            if ctx.owns_body:
+                if body_type != fn.return_type:
+                    check_return_dims(fn, body_type, inputs, ctx)
+                if is_entry:
+                    fn.restamp_return(body_type)
         signatures = set()
         for nested in fn.variants:
             check_variant(fn, nested, signatures, ctx)
-            TypeInferVisitor(
-                owns_body=self.owns_body,
-                ranges=self.ranges,
-            ).visit(nested, ctx)
+            self.visit(nested, ctx)
         if fn.variants:
             check_partition(fn, inputs, ctx)
         return types.callable_type_for(fn.params, fn.return_type)
@@ -403,28 +445,198 @@ class TypeInferVisitor(valuation.Visitor[types.Type]):
             ctx.error(shape_of, f"ShapeOf axis {axis} is out of range for {param.name!r}")
         return types.TensorType.from_scalar(expr.DType.i32, storage=expr.StorageKind.RMEM)
 
-    @typing.override
+    def visit_PrimFunction(self, fn: core.PrimFunction, ctx: TypeInferContext) -> types.Type:
+        """Infer the body and variants under the primitive function's bindings."""
+        if fn.source_file is not None and (fn.variants or fn.body.body):
+            raise expr.IRError(
+                f"PrimFunction {fn.name!r}: a function with source_file has no statements and no variants"
+            )
+        for variant in fn.variants:
+            if len(variant.specializations) != 1 or not isinstance(variant.specializations[0], pattern.Range):
+                raise expr.IRError(f"PrimFunction {fn.name!r}: each variant must have one pattern.Range")
+            subject = variant.specializations[0].dim_var
+            if pattern.locate_dim_var(fn.params, subject) is None:
+                raise expr.IRError(
+                    f"PrimFunction {fn.name!r}: specialization subject {subject!r} cannot be derived from parameters"
+                )
+            self.visit(variant, ctx)
+
+        for param in fn.params:
+            require_layouts(param, param.type)
+        function_target = fn.target if fn.target is not None else ctx.target
+        memo = {id(param): (param, param.type) for param in fn.params}
+        inner = TypeInferContext(
+            module=ctx.module,
+            function=fn,
+            owner=fn.body,
+            target=function_target,
+            topologies=ctx.topologies,
+            memo=memo,
+            bound_vars=set(memo),
+        )
+        self.visit(fn.body, inner)
+        return types.callable_type_for_prim_function(fn)
+
+
+    def value_context(self, stmt, ctx):
+        """Discard expression results between statements while retaining visible Vars."""
+        return replace(ctx, owner=stmt, parent=ctx, memo=ctx.memo.copy())
+
+    @contextmanager
+    def bind(self, var, stmt, ctx):
+        key = id(var)
+        if key in ctx.bound_vars:
+            ctx.error(stmt, f"binding {var.name!r} must use a fresh Var")
+        ctx.bound_vars.add(key)
+        require_layouts(var, var.type)
+        ctx.remember(var, var.type)
+        try:
+            yield
+        finally:
+            ctx.forget(var)
+
+    def visit_Sequential(self, stmt, ctx):
+        with ExitStack() as bindings:
+            for child in stmt.body:
+                self.visit(child, ctx)
+                if isinstance(child, (core.Allocate, core.LetStmt)):
+                    bindings.enter_context(self.bind(child.var, child, ctx))
+
+    def visit_Allocate(self, stmt, ctx):
+        var = stmt.var
+        if not isinstance(var.type, types.TensorType):
+            ctx.error(stmt, f"binding {var.name!r} must have a TensorType")
+        if var.type.storage is expr.StorageKind.UMAT:
+            ctx.error(stmt, f"binding {var.name!r} has unmaterialized storage (storage=umat)")
+
+    def visit_LetStmt(self, stmt, ctx):
+        value = stmt.value
+        type_ = self.visit_expr(value, self.value_context(stmt, ctx))
+        if isinstance(value, expr.Var) and isinstance(type_, types.TensorType) and type_.storage is not expr.StorageKind.UMAT:
+            ctx.error(stmt, f"{stmt.var.name!r} cannot alias a stored tensor Var {value.name!r}")
+        if canonical(stmt.var.type) != type_:
+            ctx.error(stmt, f"binding {stmt.var.name!r}: var.type {stmt.var.type} != value.type {type_}")
+
+    def scalar(self, value, ctx, what, *dtypes):
+        type_ = self.visit_expr(value, ctx)
+        if not (isinstance(type_, types.TensorType) and not type_.shape and type_.dtype in dtypes):
+            ctx.error(ctx.owner, f"{what}, got {type_}")
+
+    def visit_For(self, stmt, ctx):
+        values = self.value_context(stmt, ctx)
+        dtypes = (expr.DType.i32, expr.DType.i64)
+        for field in ("start", "stop", "step"):
+            self.scalar(getattr(stmt, field), values, f"For.{field} must be rank-0 integer", *dtypes)
+        if (step := expr.static_dim_value(stmt.step)) is not None and step < 1:
+            ctx.error(stmt, f"For.step must be at least 1, got {step}")
+        with self.bind(stmt.induction_var, stmt, ctx):
+            self.scalar(stmt.induction_var, self.value_context(stmt, ctx), "For.induction_var must be rank-0 integer", *dtypes)
+            self.visit(stmt.body, ctx.enter_region(stmt))
+
+    def visit_While(self, stmt, ctx):
+        self.scalar(stmt.cond, self.value_context(stmt, ctx), "condition must be rank-0 bool", expr.DType.bool)
+        self.visit(stmt.body, ctx)
+
+    def visit_If(self, stmt, ctx):
+        self.scalar(stmt.cond, self.value_context(stmt, ctx), "condition must be rank-0 bool", expr.DType.bool)
+        self.visit(stmt.then_body, ctx)
+        self.visit(stmt.else_body, ctx)
+
+    def visit_MeshScope(self, stmt, ctx):
+        if ctx.function.target is not None:
+            facts = ctx.function.target.get_facts(tilefoundry_target.TopologyFacts)
+            supported = tuple(topology.name for topology in facts.topologies)
+            for topology in stmt.mesh.topologies if supported else ():
+                name = types.topology_name(topology)
+                if name not in supported:
+                    ctx.error(stmt, f"in {ctx.function.name!r}: topology {name!r} is unsupported; target supports {{{', '.join(supported)}}}")
+        with self.bind(stmt.binding, stmt, ctx):
+            try:
+                inner = ctx.enter_region(stmt)
+            except ValueError as error:
+                ctx.error(stmt, str(error))
+            self.visit(stmt.body, inner)
+
+    def visit_Return(self, stmt, ctx):
+        return None
+
+    def visit_Evaluate(self, stmt, ctx):
+        """A host-call wrapper carries a static callee and owns its statement rule."""
+        inner = self.value_context(stmt, ctx)
+        op = stmt.callable
+        rule = (
+            registry.get(type(op), None)
+            if isinstance(op, expr.Op) and expr.schema_of(type(op)) is None
+            else None
+        )
+        for arg in stmt.args[1:] if rule is not None else stmt.args:
+            require_variable(arg, self.visit_expr(arg, inner), inner)
+        if isinstance(op, core.FunctionRef):
+            self.visit_invocation(stmt, inner)
+            return
+        if rule is not None:
+            result = rule(stmt, inner).type
+        elif isinstance(op, expr.Op):
+            result = self.visit_expr(expr.Call(op, stmt.args, type=types.TupleType.Void), inner)
+        else:
+            inner.error(stmt, f"non-IR node {type(op).__name__}")
+        if result != types.TupleType.Void:
+            inner.error(stmt, "a statement invocation must return Void")
+
+    def visit_invocation(self, stmt, ctx):
+        ref = stmt.callable
+        label = f"Evaluate({ref.qualified_name})"
+        if ctx.module is None:
+            ctx.error(stmt, f"{label} requires module context")
+        try:
+            ref.check_indices(tuple(ctx.type_of(index) for index in ref.indices(stmt.args)))
+            callee = ctx.enter_reference(ref).function
+        except ValueError as error:
+            ctx.error(stmt, str(error))
+        if not isinstance(callee, core.PrimFunction):
+            ctx.error(stmt, f"{label}: callee {callee.name!r} is not a PrimFunction")
+        params = tuple(param for param in callee.params if ref.name is not None or not param.is_const)
+        match_signature(stmt, ref.arguments(stmt.args), params, label, ctx)
+
+    def generic_visit(self, stmt, ctx):
+        rule = registry.get(type(stmt), None)
+        if rule is None:
+            ctx.error(stmt, f"no typeinfer registered for {type(stmt).__name__}")
+        inner = self.value_context(stmt, ctx)
+        for name in core.stmt_expr_fields(stmt):
+            value = getattr(stmt, name)
+            if not isinstance(value, expr.Op):
+                self.visit_expr(value, inner)
+        rule(stmt, inner)
+
+
     def default_visit_leaf(self, node: expr.Expr, operands, ctx: TypeInferContext) -> types.Type:
         ctx.error(node, f"no typeinfer rule for Expr subclass {type(node).__name__}")
 
 
-def infer_function(fn: core.Function, ctx: TypeInferContext) -> core.Function:
-    """Refresh a standalone function's values and inferred result signature."""
-    TypeInferVisitor(ranges=True).visit(fn, ctx)
-    fn.restamp_return(fn.body.type if fn.body is not None else fn.return_type)
-    return fn
+def match_signature(stmt, args, params, label, ctx, *, kind="arg"):
+    """Compare invocation arguments to the parameters the callee exposes."""
+    if len(args) != len(params):
+        ctx.error(stmt, f"{label}: {kind} count {len(args)} != param count {len(params)}")
+    for index, (arg, param) in enumerate(zip(args, params, strict=True)):
+        arg_type = ctx.type_of(arg)
+        if canonical(arg_type) != canonical(param.type):
+            ctx.error(stmt, f"{label}: {kind}[{index}] type {arg_type} != param {param.name!r} type {param.type}")
 
 
 def inference_type(
-    node: expr.Expr,
+    node: expr.Expr | core.PrimFunction,
     ctx: TypeInferContext | None = None,
     *,
+    owns_body: bool = False,
     ranges: bool = False,
 ) -> types.Type:
-    """Infer *expr*; ``ranges=True`` refreshes value ranges but not stored types."""
-    return TypeInferVisitor(owns_body=False, ranges=ranges).visit(
-        node, ctx if ctx is not None else TypeInferContext()
+    """Infer types with an optional write-back of expression types and value ranges."""
+    ctx = ctx if ctx is not None else TypeInferContext()
+    function = node if isinstance(node, core.Function) else ctx.function
+    return TypeInferVisitor().visit(
+        node, replace(ctx, function=function, owns_body=owns_body, ranges=ranges)
     )
 
 
-__all__ = ["TypeInferVisitor", "infer_function", "inference_type", "loop_range"]
+__all__ = ["inference_type", "loop_range", "match_signature"]

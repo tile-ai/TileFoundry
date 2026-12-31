@@ -1,5 +1,5 @@
 # RUN: not as_script %s 2>&1 | filecheck %s
-# CHECK: VerifyError: {{.*}}no nvidia.h200_sxm MMA reads lhs f32 smem
+# CHECK: IRError: {{.*}}no nvidia.h200_sxm MMA reads lhs f32 smem
 
 """A target-less child whose f32 shared-memory matmul no CUDA MMA reads.
 

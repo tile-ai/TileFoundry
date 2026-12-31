@@ -11,7 +11,7 @@ from types import MappingProxyType
 
 from tilefoundry import services, target
 from tilefoundry import utils as tf_utils
-from tilefoundry.interfaces import evaluator, schedule, typeinfer, valuation
+from tilefoundry.interfaces import evaluator, typeinfer, valuation
 from tilefoundry.ir import core, dim, expr, hir, tir, types, utils
 from tilefoundry.ir.tir import memory
 from tilefoundry.passes import transforms
@@ -56,7 +56,7 @@ class Issue:
     order; ``types`` are the types the instruction is issued with.
     """
 
-    plan: schedule.Projection
+    plan: typeinfer.Projection
     types: tuple
     operands: tuple[tuple[str, expr.Expr], ...]
     read_values: dict[str, expr.Expr]

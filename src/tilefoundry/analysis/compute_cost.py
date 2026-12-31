@@ -154,12 +154,12 @@ def call_cost_record(
     total_other_ops: tuple[tuple[str, int], ...] = ()
     try:
         logical = cost.Visitor().visit(node, whole)
-    except (ValueError, expr.VerifyError) as error:
+    except (ValueError, expr.IRError) as error:
         raise Error(str(error)) from None
     for topology, local in locals_by_unit.items():
         try:
             cost_value = cost.Visitor().visit(node, local)
-        except (ValueError, expr.VerifyError) as error:
+        except (ValueError, expr.IRError) as error:
             raise Error(str(error)) from None
         unit_flops = counts(cost_value.flops)
         unit_other_ops = counts(cost_value.service)

@@ -230,7 +230,7 @@ runtime = SimpleNamespace(
     TensorType=types.TensorType,
     TupleType=types.TupleType,
     TypeInferContext=typeinfer.TypeInferContext,
-    TypeInferVisitor=typeinfer.TypeInferVisitor,
+    inference_type=typeinfer.inference_type,
     induction_type=typeinfer.induction_type,
     loop_range=typeinfer.loop_range,
     bind_annotation=types.bind_annotation,
@@ -1377,7 +1377,7 @@ class AstMatch(Generic[T]):
         return attach_authored_metadata(value, self.node, context)
 
 
-class ParseError(expr.VerifyError):
+class ParseError(expr.IRError):
     """A grammar or context rule failure anchored to an authored AST node."""
 
     def __init__(
@@ -1779,7 +1779,7 @@ def infer_call(operation, args, context):
     if not isinstance(infer_context, runtime.TypeInferContext):
         infer_context = runtime.TypeInferContext()
     infer_context = infer_context.with_captures(context.values.get("loop_captures", ()))
-    inferred = runtime.TypeInferVisitor().visit(placeholder, infer_context)
+    inferred = runtime.inference_type(placeholder, infer_context, owns_body=True)
     return dataclasses.replace(placeholder, type=inferred)
 
 

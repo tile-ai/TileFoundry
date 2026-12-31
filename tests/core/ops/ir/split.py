@@ -18,12 +18,12 @@
 # RUN: not as_script %s:ZeroSplits 2>&1 | filecheck %s --check-prefix=ERROR4
 
 
-# ERROR0: {{^}}VerifyError: {{.*}}{{axis 2 out of range}}
+# ERROR0: {{^}}IRError: {{.*}}{{axis 2 out of range}}
 # TYPE1: result =
 # TYPE1: # Tuple[Tensor[(4, 4), "f32"], Tensor[(4, 4), "f32"]]{{$}}
 # TYPE1-NEXT: return result
-# ERROR2: {{^}}VerifyError: {{.*}}{{num_splits must be positive, got -2}}
-# ERROR4: {{^}}VerifyError: {{.*}}{{num_splits must be positive, got 0}}
+# ERROR2: {{^}}IRError: {{.*}}{{num_splits must be positive, got -2}}
+# ERROR4: {{^}}IRError: {{.*}}{{num_splits must be positive, got 0}}
 
 
 from __future__ import annotations

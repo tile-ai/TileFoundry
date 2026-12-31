@@ -3,7 +3,7 @@
 import pytest
 
 from tilefoundry import inspection
-from tilefoundry.interfaces import schedule
+from tilefoundry.interfaces import schedule, typeinfer
 from tilefoundry.ir import expr, tir, types
 from tilefoundry.ir.hir import tensor
 
@@ -36,5 +36,5 @@ def test_parameter_pattern_states_structure() -> None:
 def test_arange_candidates_refuse_symbolic_start() -> None:
     type_ = types.TensorType((8,), expr.DType.i32, types.Layout((8,), (1,)), expr.StorageKind.RMEM)
     call = expr.Call(target=tensor.Arange(type=type_, start=expr.DimVar("start", 0, 8)), args=(), type=type_)
-    with pytest.raises(schedule.RefusalError, match="start must be a static integer"):
+    with pytest.raises(typeinfer.RefusalError, match="start must be a static integer"):
         schedule.candidate_operands(call, tir.arange.Arange)

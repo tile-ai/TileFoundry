@@ -16,14 +16,14 @@
 
 # PLACEMENT: {{^}}ParseError: {{.*}}entire right-hand side of an assignment
 # ARITY: {{^}}ParseError: {{.*}}one tensor type argument, positional or tensor_type=
-# UMAT: {{^}}VerifyError: {{.*}}storage=umat
-# ALIAS: {{^}}VerifyError: {{.*}}cannot alias a stored tensor Var
-# ZERO: {{^}}VerifyError: {{.*}}For.step must be at least 1, got 0{{$}}
-# NEGATIVE: {{^}}VerifyError: {{.*}}For.step must be at least 1, got -1{{$}}
-# FRESH: VerifyError: {{.*}}must use a fresh Var
-# LET-TYPE: VerifyError: {{.*}}var.type {{.*}} != value.type
-# ALLOC-TYPE: VerifyError: {{.*}}must have a TensorType
-# NON-IR: VerifyError: {{.*}}non-IR node View
+# UMAT: {{^}}IRError: {{.*}}storage=umat
+# ALIAS: {{^}}IRError: {{.*}}cannot alias a stored tensor Var
+# ZERO: {{^}}IRError: {{.*}}For.step must be at least 1, got 0{{$}}
+# NEGATIVE: {{^}}IRError: {{.*}}For.step must be at least 1, got -1{{$}}
+# FRESH: IRError: {{.*}}must use a fresh Var
+# LET-TYPE: IRError: {{.*}}var.type {{.*}} != value.type
+# ALLOC-TYPE: IRError: {{.*}}must have a TensorType
+# NON-IR: IRError: {{.*}}non-IR node View
 
 from __future__ import annotations
 

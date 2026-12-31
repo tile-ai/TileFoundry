@@ -5,8 +5,8 @@
 # RUN: not as_script %s:FractionalIntegerFill 2>&1 | filecheck %s --check-prefix=FRACTIONAL
 # RUN: not as_script %s:OutOfRangeIntegerFill 2>&1 | filecheck %s --check-prefix=OUTOFRANGE
 
-# FRACTIONAL: VerifyError: Fill: Fill literal 1.5 cannot be represented exactly as i32
-# OUTOFRANGE: VerifyError: Fill: Fill literal 300 cannot be represented exactly as i8
+# FRACTIONAL: IRError: Fill: Fill literal 1.5 cannot be represented exactly as i32
+# OUTOFRANGE: IRError: Fill: Fill literal 300 cannot be represented exactly as i8
 
 """``T.fill`` with the value a rank-zero parameter holds in global memory."""
 

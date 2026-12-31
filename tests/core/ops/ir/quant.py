@@ -44,20 +44,20 @@
 # RUN: not as_script %s:ZeroGroup 2>&1 | filecheck %s --check-prefix=ERROR11
 
 
-# ERROR0: {{^}}VerifyError: {{.*}}{{positive non-boolean integer.*True}}
-# ERROR1: {{^}}VerifyError: {{.*}}{{not divisible by group}}
-# ERROR2: {{^}}VerifyError: {{.*}}{{last axis 1 Split cuts through group=128.*Reshard}}
-# ERROR3: {{^}}VerifyError: {{.*}}{{positive non-boolean integer.*-4}}
-# ERROR4: {{^}}VerifyError: {{.*}}{{last axis 1 Split cuts through group=128.*Reshard}}
-# ERROR5: {{^}}VerifyError: {{.*}}{{x carries Partial}}
+# ERROR0: {{^}}IRError: {{.*}}{{positive non-boolean integer.*True}}
+# ERROR1: {{^}}IRError: {{.*}}{{not divisible by group}}
+# ERROR2: {{^}}IRError: {{.*}}{{last axis 1 Split cuts through group=128.*Reshard}}
+# ERROR3: {{^}}IRError: {{.*}}{{positive non-boolean integer.*-4}}
+# ERROR4: {{^}}IRError: {{.*}}{{last axis 1 Split cuts through group=128.*Reshard}}
+# ERROR5: {{^}}IRError: {{.*}}{{x carries Partial}}
 # TYPE6: result =
 # TYPE6: # Tuple[Tensor[(1, 2048), "fp8e4m3"], Tensor[(1, 16), "f32"]]{{$}}
 # TYPE6-NEXT: return result
-# ERROR7: {{^}}VerifyError: {{.*}}{{at least rank-1}}
-# ERROR8: {{^}}VerifyError: {{.*}}{{last axis 1 Split cuts through group=128.*Reshard}}
-# ERROR9: {{^}}VerifyError: {{.*}}{{scheme must be 'per_token_group'.*block}}
-# ERROR10: {{^}}VerifyError: {{.*}}{{target_dtype must be fp8e4m3.*f8e8m0}}
-# ERROR11: {{^}}VerifyError: {{.*}}{{positive non-boolean integer.*0}}
+# ERROR7: {{^}}IRError: {{.*}}{{at least rank-1}}
+# ERROR8: {{^}}IRError: {{.*}}{{last axis 1 Split cuts through group=128.*Reshard}}
+# ERROR9: {{^}}IRError: {{.*}}{{scheme must be 'per_token_group'.*block}}
+# ERROR10: {{^}}IRError: {{.*}}{{target_dtype must be fp8e4m3.*f8e8m0}}
+# ERROR11: {{^}}IRError: {{.*}}{{positive non-boolean integer.*0}}
 
 
 from __future__ import annotations

@@ -22,10 +22,10 @@ from .ir.expr import (
     DimVar,
     DType,
     Expr,
+    IRError,
     Op,
     ParameterInfo,
     Var,
-    VerifyError,
 )
 from .ir.hir.tensor import TupleGetItem
 from .ir.types import (
@@ -66,7 +66,7 @@ __all__ = [
     "TupleGetItem",
     "Op",
     "ParameterInfo",
-    "VerifyError",
+    "IRError",
     "DType",
     "TensorType",
     "TupleType",

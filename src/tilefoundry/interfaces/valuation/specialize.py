@@ -254,10 +254,10 @@ def instantiate(
     collector = DimVarCollector(declared, supplied)
     collector.visit_function(function, Context(module, function))
     if collector.cycles:
-        raise expr.VerifyError(f"recursive call path through {collector.cycles[0]!r}")
+        raise expr.IRError(f"recursive call path through {collector.cycles[0]!r}")
     if collector.missing_bodies:
         name, path = collector.missing_bodies[0]
-        raise expr.VerifyError(f"cannot analyze Function {name!r} without a body at {path!r}")
+        raise expr.IRError(f"cannot analyze Function {name!r} without a body at {path!r}")
     unknown = sorted(set(supplied) - declared.keys())
     if unknown:
         if declared:

@@ -15,7 +15,7 @@
 
 # RUN: not as_script %s:TestBroadcastFallbackKeepsShardMismatch2 2>&1 | filecheck %s --check-prefix=API0
 
-# API0: {{^}}VerifyError: {{.*}}{{incompatible}}
+# API0: {{^}}IRError: {{.*}}{{incompatible}}
 
 # RUN: tilefoundry analyze %s:AddPartialMaxBroadcastPasses | filecheck %s --check-prefix=TYPE2
 # RUN: not as_script %s:AddPartialMaxPartialMaxErrors 2>&1 | filecheck %s --check-prefix=ERROR3
@@ -34,24 +34,24 @@
 # TYPE2: result =
 # TYPE2: # Tensor[(16, 8), "f32", ShardLayout( layout=Layout((16, 8), (8, 1)), attrs=(P("max"),), mesh=Mesh((Topology("gpu", 4),), layout=(4,), names=("g",)), )]{{$}}
 # TYPE2-NEXT: return result
-# ERROR3: {{^}}VerifyError: {{.*}}{{do not commute}}
-# ERROR4: {{^}}VerifyError: {{.*}}{{carries Partial}}
+# ERROR3: {{^}}IRError: {{.*}}{{do not commute}}
+# ERROR4: {{^}}IRError: {{.*}}{{carries Partial}}
 # TYPE5: result =
 # TYPE5: # Tensor[(16, 8), "f32", ShardLayout( layout=Layout((16, 8), (8, 1)), attrs=(P("sum"),), mesh=Mesh((Topology("gpu", 4),), layout=(4,), names=("g",)), )]{{$}}
 # TYPE5-NEXT: return result
-# ERROR6: {{^}}VerifyError: {{.*}}{{conflicting storage}}
+# ERROR6: {{^}}IRError: {{.*}}{{conflicting storage}}
 # TYPE7: result =
 # TYPE7: # Tensor[(4, 8), "f32"]{{$}}
 # TYPE7-NEXT: return result
 # TYPE8: result =
 # TYPE8: # Tensor[(1, 0, 8), "f32"]{{$}}
 # TYPE8-NEXT: return result
-# ERROR9: {{^}}VerifyError: {{.*}}{{carries Partial}}
+# ERROR9: {{^}}IRError: {{.*}}{{carries Partial}}
 # TYPE10: result =
 # TYPE10: # Tensor[(16, 8), "f32", ShardLayout( layout=Layout((16, 8), (8, 1)), attrs=(P("sum"),), mesh=Mesh((Topology("gpu", 4),), layout=(4,), names=("g",)), )]{{$}}
 # TYPE10-NEXT: return result
-# ERROR11: {{^}}VerifyError: {{.*}}{{mesh axis 0}}
-# ERROR12: {{^}}VerifyError: {{.*}}{{carries Partial}}
+# ERROR11: {{^}}IRError: {{.*}}{{mesh axis 0}}
+# ERROR12: {{^}}IRError: {{.*}}{{carries Partial}}
 # TYPE13: result =
 # TYPE13: # Tensor[(4, 8), "f32", "rmem"]{{$}}
 # TYPE13-NEXT: return result

@@ -38,7 +38,7 @@ def _raises_type_error(fn: ast.FunctionDef) -> list[int]:
     return lines
 
 
-def _typeinfer_functions(tree: ast.Module) -> list[ast.FunctionDef]:
+def _type_rule_functions(tree: ast.Module) -> list[ast.FunctionDef]:
     found = []
     for node in ast.walk(tree):
         if not isinstance(node, ast.FunctionDef):
@@ -52,7 +52,7 @@ def test_no_bare_type_error_in_typeinfer_bodies() -> None:
     violations: list[str] = []
     for path in sorted(_HIR_ROOT.rglob("*.py")):
         tree = ast.parse(path.read_text(), filename=str(path))
-        for fn in _typeinfer_functions(tree):
+        for fn in _type_rule_functions(tree):
             for lineno in _raises_type_error(fn):
                 violations.append(f"{path}:{lineno} in {fn.name}()")
     assert not violations, (

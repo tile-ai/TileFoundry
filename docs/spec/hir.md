@@ -224,7 +224,7 @@ rules when it visits a function.
 - `Function.params` entries MUST be `Var`s.
 - Within a `Function` signature, every occurrence of a same-name
   `DimVar` across `params` and `return_type` MUST agree on its
-  `(lo, hi)` bounds. A disagreement raises `VerifyError`. A
+  `(lo, hi)` bounds. A disagreement raises `IRError`. A
   `pattern.Range` specialization MUST anchor to a `DimVar` reachable
   from an input parameter. It MUST lie within that `DimVar`'s envelope
   (see **Shape dispatch and specializations** below).
@@ -672,7 +672,8 @@ second presentation of the result.
   plain result) or Partial: the author states the copies are equal, or sum to the
   value, unchecked. Broadcast (a plain source too) may become Varying. It aliases, costs 0, lowers to a view, keeps every value,
   and its gradient reads the cotangent back with the source's attrs.
-- Form (i), any other `Bitcast(x, layout)`, has no autodiff rule. It reinterprets the same bytes with a new shape and layout,
+- Bitcast admits rank-zero tensor inputs. Form (i) has no autodiff rule.
+  It reinterprets the same bytes with a new shape and layout,
   preserving the input dtype and storage. `layout` is a `LayoutBase`; the result
   shape for a plain layout is the product of the nested sizes in each top-level
   layout mode. For an rmem `ShardLayout`, the result preserves `x.shape` and
@@ -831,7 +832,7 @@ class FullLike(Op):
     """Produce a tensor like an input filled with a scalar constant.
 
     Attributes:
-        x: input; Type and shape template.
+        x: input; type and shape template, including rank zero.
         value: attribute; Fill value.
     """
 
@@ -949,7 +950,7 @@ class Stack(Op):
     """Stack equal-shaped tensors along a new axis; produces a Tensor.
 
     Attributes:
-        inputs: input; variadic tensors to stack.
+        inputs: input; variadic tensors to stack, including rank zero.
         axis: attribute; inserted result axis.
     """
 
@@ -1007,7 +1008,7 @@ class Reshape(Op):
     """Reshape ``x`` to ``new_shape``; produces a Tensor.
 
     Attributes:
-        x: input; source tensor.
+        x: input; source tensor, including rank zero.
         new_shape: attribute; target logical shape.
     """
 
@@ -1060,7 +1061,7 @@ class Cast(Op):
     """Convert the element dtype; produces a Tensor.
 
     Attributes:
-        x: input; source tensor.
+        x: input; source tensor, including rank zero.
         dtype: attribute; target element dtype.
     """
 
@@ -1259,7 +1260,7 @@ class InsertSlice(Op):
 
     dst: Tensor
     update: Tensor
-    offsets: Scalar
+    offsets: Scalar | Tuple[Scalar, ...]
 ```
 - constraints:
   - `update` has the same rank and dtype as `dst`. The window on each axis is
@@ -1613,7 +1614,7 @@ class Reshard(Op):
     """Convert ``x`` to a target layout / storage; produces a Tensor.
 
     Attributes:
-        x: input; input tensor.
+        x: input; input tensor, including rank zero.
         layout: attribute; optional target LayoutBase (Layout / ComposedLayout / ShardLayout).
         storage: attribute; optional target storage kind.
     """

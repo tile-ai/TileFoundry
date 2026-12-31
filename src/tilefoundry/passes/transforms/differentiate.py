@@ -562,7 +562,7 @@ class Differentiator:
                 context = typeinfer.TypeInferContext(
                     module=generated, function=function, target=generated.target or self.target
                 )
-                typeinfer.infer_function(function, context)
+                typeinfer.inference_type(function, context, owns_body=True, ranges=True)
         if wrt is None:
             self.modules[id(module)] = (forward, backward)
         return forward, backward
@@ -848,13 +848,13 @@ class FunctionDifferentiator(expr.Functor[None]):
             gradient = self.laid_out(gradient, call.type, ctx, reduce=False)
         try:
             return rule(call, gradient, ctx)
-        except (ValueError, expr.VerifyError) as error:
+        except (ValueError, expr.IRError) as error:
             reduced = gradient if keep_partial else self.laid_out(gradient, call.type, ctx)
             if reduced is gradient:
                 raise ValueError(f"differentiate: {error}{expr.diagnostic_suffix(call)}") from error
             try:
                 return rule(call, reduced, ctx)
-            except (ValueError, expr.VerifyError) as again:
+            except (ValueError, expr.IRError) as again:
                 raise ValueError(f"differentiate: {again}{expr.diagnostic_suffix(call)}") from again
 
     def reverse_op(self, scope: Scope, call: expr.Call, gradient) -> None:

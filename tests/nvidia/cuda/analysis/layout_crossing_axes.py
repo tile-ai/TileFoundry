@@ -15,7 +15,7 @@ class LayoutCrossingAxes:
                 return tf.cast(held, dtype="f32")
 
 # RUN: not as_script %s 2>&1 | filecheck %s
-# CHECK: VerifyError: Empty: layout modes (2, 8, 2, 4, 2, 4, 8) cross logical axes of (64, 128)
+# CHECK: IRError: Empty: layout modes (2, 8, 2, 4, 2, 4, 8) cross logical axes of (64, 128)
 # CHECK: at {{.*}}/layout_crossing_axes.py:[[# @LINE - 6]]:23 variable 'dst'
 
 # RUN: not tilefoundry schedule finalize %s %t.failed.py 2>&1 | filecheck %s --check-prefix=CLIFAIL
