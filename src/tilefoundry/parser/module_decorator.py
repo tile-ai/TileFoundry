@@ -6,7 +6,7 @@ import inspect
 import sys
 
 from tilefoundry import target as tilefoundry_target
-from tilefoundry.interfaces import typeinfer, valuation
+from tilefoundry.interfaces import typeinfer
 from tilefoundry.ir import core, types
 
 from .ast_pattern import child_slot, consume_module_context, create_module_context
@@ -146,13 +146,12 @@ def module(
         try:
             result = context.finalize(cls_inner)
             for function in result.functions:
-                if isinstance(function, core.Function):
-                    typeinfer.infer_function(
-                        function,
-                        typeinfer.TypeInferContext(module=result, function=function),
-                    )
-                elif isinstance(function, core.PrimFunction):
-                    typeinfer.infer_prim_function(function, valuation.Context(result, function))
+                typeinfer.inference_type(
+                    function,
+                    typeinfer.TypeInferContext(module=result, function=function),
+                    owns_body=True,
+                    ranges=True,
+                )
             return result
         except Exception:
             consume_module_context(context)

@@ -34,8 +34,6 @@ def _(call: "expr.Call", ctx: "TypeInferContext") -> types.TensorType:
     x_ty = ctx.type_of(call.args[0])
     w_ty = ctx.type_of(call.args[1])
 
-    if len(x_ty.shape) < 1:
-        ctx.error(call, f"x must be rank ≥ 1, got shape {x_ty.shape}")
     if len(w_ty.shape) != 1:
         ctx.error(call, f"weight must be rank-1, got shape {w_ty.shape}")
     if x_ty.shape[-1] != w_ty.shape[0]:

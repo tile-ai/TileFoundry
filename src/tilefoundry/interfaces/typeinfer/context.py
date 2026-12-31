@@ -22,6 +22,10 @@ class TypeInferContext(valuation.Context):
     """Type inference bindings over the shared valuation environment."""
 
     memo: dict[int, tuple[expr.Expr, types.Type]] = field(default_factory=dict, repr=False, compare=False)
+    instruction_bindings: dict | None = field(default=None, repr=False, compare=False)
+    bound_vars: set[int] | None = field(default=None, repr=False, compare=False)
+    owns_body: bool = False
+    ranges: bool = False
     instantiated_memo: dict[tuple, types.Type] = field(default_factory=dict, repr=False, compare=False)
 
     def type_of(self, node: expr.Expr) -> types.Type:
@@ -40,11 +44,17 @@ class TypeInferContext(valuation.Context):
         """Keep the type one function instance inferred, so a repeat call reuses it."""
         self.instantiated_memo[key] = result
 
+    def remember(self, node: expr.Expr, type_: types.Type) -> None:
+        self.memo[id(node)] = (node, type_)
+
+    def forget(self, node: expr.Var) -> None:
+        del self.memo[id(node)]
+
     def local_type_of(self, node: expr.Expr) -> types.Type:
         """Read an expression type without topology projection."""
         return self.type_of(node)
 
-    def error(self, node: Union[expr.Expr, core.Stmt], msg: str) -> NoReturn:
+    def error(self, node: Union[expr.Expr, core.Stmt], msg: str, *, cause: Exception | None = None) -> NoReturn:
         if isinstance(node, expr.Call):
             name = type(node.target).__name__
         else:
@@ -60,7 +70,7 @@ class TypeInferContext(valuation.Context):
         else:
             loc = getattr(node, "loc", None)
             where = f"\n  at {loc}" if loc else ""
-        raise expr.IRError(f"{name}: {msg}{where}", span=span)
+        raise expr.IRError(f"{name}: {msg}{where}", span=span) from cause
 
 
 __all__ = ["TypeInferContext", "TypeInferResults"]

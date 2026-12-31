@@ -16,7 +16,9 @@ class InsertSlice(expr.Op):
     dst = expr.ParamDef(kind="input", pattern=pattern.is_ranked_tensor())
     update = expr.ParamDef(kind="input", pattern=pattern.is_ranked_tensor())
 
-    offsets = expr.ParamDef(kind="input", pattern=pattern.is_scalar_tensor())
+    offsets = expr.ParamDef(
+        kind="input", pattern=pattern.Or(pattern.is_scalar_tensor(), pattern.Star(pattern.is_scalar_tensor()))
+    )
 
 
 def offset_axes(call: "expr.Call", rank: int) -> tuple:
@@ -84,11 +86,6 @@ def check_axis(ax: int, dst_ext, upd_ext, off_expr, ctx, call) -> None:
     runtime offset is deferred to the eval bounds guard.
     """
     off_ty = ctx.type_of(off_expr)
-    if off_ty.shape != ():
-        ctx.error(
-            call,
-            f"offset for axis {ax} must be a rank-0 scalar, got shape {off_ty.shape}",
-        )
     if off_ty.dtype not in (expr.DType.i32, expr.DType.i64):
         ctx.error(
             call,
@@ -129,12 +126,6 @@ def _(call: "expr.Call", ctx: "TypeInferContext") -> types.TensorType:
             check_axis(ax, dst_ty.shape[ax], upd_ty.shape[ax], off_el, ctx, call)
     else:
         off_ty = ctx.type_of(off_expr)
-        if len(off_ty.shape) != 0:
-            ctx.error(
-                call,
-                f"offsets must be a rank-0 scalar start or a per-axis tuple, got "
-                f"shape {off_ty.shape}",
-            )
         if off_ty.dtype not in (expr.DType.i32, expr.DType.i64):
             ctx.error(call, f"offsets must be an integer scalar, got {off_ty.dtype}")
         if rank != 1:

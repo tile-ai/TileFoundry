@@ -3,8 +3,9 @@
 # RUN: not as_script %s:RejectsInvalidAsyncCopyNonGmemSource0 2>&1 | filecheck %s --check-prefix=REFUSED2
 # RUN: not as_script %s:RejectsInvalidAsyncCopyNonSmemDestination0 2>&1 | filecheck %s --check-prefix=REFUSED3
 
-# REFUSED0: {{^}}IRError:
+# REFUSED0: {{^}}IRError: CopyAsync: T.copy_async
 # REFUSED0: {{reads src.dtype = dst.dtype}}
+# REFUSED0: at {{.*}}/copy_async_type_errors.py:{{[0-9]+}}:{{[0-9]+}}
 # REFUSED1: {{^}}IRError:
 # REFUSED1: {{could not satisfy wait_groups >= 0}}
 # REFUSED2: {{^}}IRError:

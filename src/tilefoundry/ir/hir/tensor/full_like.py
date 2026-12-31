@@ -18,7 +18,7 @@ from tilefoundry.ir import utils as ir_utils
 class FullLike(expr.Op):
     """Allocate a tensor shaped/typed like ``x``, filled with constant ``value``."""
 
-    x = expr.ParamDef(kind="input", pattern=pattern.is_ranked_tensor())
+    x = expr.ParamDef(kind="input", pattern=pattern.Tensor())
     value = expr.ParamDef(kind="attribute", annotation=float)
 
 

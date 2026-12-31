@@ -2728,8 +2728,7 @@ class CallTypeInferenceRule:
             infer_context = runtime.TypeInferContext()
         if context.function.dialect == "tir" and isinstance(value.target, runtime.FunctionRef):
             return value
-        computed = runtime.TypeInferVisitor().visit(value, infer_context)
-        value.retype(computed)
+        runtime.inference_type(value, infer_context, owns_body=True)
         return value
 
 

@@ -16,7 +16,7 @@ from tilefoundry.ir import utils as ir_utils
 class Stack(expr.Op):
     """Variadic input op. See Concat for encoding rationale."""
 
-    inputs = expr.ParamDef(kind="input", annotation=Tuple[pattern.is_ranked_tensor()], pattern=pattern.is_ranked_tensor())
+    inputs = expr.ParamDef(kind="input", annotation=Tuple[pattern.Tensor()], pattern=pattern.Tensor())
     axis = expr.ParamDef(kind="attribute", annotation=int)
 
 

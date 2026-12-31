@@ -98,18 +98,23 @@ def covers(starts, sizes, shape) -> bool:
 
 
 def typed_call(op, base, indices, loops=()) -> expr.Call:
-    """*op* on *base* at *indices*, with the type its rule infers.
+    """*op* on *base* at *indices*, with its inferred type.
 
-    The rule is called outside the type inference visitor, so its dimensions are put in normal
-    form here, as the visitor puts those of the types it stores.
+    A Remote address recipe retains its mesh even for a fully Broadcast part.
     """
     keys = expr.Tuple(tuple(indices), type=types.TupleType(tuple(index.type for index in indices)))
     call = expr.Call(op, (base, keys), type=base.type)
-    inferred = typeinfer.registry.require(type(op))(
-        call,
-        typeinfer.TypeInferContext(memo={id(arg): (arg, arg.type) for arg in (base, keys, *indices)}, loops=loops),
+    source = expr.Var(base.stem, type=base.type) if isinstance(base, View) else base
+    inferred = typeinfer.inference_type(
+        replace(call, args=(source, keys)) if source is not base else call,
+        typeinfer.TypeInferContext(memo={id(arg): (arg, arg.type) for arg in (source, keys, *indices)}, loops=loops),
     )
-    return replace(call, type=ir_dim.canonicalize_dims(getattr(inferred, "type", inferred)))
+    if isinstance(op, memory.Remote) and isinstance(inferred.layout, types.Layout):
+        shard = base.type.layout
+        inferred = replace(inferred, layout=types.ShardLayout(
+            inferred.layout, (types.Broadcast(),) * len(shard.attrs), shard.mesh
+        ))
+    return replace(call, type=inferred)
 
 
 def cut(base, starts, sizes, loops=()) -> expr.Call:

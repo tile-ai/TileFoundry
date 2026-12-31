@@ -391,8 +391,8 @@ class Call(Expr):
   - Normally, `len(args)` MUST equal the number of `kind="input"` ParamDefs on
     `target`. A sole input annotated `Tuple[T]` describes a variadic sequence,
     and every flattened argument corresponds to that ParamDef.
-  - Each argument MUST satisfy its corresponding input ParamDef's pattern /
-    typeinfer rule.
+  - Type inference MUST match each argument against its input `ParamDef`
+    pattern. Then it applies the registered type rule.
 
 ### 2.2 `Var` / `Constant` / `Tuple`
 
@@ -736,15 +736,15 @@ equivalence above when stating sliced forms.
 
 Two consumer surfaces:
 
-- **Parser dispatch** — `ParamDef.pattern` ([§2.3](#23-op)) is matched against an
-  argument's `Expr.type` during parameter checking. Subclasses used:
+- **Call type inference** — The visitor matches `ParamDef.pattern`
+  ([§2.3](#23-op)) against each argument type from its context. Subclasses used:
   `pattern.Tensor(shape?, dtype?, storage?, layout?)` (any rank), and
   `pattern.And(parts)` (conjunction). Two factories construct convenience patterns. `is_scalar_tensor(**fields)` returns `pattern.Tensor(shape=(), **fields)` for rank-0 tensors. `is_ranked_tensor(**fields)` returns a `pattern.Tensor` with a `Ranked` predicate. That pattern MUST reject rank-0.
   A tensor rank is stated by giving `shape` that many positions; wildcard
   positions constrain only the sequence length. An omitted shape admits any
   rank. During selection, `umat` satisfies any concrete storage requirement
   because its storage is undecided; lowering MUST materialize it before TIR.
-  During effect-Op admission, input patterns match in `ParamDef` order against
+  Input patterns match in `ParamDef` order against
   one shared capture environment. A later operand can therefore require a value
   captured by an earlier operand.
 - **Specialization dispatch** — patterns appearing in

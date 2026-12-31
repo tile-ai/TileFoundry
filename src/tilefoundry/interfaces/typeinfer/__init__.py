@@ -8,12 +8,10 @@ from .instruction import (
     RefusalError,
     admit_fields,
     call_params,
-    check_call,
     operand_relations,
     project,
 )
 from .reachability import check_input_reachability
 from .registry import register, registry
 from .shard_propagate import derive_output_shard_layout, induction_type, unite_varying
-from .statements import infer_prim_function, match_signature
-from .visitor import TypeInferVisitor, infer_function, inference_type, loop_range
+from .visitor import inference_type, loop_range, match_signature
