@@ -407,6 +407,7 @@ class TypeInferVisitor(core.StmtExprVisitor[types.Type]):
 
     def visit_Function(self, fn: core.Function, ctx: TypeInferContext) -> types.Type:
         """Refresh one complete function after binding its parameter types."""
+        is_entry = ctx.function is fn
         ctx = replace(ctx, function=fn, owner=fn)
         if not all(isinstance(param, expr.Var) for param in fn.params):
             ctx.error(fn, f"hir Function {fn.name!r}: params must be Vars")
@@ -433,7 +434,8 @@ class TypeInferVisitor(core.StmtExprVisitor[types.Type]):
             if ctx.owns_body:
                 if body_type != fn.return_type:
                     check_return_dims(fn, body_type, inputs, ctx)
-                fn.restamp_return(body_type)
+                if is_entry:
+                    fn.restamp_return(body_type)
         signatures = set()
         for nested in fn.variants:
             check_variant(fn, nested, signatures, ctx)
@@ -642,7 +644,10 @@ def infer_type(
 ) -> types.Type:
     """Infer types with an optional write-back of expression types and value ranges."""
     ctx = ctx if ctx is not None else TypeInferContext()
-    return TypeInferVisitor().visit(node, replace(ctx, owns_body=owns_body, ranges=ranges))
+    function = node if isinstance(node, core.Function) else ctx.function
+    return TypeInferVisitor().visit(
+        node, replace(ctx, function=function, owns_body=owns_body, ranges=ranges)
+    )
 
 
 __all__ = ["infer_type", "loop_range", "match_signature"]
