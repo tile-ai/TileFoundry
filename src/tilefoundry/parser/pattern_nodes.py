@@ -4535,31 +4535,124 @@ def note_authored_call(node, context):
         state.note_unscoped_call(node)
 
 
-def loaded_names(statements):
-    """Return names read in a sequence of following statements."""
-    return frozenset(
-        name.id
-        for statement in statements
-        for name in ast.walk(statement)
-        if isinstance(name, ast.Name) and isinstance(name.ctx, ast.Load)
-    )
+def region_results(region):
+    """The body value behind each result of a region."""
+    if isinstance(region, runtime.LoopRegion):
+        return region.yield_values or (region.body,)
+    return region.body.elements if isinstance(region.body, runtime.IrTuple) else (region.body,)
 
 
-def live_out(statements, after: frozenset[str] = frozenset()) -> dict[ast.With, frozenset[str]]:
-    """Each with's conservative live-out: names read by following statements."""
-    found: dict[ast.With, frozenset[str]] = {}
-    for statement in reversed(statements):
-        if isinstance(statement, ast.With):
-            found[statement] = after
-            found.update(live_out(statement.body, after))
-        elif isinstance(statement, (ast.For, ast.While)):
-            found.update(live_out(statement.body))
-            found.update(live_out(statement.orelse))
-        elif isinstance(statement, ast.If):
-            found.update(live_out(statement.body, after))
-            found.update(live_out(statement.orelse, after))
-        after |= loaded_names((statement,))
-    return found
+def loop_bounds(region) -> dict[str, runtime.Expr]:
+    """The bounds of a loop that are expressions, by field name."""
+    bounds = {name: getattr(region, name) for name in ("start", "extent", "step")}
+    return {name: bound for name, bound in bounds.items() if isinstance(bound, runtime.Expr)}
+
+
+def projected_result(node):
+    """The region and the result index that *node* takes from a region with several results."""
+    if isinstance(node, runtime.Call) and isinstance(node.target, runtime.TupleGetItem):
+        region, index = node.args
+        if (
+            isinstance(region, (runtime.LoopRegion, runtime.MeshRegion))
+            and len(region_results(region)) > 1
+        ):
+            return region, index.value
+    return None
+
+
+class UnreadResultRemover(core.ExprCloner):
+    """Remove the region results, loop carries and captures that the value *body* does not read.
+
+    A region returns every name that its body binds, because the statements after
+    it are not parsed yet when it closes. A loop keeps a carry that one of its
+    kept results reads in the next iteration.
+    """
+
+    def __init__(self, body):
+        super().__init__()
+        kept: dict[int, set[int]] = {}
+        self.read = set()
+        captured, carried = {}, {}
+        pending = [body]
+        while pending:
+            node = pending.pop()
+            if id(node) in self.read:
+                continue
+            self.read.add(id(node))
+            if id(node) in captured:
+                pending.append(captured[id(node)])
+                continue
+            region, index = projected_result(node) or carried.get(id(node), (node, None))
+            if not isinstance(region, runtime.LoopRegion | runtime.MeshRegion):
+                pending.extend(core.expr_children(node))
+                continue
+            results = region_results(region)
+            indices = range(len(results)) if index is None else (index,)
+            kept.setdefault(id(region), set()).update(indices)
+            pending.extend(results[position] for position in indices)
+            captured.update((id(param), argument) for param, argument in region.captures())
+            if isinstance(region, runtime.LoopRegion):
+                pending.extend(region.args[position] for position in indices if region.yield_values)
+                carried.update(
+                    (id(param), (region, position))
+                    for position, (param, _, _) in enumerate(region.carries())
+                )
+                pending.extend(loop_bounds(region).values())
+        self.kept = {key: sorted(indices) for key, indices in kept.items()}
+
+    def slots(self, pairs, ctx):
+        """The parameters of a rebuilt region, and their rebuilt arguments."""
+        return {
+            "params": tuple(param for param, _ in pairs),
+            "args": tuple(self.visit(argument, ctx) for _, argument in pairs),
+        }
+
+    def visit_Call(self, node, ctx):
+        region, index = projected_result(node) or (None, None)
+        if region is None or len(self.kept[id(region)]) == len(region_results(region)):
+            return self.default_visit(node, ctx)
+        kept, rebuilt = self.kept[id(region)], self.visit(region, ctx)
+        if len(kept) == 1:
+            return rebuilt
+        return dataclasses.replace(node, args=(rebuilt, constant(kept.index(index))))
+
+    def visit_LoopRegion(self, node, ctx):
+        kept = self.kept[id(node)]
+        captures = [pair for pair in node.captures() if id(pair[0]) in self.read]
+        bounds = {name: self.visit(bound, ctx) for name, bound in loop_bounds(node).items()}
+        if any(bound is not getattr(node, name) for name, bound in bounds.items()):
+            node = dataclasses.replace(node, **bounds)
+        if len(kept) == len(region_results(node)) and len(captures) == len(node.captures()):
+            return self.default_visit(node, ctx)
+        carries = [node.carries()[position] for position in kept if node.yield_values]
+        yields = tuple(self.visit(value, ctx) for _, _, value in carries)
+        return dataclasses.replace(
+            node,
+            type=result_type(param.type for param, _, _ in carries) if carries else node.type,
+            **self.slots([carry[:2] for carry in carries] + captures, ctx),
+            body=yields[-1] if yields else self.visit(node.body, ctx),
+            yield_values=yields,
+        )
+
+    def visit_MeshRegion(self, node, ctx):
+        kept, results = self.kept[id(node)], region_results(node)
+        captures = [pair for pair in node.captures() if id(pair[0]) in self.read]
+        if len(kept) == len(results) and len(captures) == len(node.captures()):
+            return self.default_visit(node, ctx)
+        values = tuple(self.visit(results[position], ctx) for position in kept)
+        if len(kept) == len(results):
+            body = self.visit(node.body, ctx)
+        elif len(values) == 1:
+            body = values[0]
+        else:
+            body = runtime.IrTuple(type=result_type(value.type for value in values), elements=values)
+        return dataclasses.replace(node, type=body.type, **self.slots(captures, ctx), body=body)
+
+
+def result_type(types_):
+    """One result has its own type; several make a tuple type."""
+    fields = tuple(types_)
+    return fields[0] if len(fields) == 1 else runtime.TupleType(fields=fields)
 
 
 def enter_mesh_scope(context, mesh, binding, match):
@@ -4732,14 +4825,13 @@ class WithPattern(ElementPattern):
             frame.pop(match.captures["binding"], None)
             body = children["body"]
             params, args = zip(*slots.values()) if slots else ((), ())
-            live = context.live_out[match.node]
-            escaping = tuple(
-                name
-                for name, value in frame.items()
-                if isinstance(value, runtime.Expr)
-                and value is not slots.get(name, (None,))[0]
-                and (context.lexical_scope.lookup(name) is not None or name in live)
-            )
+            outer = {id(param): argument for param, argument in slots.values()}
+            escaping = []
+            for name, value in frame.items():
+                if id(value) in outer or isinstance(value, runtime.Constant):
+                    context.lexical_scope.define(name, outer.get(id(value), value))
+                elif isinstance(value, runtime.Expr):
+                    escaping.append(name)
             rebound = None
             if escaping:
                 rebound = rebind_through_region(
@@ -5175,7 +5267,7 @@ class LoopBodyPattern(ElementPattern):
         value = next(
             (item for item in reversed(tuple(children.values())) if item is not None), None
         )
-        if not isinstance(value, runtime.Expr):
+        if value is not None and not isinstance(value, runtime.Expr):
             raise ParseError.from_node(match.node, context, "loop body must yield an Expr")
         return value
 
@@ -5234,18 +5326,19 @@ class ForPattern(ElementPattern):
         carried = {}
         for name, value in bound.items():
             outer = context.lexical_scope.read(name)
+            if name in slots and value is slots[name][0]:
+                continue
             if name != frame.target and isinstance(value, runtime.Expr) and isinstance(outer, runtime.Expr):
                 carried[name] = slots.pop(name, None) or (
                     runtime.Var(type=outer.type, name=name), outer,
                 )
         params, args = zip(*carried.values(), *slots.values()) if carried or slots else ((), ())
-        fields = tuple(arg.type for _, arg in carried.values())
-        if not fields:
-            result_type = body.type
-        else:
-            result_type = fields[0] if len(fields) == 1 else runtime.TupleType(fields=fields)
+        if carried:
+            body = bound[tuple(carried)[-1]]
+        if body is None:
+            return None
         grid = runtime.LoopRegion(
-            type=result_type,
+            type=result_type(arg.type for _, arg in carried.values()) if carried else body.type,
             induction_var=frame.induction_var,
             params=params,
             args=args,
@@ -5876,7 +5969,6 @@ def enter_function(
         situation="function",
         role=function_context.function_kind,
         function=function_context,
-        live_out=live_out(node.body),
     )
     return dataclasses.replace(
         matched,
@@ -5938,6 +6030,8 @@ class FunctionPattern(ElementPattern):
             declared_return = (
                 None if declared_return is None else dim.canonicalize_dims(declared_return)
             )
+            if body is not None:
+                body = UnreadResultRemover(body).visit(body)
             if body is None:
                 return_type = declared_return or runtime.TupleType.Void
             elif context.function.role is FunctionRole.VARIANT:

@@ -8,7 +8,7 @@ otherwise the verbose ``ShardLayout(...)`` form is used.
 from __future__ import annotations
 
 import re
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Iterator
 from dataclasses import dataclass
 from functools import partial
@@ -35,7 +35,6 @@ class HirPrinter(PythonPrinter):
         self.function: core.Function | None = None
         self.statements: dict[int, PrintedStatement] = {}
         self.param_alias: dict[int, expr.Expr] = {}
-        self.mesh_results: dict[int, str] = {}
         self.moved_window = lambda start, size, stride: None
         self.slice_arithmetic_indices = lambda call: ()
         self.in_slice_arithmetic = False
@@ -94,11 +93,6 @@ class HirPrinter(PythonPrinter):
         """Record the Call statements a rendering located."""
         self.statements.update(statements)
 
-    def bind_mesh_result(self, region: core.MeshRegion) -> str:
-        name = self.names[id(region)]
-        self.mesh_results[id(region)] = name
-        return name
-
     def tuple_reference(self, elements, ctx=None) -> str:
         inner = ", ".join(
             self.print(element.value, ctx) if isinstance(element, expr.Constant) else self.reference(element, ctx)
@@ -127,16 +121,14 @@ class HirPrinter(PythonPrinter):
             )
             return carried[0] if len(carried) == 1 else "(" + ", ".join(carried) + ")"
         if isinstance(projection, core.MeshRegion):
-            if (name := self.mesh_results.get(id(projection))) is not None:
-                return f"{name}[{projection_index(node)}]"
             return self.reference(projection.body.elements[projection_index(node)], ctx)
         if isinstance(node, core.MeshRegion):
-            if (name := self.mesh_results.get(id(node))) is not None:
-                return name
             return self.reference(node.body, ctx)
         return self.names.get(id(node)) or expr.binding_name(node) or self.visit(node, ctx)
 
     def tuple_get_item_text(self, node: expr.Call, ctx=None) -> str:
+        if region_projection(node) is not None:
+            return self.reference(node, ctx)
         held, index = node.args
         return f"{self.reference(held)}[{self.visit(index, ctx)}]"
 
@@ -438,6 +430,96 @@ def iter_exprs(root: expr.Expr | None, seen: set[int] | None = None) -> Iterator
     yield root
 
 
+def statement_order(root: expr.Expr | None, seen: set[int]) -> tuple[list[expr.Expr], dict[int, int]]:
+    """The values of ``iter_exprs`` in print order, and the position where each loop body starts."""
+    order: list[expr.Expr] = []
+    entries: dict[int, int] = {}
+
+    def visit(node: expr.Expr) -> None:
+        if id(node) in seen:
+            return
+        if isinstance(node, core.LoopRegion):
+            for arg in node.args:
+                visit(arg)
+            entries[id(node)] = len(order)
+        seen.add(id(node))
+        for child in core.expr_children(node):
+            visit(child)
+        order.append(node)
+
+    if root is not None:
+        visit(root)
+    return order, entries
+
+
+def live_ranges(order, entries, result, param_alias, inlined) -> dict[int, list[tuple[float, float]]]:
+    """Where the name of each value holds it: from its definition to its last read in *order*.
+
+    The name of a loop carry holds two values: the parameter in the body and the
+    result after the loop. Between them, the body may use the name again. A loop
+    reads its captures until it ends, and a value that prints in place is read
+    where its reader prints.
+    """
+    last: dict[int, float] = defaultdict(lambda: -1)
+    results: dict[int, float] = defaultdict(lambda: -1)
+
+    def read(node: expr.Expr, at: float) -> None:
+        last[id(node)] = max(last[id(node)], at)
+
+    if result is not None:
+        read(result, len(order))
+    positions = {id(node): position for position, node in enumerate(order)}
+    for node in reversed(order):
+        at, read_at = positions[id(node)], last[id(node)]
+        projection = region_projection(node)
+        if isinstance(projection, core.LoopRegion):
+            carry = id(projection.params[projection_index(node)])
+            results[carry] = max(results[carry], read_at)
+        elif projection is not None:
+            read(projection.body.elements[projection_index(node)], max(positions[id(projection)], read_at))
+        elif isinstance(node, core.LoopRegion):
+            for carry, init, value in node.carries():
+                results[id(carry)] = max(results[id(carry)], read_at)
+                read(init, entries[id(node)] - 0.5)
+                read(value, at)
+            for _, captured in node.captures():
+                read(captured, at)
+            read(node.body, at)
+        elif isinstance(node, core.MeshRegion):
+            read(node.body, max(at, read_at))
+        elif id(node) in param_alias:
+            read(param_alias[id(node)], read_at)
+        else:
+            in_place = isinstance(node, expr.Tuple) or id(node) in inlined
+            for child in core.expr_children(node):
+                read(child, read_at if in_place else at)
+
+    ranges = {}
+    for node in order:
+        start = -1 if isinstance(node, expr.Var) else positions[id(node)]
+        unnamed = (
+            id(node) in param_alias or isinstance(node, (core.LoopRegion, core.MeshRegion))
+            or region_projection(node) is not None
+        )
+        ranges[id(node)] = [] if unnamed else [(start, last[id(node)])]
+    for node in order:
+        if isinstance(node, core.LoopRegion):
+            start = entries[id(node)] - 0.5
+            ranges[id(node.induction_var)] = [(start, positions[id(node)])]
+            for carry, _, _ in node.carries():
+                ranges[id(carry)] = [
+                    (start, last[id(carry)]), (positions[id(node)], results[id(carry)])
+                ]
+    return {
+        key: [(start, max(end, start + 0.5)) for start, end in spans] for key, spans in ranges.items()
+    }
+
+
+def disjoint(spans, others) -> bool:
+    """Whether no range of *spans* overlaps a range of *others*."""
+    return all(start >= end2 or start2 >= end for start, end in spans for start2, end2 in others)
+
+
 def region_projection(node: expr.Expr) -> core.LoopRegion | core.MeshRegion | None:
     """Return the region projected by a constant-index ``TupleGetItem``."""
     if not (
@@ -449,7 +531,7 @@ def region_projection(node: expr.Expr) -> core.LoopRegion | core.MeshRegion | No
     ):
         return None
     region = node.args[0]
-    if isinstance(region, core.LoopRegion):
+    if isinstance(region, core.LoopRegion) and len(region.yield_values) > 1:
         return region
     if isinstance(region, core.MeshRegion) and isinstance(region.body, expr.Tuple):
         return region
@@ -574,7 +656,7 @@ def emit_def(
     names: dict[int, str] = {}
 
     seen: set[int] = set()
-    order: list[expr.Expr] = list(iter_exprs(fn.body, seen))
+    order, entries = statement_order(fn.body, seen)
     for p in fn.params:
         order.extend(iter_exprs(p, seen))
     region_types = (core.LoopRegion, core.MeshRegion)
@@ -636,14 +718,8 @@ def emit_def(
             for candidate in order
         ):
             tile_window_steps[id(node2.induction_var)] = node2.step
-        for carry, init, value in zip(
-            node2.params[: len(node2.yield_values)],
-            node2.args[: len(node2.yield_values)],
-            node2.yield_values,
-        ):
+        for carry, _, _ in node2.carries():
             forced_names[id(carry)] = sanitize_name(carry.name)
-            if not isinstance(init, expr.Var):
-                forced_names[id(init)] = sanitize_name(carry.name)
         for _ in iter_exprs(node2.body, grid_internal_ids):
             pass
         for value in node2.yield_values:
@@ -751,40 +827,60 @@ def emit_def(
         id(node): position
         for position, node in enumerate(node3 for node3 in order if not isinstance(node3, expr.Var) or not node3.name)
     }
+    ranges = live_ranges(order, entries, fn.body, param_alias, inlined_start_ids)
+    holders: dict[str, list[tuple[float, float]]] = defaultdict(list)
+
+    entered_carries: dict[int, expr.Var] = {}
+    for node2 in order:
+        for carry, init, _ in node2.carries() if isinstance(node2, core.LoopRegion) else ():
+            named = not isinstance(init, (expr.Var, *region_types)) and region_projection(init) is None
+            if named and disjoint(ranges[id(init)], ranges[id(carry)]):
+                entered_carries[id(init)] = carry
+                forced_names[id(init)] = forced_names[id(carry)]
     reserved_names = {
-        name for node in order if (name := preferred_name(node)) is not None
+        name for node in order
+        if id(node) not in param_alias and (name := preferred_name(node)) is not None
     }
 
     def assign_name(node: expr.Expr) -> str:
         """Use definition positions independent of import-supplied binding names.
 
         Named Vars declare parameters; other values occupy definition positions.
-        Reserve authored identifiers before generating names or suffixes.
+        Reserve authored identifiers before generating names or suffixes. A loop
+        carry takes a name in use only when no holder of that name is live at the
+        same time, and shares its name with an entry value that nothing reads later.
         """
         key = id(node)
         if key in names:
             return names[key]
         preferred = preferred_name(node)
         name = preferred if preferred is not None else f"v{positions[key]}"
-        if key in forced_names and name in names.values():
-            names[key] = name
-            return name
-
+        entered = entered_carries.get(key)
+        spans = ranges[key] + (ranges[id(entered)] if entered is not None else [])
+        shared = key in forced_names and disjoint(spans, holders[name])
         base = name
         n = 2
-        while name in names.values() or (name in reserved_names and name != preferred):
+        while not shared and (
+            name in names.values() or (name in reserved_names and name != preferred)
+        ):
             name = f"{base}_{n}"
             n += 1
         names[key] = name
+        if entered is not None:
+            names[id(entered)] = name
+        holders[name].extend(spans)
         return name
 
-    for node2 in order:
+    loops = {id(node): node for node in order if id(node) in entries}
+    entered_at: dict[int, list[core.LoopRegion]] = defaultdict(list)
+    for key, position in entries.items():
+        entered_at[position].append(loops[key])
+    for position, node2 in enumerate(order):
+        for region in entered_at[position]:
+            for carry, _, _ in region.carries():
+                assign_name(carry)
         if id(node2) not in tuple_index_ids:
             assign_name(node2)
-    for node2 in order:
-        if isinstance(node2, core.LoopRegion):
-            for carry in node2.params[: len(node2.yield_values)]:
-                assign_name(carry)
     for node2 in order:
         if isinstance(node2, core.LoopRegion):
             assign_name(node2.induction_var)
@@ -910,7 +1006,7 @@ def emit_def(
         printed.add(key)
 
     def yield_reads(value: expr.Expr) -> Iterator[str]:
-        """List the names referenced when printing a loop yield."""
+        """List the names referenced when printing a loop's entry value or yield."""
         if isinstance(value, expr.Tuple):
             for element in value.elements:
                 if not isinstance(element, expr.Constant):
@@ -918,20 +1014,45 @@ def emit_def(
         else:
             yield printer.reference(value)
 
+    def emit_copies(copies: list[tuple[str, expr.Expr]], prefix: str) -> None:
+        """Assign all names at once: a value that an earlier copy would overwrite is saved first."""
+        updated = set()
+        updates = []
+        for name, value in copies:
+            source = printer.reference(value)
+            if any(reference in updated for reference in yield_reads(value)):
+                base = f"{name}_yield"
+                saved = base
+                suffix = 2
+                while (
+                    saved in used_names or saved in ctx.used_mesh_names
+                    or (ctx.dims is not None and saved in ctx.dims.variables)
+                ):
+                    saved = f"{base}_{suffix}"
+                    suffix += 1
+                used_names.add(saved)
+                ctx.take((saved,))
+                lines.append(f"{prefix}{saved} = {source}")
+                source = saved
+            updates.append(f"{prefix}{name} = {source}")
+            updated.add(name)
+        lines.extend(updates)
+
     def emit_loop_region(region: core.LoopRegion, prefix: str) -> None:
         key = id(region)
         if key in printed:
             return
         for init in region.args:
             emit_expr(init, prefix)
-        for carry, init in zip(
-            region.params[: len(region.yield_values)],
-            region.args[: len(region.yield_values)],
-            strict=True,
-        ):
-            if names[id(carry)] != printer.reference(init):
-                lines.append(f"{prefix}{names[id(carry)]} = {printer.reference(init)}")
-            printed.add(id(carry))
+        carries = region.carries()
+        printed.update(id(carry) for carry, _, _ in carries)
+        emit_copies(
+            [
+                (names[id(carry)], init) for carry, init, _ in carries
+                if names[id(carry)] != printer.reference(init)
+            ],
+            prefix,
+        )
         extent = printer.visit(region.extent, ctx)
         step = printer.visit(region.step, ctx)
         start = printer.visit(region.start, ctx)
@@ -958,28 +1079,7 @@ def emit_def(
         emit_expr(region.body, inner)
         for value in region.yield_values:
             emit_expr(value, inner)
-        updated = set()
-        updates = []
-        for carry, value in zip(region.params[: len(region.yield_values)], region.yield_values):
-            name = names[id(carry)]
-            source = printer.reference(value)
-            if any(reference in updated for reference in yield_reads(value)):
-                base = f"{name}_yield"
-                saved = base
-                suffix = 2
-                while (
-                    saved in used_names or saved in ctx.used_mesh_names
-                    or (ctx.dims is not None and saved in ctx.dims.variables)
-                ):
-                    saved = f"{base}_{suffix}"
-                    suffix += 1
-                used_names.add(saved)
-                ctx.take((saved,))
-                lines.append(f"{inner}{saved} = {source}")
-                source = saved
-            updates.append(f"{inner}{name} = {source}")
-            updated.add(name)
-        lines.extend(updates)
+        emit_copies([(names[id(carry)], value) for carry, _, value in carries], inner)
 
     def emit_mesh_region(region: core.MeshRegion, prefix: str, *, terminal: bool = False) -> None:
         key = id(region)
@@ -1007,12 +1107,8 @@ def emit_def(
             emit_expr(region.body, inner)
             if terminal:
                 lines.append(f"{inner}return {printer.reference(region.body, ctx)}")
-            elif len(lines) == body_start or (
-                isinstance(region.body, expr.Tuple)
-                and any(isinstance(element, expr.Var) for element in region.body.elements)
-            ):
-                value = printer.reference(region.body, ctx)
-                lines.append(f"{inner}{printer.bind_mesh_result(region)} = {value}")
+            elif len(lines) == body_start:
+                lines.pop()
         finally:
             ctx.pop_mesh()
 

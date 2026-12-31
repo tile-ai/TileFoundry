@@ -761,6 +761,8 @@ class LexicalScope:
             raise ValueError("lexical frames, mesh bindings and regions must have the same length")
 
     def define(self, name: str, value: object) -> None:
+        """Bind *name* in the innermost frame, which lists its names by their last binding."""
+        self.frames[-1].pop(name, None)
         self.frames[-1][name] = value
         self.mesh_names[-1].discard(name)
 
@@ -1309,7 +1311,6 @@ class MatchContext:
     lexical_scope: LexicalScope = field(default_factory=LexicalScope)
     parent: MatchContext | None = None
     values: Mapping[str, object] = field(default_factory=dict)
-    live_out: Mapping[ast.With, frozenset[str]] = field(default_factory=dict)
 
     @classmethod
     def from_function(cls, function: FuncContext) -> MatchContext:
@@ -1344,7 +1345,6 @@ class MatchContext:
         isolated_scope: bool = False,
         function: FuncContext | None = None,
         module: ModuleBuildContext | None = None,
-        live_out: Mapping[ast.With, frozenset[str]] | None = None,
     ) -> MatchContext:
         merged = dict(self.values)
         if values:
@@ -1373,7 +1373,6 @@ class MatchContext:
             lexical_scope=scope,
             parent=self,
             values=merged,
-            live_out=self.live_out if live_out is None else live_out,
         )
 
     def resolve_static(self, node: ast.AST, expected: type[T] | tuple[type[Any], ...]) -> T:

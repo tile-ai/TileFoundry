@@ -86,15 +86,15 @@ parsing ([core-ir §1.4](./core-ir.md#14-function-references)). A failure is a
 It is not a runtime expression in the HIR value graph. A
 `with Mesh(...)` statement delimits an execution domain. It does not describe
 the shard layout of its result. An `as name` binding is lexical. It is available inside
-the `with` body and expires when the statement ends. Each name that escapes the scope is
-rebound to the enclosing `MeshRegion` result. A name escapes when the body changes a name
-visible before the `with`, or binds a new name in its live-out. The live-out is the
-conservative set of names read after the body. Several escaping names make a tuple region
-with `TupleGetItem` projections. Unchanged captures and new names used
-only inside the body remain local to the scope. The first read of an outer name inside a
-MeshRegion or LoopRegion adds one `params` entry and its `args` value. Later reads in that
-region use the same parameter. A read in nested regions does this at each boundary, from
-the outside in. LoopRegion places carry slots first, in the order in which its body binds them.
+the `with` body and expires when the statement ends. Each name that the body binds
+becomes a result of the `MeshRegion`. Several results make a tuple region with
+`TupleGetItem` projections. A name bound to an outer value or to a constant keeps that
+value and makes no result. When the function ends, the parser removes the region results,
+loop carries and captures that the returned value does not need. The first read of an
+outer name inside a MeshRegion or LoopRegion adds one `params` entry and its `args`
+value. Later reads in that region use the same parameter. A read in nested regions does
+this at each boundary, from the outside in. LoopRegion places carry slots first, in the
+order in which its body last binds them.
 
 In an authored HIR function that opens a mesh, every authored runtime Call
 runs inside a mesh scope. This includes operation and function calls, operator
@@ -121,12 +121,10 @@ Non-window index arithmetic MUST reject `/` with a diagnostic. The diagnostic di
 author to integer division `//`. The operation does not return a float.
 
 A loop carries each name that its body binds and that also has a value outside the loop.
-This includes a name that a `with Mesh(...)` statement in the body binds. A `with`
-exports changed names visible on entry, including loop carry parameters, and new names
-read by following statements. Bindings produced by nested loops or mesh scopes follow
-the same rule. The parser reads a TIR loop bound that is not a literal as the dimension
-arithmetic that the loop was lowered from. A bound that names a mesh coordinate reads
-back as it was printed.
+This includes a name that a nested loop or a `with Mesh(...)` statement in the body binds.
+The `body` of a loop that carries values is its last yielded value. The parser reads a
+TIR loop bound that is not a literal as the dimension arithmetic that the loop was
+lowered from. A bound that names a mesh coordinate reads back as it was printed.
 In a prim_func, `+`, `-`, `*`, `//` and `%` between two integer scalars build
 the dimension ops through `simplify_dim`, as lowering writes scalar arithmetic.
 The scalars may carry any integer dtype, and the result is an `i64` dimension

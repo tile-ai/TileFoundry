@@ -15,9 +15,8 @@
 # SCHEDULE-DAG: $.functions[0].function_records.memory.peaks[2].peak_bytes = 163840
 
 # RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=SCHEDULE --match-full-lines
-# RUN: not tilefoundry schedule finalize %s:PersistentTileUnionCount %t.finalized1.py 2>&1 | filecheck %s --check-prefix=REFUSAL
-
-# REFUSAL: {{^}}tilefoundry: error: {{.*}}CopyAsyncTensor dst and CopyAsyncTensor dst reach one global element
+# RUN: tilefoundry schedule finalize %s:PersistentTileUnionCount %t.finalized1.py
+# RUN: roundtrip %t.finalized1.py
 
 """Persistent split-K work rasterized in groups of 33 across 128 CTAs.
 
