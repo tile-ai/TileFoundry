@@ -11,9 +11,41 @@ template <class T>
 using elem_t = cute::remove_cvref_t<decltype(tilefoundry::local_tensor(
     std::declval<T const &>())(0))>;
 
+/// Whether the swizzle of a layout, if it has one, keeps offsets 0 to ``n - 1``
+/// among themselves. They split into one aligned block of ``2^i`` offsets for
+/// each bit ``i`` set in ``n``. Each YYY bit below ``i`` that the swizzle moves
+/// to ``i`` or above toggles its own bit there, so setting all of those bits in
+/// the image of the block's start gives the highest block it reaches. That
+/// block must end by ``n``. Offsets are unsigned, as a swizzle can move one
+/// into the top bit.
+template <int n, class L>
+CUTE_HOST_DEVICE constexpr bool keeps_block(L const &) {
+    return true;
+}
+template <int n, int B, int M, int S, class O, class L>
+CUTE_HOST_DEVICE constexpr bool
+keeps_block(cute::ComposedLayout<cute::Swizzle<B, M, S>, O, L> const &) {
+    using swizzle = cute::Swizzle<B, M, S>;
+    for (int i = 0; i < 31; ++i) {
+        if ((n >> i & 1) == 0)
+            continue;
+        uint32_t const below = (uint32_t(1) << i) - 1;
+        uint32_t const start = uint32_t(n) & ~below & ~(uint32_t(1) << i);
+        uint32_t const toggles = uint32_t(swizzle::yyy_msk::value) & below;
+        uint32_t const last =
+            (swizzle::apply(start) | (swizzle::apply(toggles) ^ toggles)) &
+            ~below;
+        if (uint64_t(last) + (uint64_t(1) << i) > uint64_t(n))
+            return false;
+    }
+    return true;
+}
+
 /// Whether two static views are one block of memory in one order, so a copy of
 /// bytes pairs the same elements as a copy by coordinate. CuTe does not look at
 /// the offset of a swizzled layout, so the first element must be at offset 0.
+/// Under one swizzle on both sides CuTe answers for the layouts inside it, so
+/// the swizzle must also keep the block.
 template <class S, class D>
 inline constexpr bool one_block_v = [] {
     using SL = typename cute::remove_cvref_t<S>::layout_type;
@@ -22,7 +54,8 @@ inline constexpr bool one_block_v = [] {
         constexpr int n = decltype(cute::max_common_vector(SL{}, DL{}))::value;
         return n == int(decltype(cute::size(SL{}))::value) &&
                n == int(decltype(cute::size(DL{}))::value) &&
-               int(SL{}(0)) == 0 && int(DL{}(0)) == 0;
+               int(SL{}(0)) == 0 && int(DL{}(0)) == 0 && keeps_block<n>(SL{}) &&
+               keeps_block<n>(DL{});
     } else {
         return false;
     }
