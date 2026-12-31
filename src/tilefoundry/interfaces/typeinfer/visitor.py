@@ -57,14 +57,6 @@ def record_range(node: expr.Expr, results: TypeInferResults) -> None:
         node.attach_metadata(expr.RangeMetadata(*results.value_range))
 
 
-def target_rule(op_cls: type, ctx: TypeInferContext):
-    """The rule registered for this Op under the walk's Target, if any."""
-    target = ctx.resolve_target()
-    if target is None:
-        return None
-    return registry.get((type(target), op_cls), None)
-
-
 def canonical(type_):
     return utils.canonical(dim.canonicalize_dims(type_))
 
@@ -202,7 +194,9 @@ class TypeInferVisitor(core.StmtExprVisitor[types.Type], valuation.Visitor[types
                 ctx.error(call, str(error))
             return self.call_function(call, arg_types, ctx, callee_ctx)
         op_cls = type(target)
-        fn = target_rule(op_cls, ctx) or registry.get(op_cls, None)
+        current_target = ctx.resolve_target()
+        fn = registry.get((type(current_target), op_cls), None) if current_target is not None else None
+        fn = fn or registry.get(op_cls, None)
         try:
             bindings, issue = match_declaration(target, arg_types, ctx, has_rule=fn is not None)
             if issue is None:
@@ -210,7 +204,7 @@ class TypeInferVisitor(core.StmtExprVisitor[types.Type], valuation.Visitor[types
         except RefusalError as error:
             ctx.error(call, str(error), cause=error)
         except ValueError as error:
-            ctx.error(call, str(error))
+            ctx.error(call, str(error), cause=error if ctx.instruction_bindings is not None else None)
 
         if issue is not None:
             if ctx.instruction_bindings is not None:
@@ -231,7 +225,7 @@ class TypeInferVisitor(core.StmtExprVisitor[types.Type], valuation.Visitor[types
         except expr.IRError:
             raise
         except ValueError as error:
-            ctx.error(call, str(error))
+            ctx.error(call, str(error), cause=error if ctx.instruction_bindings is not None else None)
 
     def call_function(
         self,
@@ -439,8 +433,10 @@ class TypeInferVisitor(core.StmtExprVisitor[types.Type], valuation.Visitor[types
                 param.restamp(param.annotation, param_type)
         if fn.body is not None:
             body_type = self.visit(fn.body, replace(ctx, memo=memo))
-            if self.owns_body and not ctx.read_only and body_type != fn.return_type:
-                check_return_dims(fn, body_type, inputs, ctx)
+            if self.owns_body and not ctx.read_only:
+                if body_type != fn.return_type:
+                    check_return_dims(fn, body_type, inputs, ctx)
+                fn.restamp_return(body_type)
         signatures = set()
         for nested in fn.variants:
             check_variant(fn, nested, signatures, ctx)
@@ -640,29 +636,17 @@ def match_signature(stmt, args, params, label, ctx, *, kind="arg"):
             ctx.error(stmt, f"{label}: {kind}[{index}] type {arg_type} != param {param.name!r} type {param.type}")
 
 
-def infer_function(fn: core.Function, ctx: TypeInferContext) -> core.Function:
-    """Refresh a standalone function's values and inferred result signature."""
-    TypeInferVisitor(ranges=True).visit(fn, ctx)
-    fn.restamp_return(fn.body.type if fn.body is not None else fn.return_type)
-    return fn
-
-
-def inference_type(
-    node: expr.Expr,
+def infer_type(
+    node: expr.Expr | core.PrimFunction,
     ctx: TypeInferContext | None = None,
     *,
+    owns_body: bool = False,
     ranges: bool = False,
 ) -> types.Type:
-    """Infer *expr*; ``ranges=True`` refreshes value ranges but not stored types."""
-    return TypeInferVisitor(owns_body=False, ranges=ranges).visit(
+    """Infer types with an optional write-back of expression types and value ranges."""
+    return TypeInferVisitor(owns_body=owns_body, ranges=ranges).visit(
         node, ctx if ctx is not None else TypeInferContext()
     )
 
 
-def infer_prim_function(fn: core.PrimFunction, ctx: valuation.Context | None = None) -> None:
-    """Infer the primitive function and its variants."""
-    ctx = TypeInferContext() if ctx is None else ctx
-    TypeInferVisitor(owns_body=False).visit(fn, ctx)
-
-
-__all__ = ["TypeInferVisitor", "infer_function", "infer_prim_function", "inference_type", "loop_range", "match_signature"]
+__all__ = ["infer_type", "loop_range", "match_signature"]

@@ -24,7 +24,7 @@ GUIDANCE = (
 IR_BUILDERS = {
     "Call", "Evaluate", "For", "Function", "If", "LetStmt", "LoopRegion",
     "MeshRegion", "Module", "PrimFunction", "Return", "ShapeOf", "While",
-    "TypeInferVisitor", "Yield", "infer_call", "make_call",
+    "Yield", "infer_call", "make_call",
 }
 PROGRAM_LOADS = {"load_authored_ir", "load_namespace", "reload"}
 IR_TEST_HELPERS = {
@@ -36,10 +36,10 @@ IR_OPERATIONS = {
     "cli": {"load_authored_ir", "load_namespace", "main"},
     "evaluator": {"evaluate"},
     "inspection": {"as_script", "hir_function_to_dot", "to_python"},
-    "schedule": {"check_call", "finalize"},
+    "schedule": {"finalize"},
     "tensor": {"eval_bitcast"},
     "transforms": {"transfer_meshes"},
-    "typeinfer": {"derive_output_shard_layout", "infer_prim_function", "inference_type"},
+    "typeinfer": {"derive_output_shard_layout", "infer_type"},
     "utils": {"check_multilinear_partials"},
 }
 

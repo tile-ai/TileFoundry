@@ -23,7 +23,7 @@ def test_matmul_rejects_invalid_layout(attribute):
             types.TensorType.from_shape((2, 3), expr.DType.f32),
             types.TensorType.from_shape((4, 3), expr.DType.f32),
         )
-        typeinfer.inference_type(call)
+        typeinfer.infer_type(call)
 
 
 def test_matmul_rejects_unknown_output_dtype():
@@ -43,7 +43,7 @@ def test_matmul_layouts_share_cost_for_default_layout(context):
     lhs = types.TensorType.from_shape((2, 3), expr.DType.f32)
     rhs = types.TensorType.from_shape((3, 4), expr.DType.f32)
     call = _call(op, lhs, rhs)
-    output = typeinfer.inference_type(call)
+    output = typeinfer.infer_type(call)
     assert output == types.TensorType.from_shape((2, 4), expr.DType.f32)
 
     call = replace(call, type=output)

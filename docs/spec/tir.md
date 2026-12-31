@@ -199,14 +199,14 @@ the name of the function. The path is relative to the Python file.
   - itself a `Stmt`, not a separate top-level node; returns no value.
   - `add_variant` MUST raise `RuntimeError` once `sealed`. Each variant carries
     exactly one `pattern.Range` in `specializations`. Its dimension variable
-    MUST be derivable from the base parameters. `infer_prim_function` checks
+    MUST be derivable from the base parameters. `infer_type` checks
     each variant with the rules below.
   - A function with `source_file` MUST have the DSL body `...`, an empty `body`, and no
     variants. The C++ function receives the parameters in order, each as its typed tensor
     view. A host can launch the function, and a kernel can call it.
 
-`typeinfer.infer_prim_function(fn, ctx=None)` checks the body (`ctx` is the
-`valuation.Context` of the Module declaring `fn`; without it no reference is
+`typeinfer.infer_type(fn, ctx=None)` checks the body (`ctx` is the
+`TypeInferContext` of the Module declaring `fn`; without it no reference is
 resolved and an `Evaluate(FunctionRef)` is rejected):
 
 - **Fresh `Var` identity**. The same `Var` object MUST NOT be bound
@@ -247,9 +247,8 @@ resolved and an `Evaluate(FunctionRef)` is rejected):
   callee is valid only as a `Launch` callee. `args` follow
   [core-ir §2.1](./core-ir.md#21-call), and `ref.arguments(args)` MUST strictly
   equal, in count and canonical type, the parameters the call supplies.
-  When `callable` is
-  an `Op`, it MUST pass the same `typeinfer.check_call` used by ScheduleOp type
-  inference and candidate admission. Its declared execution mesh MUST match
+  When `callable` is an instruction Op, type inference visits a temporary
+  Call with that Op and the operands. Its declared execution mesh MUST match
   the enclosing mesh and its operands MUST be reachable from that scope.
   For atom calls, operand patterns apply to the shared projected issue tiles.
   A context-dependent operand pattern MAY resolve itself against the callable

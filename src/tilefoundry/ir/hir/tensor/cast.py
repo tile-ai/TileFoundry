@@ -16,8 +16,8 @@ class Cast(expr.Op):
 access.register_relation(Cast)(access.identity_relations)
 
 
-@typeinfer.register(Cast)
-def _(call: "expr.Call", ctx: "TypeInferContext") -> types.TensorType:
+def cast_type(call: "expr.Call", ctx: "TypeInferContext") -> types.TensorType:
+    """Compute the dtype and layout shared by the generic and target Cast rules."""
     x_ty = ctx.type_of(call.args[0])
     if any(isinstance(dtype, expr.PaletteDType) for dtype in (x_ty.dtype, call.target.dtype)):
         ctx.error(call, "Cast does not encode or decode a palette")
@@ -32,6 +32,11 @@ def _(call: "expr.Call", ctx: "TypeInferContext") -> types.TensorType:
     return types.TensorType(
         shape=x_ty.shape, dtype=call.target.dtype, layout=new_layout, storage=x_ty.storage
     )
+
+
+@typeinfer.register(Cast)
+def _(call: expr.Call, ctx) -> types.TensorType:
+    return cast_type(call, ctx)
 
 
 @evaluator.register(Cast)
@@ -58,4 +63,4 @@ def _(call: expr.Call, cotangent: expr.Expr, ctx: autodiff.Context) -> tuple:
     return (ctx.call("cast", cotangent, dtype=dtype),)
 
 
-__all__ = ["Cast"]
+__all__ = ["Cast", "cast_type"]

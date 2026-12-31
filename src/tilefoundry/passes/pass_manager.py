@@ -87,14 +87,11 @@ class PassManager:
                 id(inner.function) in changed for inner in valuation.reached_contexts(ctx)
             ):
                 continue
-            if isinstance(fn, core.Function):
-                typeinfer.inference_type(
-                    fn,
-                    typeinfer.TypeInferContext(module=ctx.module, function=ctx.function, target=ctx.target, topologies=ctx.topologies),
-                    ranges=True,
-                )
-            elif isinstance(fn, core.PrimFunction):
-                typeinfer.infer_prim_function(fn, ctx)
+            typeinfer.infer_type(
+                fn,
+                typeinfer.TypeInferContext(module=ctx.module, function=fn, target=ctx.target, topologies=ctx.topologies),
+                ranges=True,
+            )
 
     def check_requires(self) -> None:
         seen: set[str] = set()

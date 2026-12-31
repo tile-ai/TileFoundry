@@ -192,10 +192,9 @@ those by calls or launches at any depth, variants included. A reference that doe
 resolve raises.
 Rechecking is per whole function.
 
-- HIR runs `inference_type` with ranges, checking the signature and body
-  and refreshing `RangeMetadata` over the complete function.
-- TIR runs `infer_prim_function`, checking the statements against the types
-  it derives for their expressions.
+`typeinfer.infer_type` rechecks both HIR and TIR. It checks HIR signatures
+and bodies and refreshes `RangeMetadata`. It checks TIR statements against
+the types inferred for their expressions.
 
 A rewrite that keeps a function's identity, and changes no function it reaches,
 is therefore not rechecked.
@@ -319,9 +318,9 @@ class ConvertHIRToTIR(ModulePass):
     that lowering shares registers; only accepted semantic aliases state that sharing.
   - Schedule type inference and candidate admission MUST share one geometric
     projection implementation with lowering. It infers `repeat`, `order`,
-    local issue shapes and `bind`. Type inference and candidates additionally
-    call `typeinfer.check_call` to check the declared execution mesh, operand reachability,
-    projected atom patterns, `between` relations and registered type rules.
+    local issue shapes and `bind`. Type inference checks the execution mesh,
+    operand reachability, projected atom patterns, `between` relations and
+    registered type rules for each candidate.
     Lowering only consumes the projection; it does not repeat admission checks.
     An unscheduled HIR operation MUST have exactly one registered candidate;
     its operand hook supplies any explicit source view (including Transpose).

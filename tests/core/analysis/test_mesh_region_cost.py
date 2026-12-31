@@ -33,4 +33,4 @@ def test_analysis_rejects_a_region_body_that_embeds_its_raw_argument(kind) -> No
     )
 
     with pytest.raises(expr.IRError, match="region is not isolated"):
-        typeinfer.TypeInferVisitor().visit(scope, typeinfer.TypeInferContext())
+        typeinfer.infer_type(scope, typeinfer.TypeInferContext())

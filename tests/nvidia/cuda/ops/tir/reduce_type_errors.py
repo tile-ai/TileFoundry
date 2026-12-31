@@ -9,7 +9,7 @@
 # RUN: roundtrip %s:WorkspaceHoldsSlotPerWarpSplitAxis10
 # RUN: not as_script %s:WorkspaceHoldsSlotPerWarpWorkspaceNotATensor0 2>&1 | filecheck %s --check-prefix=REFUSED8
 
-# MESH: {{^}}IRError: T.reduce
+# MESH: {{^}}IRError: Reduce: T.reduce
 # MESH: does not match *mesh_shape
 
 # REFUSED0: {{^}}IRError:

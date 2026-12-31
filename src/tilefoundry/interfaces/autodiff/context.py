@@ -56,7 +56,7 @@ class Context(typeinfer.TypeInferContext):
         for arg in args:
             if id(arg) not in self.memo:
                 raise ValueError(f"autodiff: tf.{name} got an argument with no type in this context")
-        call.retype(typeinfer.TypeInferVisitor(owns_body=False).visit(call, self))
+        call.retype(typeinfer.infer_type(call, self))
         return call
 
     def constant(self, value: int | float, dtype: expr.DType | None = None) -> expr.Constant:

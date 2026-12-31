@@ -4,10 +4,12 @@
 # RUN: roundtrip %s:HostSame
 # RUN: not as_script %s:HostShape 2>&1 | filecheck %s --check-prefix=SHAPE
 # RUN: not as_script %s:HostDtype 2>&1 | filecheck %s --check-prefix=DTYPE
-# SHAPE: {{^}}IRError:
+# SHAPE: {{^}}IRError: Copy: T.copy
 # SHAPE: reads src.shape = dst.shape
-# DTYPE: {{^}}IRError:
+# SHAPE: at {{.*}}/copy_same_shape.py:{{[0-9]+}}:{{[0-9]+}}
+# DTYPE: {{^}}IRError: Copy: T.copy
 # DTYPE: reads src.dtype = dst.dtype
+# DTYPE: at {{.*}}/copy_same_shape.py:{{[0-9]+}}:{{[0-9]+}}
 
 from tilefoundry.dsl import *
 from tilefoundry.target import cpu

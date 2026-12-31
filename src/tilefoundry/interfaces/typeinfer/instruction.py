@@ -494,6 +494,8 @@ def match_declaration(op, whole, ctx, *, has_rule):
         for param, type_ in zip(params, whole, strict=True):
             subject = type_.fields if isinstance(type_, types.TupleType) else type_
             if param.pattern is not None and not matcher.match(param.pattern, subject):
+                if isinstance(matcher.refusal.pattern, pattern.Ranked):
+                    raise ValueError(f"{param.name} must be at least rank-1")
                 raise pattern_refusal(matcher, op, param.name)
         named = dict(zip((p.name for p in params), whole, strict=True))
         for rule in pattern.between_rules(type(op)):

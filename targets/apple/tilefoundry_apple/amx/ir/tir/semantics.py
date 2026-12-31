@@ -9,8 +9,8 @@ from tilefoundry.interfaces import access, cost, evaluator, typeinfer
 from tilefoundry.ir import expr
 
 from .common import access as common_access
-from .common import check_types, emulator, encode, infer, operand_addresses
 from .common import cost as common_cost
+from .common import emulator, encode, infer, operand_addresses
 
 
 def byte_addresses(binding, count, nbytes):
@@ -30,7 +30,6 @@ def byte_addresses(binding, count, nbytes):
 def evaluate(ctx):
     op = ctx.op
     types = tuple(value.type for value in ctx.args)
-    check_types(op, types)
     bindings = operand_addresses(op, types)
     params = typeinfer.call_params(op, len(ctx.args))
     roles = tuple(p.name for p in params)

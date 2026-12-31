@@ -71,7 +71,8 @@ class TypeInferContext(valuation.Context):
         else:
             loc = getattr(node, "loc", None)
             where = f"\n  at {loc}" if loc else ""
-        error = expr.IRError(f"{name}: {msg}{where}", span=span)
+        prefix = f"{name}: " if where or cause is None else ""
+        error = expr.IRError(f"{prefix}{msg}{where}", span=span)
         if cause is not None:
             raise error from cause
         raise error

@@ -195,9 +195,9 @@ def infer_issue(op, operand_types, mesh, *, ctx, repeat=None, order=None, operan
         instruction_bindings=bindings,
     )
     try:
-        typeinfer.inference_type(expr.Call(op, args, type=types.TupleType.Void), inner)
+        typeinfer.infer_type(expr.Call(op, args, type=types.TupleType.Void), inner)
     except expr.IRError as error:
-        if isinstance(error.__cause__, typeinfer.RefusalError):
+        if isinstance(error.__cause__, ValueError):
             raise error.__cause__
         raise typeinfer.RefusalError(str(error), path=bindings, op=op) from error
     return InstructionMatch(op, tuple(bindings.items()))
@@ -272,8 +272,6 @@ def match_instruction(op_type, attributes, operand_types, mesh, *, ctx, repeat=N
 def infer_schedule(call: expr.Call, ctx) -> types.TensorType:
     op = call.target.op
     operand_types = tuple(ctx.type_of(arg) for arg in call.args)
-    if not all(isinstance(type_, types.TensorType) for type_ in operand_types):
-        ctx.error(call, f"{type(op).__name__} schedule operands must be tensors")
     try:
         if isinstance(getattr(op, "atom", None), type):
             attributes = {

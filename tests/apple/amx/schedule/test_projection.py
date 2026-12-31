@@ -23,7 +23,7 @@ def test_indexed_matfp_refuses_missing_table() -> None:
     args = tuple(expr.Var(f"arg{index}", type=held) for index, held in enumerate(operands))
     call = expr.Call(op, args, type=types.TupleType.Void)
     with pytest.raises(expr.IRError, match="MATFP: this mode requires 4 logical operands"):
-        typeinfer.inference_type(call, typeinfer.TypeInferContext(mesh_scope=op.execution_mesh))
+        typeinfer.infer_type(call, typeinfer.TypeInferContext(mesh_scope=op.execution_mesh))
 
 
 def test_matmul_instruction_repeats():

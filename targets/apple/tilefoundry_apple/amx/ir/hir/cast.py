@@ -10,7 +10,7 @@ from tilefoundry_apple.amx import target
 
 @typeinfer.register(tensor.Cast, target=target.Target)
 def infer_cast(call, ctx):
-    result = typeinfer.registry.require(tensor.Cast)(call, ctx).type
+    result = tensor.cast_type(call, ctx)
     source = ctx.type_of(call.args[0])
     if source.storage is not expr.StorageKind.RMEM:
         return result

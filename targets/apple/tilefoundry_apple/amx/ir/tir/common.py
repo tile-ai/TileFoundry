@@ -306,23 +306,15 @@ def validate(op):
         raise ValueError("X/Y destination register must be0..7")
 
 
-def check_types(op, type_list):
-    matcher = pattern.Matcher(op.bindings)
-    params = typeinfer.call_params(op, len(type_list))
+def require_operand_count(op, count):
     if hasattr(op, "index_mode"):
         expected = (
             1
             if op.mnemonic in ("MATINT", "VECINT") and op.alu == IntALU.SHIFT
             else 3 + int(op.index_mode != IndexMode.NONE)
         )
-        if len(type_list) != expected:
+        if count != expected:
             raise TypeError(f"{op.mnemonic}: this mode requires {expected} logical operands")
-    for param, t in zip(params, type_list):
-        if not matcher.match(param.pattern, t):
-            raise TypeError(f"{op.mnemonic}.{param.name}: invalid logical fragment {t!r}")
-    if matcher.solve() is not True:
-        raise TypeError("AMX fragment constraints cannot be solved")
-    return types.TupleType.Void
 
 
 def bound_value(value, bindings):
@@ -349,7 +341,7 @@ def operand_types(op):
             pattern.fixed_value(lp.shape, op.bindings), pattern.fixed_value(lp.strides, op.bindings)
         )
         out.append(types.TensorType(shape, dtype, layout, storage))
-    check_types(op, tuple(out))
+    require_operand_count(op, len(out))
     return tuple(out)
 
 
@@ -369,11 +361,11 @@ def encode(op):
 
 
 def infer(call, ctx):
-    type_list = tuple(ctx.type_of(arg) for arg in call.args)
     try:
-        return check_types(call.target, type_list)
+        require_operand_count(call.target, len(call.args))
     except TypeError as error:
         ctx.error(call, str(error))
+    return types.TupleType.Void
 
 
 def operand_addresses(op, type_list):
@@ -670,7 +662,6 @@ def cost(call, ctx):
     op = call.target
     n = op.mnemonic
     type_list = tuple(ctx.type_of(arg) for arg in call.args)
-    check_types(op, type_list)
     if n.startswith(("LD", "ST")):
         count = int(op.count) * 64
         return interfaces_cost.Cost({}, (interfaces_cost.TrafficBytes(read=count), interfaces_cost.TrafficBytes(write=count), interfaces_cost.TrafficBytes()))
@@ -730,7 +721,6 @@ __all__ = [
     "TransferCount",
     "access",
     "bound_value",
-    "check_types",
     "cost",
     "covered_relation",
     "emulator",

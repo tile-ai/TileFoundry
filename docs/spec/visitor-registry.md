@@ -33,7 +33,6 @@ flowchart LR
     subgraph registry["visitor-registry"]
         Reg["<b>Registry</b>"]
         TypeVis["<b>TypeInferVisitor</b>"]
-        StmtInfer["<b>StatementInference</b>"]
         CodegenVis["<b>codegen.CppEmitter</b>"]
         CostVis["<b>cost.Visitor</b>"]
         TICtx["<b>TypeInferContext</b>"]
@@ -41,13 +40,12 @@ flowchart LR
     end
 
     ExprVis --> TypeVis
-    StmtVis --> StmtInfer
-    StmtInfer --> TypeVis
+    StmtVis --> StmtExprVis
+    StmtExprVis --> TypeVis
     StmtExprVis --> CodegenVis
     ExprVis --> CostVis
 
     Reg --> TypeVis
-    Reg --> StmtInfer
     Reg --> CodegenVis
     Reg --> CostVis
 
@@ -72,13 +70,11 @@ to find the per-class handler and call it). A walk follows one template:
 ([visitor-mutator §5](./visitor-mutator.md#5-stmtvisitort--stmtexprvisitort--stmtmutator)) and
 know nothing about any registry. The caller decides when to dispatch a rule.
 
-`typeinfer.register(Fill)` registers the effect Op's type rule. The parser runs
-it on whole operand types while building the Call. For instruction admission,
-`typeinfer.check_call` first checks the Op's `ParamDef` declaration, matching
-whole operand fields and projected tiles. It then applies the registered type
-rule, if present, to the projected operand types. The declaration supplies
-operand constraints even when the type rule only returns `Void`. The program
-visitor dispatches a Stmt subclass without a dedicated method to its type rule.
+`typeinfer.register(Fill)` registers the effect Op's type rule. The parser uses
+`typeinfer.infer_type` when it builds the Call. The visitor reads the operand
+types from its context, matches the Op declaration, and applies the registered
+rule. For instructions, matching can project tiles for that rule. The
+declaration supplies operand constraints even when the rule returns `Void`.
 
 ### 1.2 Two ways to write a visitor
 
@@ -117,7 +113,7 @@ class alongside the other two things the answer depends on
 
 The visitor base's `generic_visit` recurses the generic control-flow / binding
 Stmts (`For` / `If` / `While` / `LetStmt` / `Sequential` / `MeshScope` /
-`Return`). `StatementInference` handles those
+`Return`). `TypeInferVisitor` has explicit methods for those
 statements and `Evaluate`. It requires a type rule for any other Stmt
 ([§5](#5-inferring-tir-statements)). Their semantic rules are owned by
 [tir](./tir.md) / [hir](./hir.md).
@@ -366,9 +362,9 @@ inherited execution context ([core-ir §1](./core-ir.md#1-module)).
     `None` when none is supplied. The parser MAY fall back to the target under which
     a not-yet-finalized Module is being built
     ([parser §1.4](./parser.md#14-context-and-diagnostics)).
-  - `memo` is the current scope's identity-pinned type table. Crossing a
-    Function boundary creates a fresh context table; a region keeps its scope
-    and seeds a nested visitor table from the enclosing one.
+  - `memo` is the current scope's identity-pinned type table. The visitor
+    reads it from the context. A Function starts with its parameter types.
+    A region seeds a replaced context with its entry bindings.
   - `instantiated_memo` is the traversal-wide Function-call result table,
     keyed by callee identity, argument types, current mesh, and effective
     Module execution context. Crossing a Function
@@ -377,8 +373,8 @@ inherited execution context ([core-ir §1](./core-ir.md#1-module)).
   - `TypeInferContext.type_of` only looks up `memo`. A type stored on the node
     by an earlier walk is never an input. A value this inference has not
     visited or bound is an error through `ctx.error`. It never starts a
-    traversal or infers a type on demand. Only a caller that runs a typeinfer
-    rule itself binds that rule's inputs in `memo`.
+    traversal or infers a type on demand. A caller may seed `memo` with known
+    input types before calling `infer_type`.
   - A shared access relation asks the context it is given. Inference passes its
     own context. Code that reads typed IR passes its stage's context (analysis
     its `AnalyzeContext`).
@@ -407,16 +403,15 @@ def register(cls: type, *, target: type[Target] | None = None) -> Callable[[Call
 
 Visitor:
 
-`TypeInferVisitor` and `inference_type` live in
-`tilefoundry.interfaces.typeinfer`, beside shard propagation. Each other
-visitor lives beside its registry: `cost.Visitor` in
-`tilefoundry.interfaces.cost`, and `codegen.CppEmitter` in
-`tilefoundry.codegen.emitter`.
+`tilefoundry.interfaces.typeinfer.infer_type` is the entry point for
+expressions, HIR functions, and TIR primitive functions. One
+`TypeInferVisitor` handles their values and statements.
 
 ```python
-class TypeInferVisitor(valuation.Visitor[Type]):
-    def __init__(self, *, memo=None, owns_body=True, ranges=False): ...
-    def visit(self, expr: Expr, ctx: TypeInferContext) -> Type: ...
+class TypeInferVisitor(StmtExprVisitor[Type], valuation.Visitor[Type]):
+    def visit(self, node: Expr | Stmt, ctx: TypeInferContext) -> Type: ...
+    def visit_Function(self, fn: Function, ctx: TypeInferContext) -> Type: ...
+    def visit_PrimFunction(self, fn: PrimFunction, ctx: TypeInferContext) -> Type: ...
     def visit_leaf_Var(self, var: Var, operands, ctx): ...
     def visit_leaf_Constant(self, c: Constant, operands, ctx): ...
     def visit_leaf_Call(self, call: Call, arg_types, ctx): ...
@@ -425,7 +420,7 @@ class TypeInferVisitor(valuation.Visitor[Type]):
     def visit_MeshRegion(self, region, ctx): ...
     def visit_leaf_ShapeOf(self, shape_of: ShapeOf, operands, ctx) -> Type: ...
 
-def inference_type(expr: Expr, ctx: TypeInferContext | None = None, *, ranges=False) -> Type: ...
+def infer_type(node: Expr | PrimFunction, ctx: TypeInferContext | None = None, *, owns_body=False, ranges=False) -> Type: ...
 ```
 
 - constraints:
@@ -435,12 +430,18 @@ def inference_type(expr: Expr, ctx: TypeInferContext | None = None, *, ranges=Fa
     body or a tir `Expr` field — there is no `isinstance` fallback. An `Expr`
     subclass with no rule raises via `ctx.error` in `default_visit_leaf` rather
     than trusting a possibly-stale `Expr.type` field.
-  - `visit_leaf_Call` branches on its target. An `Op` looks up
-    `(type(ctx.resolve_target()), type(target))` first, then
-    `typeinfer.registry` by `type(target)`; an Op with neither entry routes
-    through `ctx.error`. Handlers read operand types through `ctx.type_of`, which sees
-    the current scope's memo bindings. A `Function` binds parameters into a new visitor memo.
-    It walks its body in a replaced child context ([hir §1.1](./hir.md#11-function)).
+  - For an Op Call, `visit_leaf_Call` reads operand types from the current
+    context and matches them against `ParamDef` patterns and `between`
+    relations. Instruction declarations also check attributes, capability,
+    and execution mesh, and project operand types to issue tiles. A
+    declaration refusal raises `IRError` through `ctx.error`. The visitor
+    then calls the registered type rule with the Call and context. It selects
+    a target-specific rule first, then a rule for the Op. An instruction that
+    matches without a registered rule has type `Void`. Other Ops require a
+    rule. When projection changes operand types, the rule reads those types
+    in a replaced context. Literal operands keep their values.
+  - A `FunctionRef` binds arguments to the callee parameters in a replaced
+    context and visits the body with the same visitor ([hir §1.1](./hir.md#11-function)).
     Repeated calls to the same callee with equal argument types and call-site
     mesh scopes reuse the result in `instantiated_memo`.
   - `visit_leaf_Tuple` derives a structural `TupleType` directly from its
@@ -450,29 +451,28 @@ def inference_type(expr: Expr, ctx: TypeInferContext | None = None, *, ranges=Fa
     type stored on a parameter is never read as a constraint. An owning visitor
     stores that type on every parameter, including captures the body does not
     read; a non-owning one stores nothing.
-  - `visit_LoopRegion` rejects more yields than parameters. It seeds a new visitor
-    with induction and all entry bindings. It visits body and yields once. It
+  - `visit_LoopRegion` rejects more yields than parameters. It replaces the
+    context with the induction and entry bindings and visits body and yields once. It
     checks each yield with `types_compatible(entry_type, yield_type)`. The
     result is the carried entry types ([hir §1.2](./hir.md#12-loopregion)). It
     overrides the complete node visit; the base has no per-kind operand hook.
   - `visit_MeshRegion` composes the region mesh with the enclosing HIR
     `mesh_scope` and checks the resulting topology. It visits the body with a
-    new visitor seeded from the region's entry bindings, in a replaced child
-    context. So a rule reading `ctx.type_of` inside the body sees the types
-    derived in it. The region result type is the body's type.
+    replaced context seeded from the region's entry bindings.
+    The region result type is the body's type.
   - `visit_leaf_ShapeOf` checks the referenced tensor axis and derives a rank-0 i32 type.
-  - `inference_type` creates a fresh non-owning visitor and returns the inferred
-    type without writing it to `expr.type` by default. With `ranges=True`, it
-    replaces or removes each `RangeMetadata` over the complete tree without
-    rewriting stored types. Partial parser inference never writes ranges.
+  - `infer_type` creates one visitor per invocation. With `owns_body=True`,
+    it writes inferred expression types and the HIR function's return type.
+    With `ranges=True`, it replaces or removes derived `RangeMetadata`.
+    Partial parser inference writes types only. TIR bodies are checked with
+    their existing declarations.
 
 Lifecycle: parser builds a `TypeInferContext` and infers each newly built call
 at parse time (see [parser](./parser.md)). Once a complete HIR Function is
 formed, and after a pass replaces one, whole-function inference refreshes its
-available ranges. Analysis does the same after cloning its complete view. This
-range-only refresh deliberately leaves the existing type lifecycle unchanged.
-The visitor and its context share the current scope's memo;
-`type_of` is a constant-time lookup used to expose bindings to handlers.
+available ranges. Analysis does the same after cloning its complete view.
+Pass rechecks refresh ranges with `owns_body=False`. The context owns the
+current scope's memo. `type_of` exposes its bindings to handlers.
 
 ### 4.1 Access relation service — `access_relation`
 
@@ -605,19 +605,19 @@ def aliased_operand(call: Call, owners: StorageOwners) -> int | None: ...
 
 ## 5. Inferring TIR statements
 
-`typeinfer.infer_prim_function(fn, ctx=None)` checks a primitive-function
-signature and visits its statements and variants. The statement visitor
-infers each statement's embedded expressions in the current bindings. It
+`typeinfer.infer_type(fn, ctx)` checks a primitive-function signature and
+visits its statements and variants. The visitor infers each statement's
+embedded expressions in the current bindings. It
 keeps the visible variables and the identities already bound in the function.
 `For` and `MeshScope` enter their bodies with `ctx.enter_region(stmt)`.
 [tir §1.3](./tir.md#13-primfunction) defines the checks.
 
 An `Evaluate` that names a function checks its signature. A host launch has
-its own statement type rule. For a device instruction, the statement visitor
-calls `typeinfer.check_call` to match the `ParamDef` declaration and apply the
-registered type rule with projected operand types in its memo. The visitor
-turns `typeinfer.RefusalError` into `IRError`. An intrinsic uses its
-registered statement type rule after its expression fields are inferred.
+its own statement type rule. For an instruction, the visitor visits a
+temporary Call with the given operands. It follows the Call rule in
+[visitor-registry §4](#4-instance-1--typeinfer).
+An intrinsic uses its registered statement type rule after its expression
+fields are inferred.
 
 ## 6. Instance 3 — `codegen`
 

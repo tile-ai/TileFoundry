@@ -562,7 +562,7 @@ class Differentiator:
                 context = typeinfer.TypeInferContext(
                     module=generated, function=function, target=generated.target or self.target
                 )
-                typeinfer.infer_function(function, context)
+                typeinfer.infer_type(function, context, owns_body=True, ranges=True)
         if wrt is None:
             self.modules[id(module)] = (forward, backward)
         return forward, backward
