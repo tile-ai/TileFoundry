@@ -6,7 +6,7 @@ from .module import CompiledModule
 
 
 def load_linked_module(linked: "LinkedModule", target) -> CompiledModule:
-    """Load *linked*'s shared library and bind its entry, a function of *target*."""
+    """Load *linked*'s shared library and bind its entry, for a Module of *target*."""
     return target.resolve(CompiledModule, linked)
 
 

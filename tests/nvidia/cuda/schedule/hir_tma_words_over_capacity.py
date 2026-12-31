@@ -5,15 +5,11 @@
 # SCHEDULE-DAG: $.functions[0].function_records.memory.peaks[1].peak_bytes = 232448
 
 # RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=SCHEDULE --match-full-lines
-# RUN: tilefoundry schedule finalize %s:TmaWordsOverCapacity %t.lowered.py
-# RUN: roundtrip %t.lowered.py
-# RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
+# RUN: not tilefoundry schedule finalize %s:TmaWordsOverCapacity %t.lowered.py 2>&1 | filecheck %s --check-prefix=REFUSAL
 
 # SCHEDULE-DAG: $.functions[0].function_records.memory.errors = []
 
-# LAUNCH: launch(round_trip,
-# LAUNCH-NOT: launch(
-# LAUNCH: dynamic_smem=232456{{[,)]}}
+# REFUSAL: {{^}}tilefoundry: error: {{.*}}'round_trip' needs 232456 bytes of shared memory; a CTA has 232448
 
 """A tensor-map round trip whose staging tile fills shared memory exactly.
 

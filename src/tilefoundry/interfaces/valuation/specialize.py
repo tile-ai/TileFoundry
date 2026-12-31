@@ -328,7 +328,7 @@ def dim_vars_reached(fn: core.Function, ctx=None) -> dict[str, object]:
 
     Same traversal, keeping the `DimVar` rather than only its name, for a caller
     that has to restate the bounds a dimension was declared with. A `DimVar` that only
-    strides read is left out: no size depends on it, and a Tensor states its strides at
+    strides read is left out: no size depends on it, and a call passes the strides at
     run time ([codegen §4.4](docs/spec/codegen.md#44-signatures)).
     """
     found: dict[str, object] = {}

@@ -4,7 +4,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 from tilefoundry import codegen
-from tilefoundry.ir import core, expr, types
+from tilefoundry.ir import core, expr, types, utils
 
 NAMED_BARRIERS = 15
 
@@ -36,8 +36,8 @@ class Context(codegen.EmitContext):
                 dim = param.type.shape[axis]
                 self.dynamic_extents.setdefault(dim.name, codegen.extent_name(param, axis))
         for param in params:
-            for axis, stride in codegen.dynamic_strides(param, self.unit_ids).items():
-                self.dynamic_extents.setdefault(stride.name, codegen.stride_name(param, axis))
+            for mode, stride in utils.dynamic_strides(param.type).items():
+                self.dynamic_extents.setdefault(stride.name, codegen.stride_name(param, mode))
 
     def name_parameter(self, param: expr.Var) -> None:
         """Name the tensor the body reads through the pointer parameter."""

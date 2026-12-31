@@ -15,7 +15,7 @@
 
 """Windows of a tensor that two cards hold in parts, and the programs that cannot read one.
 
-``S`` is the distance between the parts of two cards, in elements. The Tensor states it, so no
+``S`` is the distance between the parts of two cards, in elements. The caller passes it, so no
 command asks for it.
 """
 

@@ -107,11 +107,11 @@ class CompiledModule(Module):
 
         The registration is process-global and outlives this module, so the
         library stays loaded. *type* is the entry's signature, named by its
-        registration; it defaults to the one ``export_library`` wrote beside *path*.
+        registration; it and the class default to those ``export_library`` wrote beside *path*.
         """
         path = Path(path)
         if type is None:
-            type = pickle.loads(signature_file(path).read_bytes())
+            cls, type = pickle.loads(signature_file(path).read_bytes())
         tvm_ffi.load_module(str(path), keep_module_alive=True)
         try:
             fn = tvm_ffi.get_global_func(type.name)
@@ -120,45 +120,25 @@ class CompiledModule(Module):
         return cls(type, fn, path)
 
     def export_library(self, path: str | Path) -> None:
-        """Copy the library to *path* and pickle the entry signature beside it."""
+        """Copy the library to *path* and pickle this class and the entry signature beside it."""
         path = Path(path)
         shutil.copyfile(self.library_path, path)
-        signature_file(path).write_bytes(pickle.dumps(self.type))
+        signature_file(path).write_bytes(pickle.dumps((type(self), self.type)))
 
     def load(self, resource: Resource, *, placement: "types.Placement | None" = None) -> None:
         """Remember which unit this is; a compiled entry holds no weights."""
         self.placement = placement
         super().load(resource, placement=placement)
 
-    def unit_ids(self) -> tuple:
-        """The ids the entry needs told, ahead of its own arguments.
-
-        A topology no register on the device answers for has to be told, so its
-        id travels with the call; each leading parameter states which topology it
-        carries, which is how a ``Placement`` is keyed. A program whose topologies
-        are all answered on the device is called as it was written.
-        """
-        if not self.type.leading:
-            return ()
-        topologies = tuple(p.topology for p in self.type.leading)
-        if self.placement is None:
-            raise ValueError(
-                f"{self.type.name}: needs the ids of {topologies} and no Placement "
-                f"says which unit this is; pass placement= to load()"
-            )
-        return tuple(int(self.placement.ids[topology]) for topology in topologies)
-
     def forward(self, *args):
-        leading = self.unit_ids()
         n_in = self.type.input_count
-        topologies = tuple(unit_id.topology for unit_id in self.type.leading)
-        data = core.as_arguments(self.type.params, args, topologies, self.placement)
+        data = core.as_arguments(self.type.params, args, self.placement)
         if len(args) == len(self.type.params):
             outs = args[n_in:]
-            self.fn(*leading, *data)
+            self.fn(*data)
         elif len(args) == n_in:
             outs = self.alloc_outputs(data)
-            self.fn(*leading, *data, *outs)
+            self.fn(*data, *core.as_arguments(self.type.output_params, outs, self.placement))
         else:
             raise TypeError(
                 f"{self.type.name}: expected {n_in} inputs (auto-alloc) or "
@@ -179,5 +159,5 @@ class CompiledModule(Module):
 
 
 def signature_file(library: Path) -> Path:
-    """The file beside *library* that holds its pickled entry signature."""
+    """The file beside *library* that holds its pickled class and entry signature."""
     return library.with_name(library.name + ".pkl")

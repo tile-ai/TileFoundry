@@ -107,49 +107,14 @@ CUTE_HOST_DEVICE constexpr auto program_topologies() noexcept {
     return detail::topologies_from<program_topology()>();
 }
 
-/**
- * @brief What a launch is told that it cannot read for itself.
- *
- * A card has no register naming which of the mesh's cards it is, so the host
- * that placed it says so. Indexed by TopologyLevel, so a slot says which
- * topology it answers for; topologies the device reads for itself leave theirs
- * unused. Only a program that names such a topology is given one.
- */
+/// The unit ids that no register holds, one entry for each topology level.
 struct Placement {
     int unit_id[int(TopologyLevel::topology_count)];
 };
 
-/**
- * @brief The block's one copy of what the launch was told.
- *
- * Shared rather than global: the name is an offset into whichever block is
- * running, so one name is one copy per block rather than one per device.
- */
-CUTE_HOST_DEVICE Placement &placement() {
-#if defined(__CUDA_ARCH__)
-    __shared__ Placement held;
-    return held;
-#else
-    static Placement held{};
-    return held;
-#endif
-}
-
-/**
- * @brief Hand the block what this launch was told.
- *
- * Called once, before any divergence: one thread writes and the barrier
- * orders that write against every read of it.
- */
-CUTE_HOST_DEVICE void placement(Placement const &given) {
-#if defined(__CUDA_ARCH__)
-    if (threadIdx.x == 0)
-        placement() = given;
-    __syncthreads();
-#else
-    placement() = given;
-#endif
-}
+/// Where this program runs. The host writes it once, when it loads the program,
+/// and only the ``gpu`` entry has a value. Each translation unit has its own.
+static __constant__ Placement placement;
 
 /// The unit id within topology L.
 template <TopologyLevel L> CUTE_HOST_DEVICE size_t unit_id() noexcept {
@@ -158,7 +123,7 @@ template <TopologyLevel L> CUTE_HOST_DEVICE size_t unit_id() noexcept {
                   "unit_id: only gpu, cta and thread have an id");
 #if defined(__CUDA_ARCH__)
     if constexpr (L == TopologyLevel::gpu) {
-        return size_t(placement().unit_id[int(TopologyLevel::gpu)]);
+        return size_t(placement.unit_id[int(TopologyLevel::gpu)]);
     } else if constexpr (L == TopologyLevel::cta) {
         return size_t(blockIdx.x) + size_t(blockIdx.y) * size_t(gridDim.x) +
                size_t(blockIdx.z) * size_t(gridDim.x) * size_t(gridDim.y);

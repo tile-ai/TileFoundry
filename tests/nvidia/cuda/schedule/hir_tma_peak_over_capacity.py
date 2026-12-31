@@ -5,21 +5,17 @@
 # SCHEDULE-DAG: $.functions[0].function_records.memory.peaks[1].peak_bytes = 233472
 
 # RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=SCHEDULE --match-full-lines
-# RUN: tilefoundry schedule finalize %s:TmaPeakOverCapacity %t.lowered.py
-# RUN: roundtrip %t.lowered.py
-# RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
+# RUN: not tilefoundry schedule finalize %s:TmaPeakOverCapacity %t.lowered.py 2>&1 | filecheck %s --check-prefix=REFUSAL
 
 # SCHEDULE-DAG: $.functions[0].function_records.memory.errors length = 1
 # SCHEDULE-DAG: $.functions[0].function_records.memory.errors[0] = "smem peak 228.00KiB exceeds capacity 227.00KiB"
 
-# LAUNCH: launch(round_trip,
-# LAUNCH-NOT: launch(
-# LAUNCH: dynamic_smem=233480{{[,)]}}
+# REFUSAL: {{^}}tilefoundry: error: {{.*}}'round_trip' needs 233480 bytes of shared memory; a CTA has 232448
 
 """A tensor-map round trip whose staging tile alone exceeds shared memory.
 
-The memory family reports the placed peak above the 227 KiB a CTA may use; the
-mbarrier word after it adds no second error.
+The analysis reports the placed peak above the 227 KiB a CTA may use and keeps
+its result; lowering refuses the program.
 """
 
 from tilefoundry.dsl import *

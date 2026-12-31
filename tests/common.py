@@ -307,14 +307,12 @@ def _mapped(declared, part, handles):
     held = handle.get_buffer(torch.distributed.get_rank(), memory.shape, memory.dtype)
     held.copy_(part)
     cards = types.flatten(utils.topology_mesh(shard.mesh, "gpu").layout)
-    keys = utils.axis_keys(shard.mesh)
-    axes = [
-        axis for (topology, _), axis in zip(keys, types.split_target_axes(shard, declared.shape)) if topology == "gpu"
-    ]
-    stated = iter(utils.split_strides(declared, ("gpu",)))
+    held_axes = [axis for axis, (topology, _) in enumerate(utils.axis_keys(shard.mesh)) if topology == "gpu"]
+    axes = [types.split_target_axes(shard, declared.shape)[axis] for axis in held_axes]
+    stated = utils.split_strides(declared)
     strides = tuple(
-        distance * step if axis is not None and isinstance(next(stated), expr.DimVar) else 0
-        for axis, step in zip(axes, cards.strides)
+        distance * step if isinstance(stated.get(axis), expr.DimVar) else 0
+        for axis, step in zip(held_axes, cards.strides)
     )
     return tilefoundry.ShardTensor.from_dtensor(
         DTensor.from_local(

@@ -33,6 +33,7 @@ class CMakeProject:
         self.languages: list[str] = []
         self.includes: list[str] = []
         self.appended: list[str] = []
+        self.load_unit_ids: list[str] = []
 
     def add_source(self, name: str, text: str) -> None:
         """Write one translation unit under its unique project-relative name."""

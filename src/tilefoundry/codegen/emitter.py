@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from tilefoundry import target as tilefoundry_target
-from tilefoundry.ir import core, expr, tir, types, utils
+from tilefoundry.ir import core, expr, tir, types
 
 from .context import EmitContext
 from .registry import registry
@@ -18,7 +18,6 @@ from .scalar_expr import (
     signed,
     within_int,
 )
-from .signature import UnitIdSignature
 
 
 class CppEmitter(core.StmtExprVisitor[str | None]):
@@ -144,19 +143,8 @@ def dynamic_axes(param: expr.Var) -> tuple[int, ...]:
     return tuple(axis for axis, dim in enumerate(ty.shape) if isinstance(dim, expr.DimVar))
 
 
-def stride_name(param: expr.Var, axis: int) -> str:
-    return f"{param.name}_stride_{axis}"
-
-
-def dynamic_strides(param: expr.Var, unit_ids: tuple[UnitIdSignature, ...]) -> dict[int, expr.DimVar]:
-    """The strides that the Tensor of *param* states, by their axis in that Tensor.
-
-    After the axes of its shape, the Tensor has one axis for each mesh axis of *unit_ids*
-    that splits the type. Its stride is the distance between two parts.
-    """
-    strides = utils.split_strides(param.type, tuple(unit_id.topology for unit_id in unit_ids))
-    first = len(getattr(param.type, "shape", ()))
-    return {axis: stride for axis, stride in enumerate(strides, first) if isinstance(stride, expr.DimVar)}
+def stride_name(param: expr.Var, mode: int) -> str:
+    return f"{param.name}_stride_{mode}"
 
 
 def index_type(loop: core.For) -> tuple[str, bool]:
@@ -178,4 +166,4 @@ def index_type(loop: core.For) -> tuple[str, bool]:
     return "int64_t", last > INT64_BOUNDS[1]
 
 
-__all__ = ["CppEmitter", "dynamic_axes", "dynamic_strides", "extent_name", "stride_name"]
+__all__ = ["CppEmitter", "dynamic_axes", "extent_name", "stride_name"]
