@@ -16,6 +16,7 @@ from operator import mul
 from typing import ClassVar
 
 from tilefoundry import analysis
+from tilefoundry import utils as tf_utils
 from tilefoundry.interfaces import schedule
 from tilefoundry.ir import core, dim, expr, tir, types, utils
 from tilefoundry.ir.tir import memory
@@ -97,7 +98,7 @@ class SyncPlanMetadata(expr.IRMetadata):
     ``barriers`` is the offset and count of the per-warp mbarrier words that its
     tensor-map loads, or a callee's, complete on; None when there are none.
     ``global_async`` is whether any of its actions reaches global memory through
-    the async proxy.
+    the async proxy. ``errors`` are non-fatal: the words ending above capacity.
     """
 
     family: ClassVar[str] = "sync"
@@ -105,6 +106,7 @@ class SyncPlanMetadata(expr.IRMetadata):
     shared: bool = False
     barriers: tuple[int, int] | None = None
     global_async: bool = False
+    errors: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -891,20 +893,44 @@ class Planner:
         shared = any(use.spans for use in uses)
         global_async = any(use.global_roots and use.effect.proxy is Proxy.ASYNC for use in uses)
         words = self.barrier_words() if self.loads else None
-        self.function.attach_metadata(SyncPlanMetadata(shared, words, global_async))
+        errors = () if words is None else self.word_errors(*words)
+        self.function.attach_metadata(SyncPlanMetadata(shared, words, global_async, errors))
+
+    def entry_peak(self):
+        """The shared memory peak the memory family placed for the entry, if any.
+
+        Only the entry places shared memory, so every Function it reaches shares it.
+        """
+        entry = self.context.entry or self.function
+        region = expr.get_metadata(entry, analysis.RegionMemoryMetadata)
+        peaks = () if region is None else region.peaks
+        return next((level for level in peaks if level.memory_level == "smem"), None)
 
     def barrier_words(self) -> tuple[int, int]:
-        """The offset and count of one mbarrier word per warp, above the entry's shared peak.
-
-        Only the entry places shared memory, so every Function it reaches shares its peak.
-        """
-        region = expr.get_metadata(self.context.entry or self.function, analysis.RegionMemoryMetadata)
-        peaks = () if region is None else region.peaks
-        end = next((level.peak_bytes for level in peaks if level.memory_level == "smem"), 0)
+        """The offset and count of one mbarrier word per warp, above the entry's shared peak."""
+        peak = self.entry_peak()
         topologies = self.context.topologies or ()
         threads = prod(topology.size for topology in topologies if topology.name == "thread")
         warp = self.context.target.architecture.max_threads_per_warp
+        end = 0 if peak is None else peak.peak_bytes
         return -(-end // sync.MBARRIER_BYTES) * sync.MBARRIER_BYTES, -(-threads // warp)
+
+    def word_errors(self, offset: int, count: int) -> tuple[str, ...]:
+        """A non-fatal error when the words end above a capacity the placed peak fits in.
+
+        A peak already above capacity is the memory family's error, and an unknown
+        capacity bounds nothing; neither adds one.
+        """
+        peak = self.entry_peak()
+        if peak is None or peak.capacity_bytes is None or peak.exceeds_capacity:
+            return ()
+        end = offset + sync.MBARRIER_BYTES * count
+        if end <= peak.capacity_bytes:
+            return ()
+        return (
+            f"the mbarrier words end smem at {tf_utils.format_bytes(end)}, above capacity "
+            f"{tf_utils.format_bytes(peak.capacity_bytes)}",
+        )
 
     def walk(self, scope, state):
         for position, child in self.kids[id(scope)]:

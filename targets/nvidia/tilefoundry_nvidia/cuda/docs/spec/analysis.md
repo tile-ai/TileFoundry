@@ -42,6 +42,7 @@ class SyncPlanMetadata(IRMetadata):
     shared: bool = False       # whether any of its actions touches shared memory
     barriers: tuple[int, int] | None = None   # (offset, count) of the per-warp mbarrier words
     global_async: bool = False # whether any of its actions reaches gmem through the async proxy
+    errors: tuple[str, ...] = ()   # non-fatal: the mbarrier words ending above capacity
 
 class PipelineMetadata(IRMetadata):
     regions: tuple[MeshRegion, ...] = ()   # the body's regions that hold the copies
@@ -198,10 +199,12 @@ class PipelineMetadata(IRMetadata):
     with `W` the `architecture.max_threads_per_warp` of the target. The words
     are at `offset`, the entry's shared-memory peak rounded up to 8. Only the entry places shared memory, so every Function it
     reaches shares the offset. Words that end above the target's capacity
-    refuse nothing here. Lowering refuses them
-    ([passes §7.3](./passes.md#73-insert_default_host_entry)). `SyncPlanMetadata` is a
-    structured record of the `sync` report family, so a JSON report that requests
-    `sync` carries it.
+    refuse nothing here, as a peak above it refuses nothing. Lowering refuses both
+    ([passes §7.3](./passes.md#73-insert_default_host_entry)). `errors` says
+    so when the placed peak fits the capacity and the words do not. A peak
+    already above capacity is the memory family's error. An unknown capacity
+    adds none. `SyncPlanMetadata` is a structured record of the `sync` report
+    family, so a JSON report that requests `sync` carries it.
   - **CTAs.** No step orders two CTAs of one launch. In an entry launched on
     more than one CTA, `ctas.py` pairs the global memory reads and writes of
     its actions. Two accesses form a pair when one of the two writes, through
