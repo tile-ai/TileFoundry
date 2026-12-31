@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:SharedPressure
 # RUN: tilefoundry analyze %s:SharedPressure %t.p.json --memory --json
 # RUN: json_facts %t.p.json | filecheck %s --check-prefix=PRESSURE --match-full-lines
 # RUN: tilefoundry analyze %s:SharedAliases %t.a.json --memory --json

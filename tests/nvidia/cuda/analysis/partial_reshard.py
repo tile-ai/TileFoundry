@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:PartialReshard
 # RUN: tilefoundry analyze %s:PartialReshard %t.R1S1.json --memory --dim replicas=1 --dim shards=1 --json
 # RUN: json_facts %t.R1S1.json | filecheck %s --match-full-lines --check-prefix=R1S1
 # RUN: tilefoundry analyze %s:PartialReshard %t.R2S1.json --memory --dim replicas=2 --dim shards=1 --json

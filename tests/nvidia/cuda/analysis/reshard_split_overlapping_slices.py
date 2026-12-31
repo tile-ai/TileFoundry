@@ -19,5 +19,5 @@ class SplitOverlap:
             return tf.reshard(x, (4 @ mesh[1:3].g, 8), "gmem")
 
 # RUN: not as_script %s 2>&1 | filecheck %s
-# CHECK: VerifyError: Reshard: mesh slices that share some gpu units, but not all, cannot exchange a Split or Partial value; reshard it to Broadcast on its own units first, or move it to units it does not hold
+# CHECK: IRError: Reshard: mesh slices that share some gpu units, but not all, cannot exchange a Split or Partial value; reshard it to Broadcast on its own units first, or move it to units it does not hold
 # CHECK: at {{.*}}/reshard_split_overlapping_slices.py:[[# @LINE - 4]]:20

@@ -1,12 +1,12 @@
-# RUN: as_script %s | filecheck %s --check-prefix=PRINT
-# RUN: verify %s
+# RUN: roundtrip %s | filecheck %s --check-prefix=PRINT
+# RUN: roundtrip %s
 # RUN: emit %s | filecheck %s --check-prefix=EMIT
 # PRINT-COUNT-1000: T.alloc_tensor(
 # PRINT-NOT: T.alloc_tensor(
 # EMIT-COUNT-1000: float value{{[0-9]+_[0-9]+}}_buf[1];
 # EMIT-NOT: _buf[1];
 
-"""A flat sequence of a thousand statements is printed, verified, and emitted."""
+"""Infer types, print, and emit a flat sequence of a thousand statements."""
 
 from tilefoundry.dsl import *
 from tilefoundry.target import cpu

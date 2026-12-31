@@ -49,7 +49,7 @@ def test_expr_rejects_malformed_metadata() -> None:
     and a non-``IRMetadata`` entry has no class to look up by. Both are
     construction-time errors, and the first reports the span it was given.
     """
-    with pytest.raises(expr.VerifyError, match=r"duplicate _Label metadata") as exc_info:
+    with pytest.raises(expr.IRError, match=r"duplicate _Label metadata") as exc_info:
         expr.Var(
             type=_type(),
             name="x",
@@ -61,7 +61,7 @@ def test_expr_rejects_malformed_metadata() -> None:
         )
     assert "at metadata_origin.py:7:3" in str(exc_info.value)
 
-    with pytest.raises(expr.VerifyError, match="must be IRMetadata, got object"):
+    with pytest.raises(expr.IRError, match="must be IRMetadata, got object"):
         expr.Var(type=_type(), name="x", metadata=(object(),))
 
 

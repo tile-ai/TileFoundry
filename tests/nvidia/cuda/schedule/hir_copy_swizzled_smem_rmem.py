@@ -1,6 +1,7 @@
-# RUN: execute %s:CopySwizzledSmemRmem %s:Reference --reload
+# RUN: roundtrip %s:CopySwizzledSmemRmem
+# RUN: execute %s:CopySwizzledSmemRmem %s:Reference
 
-"""Scheduled swizzled SMEM <-> sharded RMEM copies, verified against TMA."""
+"""Scheduled swizzled SMEM <-> sharded RMEM copies, compared with TMA."""
 
 from tilefoundry.dsl import *
 from tilefoundry.target import cpu

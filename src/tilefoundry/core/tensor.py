@@ -200,18 +200,20 @@ class ShardTensor:
         return window_at(whole, shard, tuple(self.type.shape), placement.coords(shard.mesh))
 
 
-def as_arguments(params, values, topologies: tuple[str, ...], placement: "types.Placement | None") -> tuple:
-    """The Tensors that an entry with *params* takes for *values*.
+def as_arguments(params, values, placement: "types.Placement | None") -> tuple:
+    """What an entry with *params* takes for *values*.
 
-    A ShardTensor becomes the piece that *placement* holds. After the axes of the piece, its
-    Tensor has one axis of extent one for each mesh axis of *topologies* that splits the type.
-    The stride of that axis is the distance between two pieces.
+    A ShardTensor becomes the piece that *placement* holds. After each Tensor come the
+    dynamic strides of its parameter, which the type of the ShardTensor states.
     """
     placement = placement or types.Placement({})
     bound: dict[expr.DimVar, int] = {}
     arguments = []
     for param, value in zip(params, values):
+        dynamic = tuple(ir_utils.dynamic_strides(param.type).values())
         if not isinstance(value, ShardTensor):
+            if dynamic:
+                raise ValueError(f"parameter {param.name!r} must be a ShardTensor: its type leaves a stride open")
             arguments.append(value)
             continue
         differs = f"parameter {param.name!r} is {param.type}, got {value.type}"
@@ -220,16 +222,24 @@ def as_arguments(params, values, topologies: tuple[str, ...], placement: "types.
         shape = value.type.shape
         if distribution(param.type, shape, placement) != distribution(value.type, shape, placement):
             raise ValueError(differs)
-        steps = ir_utils.split_strides(value.type, topologies)
-        for declared, step in zip(ir_utils.split_strides(param.type, topologies), steps, strict=True):
+        steps = divided_strides(value.type, placement)
+        for declared, step in zip(divided_strides(param.type, placement), steps, strict=True):
             if isinstance(declared, expr.DimVar):
                 dim.substitute_shape_entry(declared, {declared.name: step})
                 declared = bound.setdefault(declared, step)
             if declared != step:
                 raise ValueError(f"{differs}: the distance between two pieces is {step}, not {declared}")
-        data = value.to_local(placement)
-        arguments.append(data.as_strided((*data.shape, *(1,) * len(steps)), (*data.stride(), *steps)))
+        if not bound.keys() >= set(dynamic):
+            raise ValueError(f"{differs}, which does not state every stride that the parameter leaves open")
+        arguments += (value.to_local(placement), *(bound[stride] for stride in dynamic))
     return tuple(arguments)
+
+
+def divided_strides(type: types.TensorType, placement: types.Placement) -> tuple:
+    """The distance between two pieces on each mesh axis where *placement* divides *type*."""
+    shard = types.shard_layout_of(type.layout)
+    coords = placement.coords(shard.mesh) if shard is not None else ()
+    return tuple(stride for axis, stride in ir_utils.split_strides(type).items() if coords[axis] is not None)
 
 
 def distribution(type: types.TensorType, shape: tuple, placement: types.Placement) -> tuple:

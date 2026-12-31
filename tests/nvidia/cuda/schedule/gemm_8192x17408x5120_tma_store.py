@@ -45,7 +45,7 @@
 # CLIREPORT-NEXT:                            acc_3 = tf.schedule((acc, lhs, rhs), op=T.tiled_mma(atom=T.cuda.sm90.Wgmma(n=256, dtype="bf16", form=T.cuda.sm90.Form.SS, a_major=T.cuda.sm90.Major.K, b_major=T.cuda.sm90.Major.MN)), repeat=(2, 1, 4))  # Tensor[(128, 256), "f32", ((2 @ thread_4.group, 4 @ thread_4.warp, 2, 8 @ thread_4.lane8, 32, 4 @ thread_4.lane4, 2), (16384, 16, 8, 1, 512, 128, 64)), "rmem"]; compute-cost {{[^;]+}}; memory traffic=rmem:r128.00KiB/w128.00KiB@logical,r128.00KiB/w128.00KiB@total,r128.00KiB/w128.00KiB@cta,r512B/w512B@thread;smem:r48.00KiB/w0@logical,r48.00KiB/w0@total,r48.00KiB/w0@cta,r8.25KiB/w0@thread footprint-precision=exact; {{(roofline |performance=).*}}
 # CLIREPORT-NEXT:                        acc = acc_3
 # CLIREPORT-NEXT:                    with Mesh(thread[1:], layout=(2, 4, 8, 4), names=("group", "warp", "lane8", "lane4")) as thread_5:  # memory peak=rmem:128.00KiB;smem:64.00KiB
-# CLIREPORT-NEXT:                        tile_out = tf.cast(acc, dtype="bf16")  # Tensor[(128, 256), "bf16", ((2 @ thread_5.group, 4 @ thread_5.warp, 2, 8 @ thread_5.lane8, 32, 4 @ thread_5.lane4, 2), (16384, 16, 8, 1, 512, 128, 64)), "rmem"]; compute-cost {{[^;]+}}; memory traffic=rmem:r128.00KiB/w64.00KiB@logical,r128.00KiB/w64.00KiB@total,r128.00KiB/w64.00KiB@cta,r512B/w256B@thread footprint-precision=exact; {{(roofline |performance=).*}}
+# CLIREPORT-NEXT:                        tile_out = tf.cast(acc, dtype="bf16")  # Tensor[(128, 256), "bf16", ShardLayout( layout=Layout((2, 4, 2, 8, 32, 4, 2), (16384, 16, 8, 1, 512, 128, 64)), attrs=(S(0), S(1), S(3), S(5)), mesh=thread_5, ), "rmem"]; compute-cost {{[^;]+}}; memory traffic=rmem:r128.00KiB/w64.00KiB@logical,r128.00KiB/w64.00KiB@total,r128.00KiB/w64.00KiB@cta,r512B/w256B@thread footprint-precision=exact; {{(roofline |performance=).*}}
 # CLIREPORT-NEXT:                        staged_dst = tf.empty(type=Tensor[(128, 256), "bf16", Layout((128, (4, 64)), (64, (8192, 1))) | Swizzle(3, 3, 3), "smem"])  # Tensor[(128, 256), "bf16", Layout((128, (4, 64)), (64, (8192, 1))) | Swizzle(3, 3, 3), "smem"]; compute-cost {{[^;]+}}; memory footprint-precision=exact
 # CLIREPORT-NEXT:                        staged = tf.schedule((tile_out, staged_dst), op=T.copy())  # Tensor[(128, 256), "bf16", Layout((128, (4, 64)), (64, (8192, 1))) | Swizzle(3, 3, 3), "smem"]; compute-cost {{[^;]+}}; memory traffic=rmem:r64.00KiB/w0@logical,r64.00KiB/w0@total,r64.00KiB/w0@cta,r256B/w0@thread;smem:r0/w64.00KiB@logical,r0/w64.00KiB@total,r0/w64.00KiB@cta,r0/w256B@thread footprint-precision=exact; {{(roofline |performance=).*}}
 # CLIREPORT-NEXT:                    with thread[:1, :32] as thread_6:  # memory peak=gmem:272.00MiB;smem:64.00KiB
@@ -58,13 +58,16 @@
 # CLIREPORT-NOT:{{.+}}
 
 # RUN: tilefoundry schedule finalize %s:GEMM_8192X17408X5120_TMA_STORE %t.lowered.py
-# RUN: verify %t.lowered.py
+# RUN: roundtrip %t.lowered.py
 # RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
-# RUN: build %s:GEMM_8192X17408X5120_TMA_STORE --reload
+# RUN: build %s:GEMM_8192X17408X5120_TMA_STORE
 
 # LAUNCH: launch(gemm,
 # LAUNCH-NOT: launch(
 # LAUNCH: dynamic_smem=213088{{[,)]}}
+
+# RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LOWER --match-full-lines
+# LOWER: {{.*}}layout={{.*}} + ({{[0-9]+}} * {{[A-Za-z_][A-Za-z0-9_]*}}) | Swizzle(3, 3, 3),
 
 # RUN: filecheck %s --input-file %t.lowered.py --check-prefix=SYNC0 --strict-whitespace --match-full-lines
 

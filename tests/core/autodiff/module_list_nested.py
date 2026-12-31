@@ -1,7 +1,8 @@
+# RUN: roundtrip %s:Stack
 # RUN: gradients %s:Stack --wrt x,ws --recompute Stack.layers.1:h --details | filecheck %s --check-prefix=CASE40 --match-full-lines
 # RUN: tilefoundry autodiff %s:Stack %t.case40.py --wrt x,ws --recompute Stack.layers.1:h
-# RUN: as_script %t.case40.py:StackForward
-# RUN: as_script %t.case40.py:StackBackward
+# RUN: roundtrip %t.case40.py:StackForward
+# RUN: roundtrip %t.case40.py:StackBackward
 
 # CASE40: loops = 4
 # CASE40: slots keys = ["layers_0", "layers_1", "layers_2"]

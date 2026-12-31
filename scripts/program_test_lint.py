@@ -24,7 +24,7 @@ GUIDANCE = (
 IR_BUILDERS = {
     "Call", "Evaluate", "For", "Function", "If", "LetStmt", "LoopRegion",
     "MeshRegion", "Module", "PrimFunction", "Return", "ShapeOf", "While",
-    "TypeInferVisitor", "Yield", "infer_call", "make_call",
+    "Yield", "infer_call", "make_call",
 }
 PROGRAM_LOADS = {"load_authored_ir", "load_namespace", "reload"}
 IR_TEST_HELPERS = {
@@ -36,12 +36,11 @@ IR_OPERATIONS = {
     "cli": {"load_authored_ir", "load_namespace", "main"},
     "evaluator": {"evaluate"},
     "inspection": {"as_script", "hir_function_to_dot", "to_python"},
-    "schedule": {"check_call", "finalize"},
+    "schedule": {"finalize"},
     "tensor": {"eval_bitcast"},
     "transforms": {"transfer_meshes"},
     "typeinfer": {"derive_output_shard_layout", "inference_type"},
     "utils": {"check_multilinear_partials"},
-    "verifier": {"verify_function", "verify_module", "verify_shape_of"},
 }
 
 
@@ -155,7 +154,7 @@ def program_findings(text: str) -> list[tuple[int, str]]:
     runs = RUN.findall(text)
     if not runs:
         findings.append((1, "program has no RUN directive"))
-    if not checks and not any(re.search(r"(?:^|\|)\s*(?:(?:build|canonical|diff|evaluate|execute|gradients|roundtrip|verify)\b|emit\b[^|]*\s--contracts\b)", run) for run in runs):
+    if not checks and not any(re.search(r"(?:^|\|)\s*(?:(?:build|canonical|diff|evaluate|execute|gradients|roundtrip)\b|emit\b[^|]*\s--contracts\b)", run) for run in runs):
         findings.append((1, "RUN must check output with CHECK or a self-checking common function"))
     return findings
 

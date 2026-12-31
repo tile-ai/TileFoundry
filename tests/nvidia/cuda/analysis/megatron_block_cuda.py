@@ -1,4 +1,5 @@
 # RUN: tilefoundry autodiff %s:TensorParallel %t.py --wrt x,wq
+# RUN: roundtrip %t.py:TensorParallelForward
 # RUN: tilefoundry analyze %t.py:TensorParallelBackward %t.analysis1.json --compute-cost --memory --roofline --performance --json
 # RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=CASE0 --match-full-lines
 # RUN: tilefoundry analyze %t.py:TensorParallelForward %t.analysis2.json --compute-cost --memory --roofline --performance --json

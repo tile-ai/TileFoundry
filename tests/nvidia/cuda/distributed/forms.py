@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:Forms
 # RUN: execute %s:Forms %s:Reference --writes type_out,base_out,own_out,ring_out,table_out
 
 """Five forms that read the part of every card. They differ in what a card holds.

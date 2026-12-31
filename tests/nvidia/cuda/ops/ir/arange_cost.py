@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:Arange
 # RUN: tilefoundry analyze %s:Arange %t.0.json --compute-cost --memory --json
 # RUN: json_facts %t.0.json | filecheck %s --check-prefix=COST0 --match-full-lines
 

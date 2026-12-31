@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:GEMM_RELU_GEMM_UNTILED
 # RUN: tilefoundry schedule candidates %s %t.json --json 2>&1 | filecheck %s --check-prefix=QUIET --allow-empty
 # SITES_CANDIDATES-DAG: $.lines length = 3
 # RUN: json_facts %t.json | filecheck %s --check-prefix=SITES_CANDIDATES --match-full-lines

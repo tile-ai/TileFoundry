@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 from tilefoundry import codegen
-from tilefoundry.ir import core, expr, types
+from tilefoundry.ir import core, expr, types, utils
 
 from .abi import OBJECT_CPP, dtype_to_cpp
 from .context import Context
-from .launcher import PLACEMENT, PLACEMENT_CTYPE
 from .tir import memory, stmts
 
 
@@ -18,20 +17,15 @@ class CudaEmitter(codegen.CppEmitter):
         return Context(self, **state)
 
     def visit_PrimFunction(self, node: core.PrimFunction, ctx: Context) -> None:
-        declared = [f"{PLACEMENT_CTYPE} {PLACEMENT}"] if ctx.unit_ids else []
+        declared = []
         for param in node.params:
             if isinstance(param.type, types.ObjectType):
                 declared.append(f"const __grid_constant__ {OBJECT_CPP[param.type.kind]} {param.name}")
                 continue
             declared.append(f"{dtype_to_cpp(param.type.dtype.name)}* {param.name}")
             declared.extend(f"int {codegen.extent_name(param, axis)}" for axis in codegen.dynamic_axes(param))
-            declared.extend(
-                f"long long {codegen.stride_name(param, axis)}"
-                for axis in codegen.dynamic_strides(param, ctx.unit_ids)
-            )
+            declared.extend(f"long long {codegen.stride_name(param, mode)}" for mode in utils.dynamic_strides(param.type))
         with ctx.cpp_scope(f"__global__ void {ctx.symbol}_kernel({', '.join(declared)})"):
-            if ctx.unit_ids:
-                ctx.emit(f"tilefoundry::placement({PLACEMENT});")
             ctx.bind_extents(node.params)
             self.visit_body(node, ctx)
 
@@ -77,9 +71,6 @@ class CudaEmitter(codegen.CppEmitter):
         name = f"{ctx.name_for(node.binding)}_mesh"
         ctx.emit(f"// mesh scope: {stmts.program_topologies(node.mesh)[0].name}")
         with ctx.cpp_scope():
-            if stmts.is_dynamic_mesh(node.mesh):
-                self.visit(node.body, ctx)
-                return
             ctx.emit(f"using {name}_t = {stmts.mesh_type(node.mesh)};")
             ctx.emit(f"constexpr {name}_t {name}{{}};")
             ctx.mesh_scopes.append(node)

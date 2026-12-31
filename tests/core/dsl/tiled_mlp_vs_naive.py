@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:TiledMLP.tiled
 # RUN: evaluate %s:TiledMLP.tiled %s:TiledMLP.naive
 
 """A gated MLP written naively and as a blocked K walk, sized so the blocking divides."""

@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:ShapeMetadata
 # RUN: tilefoundry analyze %s:ShapeMetadata --dim runtime_shape=3 | filecheck %s --check-prefix=METADATA
 # RUN: evaluate %s:ShapeMetadata %s:ShapeMetadataReference --dim runtime_shape=3
 # RUN: tilefoundry analyze %s:ShapeElementPaths --dim runtime_shape=3 | filecheck %s --check-prefix=ELEMENT

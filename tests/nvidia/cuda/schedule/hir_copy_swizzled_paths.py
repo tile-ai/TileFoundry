@@ -1,15 +1,26 @@
+# RUN: roundtrip %s:Whole
 # RUN: emit %s:Whole | filecheck %s --check-prefix WHOLE
 # RUN: emit %s:Aligned | filecheck %s --check-prefix ALIGNED
 # RUN: emit %s:Unaligned | filecheck %s --check-prefix UNALIGNED
 # RUN: emit %s:LoopWindow | filecheck %s --check-prefix LOOP
 # RUN: emit %s:ChainedLoopWindow | filecheck %s --check-prefix CHAINED
 # RUN: emit %s:ShardedCoordWindow | filecheck %s --check-prefix SHARDED
-# RUN: execute %s:Whole %s:WholeReference --reload
-# RUN: execute %s:Aligned %s:AlignedReference --reload
-# RUN: execute %s:Unaligned %s:UnalignedReference --reload
-# RUN: execute %s:LoopWindow %s:LoopReference --reload
-# RUN: execute %s:ChainedLoopWindow %s:LoopReference --reload
+# RUN: execute %s:Whole %s:WholeReference
+# RUN: execute %s:Aligned %s:AlignedReference
+# RUN: execute %s:Unaligned %s:UnalignedReference
+# RUN: execute %s:LoopWindow %s:LoopReference
+# RUN: execute %s:ChainedLoopWindow %s:LoopReference
 # RUN: execute %s:ShardedCoordWindow %s:ShardedCoordReference
+# RUN: roundtrip %s:AuthoredCoordinateOffset
+# RUN: not as_script %s:UnswizzledCoordinateOffset 2>&1 | filecheck %s --check-prefix=UNSWIZZLED-OFFSET
+# RUN: not as_script %s:UnprovenSwizzleOffset 2>&1 | filecheck %s --check-prefix=UNPROVEN-OFFSET
+
+# UNSWIZZLED-OFFSET: IRError: ScheduleOp: T.copy_async_tensor
+# UNSWIZZLED-OFFSET: dst: swizzle has no matching branch
+# UNSWIZZLED-OFFSET: offset=Mesh((Topology("cta", 2),), layout=(2,), names=("block",)).block,
+# UNPROVEN-OFFSET: IRError: ScheduleOp: T.copy_async_tensor
+# UNPROVEN-OFFSET-SAME: offset=Mesh((Topology("cta", 2),), layout=(2,), names=("block",)).block,
+# UNPROVEN-OFFSET: could not satisfy {{.*}}offset{{.*}}128
 
 # WHOLE: auto [[TILE:tile_[0-9]+]] = {{.*}}make_composed_layout(cute::Swizzle<3, 3, 3>{}, cute::Int<0>{},
 # WHOLE-NEXT: tilefoundry::ops::copy(x_tensor, [[TILE]]);
@@ -214,3 +225,42 @@ class ShardedCoordReference:
             (tf.reshape(x[:, 0:32], (1, 8, 32)), tf.reshape(x[:, 1:33], (1, 8, 32))),
             axis=0,
         )
+
+
+@module(entry="window", target=cuda.Target("nvidia.h200_sxm"),
+        topologies=(Topology("cta", 2), Topology("thread", 32)))
+class AuthoredCoordinateOffset:
+    @func
+    def window():
+        with Mesh(("cta",), layout=(2,), names=("block",)) as cta:
+            with Mesh(("thread",), layout=(32,), names=("lane",)):
+                window = tf.empty(Tensor[
+                    (8, 32), "bf16", (((8, 32), (64, 1)) + (cta.block * 8)) @ {cta.block @ V()}, "smem",
+                ])
+                return tf.schedule((window, tf.empty(Tensor[(8, 32), "bf16"])), op=T.copy())
+
+
+@module(entry="copy", target=cuda.Target("nvidia.h200_sxm"),
+        topologies=(Topology("cta", 2), Topology("thread", 32)))
+class UnswizzledCoordinateOffset:
+    @func
+    def copy(x: Tensor[(8, 32), "bf16"]):
+        with Mesh(("cta",), layout=(2,), names=("block",)) as cta:
+            with Mesh(("thread",), layout=(32,), names=("lane",)):
+                window = tf.empty(Tensor[
+                    (8, 32), "bf16", (((8, 32), (64, 1)) + cta.block) @ {cta.block @ V()}, "smem",
+                ])
+                return tf.schedule((x, window), op=T.copy_async_tensor())
+
+
+@module(entry="copy", target=cuda.Target("nvidia.h200_sxm"),
+        topologies=(Topology("cta", 2), Topology("thread", 32)))
+class UnprovenSwizzleOffset:
+    @func
+    def copy(x: Tensor[(8, 32), "bf16"]):
+        with Mesh(("cta",), layout=(2,), names=("block",)) as cta:
+            with Mesh(("thread",), layout=(32,), names=("lane",)):
+                window = tf.empty(Tensor[
+                    (8, 32), "bf16", (((8, 32), (64, 1)) + cta.block | Swizzle(3, 3, 3)) @ {cta.block @ V()}, "smem",
+                ])
+                return tf.schedule((x, window), op=T.copy_async_tensor())

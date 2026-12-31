@@ -1,0 +1,7 @@
+
+extern "C" const char* {{ name }}(int gpu) {
+  tilefoundry::Placement given{};
+  given.unit_id[int(tilefoundry::TopologyLevel::gpu)] = gpu;
+  cudaError_t status = cudaMemcpyToSymbol(tilefoundry::placement, &given, sizeof(given));
+  return status == cudaSuccess ? nullptr : cudaGetErrorString(status);
+}

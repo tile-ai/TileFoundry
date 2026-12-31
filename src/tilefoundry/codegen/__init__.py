@@ -13,7 +13,7 @@ from . import (
 )
 from .build_module import build_function, build_module
 from .context import EmitContext
-from .emitter import CppEmitter, dynamic_axes, dynamic_strides, extent_name, stride_name
+from .emitter import CppEmitter, dynamic_axes, extent_name, stride_name
 from .launcher import LauncherEmitter
 from .link_module import CMakeProject, link_module
 from .linkable_function import LinkableFunction
@@ -25,10 +25,8 @@ from .scalar_expr import integer_literal, render_dim_call
 from .signature import (
     CallableSignature,
     TensorSignature,
-    UnitIdSignature,
     callable_signature,
     export_name,
     mangle,
     tensor_signature_of,
-    unit_id_params,
 )

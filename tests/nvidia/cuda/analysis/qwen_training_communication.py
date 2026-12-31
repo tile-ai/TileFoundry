@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:CompositeLayer
 # RUN: tilefoundry analyze %s:CompositeNone %t.composite.json --memory --json
 # RUN: tilefoundry analyze %s:ExpandedNone %t.expanded.json --memory --json
 # RUN: json_facts %t.composite.json --key /functions/0/totals > %t.composite.totals

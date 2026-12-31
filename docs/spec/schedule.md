@@ -59,7 +59,7 @@ lowering and emission path. An instruction declaring an `atom` uses the
 execution mesh and fragment geometry of that atom. Other instructions issue whole
 when their write access maps collapse an axis Split across the units of the
 execution mesh.
-Otherwise, single-issue verification uses local fragments. Candidate matching
+Otherwise, single-issue type rules use local fragments. Candidate matching
 projects logical Split axes when that projection is possible. If factored splits
 have no local logical box, it compares whole types instead.
 
@@ -67,13 +67,13 @@ Each single-issue operand MUST match the corresponding instruction parameter
 pattern. `hir.schedule.match_instruction(op_type, attributes, operand_types, mesh, *, ctx,
 repeat=None, order=None)` returns a tuple of frozen `hir.schedule.InstructionMatch(op, path)`
 records. Each op uses the existing constructor. Its path contains every binding
-from the closed matcher in binding order. A `schedule.RefusalError` carries the
+from the closed matcher in binding order. A `typeinfer.RefusalError` carries the
 rejected path and the failed-node reason. Type inference only validates the
 matches. Inspection renders their paths. The operand types include every input
 parameter in schema order, including the destination. An atom class in
 `attributes` leaves its parameters open. An atom instance requests that exact
 instruction. The execution mesh matches first. Then the shared input scope check
-verifies each operand holder and storage. ScheduleOp skips that check in the
+checks each operand holder and storage. ScheduleOp skips that check in the
 outer type-inference visitor. Every explicit schedule reaches it through this
 matcher.
 
@@ -94,12 +94,15 @@ Open matching has these steps:
 A rejected extent does not stop other extents from matching. If all non-integer
 bindings fail field admission, the refusal names that field. It does not name an
 unrelated integer extent. Otherwise, if no extent is accepted, the first failed
-closed check supplies the refusal. `ctx` is required. It reaches the verifier
-unchanged, including its target capability checks. Explicit schedule inference
-uses this same matcher with the authored instruction attributes, context, repeat,
-and order.
+closed check supplies the refusal. Candidates and explicit schedules first
+match the instruction's declared attributes and execution mesh. They then
+check whether the scope can reach every whole operand and use
+`repeat` and `order` to cut one issue's tiles. These tiles keep the enclosing
+scope's mesh. The schedule checks a temporary Call with the tile types in a
+fresh memo through `inference_type`. Constants keep their values. An explicit
+schedule reports a refusal at its authored Call.
 
-Operand, tiling, pattern, and verifier rejections raise `schedule.RefusalError`.
+Operand, tiling, pattern, and type-rule rejections raise `typeinfer.RefusalError`.
 Errors from implementation code propagate to the caller. This includes
 `TypeError` and ISL errors.
 

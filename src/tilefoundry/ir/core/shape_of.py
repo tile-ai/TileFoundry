@@ -1,7 +1,7 @@
 """``tir.ShapeOf`` — runtime shape value of a parameter's tensor at a given axis.
 
 The expression's ``type`` is rank-0 ``TensorType`` of dtype ``i32`` in ``rmem`` -- a
-scalar, the type ``verify_shape_of`` requires. An axis a tensor's type leaves open
+scalar. An axis a tensor's type leaves open
 travels with its pointer, so the extent this reads is already a parameter of the call;
 nothing derives one from a name.
 """

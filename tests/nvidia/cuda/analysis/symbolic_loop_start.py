@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:SymbolicStart
 # RUN: not tilefoundry analyze %s:SymbolicStart 2>&1 | filecheck %s --check-prefix=UNBOUND
 # RUN: tilefoundry analyze %s:SymbolicStart --dim chunks=8 | filecheck %s --check-prefix=BOUND
 

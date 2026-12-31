@@ -103,23 +103,6 @@ def render_shard_layout_value(sl: types.ShardLayout, storage: expr.StorageKind, 
         stated = stated.outer
     topos = stmts.program_topologies(sl.mesh)
     mesh_axes = types.flatten(types.plain_layout(stated))
-    topo = topos[0]
-
-    n_dynamic = sum(1 for d in mesh_axes.shape if d is None)
-    if n_dynamic > 1:
-        raise NotImplementedError(
-            "render_shard_layout_value: at most one dynamic (launch-provided) "
-            "CTA mesh axis is supported"
-        )
-    if n_dynamic == 1 and topo.name != "cta":
-        raise NotImplementedError(
-            f"render_shard_layout_value: a dynamic (None) mesh extent is only "
-            f"valid on a 'cta' topology, got {topo.name!r}"
-        )
-    if n_dynamic == 1 and not ctx.dynamic_extents:
-        raise NotImplementedError(
-            "render_shard_layout_value: a dynamic CTA mesh extent requires a runtime shape mapping"
-        )
 
     attrs = ", ".join(render_attr(a) for a in sl.attrs)
     sl_layout = cute_layout.render_layout_value(sll, ctx)

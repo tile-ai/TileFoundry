@@ -14,5 +14,4 @@ from .facade import (
     report_json,
     simplify_dim,
     specialize,
-    verify_call,
 )

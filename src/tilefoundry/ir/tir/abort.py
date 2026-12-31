@@ -1,6 +1,6 @@
 """TIR abort effect operation."""
 
-from tilefoundry.interfaces import access, typeinfer, verify
+from tilefoundry.interfaces import access, typeinfer
 from tilefoundry.ir import expr, pattern, types
 
 
@@ -16,15 +16,6 @@ def _(call, ctx) -> types.TupleType:
 
 
 access.register_relation(Abort)(access.identity_relations)
-
-
-@verify.register(Abort)
-def verify_abort(call, ctx) -> None:
-    """Admit a control effect with no input contract.
-
-    See [tir §1.3](docs/spec/tir.md#13-primfunction).
-    """
-    return None
 
 
 __all__ = ["Abort"]

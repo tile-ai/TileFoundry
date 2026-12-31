@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:TestBitcastKeepingTheLayoutKeepsASourceOffsetOffsetStatedAgain0
 # RUN: tilefoundry analyze %s:TestBitcastKeepingTheLayoutKeepsASourceOffsetOffsetStatedAgain0 | filecheck %s --check-prefix=STATE0
 # RUN: tilefoundry analyze %s:TestBitcastKeepingTheLayoutOnlyDeclaresVaryingCopiesBefore0After00 | filecheck %s --check-prefix=STATE1
 # RUN: tilefoundry analyze %s:TestBitcastKeepingTheLayoutOnlyDeclaresVaryingCopiesBefore1After10 | filecheck %s --check-prefix=STATE2
@@ -299,48 +300,48 @@
 # RUN: not as_script %s:TestReshardPartialAdmissionBefore9After9Cta40 2>&1 | filecheck %s --check-prefix=API40
 # RUN: not as_script %s:TestReshardPartialAdmissionBefore9After9Gpu40 2>&1 | filecheck %s --check-prefix=API41
 
-# API0: {{^}}VerifyError: {{.*}}Bitcast: sharded bitcast requires rmem storage
-# API1: {{^}}VerifyError: {{.*}}Bitcast: sharded bitcast requires rmem storage
-# API2: {{^}}VerifyError: {{.*}}Bitcast: sharded bitcast requires rmem storage
-# API3: {{^}}VerifyError: {{.*}}Bitcast: sharded bitcast requires rmem storage
-# API4: {{^}}VerifyError: {{.*}}Bitcast: sharded bitcast requires rmem storage
-# API5: {{^}}VerifyError: {{.*}}Bitcast: sharded bitcast requires rmem storage
-# API6: {{^}}VerifyError: {{.*}}Bitcast: sharded bitcast requires rmem storage
-# API7: {{^}}VerifyError: {{.*}}Bitcast: sharded bitcast requires rmem storage
-# API8: {{^}}VerifyError: {{.*}}Bitcast: sharded bitcast requires rmem storage
-# API9: {{^}}VerifyError: {{.*}}Bitcast: sharded bitcast requires rmem storage
-# API10: {{^}}VerifyError: {{.*}}Bitcast: sharded bitcast requires rmem storage
-# API11: {{^}}VerifyError: {{.*}}Bitcast: sharded bitcast requires rmem storage
-# API12: {{^}}VerifyError: {{.*}}Bitcast: sharded bitcast requires rmem storage
-# API13: {{^}}VerifyError: {{.*}}Bitcast: sharded bitcast requires rmem storage
-# API14: {{^}}VerifyError: {{.*}}Bitcast: sharded bitcast requires rmem storage
-# API15: {{^}}VerifyError: {{.*}}Bitcast: sharded bitcast requires rmem storage
-# API16: {{^}}VerifyError: {{.*}}Bitcast: sharded bitcast requires rmem storage
-# API17: {{^}}VerifyError: {{.*}}Bitcast: sharded bitcast requires rmem storage
-# API18: {{^}}VerifyError: {{.*}}Bitcast: sharded bitcast requires rmem storage
-# API19: {{^}}VerifyError: {{.*}}{{cannot become}}
-# API20: {{^}}VerifyError: {{.*}}{{cannot become}}
-# API21: {{^}}VerifyError: {{.*}}{{cannot become}}
-# API22: {{^}}VerifyError: {{.*}}{{cannot become}}
-# API23: {{^}}VerifyError: {{.*}}{{cannot become}}
-# API24: {{^}}VerifyError: {{.*}}{{cannot become}}
-# API25: {{^}}VerifyError: {{.*}}{{cannot become}}
-# API26: {{^}}VerifyError: {{.*}}{{cannot become}}
-# API27: {{^}}VerifyError: {{.*}}{{cannot become}}
-# API28: {{^}}VerifyError: {{.*}}{{cannot become}}
-# API29: {{^}}VerifyError: {{.*}}{{cannot become}}
-# API30: {{^}}VerifyError: {{.*}}{{cannot become}}
-# API31: {{^}}VerifyError: {{.*}}{{cannot become}}
-# API32: {{^}}VerifyError: {{.*}}{{cannot become}}
-# API33: {{^}}VerifyError: {{.*}}{{cannot become}}
-# API34: {{^}}VerifyError: {{.*}}{{cannot become}}
-# API35: {{^}}VerifyError: {{.*}}{{cannot become}}
-# API36: {{^}}VerifyError: {{.*}}{{cannot become}}
-# API37: {{^}}VerifyError: {{.*}}{{cannot become}}
-# API38: {{^}}VerifyError: {{.*}}{{cannot become}}
-# API39: {{^}}VerifyError: {{.*}}{{cannot become}}
-# API40: {{^}}VerifyError: {{.*}}{{cannot become}}
-# API41: {{^}}VerifyError: {{.*}}{{cannot become}}
+# API0: {{^}}IRError: {{.*}}Bitcast: sharded bitcast requires rmem storage
+# API1: {{^}}IRError: {{.*}}Bitcast: sharded bitcast requires rmem storage
+# API2: {{^}}IRError: {{.*}}Bitcast: sharded bitcast requires rmem storage
+# API3: {{^}}IRError: {{.*}}Bitcast: sharded bitcast requires rmem storage
+# API4: {{^}}IRError: {{.*}}Bitcast: sharded bitcast requires rmem storage
+# API5: {{^}}IRError: {{.*}}Bitcast: sharded bitcast requires rmem storage
+# API6: {{^}}IRError: {{.*}}Bitcast: sharded bitcast requires rmem storage
+# API7: {{^}}IRError: {{.*}}Bitcast: sharded bitcast requires rmem storage
+# API8: {{^}}IRError: {{.*}}Bitcast: sharded bitcast requires rmem storage
+# API9: {{^}}IRError: {{.*}}Bitcast: sharded bitcast requires rmem storage
+# API10: {{^}}IRError: {{.*}}Bitcast: sharded bitcast requires rmem storage
+# API11: {{^}}IRError: {{.*}}Bitcast: sharded bitcast requires rmem storage
+# API12: {{^}}IRError: {{.*}}Bitcast: sharded bitcast requires rmem storage
+# API13: {{^}}IRError: {{.*}}Bitcast: sharded bitcast requires rmem storage
+# API14: {{^}}IRError: {{.*}}Bitcast: sharded bitcast requires rmem storage
+# API15: {{^}}IRError: {{.*}}Bitcast: sharded bitcast requires rmem storage
+# API16: {{^}}IRError: {{.*}}Bitcast: sharded bitcast requires rmem storage
+# API17: {{^}}IRError: {{.*}}Bitcast: sharded bitcast requires rmem storage
+# API18: {{^}}IRError: {{.*}}Bitcast: sharded bitcast requires rmem storage
+# API19: {{^}}IRError: {{.*}}{{cannot become}}
+# API20: {{^}}IRError: {{.*}}{{cannot become}}
+# API21: {{^}}IRError: {{.*}}{{cannot become}}
+# API22: {{^}}IRError: {{.*}}{{cannot become}}
+# API23: {{^}}IRError: {{.*}}{{cannot become}}
+# API24: {{^}}IRError: {{.*}}{{cannot become}}
+# API25: {{^}}IRError: {{.*}}{{cannot become}}
+# API26: {{^}}IRError: {{.*}}{{cannot become}}
+# API27: {{^}}IRError: {{.*}}{{cannot become}}
+# API28: {{^}}IRError: {{.*}}{{cannot become}}
+# API29: {{^}}IRError: {{.*}}{{cannot become}}
+# API30: {{^}}IRError: {{.*}}{{cannot become}}
+# API31: {{^}}IRError: {{.*}}{{cannot become}}
+# API32: {{^}}IRError: {{.*}}{{cannot become}}
+# API33: {{^}}IRError: {{.*}}{{cannot become}}
+# API34: {{^}}IRError: {{.*}}{{cannot become}}
+# API35: {{^}}IRError: {{.*}}{{cannot become}}
+# API36: {{^}}IRError: {{.*}}{{cannot become}}
+# API37: {{^}}IRError: {{.*}}{{cannot become}}
+# API38: {{^}}IRError: {{.*}}{{cannot become}}
+# API39: {{^}}IRError: {{.*}}{{cannot become}}
+# API40: {{^}}IRError: {{.*}}{{cannot become}}
+# API41: {{^}}IRError: {{.*}}{{cannot become}}
 
 from __future__ import annotations
 

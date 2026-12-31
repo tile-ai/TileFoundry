@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:BroadcastView
 # RUN: evaluate %s:BroadcastView %s:ViewReference
 # RUN: evaluate %s:SplitView %s:ViewReference
 # RUN: evaluate %s:InnerSplitView %s:InnerSplitReference

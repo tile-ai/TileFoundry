@@ -109,9 +109,8 @@ class CudaLowering(Lowering):
     at module scope: build each `T.cuda.tensor_map` from the corresponding
     launch argument immediately before the launch, then append the map values
     to its arguments. The host function's public parameters remain unchanged.
-    TMA legality is not rechecked after lowering. The new device Ops retain
-    their execution-mesh pattern, real shared/state access relations and
-    admitting verifier to satisfy the ordinary core TIR rules.
+    Lowering establishes TMA legality. The device Ops retain their execution-mesh
+    patterns and access relations for shared memory and barrier state.
   - Lowering MUST prove that a TMA shared window's complete element displacement
     from its aligned storage root, multiplied by the element byte width, is a
     multiple of 128. This includes plain pointer slices and composed-layout
@@ -180,6 +179,9 @@ def insert_default_host_entry(module: Module) -> Module:
     shared-memory peak of the entry function. It MUST state 0 when that
     function has no memory analysis. When the entry's `SyncPlanMetadata.barriers` is `(offset, count)`,
     it states `offset + 8 * count` instead.
+  - When that size is larger than the capacity of the `smem` peak, the pass MUST
+    raise `LoweringError` with both byte counts. An authored `dynamic_smem` is not
+    checked. CUDA refuses such a launch.
   - Mixed HIR/TIR device trees MUST be rejected.
   - A TIR Module MUST pass through unchanged; it supplies its own CPU entry.
   - It MUST NOT rewrite the Target any function records. Which target a

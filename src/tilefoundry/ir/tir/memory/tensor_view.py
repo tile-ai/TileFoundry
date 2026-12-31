@@ -23,6 +23,8 @@ class TensorView(expr.Op):
     Both require dtype, storage, and shape.
     """
 
+    result_rule = "view"
+
     pointer = expr.ParamDef(kind="input")
     dtype = expr.ParamDef(kind="attribute", annotation=str, optional=True, default=None)
     storage = expr.ParamDef(kind="attribute", annotation=expr.StorageKind, optional=True, default=None)

@@ -6,11 +6,9 @@
 
 # RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=SCHEDULE --match-full-lines
 # RUN: tilefoundry schedule finalize %s:LoopOutputs %t.lowered.py
-# RUN: verify %t.lowered.py
 # RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
 # RUN: filecheck %s --input-file %t.lowered.py --check-prefix=GUARD --match-full-lines --strict-whitespace
-# RUN: as_script %t.lowered.py > %t.reprinted.py
-# RUN: diff %t.lowered.py %t.reprinted.py
+# RUN: roundtrip %t.lowered.py
 # RUN: filecheck %s --input-file %t.lowered.py --check-prefix=STORAGE
 
 # STORAGE: T.{{(tensor_view|alloc_tensor)}}(

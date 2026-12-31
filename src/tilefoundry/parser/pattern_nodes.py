@@ -59,7 +59,6 @@ from .ast_pattern import (
     ShapeDimRule,
     ShapeTupleRule,
     StorageValueRule,
-    TensorLayoutStorageRule,
     TensorPositionRule,
     attach_authored_metadata,
     authored_source_range,
@@ -87,117 +86,122 @@ def integer_literal(node: ast.Constant, context) -> bool:
     return isinstance(node.value, int) and not isinstance(node.value, bool)
 
 
+def dim_expression_syntax(recursive, *offset_atoms):
+    return AstNodePattern(
+        ast.expr,
+        ChoicePattern(
+            BranchPattern(
+                "dim_literal",
+                AstNodePattern(
+                    ast.Constant,
+                    PredicatePattern("integer-literal", integer_literal),
+                    CapturePattern("value", lambda node, context: node.value),
+                ),
+                pattern_id="dim.literal",
+            ),
+            BranchPattern(
+                "dim_signed_literal",
+                AstNodePattern(
+                    ast.UnaryOp,
+                    FieldPattern("op", AstNodePattern(ast.USub)),
+                    FieldPattern(
+                        "operand",
+                        AstNodePattern(ast.Constant, PredicatePattern("integer-literal", integer_literal)),
+                    ),
+                    CapturePattern("value", lambda node, context: -node.operand.value),
+                ),
+                pattern_id="dim.signed_literal",
+            ),
+            BranchPattern(
+                "dim_name",
+                AstNodePattern(
+                    ast.Name,
+                    FieldPattern("id", CapturePattern("name", lambda value, context: value)),
+                ),
+                pattern_id="dim.name",
+            ),
+            *offset_atoms,
+            BranchPattern(
+                "dim_reference",
+                AstNodePattern(ast.Attribute),
+                pattern_id="dim.reference",
+            ),
+            BranchPattern(
+                "dim_binary",
+                AstNodePattern(
+                    ast.BinOp,
+                    FieldPattern(
+                        "op",
+                        ChoicePattern(
+                            AstNodePattern(ast.Add),
+                            AstNodePattern(ast.Sub),
+                            AstNodePattern(ast.Mult),
+                            AstNodePattern(ast.FloorDiv),
+                            AstNodePattern(ast.Mod),
+                        ),
+                    ),
+                    FieldPattern(
+                        "left",
+                        ChildPattern("left", recursive, "dim_expr", "left"),
+                    ),
+                    FieldPattern(
+                        "right",
+                        ChildPattern("right", recursive, "dim_expr", "right"),
+                    ),
+                    CapturePattern(
+                        "operator",
+                        lambda node, context: BINARY_OPERATORS[type(node.op)],
+                    ),
+                ),
+                pattern_id="dim.binary",
+            ),
+            BranchPattern(
+                "dim_call",
+                AstNodePattern(
+                    ast.Call,
+                    FieldPattern(
+                        "func",
+                        ChoicePattern(
+                            AstNodePattern(
+                                ast.Name,
+                                FieldPattern(
+                                    "id",
+                                    CapturePattern("callee", lambda value, context: value),
+                                ),
+                            ),
+                            AstNodePattern(ast.Attribute),
+                        ),
+                    ),
+                    FieldPattern(
+                        "args",
+                        RepeatPattern(
+                            ChildPattern(
+                                "arg_{index}",
+                                recursive,
+                                "dim_expr",
+                                "argument",
+                            )
+                        ),
+                    ),
+                    FieldPattern("keywords", SequencePattern()),
+                ),
+                pattern_id="dim.call",
+            ),
+        ),
+    )
+
+
 class DimExprPattern(ElementPattern):
     element_name = "dim_expr"
-    syntax = LazyPattern(
-        lambda: AstNodePattern(
-            ast.expr,
-            ChoicePattern(
-                BranchPattern(
-                    "dim_literal",
-                    AstNodePattern(
-                        ast.Constant,
-                        PredicatePattern("integer-literal", integer_literal),
-                        CapturePattern("value", lambda node, context: node.value),
-                    ),
-                    pattern_id="dim.literal",
-                ),
-                BranchPattern(
-                    "dim_signed_literal",
-                    AstNodePattern(
-                        ast.UnaryOp,
-                        FieldPattern("op", AstNodePattern(ast.USub)),
-                        FieldPattern(
-                            "operand",
-                            AstNodePattern(ast.Constant, PredicatePattern("integer-literal", integer_literal)),
-                        ),
-                        CapturePattern("value", lambda node, context: -node.operand.value),
-                    ),
-                    pattern_id="dim.signed_literal",
-                ),
-                BranchPattern(
-                    "dim_name",
-                    AstNodePattern(
-                        ast.Name,
-                        FieldPattern("id", CapturePattern("name", lambda value, context: value)),
-                    ),
-                    pattern_id="dim.name",
-                ),
-                BranchPattern(
-                    "dim_reference",
-                    AstNodePattern(ast.Attribute),
-                    pattern_id="dim.reference",
-                ),
-                BranchPattern(
-                    "dim_binary",
-                    AstNodePattern(
-                        ast.BinOp,
-                        FieldPattern(
-                            "op",
-                            ChoicePattern(
-                                AstNodePattern(ast.Add),
-                                AstNodePattern(ast.Sub),
-                                AstNodePattern(ast.Mult),
-                                AstNodePattern(ast.FloorDiv),
-                                AstNodePattern(ast.Mod),
-                            ),
-                        ),
-                        FieldPattern(
-                            "left",
-                            ChildPattern("left", lambda: DimExprPattern(), "dim_expr", "left"),
-                        ),
-                        FieldPattern(
-                            "right",
-                            ChildPattern("right", lambda: DimExprPattern(), "dim_expr", "right"),
-                        ),
-                        CapturePattern(
-                            "operator",
-                            lambda node, context: BINARY_OPERATORS[type(node.op)],
-                        ),
-                    ),
-                    pattern_id="dim.binary",
-                ),
-                BranchPattern(
-                    "dim_call",
-                    AstNodePattern(
-                        ast.Call,
-                        FieldPattern(
-                            "func",
-                            ChoicePattern(
-                                AstNodePattern(
-                                    ast.Name,
-                                    FieldPattern(
-                                        "id",
-                                        CapturePattern("callee", lambda value, context: value),
-                                    ),
-                                ),
-                                AstNodePattern(ast.Attribute),
-                            ),
-                        ),
-                        FieldPattern(
-                            "args",
-                            RepeatPattern(
-                                ChildPattern(
-                                    "arg_{index}",
-                                    lambda: DimExprPattern(),
-                                    "dim_expr",
-                                    "argument",
-                                )
-                            ),
-                        ),
-                        FieldPattern("keywords", SequencePattern()),
-                    ),
-                    pattern_id="dim.call",
-                ),
-            ),
-        )
-    )
+    syntax = LazyPattern(lambda: dim_expression_syntax(DimExprPattern))
 
     def construct(self, match, children, context):
         if match.branch_id in ("dim_literal", "dim_signed_literal"):
             return match.captures["value"]
         if match.branch_id == "dim_name":
             return resolve_reference(match.node, context)
+        if match.branch_id == "dim_coordinate":
+            return children["coordinate"]
         if match.branch_id == "dim_reference":
             return resolve_reference(match.node, context)
         if match.branch_id == "dim_binary":
@@ -224,6 +228,27 @@ class DimExprPattern(ElementPattern):
         raise RuntimeError(f"no constructor branch for {match.branch_id!r}")
 
     RULES: ClassVar[tuple[AstRule[Any], ...]] = (ShapeDimRule(),)
+
+
+class TensorLayoutOffsetPattern(DimExprPattern):
+    element_name = "tensor_layout_offset"
+    syntax = LazyPattern(
+        lambda: dim_expression_syntax(
+            TensorLayoutOffsetPattern,
+            BranchPattern(
+                "dim_coordinate",
+                ConditionPattern(
+                    "lexical mesh coordinate in a tensor layout offset",
+                    lambda node, context: not context.values.get("mesh_declaration_layout")
+                    and isinstance(node, ast.Attribute)
+                    and isinstance(node.value, ast.Name)
+                    and isinstance(context.lexical_scope.lookup(node.value.id), runtime.Mesh),
+                    ChildPattern("coordinate", MeshCoordinatePattern(), "expression", "layout_offset"),
+                ),
+                pattern_id="dim.coordinate",
+            ),
+        )
+    )
 
 
 class ShapePattern(ElementPattern):
@@ -349,7 +374,6 @@ class PlainLayoutPattern(ElementPattern):
         return runtime.Layout(shape)
 
     RULES: ClassVar[tuple[AstRule[Any], ...]] = (
-        LayoutShapeRule(),
         LayoutPositionRule(),
     )
 
@@ -646,8 +670,6 @@ def shard_layout_meshes(value: ShardLayoutCandidate, context: MatchContext, matc
     referenced_ids = {mesh if mesh.parent is not None else id(mesh) for mesh in referenced}
     if not referenced_ids:
         return ()
-    if context.function is None:
-        raise ParseError.from_node(match.node, context, "placed layout requires function context")
     meshes = tuple(dict.fromkeys(referenced))
     if len(meshes) != len(referenced_ids):
         raise ParseError.from_node(
@@ -857,20 +879,12 @@ class ShardLayoutConstructionRule:
 
 
 @dataclass(frozen=True)
-class ShardLayoutAnswerRule:
-    """Shard layout sugar answers both halves: the shape written, and where it goes."""
-
-    STATEMENT: ClassVar[str] = (
-        "Shard layout sugar states both the shape as written and the layout it implies."
-    )
+class ShardLayoutTupleShapeRule:
+    STATEMENT: ClassVar[str] = "A layout used in shard layout sugar must have a tuple shape."
 
     def apply(self, value, *, match, context):
-        if not isinstance(value, PlacedLayout):
-            raise ParseError.from_node(match.node, context, "shard layout sugar did not answer a shard layout")
         if not isinstance(value.shape, tuple):
             raise ParseError.from_node(match.node, context, "shard layout shape is not a tuple")
-        if not isinstance(value.layout, runtime.LayoutBase):
-            raise ParseError.from_node(match.node, context, "shard layout did not carry a LayoutBase")
         return value
 
 
@@ -1003,7 +1017,7 @@ class PlacedLayoutPattern(ElementPattern):
         ShardLayoutTopologyRule(),
         ShardLayoutScopeRule(),
         ShardLayoutConstructionRule(),
-        ShardLayoutAnswerRule(),
+        ShardLayoutTupleShapeRule(),
     )
 
 
@@ -1191,7 +1205,10 @@ def composed_offset_syntax():
         ast.BinOp,
         FieldPattern("left", composed_outer_syntax()),
         FieldPattern("op", AstNodePattern(ast.Add)),
-        FieldPattern("right", ChildPattern("offset", DimExprPattern(), "layout_offset")),
+        FieldPattern(
+            "right",
+            ChildPattern("offset", TensorLayoutOffsetPattern(), "layout_offset"),
+        ),
     )
 
 
@@ -1583,7 +1600,6 @@ class TensorPattern(ElementPattern):
         return type_
 
     RULES: ClassVar[tuple[AstRule[Any], ...]] = (
-        TensorLayoutStorageRule(),
         TensorPositionRule(),
     )
 
@@ -2692,18 +2708,6 @@ class TupleExpressionPattern(ElementPattern):
 
 
 @dataclass(frozen=True)
-class CallBindingRule:
-    STATEMENT: ClassVar[str] = "A call must bind its arguments into a Call tuple."
-
-    def apply(self, value, *, match, context):
-        if not isinstance(value, runtime.Call):
-            raise ParseError.from_node(match.node, context, "call did not construct Call")
-        if not isinstance(value.args, tuple):
-            raise ParseError.from_node(match.node, context, "call arguments are not a tuple")
-        return value
-
-
-@dataclass(frozen=True)
 class AuthoredCallScopeRule:
     STATEMENT: ClassVar[str] = "An authored HIR call must run inside a mesh if its function opens one."
 
@@ -2724,8 +2728,7 @@ class CallTypeInferenceRule:
             infer_context = runtime.TypeInferContext()
         if context.function.dialect == "tir" and isinstance(value.target, runtime.FunctionRef):
             return value
-        computed = runtime.TypeInferVisitor().visit(value, infer_context)
-        value.retype(computed)
+        runtime.inference_type(value, infer_context, owns_body=True)
         return value
 
 
@@ -3477,6 +3480,18 @@ class CallPattern(ElementPattern):
                 operation = schema.builder(**attrs)
             except (TypeError, ValueError) as error:
                 raise ParseError.from_node(match.node, context, str(error)) from error
+            if isinstance(operation, tir.memory.Fill):
+                destination, value = inputs
+                if (
+                    isinstance(destination.type, types.TensorType)
+                    and isinstance(value, expr.Constant)
+                    and isinstance(value.type, types.TensorType)
+                    and isinstance(value.value, (int, float))
+                    and not isinstance(value.value, bool)
+                ):
+                    inputs = (destination, dataclasses.replace(
+                        value, type=dataclasses.replace(value.type, dtype=destination.type.dtype)
+                    ))
             return runtime.Call(
                 type=runtime.TensorType.from_scalar(runtime.DType.f32),
                 target=operation,
@@ -3497,7 +3512,6 @@ class CallPattern(ElementPattern):
 
     RULES: ClassVar[tuple[AstRule[Any], ...]] = (
         CallVariadicInputFormRule(),
-        CallBindingRule(),
         AuthoredCallScopeRule(),
         CallTypeInferenceRule(),
     )
@@ -3534,7 +3548,6 @@ def expression_operator_pattern(operator_type: type[ast.AST]) -> ChoicePattern:
 
 
 CALL_RESULT_RULES: tuple[AstRule[Any], ...] = (
-    CallBindingRule(),
     AuthoredCallScopeRule(),
     CallTypeInferenceRule(),
 )
@@ -3666,11 +3679,7 @@ class BinaryExpressionPattern(ElementPattern):
             args=args,
         )
 
-    RULES: ClassVar[tuple[AstRule[Any], ...]] = (
-        CallBindingRule(),
-        AuthoredCallScopeRule(),
-        CallTypeInferenceRule(),
-    )
+    RULES = CALL_RESULT_RULES
 
 
 def tir_dimensions(args, context) -> bool:
@@ -3727,11 +3736,7 @@ class UnaryExpressionPattern(ElementPattern):
             args=(operand,),
         )
 
-    RULES: ClassVar[tuple[AstRule[Any], ...]] = (
-        CallBindingRule(),
-        AuthoredCallScopeRule(),
-        CallTypeInferenceRule(),
-    )
+    RULES = CALL_RESULT_RULES
 
 
 class SliceEndpointBinaryPattern(ElementPattern):
@@ -4092,8 +4097,6 @@ class MeshCoordinatePattern(ElementPattern):
     )
 
     def construct(self, match, children, context):
-        if context.function is None:
-            raise ParseError.from_node(match.node, context, "mesh coordinate lacks context")
         note_authored_call(match.node, context)
         mesh = match.captures["mesh"]
         mesh_axis = match.captures["mesh_axis"]
@@ -4160,7 +4163,7 @@ class MeshSelection:
 
 def finish_mesh_context(mesh, match, context):
     binding = context.values.get("mesh_binding")
-    enter_mesh_scope(context, mesh, match)
+    enter_mesh_scope(context, mesh, binding, match)
     if isinstance(binding, str):
         context.lexical_scope.define_mesh(binding, mesh)
     return mesh
@@ -4365,6 +4368,7 @@ def enter_mesh_context(
             shape_node if selecting else layout_node,
             "mesh_shape" if selecting else "mesh_layout",
             "shape" if selecting else "layout",
+            values={"mesh_declaration_layout": True},
         ),
     ]
     if strides_node is not None:
@@ -4451,8 +4455,6 @@ class MeshContextPattern(ElementPattern):
     )
 
     def construct(self, match, children, context):
-        if context.function is None:
-            raise ParseError.from_node(match.node, context, "Mesh requires function context")
         if match.branch_id == "mesh_selection":
             shape, strides = children["shape"], children.get("strides")
             layout = types.flatten(
@@ -4594,7 +4596,7 @@ def live_out(statements, after: frozenset[str] = frozenset()) -> dict[ast.With, 
     return found
 
 
-def enter_mesh_scope(context, mesh, match):
+def enter_mesh_scope(context, mesh, binding, match):
     """Record the scope a `with` opens, before its body is built.
 
     Inference runs as each node is constructed, so the region node is not there
@@ -4608,15 +4610,20 @@ def enter_mesh_scope(context, mesh, match):
         if state.unscoped_call is not None:
             reject_unscoped_call(state.unscoped_call, context)
         state.open_mesh()
+    scope = runtime.MeshScope(
+        mesh=mesh,
+        binding=runtime.Var(
+            name=binding,
+            type=runtime.TensorType.from_scalar(runtime.DType.i64, storage=runtime.StorageKind.RMEM),
+        ),
+        body=runtime.Sequential(body=()),
+    )
     try:
-        mesh_scope = runtime.make_mesh(infer.mesh_scope, mesh) if infer.mesh_scope else mesh
+        entered = infer.enter_region(scope)
     except ValueError as error:
         raise ParseError.from_node(match.node, context, str(error)) from error
     context.lexical_scope.push_frame()
-    context.lexical_scope.define(
-        TYPE_INFER_CONTEXT,
-        dataclasses.replace(infer, mesh_scope=mesh_scope, parent=infer),
-    )
+    context.lexical_scope.define(TYPE_INFER_CONTEXT, entered)
 
 
 def scoped_region(mesh, body, params=(), args=()):
@@ -4845,9 +4852,8 @@ class WithPattern(ElementPattern):
     )
 
     def construct(self, match, children, context):
-        if context.function is None:
-            raise ParseError.from_node(match.node, context, "`with` requires function context")
         mesh = children["mesh"]
+        scope = authored_infer_context(context).owner
         frame = context.lexical_scope.pop_frame()
         frame.pop(match.captures["binding"], None)
         if context.function.dialect == "hir":
@@ -4871,13 +4877,7 @@ class WithPattern(ElementPattern):
             if body is not None and (rebound is None or ends_in_return(match.node.body)):
                 return scoped_region(mesh, body, params, args)
             return None if rebound is None else context.lexical_scope.lookup(rebound)
-        binding = runtime.Var(
-            type=runtime.TensorType.from_scalar(
-                runtime.DType.i64, storage=runtime.StorageKind.RMEM
-            ),
-            name=match.captures["binding"],
-        )
-        return runtime.MeshScope(mesh=mesh, binding=binding, body=children["body"])
+        return dataclasses.replace(scope, body=children["body"])
 
     RULES: ClassVar[tuple[AstRule[Any], ...]] = ()
 
@@ -5996,20 +5996,8 @@ class BlockPattern(ElementPattern):
 
 
 @dataclass(frozen=True)
-class FunctionSignatureRule:
-    STATEMENT: ClassVar[str] = "A function must construct an ordered parameter tuple."
-
-    def apply(self, value, *, match, context):
-        if not isinstance(getattr(value, "params", None), tuple):
-            raise ParseError.from_node(match.node, context, "function params were not constructed")
-        return value
-
-
-@dataclass(frozen=True)
 class FunctionDialectRule:
-    STATEMENT: ClassVar[str] = (
-        "A function kind and constructed value must agree with the active dialect."
-    )
+    STATEMENT: ClassVar[str] = "A function kind must agree with the active dialect."
 
     def apply(self, value, *, match, context):
         kind = context.function.function_kind
@@ -6021,13 +6009,6 @@ class FunctionDialectRule:
             and context.function.role is not FunctionRole.VARIANT
         ):
             raise ParseError.from_node(match.node, context, f"{kind} requires hir dialect")
-        expected = runtime.Function if context.function.dialect == "hir" else runtime.PrimFunction
-        if not isinstance(value, expected):
-            raise ParseError.from_node(
-                match.node,
-                context,
-                f"{context.function.dialect} context constructed {type(value).__name__}",
-            )
         return value
 
 
@@ -6055,8 +6036,6 @@ class FunctionReturnCompatibilityRule:
     )
 
     def apply(self, value, *, match, context):
-        if context.function is None:
-            raise ParseError.from_node(match.node, context, "function lacks parser context")
         if context.function.dialect != "hir":
             return value
         declared = value.return_annotation
@@ -6079,10 +6058,6 @@ class FunctionReturnCompatibilityRule:
                 )
             if context.function.role is FunctionRole.VARIANT:
                 base = context.function.base
-                if not isinstance(base, runtime.Function):
-                    raise ParseError.from_node(
-                        match.node, context, "variant lacks a HIR dispatch prototype"
-                    )
                 if not utils.types_compatible(base.return_annotation, body_type):
                     raise ParseError.from_node(
                         match.node,
@@ -6128,8 +6103,6 @@ class FunctionRoleValidationRule:
     )
 
     def apply(self, value, *, match, context):
-        if context.function is None:
-            raise ParseError.from_node(match.node, context, "function lacks parser context")
         if context.function.module is not None:
             context.function.module.validate_function(value, context.function)
         else:
@@ -6156,8 +6129,6 @@ class FunctionRegistrationRule:
     )
 
     def apply(self, value, *, match, context):
-        if context.function is None:
-            raise ParseError.from_node(match.node, context, "function lacks parser context")
         if context.function.module is not None:
             context.function.module.commit_function(value, context.function)
         else:
@@ -6229,8 +6200,6 @@ class FunctionPattern(ElementPattern):
     )
 
     def construct(self, match, children, context):
-        if context.function is None:
-            raise ParseError.from_node(match.node, context, "function lacks context")
         params = children["signature"]
         body = children.get("body", runtime.Sequential(body=()))
         declared_return = children.get("return")
@@ -6295,7 +6264,6 @@ class FunctionPattern(ElementPattern):
         return function
 
     RULES: ClassVar[tuple[AstRule[Any], ...]] = (
-        FunctionSignatureRule(),
         FunctionDialectRule(),
         FunctionSourceFileRule(),
         FunctionReturnCompatibilityRule(),
@@ -6321,7 +6289,6 @@ def body_as_ast_module(body: object, *, strip_docstring: bool = False) -> ast.Mo
 __all__ = [
     "BinaryExpressionPattern",
     "BlockPattern",
-    "CallBindingRule",
     "CallPattern",
     "CallTypeInferenceRule",
     "ConstantPattern",
@@ -6334,7 +6301,6 @@ __all__ = [
     "FunctionRegistrationRule",
     "FunctionReturnCompatibilityRule",
     "FunctionRoleValidationRule",
-    "FunctionSignatureRule",
     "FunctionSourceFileRule",
     "IndexEndpointPattern",
     "IndexSlicePattern",

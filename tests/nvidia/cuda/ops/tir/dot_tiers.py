@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:DotTiers
 # RUN: execute %s:DotTiers %s:Reference --writes warp_c,cta_c --rtol 1e-4 --atol 1e-4
 
 """Both dot tiers in one host entry: a warp butterfly and a block contraction."""

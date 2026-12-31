@@ -1,4 +1,5 @@
 # REQUIRES: sm89
+# RUN: roundtrip %s:SharedSeed
 # RUN: execute %s:SharedSeed %s:ReferenceSharedSeed
 # RUN: tilefoundry schedule finalize %s:SharedSeed %t.finalized1.py
 # RUN: filecheck %s --check-prefix=SYNC4 --strict-whitespace --match-full-lines --input-file %t.finalized1.py

@@ -2,8 +2,7 @@
 # RUN: tilefoundry autodiff %s:Moe %t.case46.py --wrt x,wg,experts
 # RUN: roundtrip %t.case46.py:MoeForward
 # RUN: roundtrip %t.case46.py:MoeBackward
-# RUN: as_script %t.case46.py:MoeForward %t.case46.py:MoeBackward > %t.printed
-# RUN: diff %t.case46.py %t.printed
+# RUN: roundtrip %t.case46.py:MoeForward %t.case46.py:MoeBackward
 
 """MoE gate: TopK of router logits, softmax of the chosen scores, IndexSelect of expert weights."""
 from tilefoundry.dsl import *

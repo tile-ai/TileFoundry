@@ -38,8 +38,8 @@ def anchor(text: str) -> str:
     """The fragment GitHub derives from one heading's raw text.
 
     Not the same as a readable slug: GitHub keeps `_` and folds each remaining
-    run of punctuation away rather than to a separator, so `Instance 2 - verify`
-    becomes `instance-2---verify` and `register_alias` keeps its underscore.
+    run of punctuation away rather than to a separator, so `Instance 3 — codegen`
+    becomes `instance-3--codegen` and `register_alias` keeps its underscore.
     """
     stripped = INLINE_HTML.sub("", text).lower()
     return NON_ANCHOR_CHARS.sub("", stripped).replace(" ", "-")

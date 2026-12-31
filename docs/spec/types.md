@@ -115,7 +115,7 @@ class TensorType:
     rule, not a physical layout. Authored layouts receive concrete strides at
     construction (`Layout(shape)`: [shard §9](./shard.md#9-layout-construction-and-algebra));
     standalone inference gives an omitted layout a separate default value type.
-    Verification reports an incomplete value type with its source location.
+    Type inference reports an incomplete value type with its source location.
     Layout readers MUST consume the stored layout directly: defaults are
     materialized by producers or standalone annotation binding, never by
     consumers.

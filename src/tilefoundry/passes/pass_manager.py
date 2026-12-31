@@ -1,6 +1,6 @@
 """Run a linear pass pipeline with automatic dirty-function rechecks.
 
-Identity changes trigger HIR type inference or TIR verification with whole-
+Identity changes trigger HIR and TIR type inference with whole-
 function fallback. Active dump scopes receive before and after IR snapshots;
 disabled or absent scopes perform no I/O. See
 [passes §5](docs/spec/passes.md#5-passmanager).
@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Callable
 
-from tilefoundry import dispatch, dump, target, verifier
+from tilefoundry import dispatch, dump, target
 from tilefoundry.interfaces import typeinfer, valuation
 from tilefoundry.ir import core
 
@@ -74,7 +74,7 @@ class PassManager:
     def recheck(self, previous: set[int], curr: core.Module) -> None:
         """Post pass recheck.
 
-        Re-run typeinfer (HIR) / verify (TIR) on every function whose
+        Re-run type inference on every function whose
         object identity is absent from the pre-pass ``previous`` set, and on
         every function that reaches one of them by a call or a launch. Whole-
         function fallback per [passes §7](docs/spec/passes.md#7-implemented-passes).
@@ -84,18 +84,14 @@ class PassManager:
         for ctx in contexts:
             fn = ctx.function
             if id(fn) in previous and not any(
-                id(inner.function) in changed for inner in verifier.reached_contexts(ctx)
+                id(inner.function) in changed for inner in valuation.reached_contexts(ctx)
             ):
                 continue
-            if isinstance(fn, core.Function):
-                verifier.verify_function(fn)
-                typeinfer.inference_type(
-                    fn,
-                    typeinfer.TypeInferContext(module=ctx.module, function=ctx.function, target=ctx.target, topologies=ctx.topologies),
-                    ranges=True,
-                )
-            elif isinstance(fn, core.PrimFunction):
-                verifier.verify_prim_function(fn, ctx=ctx)
+            typeinfer.inference_type(
+                fn,
+                typeinfer.TypeInferContext(module=ctx.module, function=fn, target=ctx.target, topologies=ctx.topologies),
+                ranges=True,
+            )
 
     def check_requires(self) -> None:
         seen: set[str] = set()

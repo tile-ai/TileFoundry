@@ -4,7 +4,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 from tilefoundry import codegen
-from tilefoundry.ir import core, expr, types
+from tilefoundry.ir import core, expr, types, utils
 
 NAMED_BARRIERS = 15
 
@@ -13,10 +13,9 @@ NAMED_BARRIERS = 15
 class Context(codegen.EmitContext):
     """Write one CUDA kernel.
 
-    ``mesh_scopes`` holds open mesh scopes that emit a C++ object, innermost last.
-    Dynamic meshes emit no object and are omitted. ``barriers`` counts the named
-    barriers taken, and ``grid_barrier`` records whether the kernel uses a grid barrier.
-    ``includes`` holds the C++ files whose functions the kernel calls.
+    ``mesh_scopes`` holds open mesh scopes, innermost last. ``barriers`` counts
+    the named barriers taken, and ``grid_barrier`` records whether the kernel
+    uses a grid barrier. ``includes`` holds the C++ files the kernel calls.
     """
 
     dynamic_extents: dict[str, str] = field(default_factory=dict)
@@ -37,8 +36,8 @@ class Context(codegen.EmitContext):
                 dim = param.type.shape[axis]
                 self.dynamic_extents.setdefault(dim.name, codegen.extent_name(param, axis))
         for param in params:
-            for axis, stride in codegen.dynamic_strides(param, self.unit_ids).items():
-                self.dynamic_extents.setdefault(stride.name, codegen.stride_name(param, axis))
+            for mode, stride in utils.dynamic_strides(param.type).items():
+                self.dynamic_extents.setdefault(stride.name, codegen.stride_name(param, mode))
 
     def name_parameter(self, param: expr.Var) -> None:
         """Name the tensor the body reads through the pointer parameter."""

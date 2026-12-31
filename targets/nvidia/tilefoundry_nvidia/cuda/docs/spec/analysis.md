@@ -199,7 +199,8 @@ class PipelineMetadata(IRMetadata):
     with `W` the `architecture.max_threads_per_warp` of the target. The words
     are at `offset`, the entry's shared-memory peak rounded up to 8. Only the entry places shared memory, so every Function it
     reaches shares the offset. Words that end above the target's capacity
-    refuse nothing, as a peak above it refuses nothing. `errors` says
+    refuse nothing here, as a peak above it refuses nothing. Lowering refuses both
+    ([passes §7.3](./passes.md#73-insert_default_host_entry)). `errors` says
     so when the placed peak fits the capacity and the words do not. A peak
     already above capacity is the memory family's error. An unknown capacity
     adds none. `SyncPlanMetadata` is a structured record of the `sync` report

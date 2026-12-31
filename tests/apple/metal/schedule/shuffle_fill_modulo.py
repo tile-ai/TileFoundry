@@ -1,9 +1,9 @@
 # RUN: not as_script %s 2>&1 | filecheck %s --check-prefix=CASE0
 
-# CASE0: VerifyError:
+# CASE0: IRError:
 # CASE0: {{modulo <= width}}
 
-"""Quad groups of four lanes cannot shift runs of 8 lanes; verification refuses modulo > width."""
+"""Quad groups of four lanes cannot shift runs of 8 lanes; type inference refuses modulo > width."""
 from tilefoundry.dsl import *
 from tilefoundry_apple import metal
 

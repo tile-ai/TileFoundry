@@ -2,8 +2,7 @@
 # RUN: tilefoundry autodiff %s:RmsNorm %t.case53.py --wrt x,w
 # RUN: roundtrip %t.case53.py:RmsNormForward
 # RUN: roundtrip %t.case53.py:RmsNormBackward
-# RUN: as_script %t.case53.py:RmsNormForward %t.case53.py:RmsNormBackward > %t.printed
-# RUN: diff %t.case53.py %t.printed
+# RUN: roundtrip %t.case53.py:RmsNormForward %t.case53.py:RmsNormBackward
 
 """RMSNorm over the last axis, both the input and the weight trained."""
 

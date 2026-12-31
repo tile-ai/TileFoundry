@@ -1,5 +1,5 @@
 # RUN: tilefoundry schedule finalize %s:Program %t.case0.py
-# RUN: verify %t.case0.py
+# RUN: roundtrip %t.case0.py
 # RUN: filecheck %s --input-file %t.case0.py --check-prefix=CASE0_TIR
 # RUN: evaluate %s:Program %s:Reference
 

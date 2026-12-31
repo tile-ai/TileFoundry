@@ -1,30 +1,30 @@
-# RUN: not verify %s:DifferentOperandMeshes 2>&1 | filecheck %s --check-prefix=MESH
-# RUN: not verify %s:ReduceRefusesNonfloatDtype0 2>&1 | filecheck %s --check-prefix=REFUSED0
-# RUN: not verify %s:ReduceRefusesSwizzledSource0 2>&1 | filecheck %s --check-prefix=REFUSED1
-# RUN: not verify %s:WorkspaceHoldsSlotPerWarpFewerSlotsThanWarps0 2>&1 | filecheck %s --check-prefix=REFUSED2
-# RUN: not verify %s:WorkspaceHoldsSlotPerWarpNotRankOne0 2>&1 | filecheck %s --check-prefix=REFUSED3
-# RUN: not verify %s:WorkspaceHoldsSlotPerWarpOutsideSharedMemory0 2>&1 | filecheck %s --check-prefix=REFUSED4
-# RUN: not verify %s:WorkspaceHoldsSlotPerWarpSourceNotATensor0 2>&1 | filecheck %s --check-prefix=REFUSED5
-# RUN: verify %s:WorkspaceHoldsSlotPerWarpSplitAxis0WiderWorkspace0
-# RUN: verify %s:WorkspaceHoldsSlotPerWarpSplitAxis10
-# RUN: not verify %s:WorkspaceHoldsSlotPerWarpWorkspaceNotATensor0 2>&1 | filecheck %s --check-prefix=REFUSED8
+# RUN: not as_script %s:DifferentOperandMeshes 2>&1 | filecheck %s --check-prefix=MESH
+# RUN: not as_script %s:ReduceRefusesNonfloatDtype0 2>&1 | filecheck %s --check-prefix=REFUSED0
+# RUN: not as_script %s:ReduceRefusesSwizzledSource0 2>&1 | filecheck %s --check-prefix=REFUSED1
+# RUN: not as_script %s:WorkspaceHoldsSlotPerWarpFewerSlotsThanWarps0 2>&1 | filecheck %s --check-prefix=REFUSED2
+# RUN: not as_script %s:WorkspaceHoldsSlotPerWarpNotRankOne0 2>&1 | filecheck %s --check-prefix=REFUSED3
+# RUN: not as_script %s:WorkspaceHoldsSlotPerWarpOutsideSharedMemory0 2>&1 | filecheck %s --check-prefix=REFUSED4
+# RUN: not as_script %s:WorkspaceHoldsSlotPerWarpSourceNotATensor0 2>&1 | filecheck %s --check-prefix=REFUSED5
+# RUN: roundtrip %s:WorkspaceHoldsSlotPerWarpSplitAxis0WiderWorkspace0
+# RUN: roundtrip %s:WorkspaceHoldsSlotPerWarpSplitAxis10
+# RUN: not as_script %s:WorkspaceHoldsSlotPerWarpWorkspaceNotATensor0 2>&1 | filecheck %s --check-prefix=REFUSED8
 
-# MESH: {{^}}VerifyError: T.reduce
+# MESH: {{^}}IRError: Reduce: T.reduce
 # MESH: does not match *mesh_shape
 
-# REFUSED0: {{^}}VerifyError:
+# REFUSED0: {{^}}IRError:
 # REFUSED0: {{could not satisfy src_dtype in [{]f32, f16, bf16[}]}}
-# REFUSED1: {{^}}VerifyError:
+# REFUSED1: {{^}}IRError:
 # REFUSED1: {{does not match Layout\(\(\*_\,\), \(\*_\,\)\)}}
-# REFUSED2: {{^}}VerifyError:
+# REFUSED2: {{^}}IRError:
 # REFUSED2: {{workspace \(2,\) must be rank-1 with at least 4 slots}}
-# REFUSED3: {{^}}VerifyError:
+# REFUSED3: {{^}}IRError:
 # REFUSED3: {{workspace \(2, 2\) must be rank-1}}
-# REFUSED4: {{^}}VerifyError:
+# REFUSED4: {{^}}IRError:
 # REFUSED4: {{workspace: rmem does not match smem}}
-# REFUSED5: {{^}}VerifyError:
+# REFUSED5: {{^}}IRError:
 # REFUSED5: {{src: Tuple\[\(\)\] does not match Tensor\(dtype=src_dtype}}
-# REFUSED8: {{^}}VerifyError:
+# REFUSED8: {{^}}IRError:
 # REFUSED8: {{workspace: Tuple\[\(\)\] does not match Tensor\(storage=smem}}
 
 from __future__ import annotations

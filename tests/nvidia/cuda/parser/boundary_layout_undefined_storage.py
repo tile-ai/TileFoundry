@@ -24,5 +24,5 @@ class LayoutUndefinedStorageMismatch:
             return stage(actual)
 
 # RUN: not as_script %s 2>&1 | filecheck %s
-# CHECK: VerifyError: FunctionRef: hir Function call 'stage': arg 0 type mismatch — callee param 'x' expects TensorType(shape=(8, 8), dtype=FloatDType(name='bf16', bit_width=16, exponent_bits=8, mantissa_bits=7), layout=None, storage=<StorageKind.SMEM: 3>), got TensorType(shape=(8, 8), dtype=FloatDType(name='bf16', bit_width=16, exponent_bits=8, mantissa_bits=7), layout=Layout(shape=(8, 8), strides=(8, 1)), storage=<StorageKind.RMEM: 4>)
+# CHECK: IRError: FunctionRef: hir Function call 'stage': arg 0 type mismatch — callee param 'x' expects TensorType(shape=(8, 8), dtype=FloatDType(name='bf16', bit_width=16, exponent_bits=8, mantissa_bits=7), layout=None, storage=<StorageKind.SMEM: 3>), got TensorType(shape=(8, 8), dtype=FloatDType(name='bf16', bit_width=16, exponent_bits=8, mantissa_bits=7), layout=Layout(shape=(8, 8), strides=(8, 1)), storage=<StorageKind.RMEM: 4>)
 # CHECK: at {{.*}}/boundary_layout_undefined_storage.py:[[# @LINE - 4]]:20

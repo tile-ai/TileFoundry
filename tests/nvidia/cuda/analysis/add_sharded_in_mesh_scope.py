@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:WithScope
 # RUN: tilefoundry analyze %s:WithScope %t.json --memory --compute-cost --roofline --topology thread --json
 # RUN: json_facts %t.json | filecheck %s --match-full-lines
 

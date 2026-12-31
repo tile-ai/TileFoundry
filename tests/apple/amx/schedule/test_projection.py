@@ -2,11 +2,28 @@
 
 from pathlib import Path
 
+import pytest
+
 from tilefoundry import analysis, cli
 from tilefoundry.interfaces import schedule, typeinfer, valuation
-from tilefoundry.ir import core, expr, hir
+from tilefoundry.ir import core, expr, hir, types
 from tilefoundry.schedule import candidates
 from tilefoundry_apple.amx.ir import tir
+
+
+def test_indexed_matfp_refuses_missing_table() -> None:
+    op = tir.MatfpV1(index_mode=tir.IndexMode.X2)
+    rmem = expr.StorageKind.RMEM
+    operands = (
+        types.TensorType((16, 16), expr.DType.f32, types.Layout((16, 16), (64, 1)), rmem),
+        types.TensorType((16, 1), expr.DType.f32, types.Layout((16, 1), (1, 0)), rmem),
+        types.TensorType((4,), expr.DType.u8, types.Layout((4,), (1,)), rmem),
+    )
+
+    args = tuple(expr.Var(f"arg{index}", type=held) for index, held in enumerate(operands))
+    call = expr.Call(op, args, type=types.TupleType.Void)
+    with pytest.raises(expr.IRError, match="MATFP: this mode requires 4 logical operands"):
+        typeinfer.inference_type(call, typeinfer.TypeInferContext(mesh_scope=op.execution_mesh))
 
 
 def test_matmul_instruction_repeats():
@@ -26,10 +43,10 @@ def test_matmul_instruction_repeats():
                     if isinstance(node, expr.Call) and (expr.value_label(node) or "").split(":")[0] == label)
         ctx = contexts[id(call)]
         attrs, operands = schedule.candidate_operands(call, instruction)
-        matches = hir.schedule.match_instruction(instruction, attrs, operands, ctx.mesh_scope, ctx=ctx)
+        matches = hir.schedule.match_instruction(instruction, attrs, operands, ctx=ctx)
         assert matches
         for match in matches:
-            _, projection = schedule.check_call(match.op, operands, ctx.mesh_scope, ctx=ctx)
+            projection = typeinfer.project(match.op, operands, ctx.mesh_scope)
             assert projection.repeat == expected, (label, projection.repeat)
 
 

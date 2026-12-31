@@ -19,6 +19,8 @@ from .abi import SMEM_BASE_BYTES, check_parameter_names, topology_enumerator
 from .emitter import CudaEmitter
 from .launcher import CudaLauncherEmitter
 
+TEMPLATES = Path(__file__).parent / "templates"
+
 Geometry = tuple[tuple[int | None, ...], tuple[int | None, ...]]
 
 
@@ -40,7 +42,7 @@ def preamble(launches, topologies, grid_barrier_state, includes=()) -> str:
         )
     geometry = distinct.pop()
     return codegen.template.render(
-        Path(__file__).parent / "templates",
+        TEMPLATES,
         "cuda_preamble.cu.j2",
         smem_base_bytes=SMEM_BASE_BYTES,
         program_topology=topology_enumerator(topologies[0].name if topologies else "cta"),
@@ -107,11 +109,10 @@ class CudaLinkableFunction(codegen.LinkableFunction):
     @classmethod
     def create(cls, tgt, ctx, name, symbol, written) -> CudaLinkableFunction:
         fn = ctx.function
-        unit_ids = codegen.unit_id_params(ctx.topologies, tgt)
         for each in (fn, *fn.variants):
-            check_parameter_names(name, each.params, unit_ids)
+            check_parameter_names(name, each.params)
         kernel, launcher, declaration = (
-            emitter.write(fn, symbol=symbol, module=ctx.module, unit_ids=unit_ids)
+            emitter.write(fn, symbol=symbol, module=ctx.module)
             for emitter in (CudaEmitter(tgt), CudaLauncherEmitter(tgt), codegen.LauncherEmitter(tgt))
         )
         return cls(
@@ -119,7 +120,7 @@ class CudaLinkableFunction(codegen.LinkableFunction):
             declaration=declaration.source(),
             definition=f"{kernel.source()}\n{launcher.source()}",
             function=fn,
-            signature=codegen.callable_signature(f"{symbol}_launch", fn, unit_ids),
+            signature=codegen.callable_signature(f"{symbol}_launch", fn),
             topologies=ctx.topologies,
             grid_barrier=kernel.grid_barrier,
             includes=tuple(sorted(kernel.includes)),
@@ -129,26 +130,39 @@ class CudaLinkableFunction(codegen.LinkableFunction):
 @tilefoundry_target.bind(target.Target, codegen.LinkableModule)
 @dataclass(frozen=True, kw_only=True)
 class CudaLinkableModule(codegen.LinkableModule):
-    """A device translation unit and the nvcc architecture options that compile it."""
+    """A device translation unit and the nvcc architecture options that compile it.
+
+    ``load_unit_ids`` names the function that writes the unit id of the card into its
+    constant memory, or is None when its topologies do not hold ``gpu``.
+    """
 
     gpu_architecture: str
     gpu_code: tuple[str, ...]
+    load_unit_ids: str | None = None
 
     @classmethod
     def create(cls, tgt, root, functions) -> CudaLinkableModule:
         launches = {id(function.function): [] for function in functions}
-        for ctx in valuation.collect_functions(root).values():
+        collected = valuation.collect_functions(root)
+        for ctx in collected.values():
             for launch in tir.launch.launches(ctx.function):
                 launches.get(id(core.resolve(ctx.module, launch.args[0])[1]), []).append(launch)
+        load_unit_ids = None
+        load = ""
+        if any(topology.name == "gpu" for topology in functions[0].topologies):
+            path = next(ref.path for ref, ctx in collected.items() if ctx.function is functions[0].function)
+            load_unit_ids = f"{codegen.mangle(root, path)}_load_unit_ids"
+            load = codegen.template.render(TEMPLATES, "load_unit_ids.cu.j2", name=load_unit_ids)
         return cls(
             target="cuda",
             language="cu",
+            load_unit_ids=load_unit_ids,
             preamble=preamble(
                 {function.name: launches[id(function.function)] for function in functions},
                 functions[0].topologies,
                 any(function.grid_barrier for function in functions),
                 sorted({path for function in functions for path in function.includes}),
-            ),
+            ) + load,
             functions=functions,
             gpu_architecture=tgt.architecture.gpu_architecture,
             gpu_code=tgt.architecture.gpu_code,
@@ -161,6 +175,8 @@ class CudaLinkableModule(codegen.LinkableModule):
         index = sum(name.startswith("device_") for name in project.sources)
         source = f"device_{index}.cu"
         project.add_source(source, self.source)
+        if self.load_unit_ids is not None:
+            project.load_unit_ids.append(self.load_unit_ids)
         project.enable_language("CUDA")
         project.include(files(__package__).joinpath("include"), cutlass_include())
         project.append(

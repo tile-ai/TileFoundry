@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:Gather
 # RUN: tilefoundry schedule finalize %s:Gather %t.py
 # RUN: execute %t.py:Gather %s:Reference --writes out
 

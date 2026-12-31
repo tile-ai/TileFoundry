@@ -230,7 +230,7 @@ runtime = SimpleNamespace(
     TensorType=types.TensorType,
     TupleType=types.TupleType,
     TypeInferContext=typeinfer.TypeInferContext,
-    TypeInferVisitor=typeinfer.TypeInferVisitor,
+    inference_type=typeinfer.inference_type,
     induction_type=typeinfer.induction_type,
     loop_range=typeinfer.loop_range,
     bind_annotation=types.bind_annotation,
@@ -1016,11 +1016,6 @@ class ModuleBuildContext:
                 raise ValueError(
                     binding_error(role, getattr(function, "name", binding), self.owner_name)
                 )
-            expected = runtime.PrimFunction if context.dialect == "tir" else runtime.Function
-            if not isinstance(function, expected):
-                raise TypeError(
-                    f"root {binding!r} constructed {type(function).__name__}, expected {expected.__name__}"
-                )
             return
         base = context.base
         expected_base = runtime.PrimFunction if context.dialect == "tir" else runtime.Function
@@ -1382,7 +1377,7 @@ class AstMatch(Generic[T]):
         return attach_authored_metadata(value, self.node, context)
 
 
-class ParseError(expr.VerifyError):
+class ParseError(expr.IRError):
     """A grammar or context rule failure anchored to an authored AST node."""
 
     def __init__(
@@ -1653,20 +1648,6 @@ class StorageValueRule:
 
 
 @dataclass(frozen=True)
-class TensorLayoutStorageRule:
-    STATEMENT: ClassVar[str] = "A tensor type must contain compatible layout and storage values."
-
-    def apply(self, value, *, match, context):
-        if not isinstance(value, runtime.TensorType):
-            raise ParseError.from_node(match.node, context, "tensor did not construct TensorType")
-        if not isinstance(value.storage, runtime.StorageKind):
-            raise ParseError.from_node(match.node, context, "tensor storage is not StorageKind")
-        if value.layout is not None and not isinstance(value.layout, runtime.LayoutBase):
-            raise ParseError.from_node(match.node, context, "tensor layout is not LayoutBase")
-        return value
-
-
-@dataclass(frozen=True)
 class TensorPositionRule:
     STATEMENT: ClassVar[str] = "A tensor type's storage must be legal for its dialect and position."
 
@@ -1751,7 +1732,6 @@ __all__ = [
     "ShapeTupleRule",
     "StorageValueRule",
     "TYPE_INFER_CONTEXT",
-    "TensorLayoutStorageRule",
     "TensorPositionRule",
     "UNARY_OPERATORS",
     "attach_authored_metadata",
@@ -1799,7 +1779,7 @@ def infer_call(operation, args, context):
     if not isinstance(infer_context, runtime.TypeInferContext):
         infer_context = runtime.TypeInferContext()
     infer_context = infer_context.with_captures(context.values.get("loop_captures", ()))
-    inferred = runtime.TypeInferVisitor().visit(placeholder, infer_context)
+    inferred = runtime.inference_type(placeholder, infer_context, owns_body=True)
     return dataclasses.replace(placeholder, type=inferred)
 
 

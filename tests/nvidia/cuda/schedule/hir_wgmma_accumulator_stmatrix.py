@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:StoreP
 # RUN: tilefoundry analyze %s:StoreP %t.analysis1.json --memory --json
 # SCHEDULE_CANDIDATES-DAG: $.lines length = 1
 # RUN: tilefoundry schedule candidates %s:StoreP %t.schedule.candidates.json --json
@@ -10,7 +11,6 @@
 
 # RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=SCHEDULE --match-full-lines
 # RUN: tilefoundry schedule finalize %s:StoreP %t.lowered.py
-# RUN: verify %t.lowered.py
 # RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
 # RUN: not emit %t.lowered.py 2>&1 | filecheck %s --check-prefix=CODEGEN
 # CODEGEN: no codegen handler for StMatrix on cuda.Target

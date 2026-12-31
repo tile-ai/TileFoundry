@@ -1,8 +1,9 @@
+# RUN: roundtrip %s:NonConcatSplitPropagates
 # RUN: not as_script %s:FirstInputConcatSplitRejected 2>&1 | filecheck %s --check-prefix=ERROR0
 # RUN: tilefoundry analyze %s:NonConcatSplitPropagates | filecheck %s --check-prefix=TYPE1
 
 
-# ERROR0: {{^}}VerifyError: {{.*}}{{input 0.*concat axis 0.*Reshard before Concat}}
+# ERROR0: {{^}}IRError: {{.*}}{{input 0.*concat axis 0.*Reshard before Concat}}
 # TYPE1: result =
 # TYPE1: # Tensor[(8, 8), "f32", ShardLayout( layout=Layout((8, 4, 2), (8, 2, 1)), attrs=(S(1),), mesh=Mesh((Topology("gpu", 4),), layout=(4,), names=("g",)), )]{{$}}
 # TYPE1-NEXT: return result

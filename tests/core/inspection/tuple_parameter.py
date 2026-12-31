@@ -1,4 +1,4 @@
-# RUN: verify %s:TupleParameter
+# RUN: roundtrip %s:TupleParameter
 # RUN: roundtrip %s:TupleParameter | filecheck %s
 
 # CHECK-DAG: saved: Tuple[

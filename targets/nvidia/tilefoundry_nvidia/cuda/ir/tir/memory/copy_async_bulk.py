@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from tilefoundry.interfaces import access, typeinfer, verify
+from tilefoundry.interfaces import access, typeinfer
 from tilefoundry.ir import expr, pattern, types
 from tilefoundry_nvidia.cuda.ir.tir import sync
 
@@ -31,12 +31,8 @@ class CopyAsyncBulk(expr.Op):
 
 @typeinfer.register(CopyAsyncBulk)
 def _(call: "Call", ctx: "TypeInferContext") -> types.TupleType:
+    sync.check_shared_word(call, ctx, 2)
     return types.TupleType.Void
-
-
-@verify.register(CopyAsyncBulk)
-def verify_barrier(call, ctx) -> None:
-    sync.verify_word(call, ctx, 2)
 
 
 __all__ = ["CopyAsyncBulk"]

@@ -5,7 +5,7 @@ from types import MappingProxyType
 import isl
 
 from tilefoundry import utils
-from tilefoundry.interfaces import access, evaluator, schedule, typeinfer, verify
+from tilefoundry.interfaces import access, evaluator, schedule, typeinfer
 from tilefoundry.ir import expr, pattern, types
 from tilefoundry.ir.hir import tensor
 from tilefoundry_apple.ane.ir.tir import evaluation, layout
@@ -101,11 +101,6 @@ class Reduce(expr.Op):
     )
 
 
-@typeinfer.register(Reduce)
-def _(call, ctx) -> types.TupleType:
-    return types.TupleType.Void
-
-
 @access.register_relation(Reduce)
 def _(call, ctx):
     op = call.target
@@ -132,8 +127,8 @@ def reduced_shape(op, shape) -> tuple:
     )
 
 
-@verify.register(Reduce)
-def _(call, ctx) -> None:
+@typeinfer.register(Reduce)
+def _(call, ctx) -> types.TupleType:
     src, dst = (ctx.type_of(arg) for arg in call.args)
     op = call.target
     if dst.storage is not expr.StorageKind.SMEM and op.l2_views is None:
@@ -146,6 +141,7 @@ def _(call, ctx) -> None:
     expected = reduced_shape(op, src.shape)
     if tuple(dst.shape) != expected:
         ctx.error(call, f"dst shape {tuple(dst.shape)} differs from the reduced shape {expected}")
+    return types.TupleType.Void
 
 
 def exact(value, axes) -> bool:

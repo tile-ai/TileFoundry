@@ -1,4 +1,4 @@
-# RUN: as_script %s:TirTwoUnitSets | filecheck %s
+# RUN: roundtrip %s:TirTwoUnitSets | filecheck %s
 # RUN: roundtrip %s:TirTwoUnitSets | filecheck %s
 # CHECK: layout=ShardLayout(
 

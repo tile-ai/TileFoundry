@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:PartialSumQPasses
 # RUN: not as_script %s:MismatchedHeadDims 2>&1 | filecheck %s --check-prefix=ERROR0
 # RUN: not as_script %s:MismatchedRanks 2>&1 | filecheck %s --check-prefix=ERROR1
 # RUN: not as_script %s:OddHeadDim 2>&1 | filecheck %s --check-prefix=ERROR2
@@ -5,10 +6,10 @@
 # RUN: tilefoundry analyze %s:PartialSumQPasses | filecheck %s --check-prefix=TYPE4
 
 
-# ERROR0: {{^}}VerifyError: {{.*}}{{!= k head_dim}}
-# ERROR1: {{^}}VerifyError: {{.*}}{{q rank 3 != k rank 2}}
-# ERROR2: {{^}}VerifyError: {{.*}}{{head_dim 127 must be even}}
-# ERROR3: {{^}}VerifyError: {{.*}}{{RoPE}}
+# ERROR0: {{^}}IRError: {{.*}}{{!= k head_dim}}
+# ERROR1: {{^}}IRError: {{.*}}{{q rank 3 != k rank 2}}
+# ERROR2: {{^}}IRError: {{.*}}{{head_dim 127 must be even}}
+# ERROR3: {{^}}IRError: {{.*}}{{RoPE}}
 # TYPE4: result =
 # TYPE4: # Tuple[Tensor[(1, 32, 128), "bf16", ShardLayout( layout=Layout((1, 32, 128), (0, 128, 1)), attrs=(P("sum"),), mesh=Mesh((Topology("gpu", 4),), layout=(4,), names=("g",)), )], Tensor[(1, 4, 128), "bf16"]]{{$}}
 # TYPE4-NEXT: return result

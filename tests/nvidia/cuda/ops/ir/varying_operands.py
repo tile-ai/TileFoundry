@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:BinaryLiteralArithmeticIsBroadcast
 # RUN: tilefoundry analyze %s:BinaryLiteralArithmeticIsBroadcast | filecheck %s --check-prefix=TYPE0
 # RUN: tilefoundry analyze %s:BinaryLiteralScaleKeepsPartialSum | filecheck %s --check-prefix=TYPE1
 # RUN: not as_script %s:BinaryLiteralShiftRefusesPartialSum 2>&1 | filecheck %s --check-prefix=ERROR2
@@ -32,7 +33,7 @@
 # TYPE1: result =
 # TYPE1: # Tensor[(4,), "f32", ShardLayout( layout=Layout((4,), (1,)), attrs=(P("sum"),), mesh=Mesh((Topology("gpu", 2),), layout=(2,), names=("g",)), )]{{$}}
 # TYPE1-NEXT: return result
-# ERROR2: {{^}}VerifyError: {{.*}}{{ADD.*Partial\(reduction='sum'\) and Broadcast\(\)}}
+# ERROR2: {{^}}IRError: {{.*}}{{ADD.*Partial\(reduction='sum'\) and Broadcast\(\)}}
 # TYPE3: result =
 # TYPE3: # Tensor[(4,), "f32", ShardLayout( layout=Layout((2, 2), (2, 1)), attrs=(S(0),), mesh=Mesh((Topology("gpu", 2),), layout=(2,), names=("g",)), )]{{$}}
 # TYPE3-NEXT: return result
@@ -57,7 +58,7 @@
 # TYPE10: result =
 # TYPE10: # Tensor[(1, 3), "f32", ShardLayout( layout=Layout((1, 3), (0, 1)), attrs=(V(),), mesh=Mesh((Topology("thread", 4),), layout=(4,), names=("t",)), ), "smem"]{{$}}
 # TYPE10-NEXT: return result
-# ERROR11: {{^}}VerifyError: {{.*}}{{Partial result cannot combine with a Varying operand}}
+# ERROR11: {{^}}IRError: {{.*}}{{Partial result cannot combine with a Varying operand}}
 # TYPE12: result =
 # TYPE12: # Tensor[(3, 4), "f32"]{{$}}
 # TYPE12-NEXT: return result

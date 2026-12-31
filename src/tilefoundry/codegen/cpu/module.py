@@ -6,7 +6,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from tilefoundry import target as tilefoundry_target
-from tilefoundry.codegen import linkable_function, linkable_module, signature, template
+from tilefoundry.codegen import emitter, linkable_function, linkable_module, signature, template
+from tilefoundry.ir import utils
 from tilefoundry.target import cpu
 
 from .emitter import HostEmitter
@@ -26,10 +27,11 @@ class HostLinkableFunction(linkable_function.LinkableFunction):
     def create(cls, target, ctx, name, symbol, written) -> HostLinkableFunction:
         fn = ctx.function
         emitted = HostEmitter(target).write(fn, symbol=symbol, module=ctx.module, written=written)
-        params = ", ".join((
-            *(f"long long {unit_id.name}" for unit_id in emitted.unit_ids),
-            *(f"tvm::ffi::Tensor {param.name}" for param in fn.params),
-        ))
+        declared = []
+        for param in fn.params:
+            declared.append(f"tvm::ffi::Tensor {param.name}")
+            declared.extend(f"int64_t {emitter.stride_name(param, mode)}" for mode in utils.dynamic_strides(param.type))
+        params = ", ".join(declared)
         definition = template.render(
             TEMPLATES,
             "cpu_entry.cpp.j2",
@@ -43,7 +45,7 @@ class HostLinkableFunction(linkable_function.LinkableFunction):
             declaration=f"void {symbol}({params});",
             definition=definition,
             function=fn,
-            signature=signature.callable_signature(symbol, fn, emitted.unit_ids),
+            signature=signature.callable_signature(symbol, fn),
             exported=True,
             includes=tuple(sorted(emitted.includes)),
             launchers=tuple(launcher.declaration.rstrip("\n") for launcher in emitted.launchers),
@@ -63,7 +65,9 @@ class HostLinkableModule(linkable_module.LinkableModule):
         return cls("cpu", "cpp", preamble, functions)
 
     def link(self, project) -> None:
-        project.add_source("host.cpp", self.source)
+        """Add the source and one function that calls the load functions of the device sources."""
+        load = template.render(TEMPLATES, "load_unit_ids.cpp.j2", functions=project.load_unit_ids)
+        project.add_source("host.cpp", self.source + load)
 
 
 __all__ = ["HostLinkableFunction", "HostLinkableModule"]

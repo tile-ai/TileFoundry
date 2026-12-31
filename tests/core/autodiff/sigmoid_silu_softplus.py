@@ -2,8 +2,7 @@
 # RUN: tilefoundry autodiff %s:Activations %t.case57.py --wrt x
 # RUN: roundtrip %t.case57.py:ActivationsForward
 # RUN: roundtrip %t.case57.py:ActivationsBackward
-# RUN: as_script %t.case57.py:ActivationsForward %t.case57.py:ActivationsBackward > %t.printed
-# RUN: diff %t.case57.py %t.printed
+# RUN: roundtrip %t.case57.py:ActivationsForward %t.case57.py:ActivationsBackward
 
 """Sigmoid, Silu and Softplus of one input."""
 

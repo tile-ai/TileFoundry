@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:_LoopOnly
 # RUN: not tilefoundry analyze %s:_LoopOnly 2>&1 | filecheck %s --check-prefix=UNBOUND
 # RUN: tilefoundry analyze %s:_LoopOnly --dim loop_ctx=8 | filecheck %s --check-prefix=SHORT
 # RUN: tilefoundry analyze %s:_LoopOnly --dim loop_ctx=512 | filecheck %s --check-prefix=LONG

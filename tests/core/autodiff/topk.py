@@ -2,8 +2,7 @@
 # RUN: tilefoundry autodiff %s:Topk %t.case61.py --wrt x
 # RUN: roundtrip %t.case61.py:TopkForward
 # RUN: roundtrip %t.case61.py:TopkBackward
-# RUN: as_script %t.case61.py:TopkForward %t.case61.py:TopkBackward > %t.printed
-# RUN: diff %t.case61.py %t.printed
+# RUN: roundtrip %t.case61.py:TopkForward %t.case61.py:TopkBackward
 
 # CASE61: saved keys = ["topk[1]", "values"]
 # CASE61: saved["topk[1]"].shape length = 2

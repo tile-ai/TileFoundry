@@ -1,5 +1,5 @@
 # RUN: tilefoundry schedule finalize %s %t.lowered.py
-# RUN: verify %t.lowered.py
+# RUN: roundtrip %t.lowered.py
 
 from tilefoundry.dsl import *
 from tilefoundry_nvidia import cuda

@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:CausalOverflow
 # RUN: tilefoundry analyze %s:CausalOverflow %t.json --memory --json
 # RUN: json_facts %t.json | filecheck %s --match-full-lines
 # CHECK: $.functions[0].function_records.memory.advisories length = 1

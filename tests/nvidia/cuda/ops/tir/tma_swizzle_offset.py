@@ -1,6 +1,6 @@
-# RUN: verify %s:Aligned
+# RUN: roundtrip %s:Aligned
 # RUN: not as_script %s:Unaligned 2>&1 | filecheck %s
-# CHECK: {{^}}VerifyError: ScheduleOp: T.copy_async_tensor {{.*}} swizzle=SW64, swizzle_base=3, offset=32,
+# CHECK: {{^}}IRError: ScheduleOp: T.copy_async_tensor {{.*}} swizzle=SW64, swizzle_base=3, offset=32,
 # CHECK-NEXT: dst: could not satisfy swizzle in {TmaSwizzle.NONE} | (offset * (Bits('dtype1') // 8) % 128 == 0)
 
 """The offset in a SW64 shared-memory layout is measured in elements."""

@@ -21,5 +21,5 @@ class CoarseRmem:
                 return tf.add(x, x)
 
 # RUN: not as_script %s 2>&1 | filecheck %s
-# CHECK: VerifyError: Binary: input 0 is laid out more coarsely and kept in rmem, which does not reach the units this runs on; reshard it to smem or gmem first
+# CHECK: IRError: Binary: input 0 is laid out more coarsely and kept in rmem, which does not reach the units this runs on; reshard it to smem or gmem first
 # CHECK: at {{.*}}/coarse_rmem.py:[[# @LINE - 4]]:24

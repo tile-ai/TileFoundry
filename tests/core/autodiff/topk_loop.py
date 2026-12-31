@@ -2,8 +2,7 @@
 # RUN: tilefoundry autodiff %s:TopkLoop %t.case64.py --wrt x,w
 # RUN: roundtrip %t.case64.py:TopkLoopForward
 # RUN: roundtrip %t.case64.py:TopkLoopBackward
-# RUN: as_script %t.case64.py:TopkLoopForward %t.case64.py:TopkLoopBackward > %t.printed
-# RUN: diff %t.case64.py %t.printed
+# RUN: roundtrip %t.case64.py:TopkLoopForward %t.case64.py:TopkLoopBackward
 
 # CASE64: loops = 1
 # CASE64: saved keys = ["pair[1]"]

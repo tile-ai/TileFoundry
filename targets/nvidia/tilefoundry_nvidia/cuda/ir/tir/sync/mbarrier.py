@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from tilefoundry.interfaces import access, typeinfer, verify
+from tilefoundry.interfaces import access, typeinfer
 from tilefoundry.ir import expr, pattern, types, utils
 
 __all__ = [
@@ -15,7 +15,7 @@ __all__ = [
     "MBarrierWaitParity",
     "MBarrierInvalidate",
     "mbarrier_words",
-    "verify_word",
+    "check_shared_word",
 ]
 
 MBARRIER_DTYPE = expr.DType.i64
@@ -43,11 +43,6 @@ class MBarrierInit(expr.Op):
     )
 
 
-@typeinfer.register(MBarrierInit)
-def _(call: "Call", ctx: "TypeInferContext") -> types.TupleType:
-    return types.TupleType.Void
-
-
 @expr.register_op(dialect="T", category="sync", name="mbarrier_arrive_expect_tx")
 class MBarrierArriveExpectTx(expr.Op):
     """Arrive on ``barrier`` and declare ``tx_bytes`` of asynchronous data."""
@@ -67,11 +62,6 @@ class MBarrierArriveExpectTx(expr.Op):
     )
 
 
-@typeinfer.register(MBarrierArriveExpectTx)
-def _(call: "Call", ctx: "TypeInferContext") -> types.TupleType:
-    return types.TupleType.Void
-
-
 @expr.register_op(dialect="T", category="sync", name="mbarrier_wait_parity")
 class MBarrierWaitParity(expr.Op):
     """Block until ``barrier``'s phase parity reaches ``phase``."""
@@ -86,18 +76,13 @@ class MBarrierWaitParity(expr.Op):
 
 
 @typeinfer.register(MBarrierWaitParity)
-def _(call: "Call", ctx: "TypeInferContext") -> types.TupleType:
-    return types.TupleType.Void
-
-
-@verify.register(MBarrierWaitParity)
-def verify_parity(call, ctx) -> None:
+def _(call, ctx) -> types.TupleType:
     """Admit the constant 0 or 1, or a bool: PTX defines no other parity.
 
     A value computed at run time reaches the check only by its type, so an
     integer one is refused rather than trusted to stay 0 or 1.
     """
-    verify_word(call, ctx)
+    check_shared_word(call, ctx)
     phase = call.args[1]
     if isinstance(phase, expr.Constant):
         if not (isinstance(phase.value, int) and phase.value in (0, 1)):
@@ -108,6 +93,7 @@ def verify_parity(call, ctx) -> None:
             "MBarrierWaitParity phase computed at run time must be a bool, "
             "such as a comparison k == 1, so it can only be 0 or 1",
         )
+    return types.TupleType.Void
 
 
 @expr.register_op(dialect="T", category="sync", name="mbarrier_invalidate")
@@ -121,15 +107,7 @@ class MBarrierInvalidate(expr.Op):
     )
 
 
-@typeinfer.register(MBarrierInvalidate)
-def _(call: "Call", ctx: "TypeInferContext") -> types.TupleType:
-    return types.TupleType.Void
-
-
-@verify.register(MBarrierInit)
-@verify.register(MBarrierArriveExpectTx)
-@verify.register(MBarrierInvalidate)
-def verify_word(call, ctx, index=0) -> None:
+def check_shared_word(call, ctx, index=0) -> None:
     """Require the physical layout of the barrier to share one word across the mesh."""
     layout = ctx.type_of(call.args[index]).layout
     if not isinstance(layout, types.ShardLayout):
@@ -140,6 +118,14 @@ def verify_word(call, ctx, index=0) -> None:
     ):
         where = f" in {ctx.function.name!r}" if ctx.function is not None else ""
         ctx.error(call, f"barrier{where}: an mbarrier is one word every unit of the mesh shares")
+
+
+@typeinfer.register(MBarrierInit)
+@typeinfer.register(MBarrierArriveExpectTx)
+@typeinfer.register(MBarrierInvalidate)
+def _(call, ctx) -> types.TupleType:
+    check_shared_word(call, ctx)
+    return types.TupleType.Void
 
 
 def barrier_access(call, ctx):

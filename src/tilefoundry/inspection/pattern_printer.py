@@ -7,7 +7,7 @@ from enum import Enum
 from types import MappingProxyType
 
 from tilefoundry import services
-from tilefoundry.ir import clause, expr, pattern, types
+from tilefoundry.ir import clause, dim, expr, pattern, types
 
 from .printer_base import PythonPrinter
 
@@ -38,6 +38,13 @@ def with_predicates(written: str, rules: tuple[str, ...]) -> str:
 def written_tuple(items: tuple[str, ...]) -> str:
     written = ", ".join(items)
     return f"({written},)" if len(items) == 1 else f"({written})"
+
+
+class PatternSubjectPrinter(PythonPrinter):
+    """Render a refused value without its enclosing function's print context."""
+
+    def visit_program_call(self, value, ctx=None) -> str:
+        return expr.binding_name(value) or repr(value)
 
 
 class PatternPrinter:
@@ -101,7 +108,9 @@ class PatternPrinter:
             for name, value in path:
                 written = (
                     self.subject_value(value)
-                    if isinstance(value, float) else getattr(value, "name", str(value))
+                    if isinstance(value, float) or expr.is_dim_op_call(value)
+                    or (isinstance(value, expr.Call) and isinstance(value.target, dim.MeshCoord))
+                    else getattr(value, "name", str(value))
                 )
                 values = merged.setdefault(name, [])
                 if written not in values:
@@ -127,7 +136,7 @@ class PatternPrinter:
     def subject_value(self, value) -> str:
         if isinstance(value, (expr.DType, expr.StorageKind)):
             return self.written_value(value)
-        return PythonPrinter().print(value)
+        return PatternSubjectPrinter().print(value)
 
     def refused_Pattern(self, node, subject) -> str:
         return f"{self.subject_value(subject)} does not match {self.written(node)}"

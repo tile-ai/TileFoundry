@@ -13,7 +13,7 @@ import isl
 from tilefoundry import target, utils
 from tilefoundry.interfaces import access as interfaces_access
 from tilefoundry.interfaces import cost as interfaces_cost
-from tilefoundry.interfaces import schedule
+from tilefoundry.interfaces import typeinfer
 from tilefoundry.ir import expr, pattern, types
 
 emulator = utils.LazyModule("tilefoundry_apple.amx.emulator")
@@ -306,53 +306,6 @@ def validate(op):
         raise ValueError("X/Y destination register must be0..7")
 
 
-def check_types(op, type_list):
-    matcher = pattern.Matcher(op.bindings)
-    params = schedule.call_params(op, len(type_list))
-    if hasattr(op, "index_mode"):
-        expected = (
-            1
-            if op.mnemonic in ("MATINT", "VECINT") and op.alu == IntALU.SHIFT
-            else 3 + int(op.index_mode != IndexMode.NONE)
-        )
-        if len(type_list) != expected:
-            raise TypeError(f"{op.mnemonic}: this mode requires {expected} logical operands")
-    for param, t in zip(params, type_list):
-        if not matcher.match(param.pattern, t):
-            raise TypeError(f"{op.mnemonic}.{param.name}: invalid logical fragment {t!r}")
-    if matcher.solve() is not True:
-        raise TypeError("AMX fragment constraints cannot be solved")
-    return types.TupleType.Void
-
-
-def bound_value(value, bindings):
-    if isinstance(value, pattern.Switch):
-        return bound_value(dict(value.branches)[bindings[value.param]], bindings)
-    if isinstance(value, (expr.DType, expr.StorageKind)):
-        return value
-    return pattern.fixed_value(value, bindings)
-
-
-def operand_types(op):
-    out = []
-    for p in expr.collect_param_defs(type(op)):
-        if p.kind != "input":
-            continue
-        declared = pattern.selected(p.pattern, op.bindings)
-        if declared is None and p.optional:
-            continue
-        shape = pattern.fixed_value(declared.shape, op.bindings)
-        dtype = bound_value(declared.dtype, op.bindings)
-        storage = bound_value(declared.storage, op.bindings)
-        lp = pattern.selected(declared.layout, op.bindings)
-        layout = types.Layout(
-            pattern.fixed_value(lp.shape, op.bindings), pattern.fixed_value(lp.strides, op.bindings)
-        )
-        out.append(types.TensorType(shape, dtype, layout, storage))
-    check_types(op, tuple(out))
-    return tuple(out)
-
-
 def layout_offsets(t):
     """The byte address of each element of *t*, in row-major order of its logical shape."""
     layout = t.layout
@@ -369,7 +322,16 @@ def encode(op):
 
 
 def infer(call, ctx):
-    return check_types(call.target, tuple(ctx.type_of(a) for a in call.args))
+    op = call.target
+    if hasattr(op, "index_mode"):
+        expected = (
+            1
+            if op.mnemonic in ("MATINT", "VECINT") and op.alu == IntALU.SHIFT
+            else 3 + int(op.index_mode != IndexMode.NONE)
+        )
+        if len(call.args) != expected:
+            ctx.error(call, f"{op.mnemonic}: this mode requires {expected} logical operands")
+    return types.TupleType.Void
 
 
 def operand_addresses(op, type_list):
@@ -379,7 +341,7 @@ def operand_addresses(op, type_list):
     index = getattr(op, "index_mode", IndexMode.NONE)
     repeat = int(getattr(op, "repeat", Repeat.ONE))
     step = 64 // repeat
-    for param, t in zip(schedule.call_params(op, len(type_list)), type_list):
+    for param, t in zip(typeinfer.call_params(op, len(type_list)), type_list):
         role = param.name
         bank = op.register_roles[role]
         if bank == "indexed_bank":
@@ -666,7 +628,6 @@ def cost(call, ctx):
     op = call.target
     n = op.mnemonic
     type_list = tuple(ctx.type_of(arg) for arg in call.args)
-    check_types(op, type_list)
     if n.startswith(("LD", "ST")):
         count = int(op.count) * 64
         return interfaces_cost.Cost({}, (interfaces_cost.TrafficBytes(read=count), interfaces_cost.TrafficBytes(write=count), interfaces_cost.TrafficBytes()))
@@ -725,8 +686,6 @@ __all__ = [
     "TYPES",
     "TransferCount",
     "access",
-    "bound_value",
-    "check_types",
     "cost",
     "covered_relation",
     "emulator",
@@ -736,6 +695,5 @@ __all__ = [
     "instruction_versions",
     "layout_offsets",
     "operand_addresses",
-    "operand_types",
     "validate",
 ]

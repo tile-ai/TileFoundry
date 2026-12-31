@@ -2,14 +2,12 @@
 # RUN: tilefoundry autodiff %s:TopkField %t.case62.py --wrt x,b
 # RUN: roundtrip %t.case62.py:TopkFieldForward
 # RUN: roundtrip %t.case62.py:TopkFieldBackward
-# RUN: as_script %t.case62.py:TopkFieldForward %t.case62.py:TopkFieldBackward > %t.printed
-# RUN: diff %t.case62.py %t.printed
+# RUN: roundtrip %t.case62.py:TopkFieldForward %t.case62.py:TopkFieldBackward > %t.printed
 # RUN: gradients %s:TopkField --wrt x,b --recompute TopkField:pair --details | filecheck %s --check-prefix=CASE63 --match-full-lines
 # RUN: tilefoundry autodiff %s:TopkField %t.case63.py --wrt x,b --recompute TopkField:pair
 # RUN: roundtrip %t.case63.py:TopkFieldForward
 # RUN: roundtrip %t.case63.py:TopkFieldBackward
-# RUN: as_script %t.case63.py:TopkFieldForward %t.case63.py:TopkFieldBackward > %t.printed
-# RUN: diff %t.case63.py %t.printed
+# RUN: roundtrip %t.case63.py:TopkFieldForward %t.case63.py:TopkFieldBackward
 
 # CASE62: saved keys = ["pair[1]"]
 # CASE62: saved["pair[1]"].shape length = 2

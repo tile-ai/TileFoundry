@@ -1,4 +1,5 @@
 # REQUIRES: sm89
+# RUN: roundtrip %s:FourWarps
 # RUN: execute %s:FourWarps %s:ReferenceFourWarps
 # RUN: tilefoundry schedule finalize %s:FourWarps %t.finalized1.py
 # RUN: filecheck %s --check-prefix=SYNC1 --strict-whitespace --match-full-lines --input-file %t.finalized1.py

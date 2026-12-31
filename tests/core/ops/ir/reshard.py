@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:SameStorageDynamicBareAxisSharedEngine
 # RUN: tilefoundry analyze %s:SameStorageDynamicBareAxisSharedEngine --dim seq_len=3 | filecheck %s --check-prefix=TYPE2
 
 # TYPE2: result =
@@ -12,11 +13,11 @@
 # RUN: tilefoundry analyze %s:UnmaterializedToHighSugarMaterializesShared | filecheck %s --check-prefix=TYPE4
 
 
-# ERROR0: {{^}}VerifyError: {{.*}}{{unmaterialized}}
+# ERROR0: {{^}}IRError: {{.*}}{{unmaterialized}}
 # TYPE1: result =
 # TYPE1: # Tensor[(4, 64), "f32", ShardLayout( layout=Layout((4, 64), (64, 1)), attrs=(S(0),), mesh=Mesh((Topology("thread", 4),), layout=(4,), names=("w",)), )]{{$}}
 # TYPE1-NEXT: return result
-# ERROR3: {{^}}VerifyError: {{.*}}{{storage change requires}}
+# ERROR3: {{^}}IRError: {{.*}}{{storage change requires}}
 # TYPE4: result =
 # TYPE4: # Tensor[(4, 64), "f32", ShardLayout( layout=Layout((4, 64), (64, 1)), attrs=(S(0),), mesh=Mesh((Topology("thread", 4),), layout=(4,), names=("w",)), )]{{$}}
 # TYPE4-NEXT: return result

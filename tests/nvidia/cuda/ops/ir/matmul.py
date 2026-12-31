@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:CudaFp8RegisterLhsReadsLikeRs
 # RUN: tilefoundry analyze %s:CudaFp8RegisterLhsReadsLikeRs | filecheck %s --check-prefix=TYPE0
 # RUN: tilefoundry analyze %s:CudaFp8RegistersReadThroughTheSm89Atom | filecheck %s --check-prefix=TYPE1
 # RUN: tilefoundry analyze %s:CudaLogicalOperandsKeepTheNeutralRule | filecheck %s --check-prefix=TYPE2
@@ -20,7 +21,7 @@
 # TYPE3: result =
 # TYPE3: # Tensor[(64, 32), "f32", "rmem"]{{$}}
 # TYPE3-NEXT: return result
-# ERROR4: {{^}}VerifyError: {{.*}}{{no nvidia.h200_sxm MMA reads lhs f32 smem and rhs f32 smem into f32}}
+# ERROR4: {{^}}IRError: {{.*}}{{no nvidia.h200_sxm MMA reads lhs f32 smem and rhs f32 smem into f32}}
 # TYPE5: result =
 # TYPE5: # Tensor[(4, 6), "f32"]{{$}}
 # TYPE5-NEXT: return result

@@ -35,6 +35,7 @@ class SiblingRegionChain:
                     acc = acc + rhs
                 return acc
 
+# RUN: roundtrip %s:SiblingRegionChain
 # RUN: as_script %s:SiblingRegionChain
 # RUN: tilefoundry analyze %s:SiblingRegionChain %t.analysis1.json --compute-cost --memory --roofline --performance --json
 # RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=ANALYSIS --match-full-lines

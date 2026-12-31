@@ -1,4 +1,5 @@
 # REQUIRES: sm89
+# RUN: roundtrip %s:OneSlice
 # RUN: execute %s:OneSlice %s:ReferenceOneSlice
 # RUN: tilefoundry schedule finalize %s:OneSlice %t.finalized1.py
 # RUN: filecheck %s --check-prefix=SYNC3 --strict-whitespace --match-full-lines --input-file %t.finalized1.py

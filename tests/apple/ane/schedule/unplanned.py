@@ -1,39 +1,30 @@
 # RUN: not tilefoundry schedule finalize %s:Copied %t.case0.py 2>&1 | filecheck %s --check-prefix=CASE0
 # RUN: tilefoundry schedule finalize %s:LaneOverflow %t.case1.py
-# RUN: as_script %t.case1.py > %t.case1.printed.py
-# RUN: diff %t.case1.py %t.case1.printed.py
+# RUN: roundtrip %t.case1.py
 # RUN: not emit %t.case1.py 2>&1 | filecheck %s --check-prefix=CASE1_REFUSED
 # RUN: tilefoundry schedule finalize %s:PassesUnbiased %t.case2.py
-# RUN: as_script %t.case2.py > %t.case2.printed.py
-# RUN: diff %t.case2.py %t.case2.printed.py
+# RUN: roundtrip %t.case2.py
 # RUN: not emit %t.case2.py 2>&1 | filecheck %s --check-prefix=CASE2_REFUSED
 # RUN: tilefoundry schedule finalize %s:StoreLoaded %t.case3.py
-# RUN: as_script %t.case3.py > %t.case3.printed.py
-# RUN: diff %t.case3.py %t.case3.printed.py
+# RUN: roundtrip %t.case3.py
 # RUN: not emit %t.case3.py 2>&1 | filecheck %s --check-prefix=CASE3_REFUSED
 # RUN: tilefoundry schedule finalize %s:StoreRead %t.case4.py
-# RUN: as_script %t.case4.py > %t.case4.printed.py
-# RUN: diff %t.case4.py %t.case4.printed.py
+# RUN: roundtrip %t.case4.py
 # RUN: not emit %t.case4.py 2>&1 | filecheck %s --check-prefix=CASE4_REFUSED
 # RUN: tilefoundry schedule finalize %s:StoredTwice %t.case5.py
-# RUN: as_script %t.case5.py > %t.case5.printed.py
-# RUN: diff %t.case5.py %t.case5.printed.py
+# RUN: roundtrip %t.case5.py
 # RUN: not emit %t.case5.py 2>&1 | filecheck %s --check-prefix=CASE5_REFUSED
 # RUN: tilefoundry schedule finalize %s:Unstored %t.case6.py
-# RUN: as_script %t.case6.py > %t.case6.printed.py
-# RUN: diff %t.case6.py %t.case6.printed.py
+# RUN: roundtrip %t.case6.py
 # RUN: not emit %t.case6.py 2>&1 | filecheck %s --check-prefix=CASE6_REFUSED
 # RUN: tilefoundry schedule finalize %s:WindowOfRows %t.case7.py
-# RUN: as_script %t.case7.py > %t.case7.printed.py
-# RUN: diff %t.case7.py %t.case7.printed.py
+# RUN: roundtrip %t.case7.py
 # RUN: not emit %t.case7.py 2>&1 | filecheck %s --check-prefix=CASE7_REFUSED
 # RUN: tilefoundry schedule finalize %s:WindowStored %t.case8.py
-# RUN: as_script %t.case8.py > %t.case8.printed.py
-# RUN: diff %t.case8.py %t.case8.printed.py
+# RUN: roundtrip %t.case8.py
 # RUN: not emit %t.case8.py 2>&1 | filecheck %s --check-prefix=CASE8_REFUSED
 # RUN: tilefoundry schedule finalize %s:WindowUnwritten %t.case9.py
-# RUN: as_script %t.case9.py > %t.case9.printed.py
-# RUN: diff %t.case9.py %t.case9.printed.py
+# RUN: roundtrip %t.case9.py
 # RUN: not emit %t.case9.py 2>&1 | filecheck %s --check-prefix=CASE9_REFUSED
 
 # CASE0: needs a copy; store the update into the window instead

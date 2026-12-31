@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:TestSplitOffDimKeepsTheDestinationLayoutIndexadd0
 # RUN: evaluate %s:TestSplitOffDimKeepsTheDestinationLayoutIndexadd0 %s:IndexAddColumnsReference
 # RUN: evaluate %s:TestSplitOffDimKeepsTheDestinationLayoutIndexcopy0 %s:IndexCopyColumnsReference
 # RUN: tilefoundry analyze %s:TestAPlainTableTakesBroadcastRowsIndexadd0 | filecheck %s --check-prefix=API0
@@ -19,14 +20,14 @@
 # API1: result =
 # API1: # Tensor[(5, 6), "f32"]{{$}}
 # API1-NEXT: return result
-# API2: {{^}}VerifyError: {{IndexAdd: dst is Split on dim 0}}
-# API3: {{^}}VerifyError: {{IndexCopy: dst is Split on dim 0}}
-# API4: {{^}}VerifyError: {{IndexAdd: index is Split on dim 0}}
-# API5: {{^}}VerifyError: {{IndexCopy: index is Split on dim 0}}
-# API6: {{^}}VerifyError: {{IndexAdd: src is Split on dim 0}}
-# API7: {{^}}VerifyError: {{IndexCopy: src is Split on dim 0}}
-# API8: {{^}}VerifyError: {{IndexAdd: src must be split on the axes dst is}}
-# API9: {{^}}VerifyError: {{IndexCopy: src must be split on the axes dst is}}
+# API2: {{^}}IRError: {{IndexAdd: dst is Split on dim 0}}
+# API3: {{^}}IRError: {{IndexCopy: dst is Split on dim 0}}
+# API4: {{^}}IRError: {{IndexAdd: index is Split on dim 0}}
+# API5: {{^}}IRError: {{IndexCopy: index is Split on dim 0}}
+# API6: {{^}}IRError: {{IndexAdd: src is Split on dim 0}}
+# API7: {{^}}IRError: {{IndexCopy: src is Split on dim 0}}
+# API8: {{^}}IRError: {{IndexAdd: src must be split on the axes dst is}}
+# API9: {{^}}IRError: {{IndexCopy: src must be split on the axes dst is}}
 # API10: result =
 # API10: # Tensor[(5, 6), "f32", ShardLayout( layout=Layout((5, 2, 3), (6, 3, 1)), attrs=(S(1),), mesh=Mesh((Topology("gpu", 2),), layout=(2,), names=("shard",)), )]{{$}}
 # API10-NEXT: return result

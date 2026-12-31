@@ -320,7 +320,7 @@ class ShuffleFill(Op):
 ```
 
 - constraints:
-  - `kind` MUST be UP or DOWN. `modulo` MUST be in `{2, 4, 8, 16, 32}` and MUST NOT exceed `W`. Verification checks both.
+  - `kind` MUST be UP or DOWN. `modulo` MUST be in `{2, 4, 8, 16, 32}` and MUST NOT exceed `W`. The type rule checks both.
   - Let `p` be the position of a lane in its sub-vector, and `q = p - delta` for UP or `p + delta` for DOWN.
     The lane reads `src` at `q` when `0 <= q < modulo`, and `fill` at `q mod modulo` otherwise, both in its sub-vector.
   - MSL does not define the result for `delta > modulo`. The evaluator raises `EvalError`.
@@ -395,5 +395,5 @@ The table is a correspondence. No code emits these functions.
   - Lowering from HIR inserts no barrier. Metal has no sync analysis.
   - A HIR program that stores to threadgroup memory and then reads it back is therefore not synchronized. This is a known limit.
   - Metal has no barrier for any other unit set. Examples are a lane subset under 32 and a range of several groups that is not the whole mesh.
-  - The core rule requires the target verifier to reject such a unit set ([tir §1.5](../../../../../../docs/spec/tir.md#15-sync)).
+  - The core rule requires the target type rule to reject such a unit set ([tir §1.5](../../../../../../docs/spec/tir.md#15-sync)).
     Metal does not meet this rule. It accepts these unit sets and does not reject them.

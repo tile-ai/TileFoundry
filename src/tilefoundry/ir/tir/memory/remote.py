@@ -23,6 +23,8 @@ class Remote(expr.Op):
     The result has no mode for a named axis and stays distributed on the other axes.
     """
 
+    result_rule = "view"
+
     source = expr.ParamDef(kind="input", pattern=pattern.is_ranked_tensor())
     coords = expr.ParamDef(kind="input")
     axes = expr.ParamDef(kind="attribute", annotation=tuple)

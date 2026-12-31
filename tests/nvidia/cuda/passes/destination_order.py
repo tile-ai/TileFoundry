@@ -1,4 +1,5 @@
 # REQUIRES: sm89
+# RUN: roundtrip %s:Sm89Sibling
 # RUN: execute %s:Sm89Sibling
 # RUN: execute %s:Sm89KeptAcross
 # RUN: tilefoundry schedule finalize %s:MaybeTrip %t.MaybeTrip.py

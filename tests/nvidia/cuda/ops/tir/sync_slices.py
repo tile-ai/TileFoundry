@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:SyncSlices
 # RUN: execute %s:SyncSlices %s:Reference --writes o0,o1
 
 """Two warp slices of one 128-thread mesh, each copying through a synced register tile."""

@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:TestTransposeWritesCompactResult0
 # RUN: tilefoundry analyze %s:TestTransposeWritesCompactResult0 | filecheck %s --check-prefix=LAYOUT0
 # RUN: tilefoundry analyze %s:TestFactorizedSplitReordersSubaxes0 | filecheck %s --check-prefix=LAYOUT2
 # RUN: tilefoundry analyze %s:TestTransposeDerivesFreshStrides0 | filecheck %s --check-prefix=LAYOUT3

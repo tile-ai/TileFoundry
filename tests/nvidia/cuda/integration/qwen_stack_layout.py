@@ -1,4 +1,4 @@
-# RUN: as_script %s:Qwen3_5_35B_A3B | filecheck %s
+# RUN: roundtrip %s:Qwen3_5_35B_A3B | filecheck %s
 
 # CHECK: entry="linear_attention",
 # CHECK-NEXT: target=

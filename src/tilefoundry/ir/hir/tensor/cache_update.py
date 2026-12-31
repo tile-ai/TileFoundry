@@ -17,8 +17,8 @@ class CacheUpdate(expr.Op):
     result_rule = "into"
 
     cache = expr.ParamDef(kind="input", pattern=pattern.is_ranked_tensor())
-    cur_pos = expr.ParamDef(kind="input", pattern=pattern.is_ranked_tensor())
-    s = expr.ParamDef(kind="input", pattern=pattern.is_ranked_tensor())
+    cur_pos = expr.ParamDef(kind="input", pattern=pattern.Tensor())
+    s = expr.ParamDef(kind="input", pattern=pattern.Tensor())
     new = expr.ParamDef(kind="input", pattern=pattern.is_ranked_tensor())
 
 

@@ -1,12 +1,13 @@
+# RUN: roundtrip %s:HalfOpenValue
 # RUN: tilefoundry analyze %s:HalfOpenValue | filecheck %s --check-prefix=TYPE
 # RUN: not as_script %s:RankZero 2>&1 | filecheck %s --check-prefix=RANK
 # RUN: not as_script %s:ZeroStep 2>&1 | filecheck %s --check-prefix=STEP
 # RUN: not as_script %s:FloatDtype 2>&1 | filecheck %s --check-prefix=DTYPE
 
 # TYPE: tf.arange({{.*}})  # Tensor[(3,), "i64"]{{$}}
-# RANK: {{^}}VerifyError: {{.*}}type must have rank 1
-# STEP: {{^}}VerifyError: {{.*}}step must be a positive static integer
-# DTYPE: {{^}}VerifyError: {{.*}}dtype must be i32 or i64
+# RANK: {{^}}IRError: {{.*}}type must have rank 1
+# STEP: {{^}}IRError: {{.*}}step must be a positive static integer
+# DTYPE: {{^}}IRError: {{.*}}dtype must be i32 or i64
 
 # RUN: evaluate %s:HalfOpenValue %s:HalfOpenValueReference --rtol 0 --atol 0
 

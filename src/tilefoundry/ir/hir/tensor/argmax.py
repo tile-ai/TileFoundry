@@ -25,8 +25,6 @@ class ArgMax(expr.Op):
 @typeinfer.register(ArgMax)
 def _(call: "expr.Call", ctx: "TypeInferContext") -> types.TensorType:
     x_ty = ctx.type_of(call.args[0])
-    if not x_ty.shape:
-        ctx.error(call, "x must be at least rank-1")
     rank = len(x_ty.shape)
     axis = call.target.axis
     if axis < 0:

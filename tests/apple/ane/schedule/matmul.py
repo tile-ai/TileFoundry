@@ -1,7 +1,6 @@
 # RUN: evaluate %s:Program %s:Reference
 # RUN: tilefoundry schedule finalize %s:Program %t.case0.py
-# RUN: as_script %t.case0.py > %t.case0.printed.py
-# RUN: diff %t.case0.py %t.case0.printed.py
+# RUN: roundtrip %t.case0.py
 # RUN: image_sha256 %t.case0.py | filecheck %s --check-prefix=CASE0_IMAGE
 # RUN: emit %t.case0.py | filecheck %s --check-prefix=CASE0_EMIT
 # RUN: filecheck %s --input-file %t.case0.py --check-prefix=CASE0_TIR

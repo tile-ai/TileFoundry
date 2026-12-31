@@ -1,5 +1,5 @@
-# RUN: not verify %s:ForwardedTypeMismatch 2>&1 | filecheck %s
-# CHECK: {{^}}VerifyError: {{.*}}forwarded arg[0] type
+# RUN: not as_script %s:ForwardedTypeMismatch 2>&1 | filecheck %s
+# CHECK: {{^}}IRError: {{.*}}forwarded arg[0] type
 
 from __future__ import annotations
 

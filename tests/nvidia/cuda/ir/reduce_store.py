@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:ReduceStore
 # RUN: tilefoundry analyze %s:ReduceStore %t.json --compute-cost --memory --json
 # RUN: json_facts %t.json | filecheck %s --match-full-lines --check-prefix=COST
 # RUN: not as_script %s:CopyFromPartial 2>&1 | filecheck %s --check-prefix=FROM
@@ -13,10 +14,10 @@
 # COST: $.functions[0].calls[0].memory.operands[2].read = 0
 # COST: $.functions[0].calls[0].memory.operands[2].write = 0
 
-# FROM: {{^}}VerifyError: ScheduleOp: T.copy_async_tensor
+# FROM: {{^}}IRError: ScheduleOp: T.copy_async_tensor
 # FROM-NEXT: src: swizzle has no matching branch for ShardLayout(
 # FROM: attrs=(P("sum"),)
-# INTO: {{^}}VerifyError: ScheduleOp: T.copy_async_tensor
+# INTO: {{^}}IRError: ScheduleOp: T.copy_async_tensor
 # INTO-NEXT: dst: swizzle has no matching branch for ShardLayout(
 # INTO: attrs=(P("sum"),)
 

@@ -2,8 +2,7 @@
 # RUN: tilefoundry autodiff %s:LoopNested %t.case23.py --wrt x,w
 # RUN: roundtrip %t.case23.py:LoopNestedForward
 # RUN: roundtrip %t.case23.py:LoopNestedBackward
-# RUN: as_script %t.case23.py:LoopNestedForward %t.case23.py:LoopNestedBackward > %t.printed
-# RUN: diff %t.case23.py %t.printed
+# RUN: roundtrip %t.case23.py:LoopNestedForward %t.case23.py:LoopNestedBackward
 
 """A loop inside a loop: the inner loop's stacks are stacked again by the outer loop."""
 

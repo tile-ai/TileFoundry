@@ -50,7 +50,7 @@ class BroadcastSubScope:
                     )
                     return tf.reshard(z, ((4, 8), (1, 4)) @ t, "gmem")
 
-# RUN: as_script %s:BroadcastSubScope | filecheck %s
+# RUN: roundtrip %s:BroadcastSubScope | filecheck %s
 # CHECK-DAG: layout=Layout((4, 8), (8, 1))
 # CHECK-DAG: layout=Layout((4, 8), (1, 4))
 # CHECK-DAG: layout=((4, 8), (1, 4)) @

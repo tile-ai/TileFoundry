@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:DeadActual
 # RUN: tilefoundry analyze %s:DeadActual %t.dead.json --memory --json
 # RUN: json_facts %t.dead.json --key /functions/0/calls | filecheck %s --check-prefix=DEAD --match-full-lines
 # RUN: tilefoundry analyze %s:LiveActual %t.live.json --memory --json

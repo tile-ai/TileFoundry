@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:RowsAndColumn
 # RUN: tilefoundry schedule finalize %s:RowsAndColumn %t.rows.py
 # RUN: filecheck %s --input-file %t.rows.py --check-prefix=ROWS
 # RUN: tilefoundry schedule finalize %s:Rows %t.row.py

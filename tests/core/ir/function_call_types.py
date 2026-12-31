@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:ExplicitSharding
 # RUN: tilefoundry analyze %s:ExplicitSharding | filecheck %s --check-prefix=EXPLICIT
 # RUN: tilefoundry analyze %s:BroadcastFormal | filecheck %s --check-prefix=BROADCAST
 # RUN: tilefoundry analyze %s:SymbolicSignature --dim call_seq=13 | filecheck %s --check-prefix=SYMBOLIC
@@ -22,10 +23,10 @@
 # PARTIAL: result = partial_pair(x)  # Tuple[Tensor[(4, 8), "f32", ShardLayout( layout=Layout((4, 8), (8, 1)), attrs=(B(), P("max")), mesh=Mesh((Topology("gpu", 8),), layout=(2, 4), names=("a", "b")), )], Tensor[(4, 8), "f32", ShardLayout( layout=Layout((4, 8), (8, 1)), attrs=(B(), P("max")), mesh=Mesh((Topology("gpu", 8),), layout=(2, 4), names=("a", "b")), )]]{{$}}
 # CARRY: result = carry(x)  # Tensor[(8,), "f32", ShardLayout( layout=Layout((4, 2), (2, 1)), attrs=(S(0),), mesh=Mesh((Topology("gpu", 4),), layout=(4,), names=("g",)), )]{{$}}
 # ENTRY: result = carry(x, y)  # Tensor[(8,), "f32", "umat"]{{$}}
-# BIND: {{^}}VerifyError: {{.*}}type mismatch
+# BIND: {{^}}IRError: {{.*}}type mismatch
 # BIND: variable 'y'
-# MISMATCH: {{^}}VerifyError: {{.*}}type mismatch
-# YIELD: {{^}}VerifyError: {{.*}}LoopRegion yield 0 type mismatch for param 'acc'
+# MISMATCH: {{^}}IRError: {{.*}}type mismatch
+# YIELD: {{^}}IRError: {{.*}}LoopRegion yield 0 type mismatch for param 'acc'
 
 from __future__ import annotations
 

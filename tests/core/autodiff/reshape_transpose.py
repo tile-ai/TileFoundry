@@ -2,8 +2,7 @@
 # RUN: tilefoundry autodiff %s:ReshapeTranspose %t.case52.py --wrt x,w
 # RUN: roundtrip %t.case52.py:ReshapeTransposeForward
 # RUN: roundtrip %t.case52.py:ReshapeTransposeBackward
-# RUN: as_script %t.case52.py:ReshapeTransposeForward %t.case52.py:ReshapeTransposeBackward > %t.printed
-# RUN: diff %t.case52.py %t.printed
+# RUN: roundtrip %t.case52.py:ReshapeTransposeForward %t.case52.py:ReshapeTransposeBackward
 
 """Reshape and Transpose between two weights."""
 

@@ -1,6 +1,6 @@
 # REQUIRES: sm89
 # RUN: execute %s:MmaTile %s:Reference --writes c --rtol 0.02 --atol 0.02
-# RUN: verify %s:MmaTileAda
+# RUN: roundtrip %s:MmaTileAda
 # RUN: execute %s:MmaTileAda %s:Reference --writes c --rtol 0.02 --atol 0.02
 
 """One sm80 bf16 MMA atom on per-lane fragments gathered through shared memory."""

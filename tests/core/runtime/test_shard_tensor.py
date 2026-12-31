@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -41,15 +42,26 @@ def param(name: str, strides, shape=(4, 2), modes=(2, 2, 2)) -> codegen.TensorSi
 
 
 def arguments(params, values) -> tuple:
-    return core.as_arguments(params, values, ("gpu",), CARD)
+    return core.as_arguments(params, values, CARD)
 
 
-def test_tensor_carries_distance_of_each_split() -> None:
+def test_only_open_strides_follow_the_tensor() -> None:
+    """The type fixes the distance over the rows and leaves the one over the columns open."""
     value = tilefoundry.ShardTensor.from_dtensor(
         dtensor([[0, 1], [2, 3]], (Shard(0), Shard(1)), (4, 6), torch.zeros(2, 3)), strides=(2**35, 100)
     )
-    (tensor,) = core.as_arguments((codegen.TensorSignature("a", value.type),), (value,), ("gpu",), CARD)
-    assert (tuple(tensor.shape), tensor.stride()) == ((2, 3, 1, 1), (3, 1, 2**35, 100))
+    layout = replace(value.type.layout, layout=types.Layout((2, 2, 2, 3), (2**35, 3, S, 1)))
+    declared = codegen.TensorSignature("a", replace(value.type, layout=layout))
+    tensor, stride = arguments([declared], [value])
+    assert (tuple(tensor.shape), tensor.stride(), stride) == ((2, 3), (3, 1), 100)
+
+
+def test_extent_that_is_a_stride_is_not_passed_again() -> None:
+    value = tilefoundry.ShardTensor.from_dtensor(
+        dtensor([0, 1], (Shard(0),), (2, 50), torch.zeros(1, 50)), strides=(50,)
+    )
+    (tensor,) = arguments([param("a", (S, 1), (2, S), (2, S))], [value])
+    assert tuple(tensor.shape) == (1, 50)
 
 
 @pytest.mark.parametrize(
@@ -82,6 +94,7 @@ def test_from_dtensor_refuses(placements, shape, local, cards, strides, message)
             [tilefoundry.ShardTensor(rows(50).type, torch.zeros(4, 2))],
             "takes a local view",
         ),
+        ([param("a", (S, 2, 1))], [torch.zeros(2, 2)], "must be a ShardTensor"),
     ],
 )
 def test_entry_refuses_other_distribution(params, values, message) -> None:

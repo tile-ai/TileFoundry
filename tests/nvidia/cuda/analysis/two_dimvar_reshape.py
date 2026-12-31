@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:TwoDimVarReshape
 # RUN: evaluate %s:TwoDimVarReshape %s:Reference --dim T=8 --dim C=16
 
 # RUN: tilefoundry analyze %s:TwoDimVarReshape.squeeze %t.analysis1.json --compute-cost --memory --roofline --performance --json --dim T=128 --dim C=128

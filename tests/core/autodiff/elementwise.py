@@ -10,8 +10,7 @@
 # RUN: tilefoundry autodiff %s:Elementwise %t.case11.py --wrt x,w,b
 # RUN: roundtrip %t.case11.py:ElementwiseForward
 # RUN: roundtrip %t.case11.py:ElementwiseBackward
-# RUN: as_script %t.case11.py:ElementwiseForward %t.case11.py:ElementwiseBackward > %t.printed
-# RUN: diff %t.case11.py %t.printed
+# RUN: roundtrip %t.case11.py:ElementwiseForward %t.case11.py:ElementwiseBackward
 # RUN: not tilefoundry autodiff %s:Elementwise --wrt '' 2>&1 | filecheck %s --check-prefix=REFUSED0
 # RUN: not tilefoundry autodiff %s:Elementwise --wrt q 2>&1 | filecheck %s --check-prefix=REFUSED1
 

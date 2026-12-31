@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:Staged.main
 # RUN: tilefoundry check %s:Staged.main --inputs random --out output --fn nan_inf --dim BT=8 | filecheck %s --check-prefix=PASS
 # RUN: tilefoundry check %s:Rooted.main --inputs random --out output --fn nan_inf --dim BT=8 | filecheck %s --check-prefix=PASS
 # RUN: evaluate %s:Rooted %s:Staged --dim BT=8

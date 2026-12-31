@@ -1,4 +1,4 @@
-# RUN: as_script %s | filecheck %s
+# RUN: roundtrip %s | filecheck %s
 # CHECK: topologies=(Topology("thread", 128),)
 
 from __future__ import annotations

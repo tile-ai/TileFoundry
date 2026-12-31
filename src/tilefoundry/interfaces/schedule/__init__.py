@@ -1,6 +1,5 @@
-"""Schedule interface: HIR-to-TIR candidates and instruction checks."""
+"""Schedule interface: HIR-to-TIR candidates."""
 
-from . import instruction
 from .candidates import (
     HirMatch,
     Pairing,
@@ -11,13 +10,4 @@ from .candidates import (
     pairings,
     register_candidates,
     sole_candidate,
-)
-from .instruction import (
-    Projection,
-    RefusalError,
-    admit_fields,
-    call_params,
-    check_call,
-    operand_relations,
-    project,
 )

@@ -2,8 +2,7 @@
 # RUN: tilefoundry autodiff %s:TensorParallel %t.case29.py --wrt x,wn1,wq,wk,wv,wo,wn2,wg,wu,wd
 # RUN: roundtrip %t.case29.py:TensorParallelForward
 # RUN: roundtrip %t.case29.py:TensorParallelBackward
-# RUN: as_script %t.case29.py:TensorParallelForward %t.case29.py:TensorParallelBackward > %t.printed
-# RUN: diff %t.case29.py %t.printed
+# RUN: roundtrip %t.case29.py:TensorParallelForward %t.case29.py:TensorParallelBackward
 
 # CASE29: reshards length = 2
 # CASE29: reshards[0] = "(Partial(reduction='sum'),) -> (Broadcast(),)"

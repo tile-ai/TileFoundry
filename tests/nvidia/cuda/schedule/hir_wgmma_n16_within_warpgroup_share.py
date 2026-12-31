@@ -10,7 +10,7 @@
 
 # RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=SCHEDULE --match-full-lines
 # RUN: tilefoundry schedule finalize %s:N16 %t.lowered.py
-# RUN: verify %t.lowered.py
+# RUN: roundtrip %t.lowered.py
 # RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
 
 # RUN: filecheck %s --input-file %t.lowered.py --check-prefix=ADDRESS
@@ -38,7 +38,11 @@
 # ADDRESS: [[RPTR:[a-zA-Z_][a-zA-Z_0-9]*]] = T.ptr_of([[KTILE]])
 # ADDRESS: [[C:[a-zA-Z_][a-zA-Z_0-9]*]] = T.tensor_view(
 # ADDRESS-NEXT: [[CPTR]],
-# ADDRESS-NEXT: layout=((4 @ [[MESH]].warp, 2, 8 @ [[MESH]].lane8, 3, 2, 4 @ [[MESH]].lane4, 2), (16, 8, 1, 1024, 512, 128, 64)) @ {[[MESH]].group @ V()},
+# ADDRESS-NEXT: layout=ShardLayout(
+# ADDRESS-NEXT: layout=Layout((4, 2, 8, 3, 2, 4, 2), (16, 8, 1, 1024, 512, 128, 64)),
+# ADDRESS-NEXT: attrs=(V(), S(0), S(2), S(5)),
+# ADDRESS-NEXT: mesh=[[MESH]],
+# ADDRESS-NEXT: ),
 # ADDRESS-NEXT: shape=(64, 48),
 # ADDRESS: [[B:[a-zA-Z_][a-zA-Z_0-9]*]] = T.tensor_view(
 # ADDRESS-NEXT: [[RPTR]],

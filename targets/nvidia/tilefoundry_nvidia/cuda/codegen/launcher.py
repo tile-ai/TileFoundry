@@ -1,13 +1,11 @@
 """Write the CUDA definitions of the C ABI launchers."""
 
 from tilefoundry import codegen
-from tilefoundry.ir import core, types
+from tilefoundry.ir import core, types, utils
 
-from .abi import OBJECT_CPP, dtype_to_cpp, topology_enumerator
+from .abi import OBJECT_CPP, dtype_to_cpp
 
 DEFAULT_DYNAMIC_SMEM = 48 * 1024
-PLACEMENT_CTYPE = "tilefoundry::Placement"
-PLACEMENT = "tilefoundry_placement"
 
 
 class CudaLauncherEmitter(codegen.LauncherEmitter):
@@ -22,8 +20,7 @@ class CudaLauncherEmitter(codegen.LauncherEmitter):
         otherwise, so the host raises without an exception crossing the C ABI.
         """
         kernel = f"{ctx.symbol}_kernel"
-        with ctx.cpp_scope(f'extern "C" const char* {ctx.symbol}_launch({self.parameters(node, ctx)})'):
-            self.declare_placement(ctx)
+        with ctx.cpp_scope(f'extern "C" const char* {ctx.symbol}_launch({self.parameters(node)})'):
             ctx.emit("dim3 grid(grid_x, 1, 1);")
             ctx.emit("dim3 block(block_x, 1, 1);")
             with ctx.cpp_scope(f"if (dynamic_smem > {DEFAULT_DYNAMIC_SMEM})"):
@@ -32,21 +29,13 @@ class CudaLauncherEmitter(codegen.LauncherEmitter):
                     f"cudaFuncAttributeMaxDynamicSharedMemorySize, dynamic_smem);"
                 )
                 ctx.emit("if (raised != cudaSuccess) return cudaGetErrorString(raised);")
-            arguments = self.kernel_arguments(node, ctx)
+            arguments = self.kernel_arguments(node)
             ctx.emit(f"{kernel}<<<grid, block, dynamic_smem, nullptr>>>({arguments});")
             ctx.emit("cudaError_t status = cudaGetLastError();")
             ctx.emit("return status == cudaSuccess ? nullptr : cudaGetErrorString(status);")
 
-    def declare_placement(self, ctx: codegen.EmitContext) -> None:
-        if not ctx.unit_ids:
-            return
-        ctx.emit(f"{PLACEMENT_CTYPE} {PLACEMENT}{{}};")
-        for unit_id in ctx.unit_ids:
-            enumerator = topology_enumerator(unit_id.topology)
-            ctx.emit(f"{PLACEMENT}.unit_id[int({enumerator})] = static_cast<int>({unit_id.name});")
-
-    def kernel_arguments(self, fn: core.PrimFunction, ctx: codegen.EmitContext) -> str:
-        args = [PLACEMENT] if ctx.unit_ids else []
+    def kernel_arguments(self, fn: core.PrimFunction) -> str:
+        args = []
         for param in fn.params:
             if isinstance(param.type, types.ObjectType):
                 args.append(f"*static_cast<const {OBJECT_CPP[param.type.kind]}*>({param.name})")
@@ -54,8 +43,8 @@ class CudaLauncherEmitter(codegen.LauncherEmitter):
             element = dtype_to_cpp(param.type.dtype.name)
             args.append(f"static_cast<{element}*>({param.name})")
             args.extend(f"static_cast<int>({codegen.extent_name(param, axis)})" for axis in codegen.dynamic_axes(param))
-            args.extend(codegen.stride_name(param, axis) for axis in codegen.dynamic_strides(param, ctx.unit_ids))
+            args.extend(codegen.stride_name(param, mode) for mode in utils.dynamic_strides(param.type))
         return ", ".join(args)
 
 
-__all__ = ["PLACEMENT", "PLACEMENT_CTYPE", "CudaLauncherEmitter"]
+__all__ = ["CudaLauncherEmitter"]

@@ -4,16 +4,16 @@ from __future__ import annotations
 
 from tilefoundry.ir import core, expr
 
-__all__ = ["verify_region_isolated"]
+__all__ = ["check_region_isolated"]
 
 
-def verify_region_isolated(region: core.LoopRegion | core.MeshRegion, ctx=None) -> None:
+def check_region_isolated(region: core.LoopRegion | core.MeshRegion, ctx=None) -> None:
     """Ensure a region body reaches captured values only through its params."""
     if len(region.params) != len(region.args):
         message = f"region has {len(region.params)} params but {len(region.args)} args"
         if ctx is not None:
             ctx.error(region, message)
-        raise expr.VerifyError(f"{type(region).__name__}: {message}")
+        raise expr.IRError(f"{type(region).__name__}: {message}")
     arg_ids = {id(arg) for arg in region.args}
     roots = (
         (region.body, *region.yield_values) if isinstance(region, core.LoopRegion) else (region.body,)
@@ -26,4 +26,4 @@ def verify_region_isolated(region: core.LoopRegion | core.MeshRegion, ctx=None) 
     )
     if ctx is not None:
         ctx.error(region, message)
-    raise expr.VerifyError(f"{type(region).__name__}: {message}")
+    raise expr.IRError(f"{type(region).__name__}: {message}")

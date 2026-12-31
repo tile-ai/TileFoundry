@@ -107,7 +107,7 @@ def build(
     if not any(function.exported and function.function is entry for module in modules for function in module.functions):
         raise ValueError(f"tilefoundry.build: Module.entry {mod.entry!r} is not exported")
     linked = codegen.link_module(modules, workdir=tempfile.mkdtemp(prefix=f"tilefoundry_build_{mod.entry}_"), name=mod.name)
-    return runtime.load_linked_module(linked, entry.target)
+    return runtime.load_linked_module(linked, module_target)
 
 
 def compile(

@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:TestStackResultHasFreshLayout0
 # RUN: tilefoundry analyze %s:TestStackResultHasFreshLayout0 | filecheck %s --check-prefix=LAYOUT0
 # RUN: tilefoundry analyze %s:TestStackShiftsSplitPastAxis0 | filecheck %s --check-prefix=LAYOUT1
 # RUN: tilefoundry analyze %s:TestStackCarriesUniformPartial0 | filecheck %s --check-prefix=LAYOUT2
@@ -19,9 +20,9 @@
 # RUN: not as_script %s:PartialAndPlainSlices 2>&1 | filecheck %s --check-prefix=ERROR2
 
 
-# ERROR0: {{^}}VerifyError: {{.*}}{{axis -3 out of range}}
-# ERROR1: {{^}}VerifyError: {{.*}}{{input 1 .*incompatible.*Reshard}}
-# ERROR2: {{^}}VerifyError: {{.*}}{{input 1 does not carry Partial.*reshard}}
+# ERROR0: {{^}}IRError: {{.*}}{{axis -3 out of range}}
+# ERROR1: {{^}}IRError: {{.*}}{{input 1 .*incompatible.*Reshard}}
+# ERROR2: {{^}}IRError: {{.*}}{{input 1 does not carry Partial.*reshard}}
 
 
 from __future__ import annotations

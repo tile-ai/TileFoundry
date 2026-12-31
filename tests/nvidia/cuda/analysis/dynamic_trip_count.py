@@ -25,6 +25,7 @@ class DynamicTripCount:
                 acc = tf.square(acc)
             return tf.reshard(acc, (N @ m.block,), "gmem")
 
+# RUN: roundtrip %s:DynamicTripCount
 # RUN: not tilefoundry analyze %s:DynamicTripCount %t --memory 2>&1 | filecheck %s
 # CHECK: loop '_step'
 # CHECK-SAME: computes at run time

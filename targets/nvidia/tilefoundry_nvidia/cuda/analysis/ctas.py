@@ -15,7 +15,7 @@ from math import prod
 import isl
 
 from tilefoundry import analysis
-from tilefoundry.interfaces import access, schedule
+from tilefoundry.interfaces import access, typeinfer
 from tilefoundry.ir import core, dim, expr, types, utils
 from tilefoundry.passes import transforms
 from tilefoundry_nvidia.cuda.ir.tir import memory
@@ -223,7 +223,7 @@ class Reaches:
         return found
 
     def instruction(self, action, call: expr.Call, op) -> list[Reach]:
-        params = schedule.call_params(op, len(transforms.operand_types(call, op)))
+        params = typeinfer.call_params(op, len(transforms.operand_types(call, op)))
         supplied, produced = operand_roles(call, params)
         reads = {param.name: index for index, param in enumerate(supplied)}
         writes = {param.name for param in produced}

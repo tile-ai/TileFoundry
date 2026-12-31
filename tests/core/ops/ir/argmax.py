@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:TestArgmaxLayoutKeepsSurvivingSplit0
 # RUN: tilefoundry analyze %s:TestArgmaxLayoutKeepsSurvivingSplit0 | filecheck %s --check-prefix=LAYOUT0
 # RUN: tilefoundry analyze %s:TestArgmaxLayoutKeepsSurvivingSplit1 | filecheck %s --check-prefix=LAYOUT1
 
@@ -17,13 +18,13 @@
 # RUN: not as_script %s:ReductionAxisSplitRejected 2>&1 | filecheck %s --check-prefix=ERROR4
 
 
-# ERROR0: {{^}}VerifyError: {{.*}}{{out of range}}
+# ERROR0: {{^}}IRError: {{.*}}{{out of range}}
 # TYPE1: result =
 # TYPE1: # Tensor[(1,), "i64"]{{$}}
 # TYPE1-NEXT: return result
-# ERROR2: {{^}}VerifyError: {{.*}}{{reduction axis 1.*Split-sharded.*Reshard}}
-# ERROR3: {{^}}VerifyError: {{.*}}{{x carries Partial}}
-# ERROR4: {{^}}VerifyError: {{.*}}{{reduction axis 1.*Split-sharded.*Reshard}}
+# ERROR2: {{^}}IRError: {{.*}}{{reduction axis 1.*Split-sharded.*Reshard}}
+# ERROR3: {{^}}IRError: {{.*}}{{x carries Partial}}
+# ERROR4: {{^}}IRError: {{.*}}{{reduction axis 1.*Split-sharded.*Reshard}}
 
 
 from __future__ import annotations

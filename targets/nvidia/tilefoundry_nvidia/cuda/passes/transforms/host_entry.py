@@ -19,11 +19,6 @@ from tilefoundry_nvidia.cuda.ir.tir import sync
 def product(values: tuple[object, ...]) -> object:
     result: object = 1
     for value in values:
-        if value is None:
-            raise ValueError(
-                "insert_default_host_entry: topology extent cannot be None; "
-                "declare a DimVar-backed host-computable extent"
-            )
         result = result * value
     return result
 
@@ -42,19 +37,24 @@ def insert_default_host_entry(module: core.Module) -> core.Module:
     raise TypeError("insert_default_host_entry: mixed HIR/TIR device functions are unsupported")
 
 
-def smem_peak(fn: core.Function) -> int:
-    """The analyzed shared-memory high-water mark of *fn*, and 0 before analysis.
+def smem_bytes(fn: core.Function) -> int:
+    """The shared memory *fn* needs: its analyzed peak, then the mbarrier words; 0 before analysis.
 
-    It ends after the per-warp mbarrier words when the ``sync`` plan places them.
+    A CTA cannot hold more than the capacity, so a function that needs more is refused.
     """
     region = expr.get_metadata(fn, analysis.RegionMemoryMetadata)
     peaks = () if region is None else region.peaks
-    peak = next((peak.peak_bytes for peak in peaks if peak.memory_level == "smem"), 0)
+    peak = next((peak for peak in peaks if peak.memory_level == "smem"), None)
+    needed = 0 if peak is None else peak.peak_bytes
     plan = expr.get_metadata(fn, cuda_analysis.SyncPlanMetadata)
-    if plan is None or plan.barriers is None:
-        return peak
-    offset, words = plan.barriers
-    return offset + sync.MBARRIER_BYTES * words
+    if plan is not None and plan.barriers is not None:
+        offset, words = plan.barriers
+        needed = offset + sync.MBARRIER_BYTES * words
+    if peak is not None and peak.capacity_bytes is not None and needed > peak.capacity_bytes:
+        raise transforms.LoweringError(
+            f"{fn.name!r} needs {needed} bytes of shared memory; a CTA has {peak.capacity_bytes}"
+        )
+    return needed
 
 
 def launchable(ty) -> bool:
@@ -116,7 +116,7 @@ def host_entry_for(ctx, ref: core.FunctionRef, fn: core.Function, taken: set[str
     grid = (product(tuple(t.size for t in ctx.topologies if t.name == "cta")), 1, 1)
     block = (product(tuple(t.size for t in ctx.topologies if t.name == "thread")), 1, 1)
     launch = tir.launch.launch_call(
-        fn, params, grid, block, ref=ref, dynamic_smem=smem_peak(fn)
+        fn, params, grid, block, ref=ref, dynamic_smem=smem_bytes(fn)
     )
     return core.PrimFunction(
         name=fresh_name(f"{fn.name}_host", taken),

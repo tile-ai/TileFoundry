@@ -98,18 +98,23 @@ def covers(starts, sizes, shape) -> bool:
 
 
 def typed_call(op, base, indices, loops=()) -> expr.Call:
-    """*op* on *base* at *indices*, with the type its rule infers.
+    """*op* on *base* at *indices*, with its inferred type.
 
-    The rule is called outside the type inference visitor, so its dimensions are put in normal
-    form here, as the visitor puts those of the types it stores.
+    A Remote address recipe retains its mesh even for a fully Broadcast part.
     """
     keys = expr.Tuple(tuple(indices), type=types.TupleType(tuple(index.type for index in indices)))
     call = expr.Call(op, (base, keys), type=base.type)
-    inferred = typeinfer.registry.require(type(op))(
-        call,
-        typeinfer.TypeInferContext(memo={id(arg): (arg, arg.type) for arg in (base, keys, *indices)}, loops=loops),
+    source = expr.Var(base.stem, type=base.type) if isinstance(base, View) else base
+    inferred = typeinfer.inference_type(
+        replace(call, args=(source, keys)) if source is not base else call,
+        typeinfer.TypeInferContext(memo={id(arg): (arg, arg.type) for arg in (source, keys, *indices)}, loops=loops),
     )
-    return replace(call, type=ir_dim.canonicalize_dims(getattr(inferred, "type", inferred)))
+    if isinstance(op, memory.Remote) and isinstance(inferred.layout, types.Layout):
+        shard = base.type.layout
+        inferred = replace(inferred, layout=types.ShardLayout(
+            inferred.layout, (types.Broadcast(),) * len(shard.attrs), shard.mesh
+        ))
+    return replace(call, type=inferred)
 
 
 def cut(base, starts, sizes, loops=()) -> expr.Call:
@@ -278,8 +283,10 @@ class TirScope:
     region: expr.Expr | None = None
     bound: dict = field(default_factory=dict)
     views: dict = field(default_factory=dict)
+    coordinates: dict = field(default_factory=dict)
     entries: list = field(default_factory=list)
     result: expr.Expr | View | None = None
+    mesh_scope: types.Mesh | None = None
 
     def bind_var(self, var) -> None:
         """Mark *var* as bound inside this scope."""
@@ -288,6 +295,10 @@ class TirScope:
     def remember_view(self, view, var) -> None:
         """Keep the Var that materialized *view* in this scope."""
         self.views[id(view)] = (view, var)
+
+    def remember_coordinate(self, key, call, var) -> None:
+        """Reuse a coordinate already bound in this scope."""
+        self.coordinates[key] = (call, var)
 
     def take(self, start: int) -> tuple:
         """Remove and return this scope's entries from index *start* on."""
@@ -311,9 +322,10 @@ class TirBuilder:
     def add(self, stmt):
         self.blocks[-1].entries.append(stmt)
 
-    def bind(self, var, value):
-        self.blocks[-1].entries.append((var, value))
-        self.blocks[-1].bind_var(var)
+    def bind(self, var, value, *, scope=None):
+        scope = self.blocks[-1] if scope is None else scope
+        scope.entries.append((var, value))
+        scope.bind_var(var)
         return var
 
     def allocate(self, var: expr.Var) -> expr.Var:
@@ -339,7 +351,11 @@ class TirBuilder:
             if current is not None and current == mesh:
                 mesh = None
         if mesh is not None or loop is not None:
-            region = TirScope(mesh if mesh is not None else self.blocks[-1].mesh, owner)
+            outer = self.blocks[-1]
+            mesh_scope = outer.mesh_scope
+            if mesh is not None:
+                mesh_scope = ir_utils.from_meshes(mesh_scope, mesh) if mesh_scope is not None else mesh
+            region = TirScope(mesh if mesh is not None else outer.mesh, owner, mesh_scope=mesh_scope)
             if binding is not None:
                 region.bind_var(binding)
         else:
@@ -497,7 +513,10 @@ class TirBuilder:
         known = scope.views.get(id(value))
         if known is None:
             base = self.value(value.base, ctx=ctx)
-            expression = ctx.storage.materialization(value, base, tuple(self.loops))
+            coordinates = ScopeCoordinates(self, ctx)
+            starts = tuple(coordinates.visit(start) for start in value.starts)
+            placed = value if all(new is old for new, old in zip(starts, value.starts, strict=True)) else replace(value, starts=starts)
+            expression = ctx.storage.materialization(placed, base, tuple(self.loops))
             stem = (
                 value.stem
                 if isinstance(base, expr.Constant) and isinstance(base.type, types.PointerType)
@@ -552,6 +571,38 @@ class TirBuilder:
                     ctx=ctx,
                 )
             ctx.builder.add(core.Evaluate(memory.Copy(), (read, written)))
+
+
+class ScopeCoordinates(core.ExprCloner):
+    """Bind a window's coordinates in the enclosing mesh that defines them."""
+
+    def __init__(self, builder, ctx):
+        super().__init__()
+        self.builder = builder
+        self.ctx = ctx
+
+    def visit(self, value, ctx=None):
+        return super().visit(value, ctx) if isinstance(value, expr.Expr) else value
+
+    def visit_Call(self, call, ctx=None):
+        if not isinstance(call.target, ir_dim.MeshCoord):
+            return self.default_visit(call, ctx)
+        for scope in reversed(self.builder.blocks):
+            if scope.mesh_scope is None or not ir_utils.equals_mesh_scope(call.target.mesh, scope.mesh_scope):
+                continue
+            if scope is self.builder.blocks[-1]:
+                return call
+            axis = expr.static_dim_value(call.args[0])
+            key = id(call) if axis is None else (call.target.mesh, axis)
+            if key not in scope.coordinates:
+                inferred = typeinfer.inference_type(
+                    call, typeinfer.TypeInferContext(target=self.ctx.target, mesh_scope=scope.mesh_scope)
+                )
+                var = expr.Var(self.ctx.names.fresh("coord"), type=inferred)
+                bound = self.builder.bind(var, replace(call, type=inferred), scope=scope)
+                scope.remember_coordinate(key, call, bound)
+            return scope.coordinates[key][1]
+        return call
 
 
 @dataclass
@@ -1311,9 +1362,9 @@ class IssuePlan:
         else:
             repeat = order = None
         try:
-            projection = schedule.project(op, type_list, mesh, repeat=repeat, order=order)
+            projection = typeinfer.project(op, type_list, mesh, repeat=repeat, order=order)
             return projection, type_list, issue_owner(type_list)
-        except (schedule.RefusalError, ValueError) as error:
+        except (typeinfer.RefusalError, ValueError) as error:
             raise LoweringError(str(error)) from error
 
     def points(self, plan):
@@ -1644,14 +1695,11 @@ class Lowering(valuation.Visitor[expr.Expr | View]):
         )
         passed = []
         for value, param in zip((*arguments, *scratch, destination), params, strict=True):
-            passed.append(
-                ctx.builder.value(
-                    ctx.storage.operand(value, param.type, whole_tensor=True, stem="argument"),
-                    ctx=ctx,
-                )
-                if isinstance(param.type, types.TensorType)
-                else ctx.builder.value(value, ctx=ctx)
-            )
+            if isinstance(param.type, types.TensorType):
+                value = ctx.storage.operand(value, param.type, whole_tensor=True, stem="argument")
+            elif isinstance(value, expr.Tuple):
+                value = self.hold(value, ctx)
+            passed.append(ctx.builder.value(value, ctx=ctx))
         ctx.builder.add(core.Evaluate(target, (*indices, *passed)))
         return destination
 

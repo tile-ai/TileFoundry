@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:ReshapeReshardKeepsSplitUnaliased
 # RUN: tilefoundry analyze %s:ReshapeReshardKeepsSplitUnaliased | filecheck %s --check-prefix=UNALIASED
 # RUN: tilefoundry analyze %s:BroadcastReshapeReshardCommute | filecheck %s --check-prefix=COMMUTE
 
@@ -45,8 +46,8 @@
 # RUN: not as_script %s:UmatShardingScalarReshape 2>&1 | filecheck %s --check-prefix=ERROR1
 
 
-# ERROR0: {{^}}VerifyError: {{.*}}{{align}}
-# ERROR1: {{^}}VerifyError: {{.*}}{{align}}
+# ERROR0: {{^}}IRError: {{.*}}{{align}}
+# ERROR1: {{^}}IRError: {{.*}}{{align}}
 
 
 from __future__ import annotations

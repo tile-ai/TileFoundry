@@ -8,8 +8,8 @@ from __future__ import annotations
 import inspect
 from dataclasses import make_dataclass
 
-from tilefoundry.interfaces import verify
-from tilefoundry.ir import core, expr
+from tilefoundry.interfaces import typeinfer
+from tilefoundry.ir import core, expr, types
 
 
 class IntrinsicTable:
@@ -34,7 +34,7 @@ def snake_to_camel(name: str) -> str:
 
 
 def intrinsic(fn):
-    """Generate a Stmt class and register its verifier and parser dispatch."""
+    """Generate a Stmt class and register its type rule and parser dispatch."""
     sig = inspect.signature(fn)
     param_names: list[str] = []
     for p in sig.parameters.values():
@@ -59,16 +59,16 @@ def intrinsic(fn):
     fields = [(n, expr.Expr) for n in param_names]
     stmt_cls = make_dataclass(camel, fields, bases=(core.Stmt,), module=fn.__module__)
 
-    def verify_intrinsic(stmt, ctx):
+    @typeinfer.register(stmt_cls)
+    def infer_intrinsic(stmt, ctx):
         bound = {n: getattr(stmt, n) for n in param_names}
         try:
             fn(**bound)
-        except expr.VerifyError:
+        except expr.IRError:
             raise
         except Exception as exc:
             ctx.error(stmt, str(exc) or type(exc).__name__)
-
-    verify.register(stmt_cls)(verify_intrinsic)
+        return types.TupleType.Void
 
     intrinsic_dispatch.add(fn.__name__, stmt_cls)
     return stmt_cls

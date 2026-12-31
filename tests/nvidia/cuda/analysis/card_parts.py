@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:Gather
 # RUN: tilefoundry analyze %s:Gather --memory --performance | filecheck %s
 # RUN: tilefoundry analyze %s:Copied --memory --performance | filecheck %s
 

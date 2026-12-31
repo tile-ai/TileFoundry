@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:Bf16MatchesTorchTanhValue
 # RUN: evaluate %s:Bf16MatchesTorchTanhValue %s:Bf16MatchesTorchTanhValueReference --rtol 0 --atol 0
 # RUN: evaluate %s:F32MatchesTorchTanhValue %s:F32MatchesTorchTanhValueReference --rtol 0 --atol 0
 
@@ -8,7 +9,7 @@
 # TYPE0: result =
 # TYPE0: # Tensor[(16, 8), "f32", ShardLayout( layout=Layout((16, 8), (8, 1)), attrs=(P("max"),), mesh=Mesh((Topology("gpu", 4),), layout=(4,), names=("g",)), )]{{$}}
 # TYPE0-NEXT: return result
-# ERROR1: {{^}}VerifyError: {{.*}}{{Tanh}}
+# ERROR1: {{^}}IRError: {{.*}}{{Tanh}}
 
 
 from __future__ import annotations

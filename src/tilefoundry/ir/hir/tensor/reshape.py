@@ -14,7 +14,7 @@ from .view_layout import derive_view_layout
 
 @expr.register_op(dialect='tf', category='tensor')
 class Reshape(expr.Op):
-    x = expr.ParamDef(kind="input", pattern=pattern.is_ranked_tensor())
+    x = expr.ParamDef(kind="input", pattern=pattern.Tensor())
     new_shape = expr.ParamDef(kind="attribute", annotation=tuple)
 
 

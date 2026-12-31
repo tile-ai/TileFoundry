@@ -1,4 +1,4 @@
-# RUN: as_script %s:Qwen3_1_7B | filecheck %s --check-prefix=STACK
+# RUN: roundtrip %s:Qwen3_1_7B | filecheck %s --check-prefix=STACK
 # STACK: layers = ModuleList({{.*}}, 28)
 # RUN: tilefoundry analyze %s:Qwen3_1_7B_DecoderLayer.decoder_layer --dim ctx_len=128 | filecheck %s --check-prefix=LAYER
 # LAYER: # Tensor[

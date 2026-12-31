@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:TopkInnerAxis
 # RUN: not tilefoundry autodiff %s --wrt x 2>&1 | filecheck %s --check-prefix=REFUSED10
 
 # REFUSED10: {{^}}tilefoundry: error: {{.*}}TopK on an axis that is not the last has no autodiff rule

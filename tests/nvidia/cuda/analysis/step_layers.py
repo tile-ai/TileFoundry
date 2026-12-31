@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:StepLayers
 # RUN: tilefoundry analyze %s:StepLayers %t.json --compute-cost --json
 # RUN: json_facts %t.json | filecheck %s --match-full-lines
 

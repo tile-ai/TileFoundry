@@ -77,6 +77,8 @@ def expr_children(node: expr.Expr) -> tuple[expr.Expr, ...]:
             return (body,)
         case expr.Tuple(elements=elements):
             return elements
+        case Stmt():
+            raise expr.IRError(f"expected an Expr, got Stmt node {type(node).__name__}")
         case _:
             raise AssertionError(f"expr_children: unknown Expr subclass {type(node).__name__}")
 

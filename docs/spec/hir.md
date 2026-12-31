@@ -217,14 +217,14 @@ The only structured exceptions to the pure Call DAG are `LoopRegion`
 ([§1.2](#12-loopregion)) and `MeshRegion` ([§1.2.1](#121-meshregion)).
 
 **Function typing rules.** `Function` is not an `Op` and is not registered in
-the Op typeinfer registry. `TypeInferVisitor` handles it directly as a
-`Call.target`; structural signature rules are enforced by the HIR verifier:
+the Op typeinfer registry. `TypeInferVisitor` checks structural signature
+rules when it visits a function.
 
 - `Function.body` is a single Expr; Stmts MUST NOT appear.
 - `Function.params` entries MUST be `Var`s.
 - Within a `Function` signature, every occurrence of a same-name
   `DimVar` across `params` and `return_type` MUST agree on its
-  `(lo, hi)` bounds. A disagreement is a verify error. A
+  `(lo, hi)` bounds. A disagreement raises `IRError`. A
   `pattern.Range` specialization MUST anchor to a `DimVar` reachable
   from an input parameter. It MUST lie within that `DimVar`'s envelope
   (see **Shape dispatch and specializations** below).
@@ -250,13 +250,10 @@ registration order and is sealed recursively with the base and its variants.
   `Expr`. A shape-specialized implementation registered on a base.
 
 Nesting is exactly one level: a variant MUST NOT itself carry variants.
-In a sealed (verified) `Module` the invariant is `body is None` ⟺
-`variants != ()`. A function with no body and no variants is uncallable
-and invalid. A real body combined with variants is invalid. During
-authoring the base is transiently `body is None, variants == ()` between
-`@func def f: pass` and the first `@f.specialize(...)`. This unsealed
-state is allowed only until the base enters a `Module` (see **Authoring
-freeze** below).
+A callable function has a body or one or more variants. Type inference
+rejects a body combined with variants. During authoring, the base can have
+`body is None, variants == ()` between `@func def f: pass` and the first
+`@f.specialize(...)`.
 
 - `variants` is a canonical IR field — it participates in structural
   equality, hashing, and canonical printing.
@@ -315,8 +312,7 @@ the envelope matches no variant and is an error. A `Call` whose target has
 base `Function` enters a `Module` ([core-ir §1](./core-ir.md#1-module)). A
 sealed base rejects further variants. Because `variants` participates in
 hashing, a base MUST NOT be hashed while still accumulating variants. A
-top-level `Module.functions` entry MUST NOT be a variant: a top-level
-`Function` with `specializations != ()` is a verifier error.
+top-level `Module.functions` entry MUST NOT be a variant.
 
 ### 1.2 `LoopRegion`
 
@@ -482,7 +478,7 @@ LoopRegion(
 ### 1.3 Op
 
 HIR Ops are organised under `tilefoundry.ir.hir.<namespace>/`; the
-subdirectory is file organisation, not a separate IR layer. A **custom Op** records its full contract in its catalog entry below. The contract has fields, typing / verifier rules, and worked examples. A **consensus Op** needs only one sentence or a
+subdirectory is file organisation, not a separate IR layer. A **custom Op** records its full contract in its catalog entry below. The contract has fields, type rules, and worked examples. A **consensus Op** needs only one sentence or a
 grouped external reference, per [SPEC-RULES](../SPEC-RULES.md). The op name is
 the pointer — code carries no back-link to this catalog. `ParamDef` plumbing
 stays in code; the mechanism is owned by [core-ir §2.3](./core-ir.md#23-op).
@@ -500,7 +496,7 @@ registered `typeinfer.register(<OpClass>)` body via `ctx.error(...)`
   reachable from a value's type has concrete `layout.strides` (never `None`). The owning typeinfer MUST materialize the un-materialized (`strides=None`) parser sugar. The per-op `(layout, storage)` resolution table is in the
   `Reshard` op entry below.
 - Any HIR Op MUST be value-form ([core-ir §2.3](./core-ir.md#23-op));
-  emitting an effect-form Call into HIR is a verify error.
+  type inference rejects an effect-form Call in HIR.
 - Each result layout MUST describe that result. A view derives its layout from its source when one is stated. An op producing a distinct value derives a layout over its own result shape. An op MUST NOT copy an input layout across
   a shape change.
 
@@ -676,7 +672,8 @@ second presentation of the result.
   plain result) or Partial: the author states the copies are equal, or sum to the
   value, unchecked. Broadcast (a plain source too) may become Varying. It aliases, costs 0, lowers to a view, keeps every value,
   and its gradient reads the cotangent back with the source's attrs.
-- Form (i), any other `Bitcast(x, layout)`, has no autodiff rule. It reinterprets the same bytes with a new shape and layout,
+- Bitcast admits rank-zero tensor inputs. Form (i) has no autodiff rule.
+  It reinterprets the same bytes with a new shape and layout,
   preserving the input dtype and storage. `layout` is a `LayoutBase`; the result
   shape for a plain layout is the product of the nested sizes in each top-level
   layout mode. For an rmem `ShardLayout`, the result preserves `x.shape` and
@@ -835,7 +832,7 @@ class FullLike(Op):
     """Produce a tensor like an input filled with a scalar constant.
 
     Attributes:
-        x: input; Type and shape template.
+        x: input; type and shape template, including rank zero.
         value: attribute; Fill value.
     """
 
@@ -953,7 +950,7 @@ class Stack(Op):
     """Stack equal-shaped tensors along a new axis; produces a Tensor.
 
     Attributes:
-        inputs: input; variadic tensors to stack.
+        inputs: input; variadic tensors to stack, including rank zero.
         axis: attribute; inserted result axis.
     """
 
@@ -1011,7 +1008,7 @@ class Reshape(Op):
     """Reshape ``x`` to ``new_shape``; produces a Tensor.
 
     Attributes:
-        x: input; source tensor.
+        x: input; source tensor, including rank zero.
         new_shape: attribute; target logical shape.
     """
 
@@ -1064,7 +1061,7 @@ class Cast(Op):
     """Convert the element dtype; produces a Tensor.
 
     Attributes:
-        x: input; source tensor.
+        x: input; source tensor, including rank zero.
         dtype: attribute; target element dtype.
     """
 
@@ -1263,7 +1260,7 @@ class InsertSlice(Op):
 
     dst: Tensor
     update: Tensor
-    offsets: Scalar
+    offsets: Scalar | Tuple[Scalar, ...]
 ```
 - constraints:
   - `update` has the same rank and dtype as `dst`. The window on each axis is
@@ -1617,7 +1614,7 @@ class Reshard(Op):
     """Convert ``x`` to a target layout / storage; produces a Tensor.
 
     Attributes:
-        x: input; input tensor.
+        x: input; input tensor, including rank zero.
         layout: attribute; optional target LayoutBase (Layout / ComposedLayout / ShardLayout).
         storage: attribute; optional target storage kind.
     """
@@ -1793,7 +1790,7 @@ def residual_dims(fn: Function, ctx: valuation.Context | None = None) -> tuple[s
     """Return every dimension still stated as a range.
 
     A dimension that only strides read is not in the result. No size depends on it, and a
-    Tensor states its strides at run time.
+    call passes the strides at run time.
 
     Args:
         fn: Function to inspect recursively.

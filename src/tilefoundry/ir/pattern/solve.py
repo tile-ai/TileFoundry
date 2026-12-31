@@ -1,8 +1,8 @@
 """Evaluate and solve the formulas of operation-declaration patterns.
 
-A formula is read through its ``op`` and ``args`` alone. Evaluation answers
-true, false or ``None`` while a named value is unbound; solving hands what
-remains to CP-SAT.
+A formula is read through its ``op`` and ``args`` alone. Evaluation refuses
+conditions that require runtime values. Unbound names can still be deferred
+to CP-SAT.
 """
 
 from __future__ import annotations
@@ -10,10 +10,12 @@ from __future__ import annotations
 from itertools import count
 
 from tilefoundry import utils
+from tilefoundry.ir import expr
 
 cp_model = utils.LazyModule("ortools.sat.python.cp_model")
 
 MISSING = object()
+RUNTIME = object()
 
 
 class UndefinedTableIndexError(Exception):
@@ -30,34 +32,48 @@ class Unknown:
 UNKNOWN = Unknown()
 
 
+def static_binding(value):
+    """Distinguish a bound runtime expression from a name the solver may choose."""
+    if isinstance(value, expr.Constant):
+        return value.value
+    if isinstance(value, (expr.Expr, expr.DimVar)):
+        return RUNTIME
+    return value
+
+
 def value_of(term: Term, env: dict, local: dict | None = None):
     local = {} if local is None else local
     if term.op == "constant":
-        return term.args[0]
+        return static_binding(term.args[0])
     if term.op == "variable":
-        return env.get(term.args[0], MISSING)
+        return static_binding(env.get(term.args[0], MISSING))
     if term.op == "bound":
-        return local.get(term.args[0], MISSING)
+        return static_binding(local.get(term.args[0], MISSING))
     if term.op == "bits":
         value = env.get(term.args[0], MISSING)
         return MISSING if value is MISSING else getattr(value, "bit_width", MISSING)
     if term.op == "element":
         values, index = term.args
         index = value_of(index, env, local)
-        if index is MISSING:
-            return MISSING
+        if index is MISSING or index is RUNTIME:
+            return index
         if not 0 <= index < len(values):
             raise UndefinedTableIndexError
         return values[index]
     if term.op in {"sum", "count"}:
         value = value_of(term.args[0], env, local)
-        if value is MISSING:
-            return MISSING
+        if value is MISSING or value is RUNTIME:
+            return value
         if not isinstance(value, tuple):
             raise TypeError(f"{term.op.title()} requires a tuple binding")
-        return sum(value) if term.op == "sum" else len(value)
+        if term.op == "count":
+            return len(value)
+        values = tuple(map(static_binding, value))
+        return RUNTIME if RUNTIME in values else sum(values)
     left = value_of(term.args[0], env, local)
     right = value_of(term.args[1], env, local)
+    if left is RUNTIME or right is RUNTIME:
+        return RUNTIME
     if left is MISSING or right is MISSING:
         return MISSING
     return {
@@ -69,20 +85,28 @@ def value_of(term: Term, env: dict, local: dict | None = None):
     }[term.op]()
 
 
-def truth_of(formula: Formula, env: dict, local: dict | None = None) -> bool | None:
+def combine_truth(values, decisive):
+    if decisive in values:
+        return decisive
+    if RUNTIME in values:
+        return RUNTIME
+    return None if None in values else not decisive
+
+
+def truth_of(formula: Formula, env: dict, local: dict | None = None):
     local = {} if local is None else local
     if formula.op in {"and", "or"}:
         left = truth_of(formula.args[0], env, local)
         right = truth_of(formula.args[1], env, local)
-        if formula.op == "and":
-            return False if False in (left, right) else None if None in (left, right) else True
-        return True if True in (left, right) else None if None in (left, right) else False
+        return combine_truth((left, right), decisive=formula.op == "or")
     if formula.op == "not":
         value = truth_of(formula.args[0], env, local)
-        return None if value is None else not value
+        return value if value is None or value is RUNTIME else not value
     if formula.op == "forall":
         term, token, body = formula.args
         values = value_of(term, env, local)
+        if values is RUNTIME:
+            return RUNTIME
         if values is MISSING:
             raise TypeError(
                 "ForAll requires a tuple whose length is known after structural matching"
@@ -90,12 +114,16 @@ def truth_of(formula: Formula, env: dict, local: dict | None = None) -> bool | N
         if not isinstance(values, tuple):
             raise TypeError("ForAll requires a tuple binding")
         found = tuple(truth_of(body, env, {**local, token: value}) for value in values)
-        return False if False in found else None if None in found else True
+        return combine_truth(found, decisive=False)
     if formula.op == "in":
         value = value_of(formula.args[0], env, local)
+        if value is RUNTIME:
+            return RUNTIME
         return None if value is MISSING else value in formula.args[1]
     left = value_of(formula.args[0], env, local)
     right = value_of(formula.args[1], env, local)
+    if left is RUNTIME or right is RUNTIME:
+        return RUNTIME
     if left is MISSING or right is MISSING:
         return None
     return {
@@ -109,9 +137,10 @@ def truth_of(formula: Formula, env: dict, local: dict | None = None) -> bool | N
 
 
 def evaluate(formula: Formula, env) -> bool | None:
-    """Evaluate *formula*, returning None when a named value is unbound."""
+    """Reject unproven runtime conditions and defer unbound names to the solver."""
     try:
-        return truth_of(formula, dict(env or {}))
+        held = truth_of(formula, dict(env or {}))
+        return False if held is RUNTIME else held
     except UndefinedTableIndexError:
         return False
 

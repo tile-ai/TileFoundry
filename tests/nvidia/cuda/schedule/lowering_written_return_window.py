@@ -12,5 +12,6 @@ class WrittenReturnWindow:
             updated = tf.insert_slice(out, x, (1, 0))
             return updated[1:2, :]
 
+# RUN: roundtrip %s:WrittenReturnWindow
 # RUN: not tilefoundry schedule finalize %s %t.finalized1.py 2>&1 | filecheck %s
 # CHECK: requires a non-identity inverse relation

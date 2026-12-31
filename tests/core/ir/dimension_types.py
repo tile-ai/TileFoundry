@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:FullSlice
 # RUN: tilefoundry analyze %s:FullSlice | filecheck %s --check-prefix=SLICE
 # RUN: tilefoundry analyze %s:SymbolicNeg --dim S_ti=5 | filecheck %s --check-prefix=UNARY
 

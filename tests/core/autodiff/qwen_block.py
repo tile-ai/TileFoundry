@@ -2,8 +2,7 @@
 # RUN: tilefoundry autodiff %s:Qwen %t.case49.py --wrt x,wn1,wq,wk,wv,wo,wn2,wg,wu,wd --recompute Qwen:p --recompute Qwen:h2 --recompute Qwen:gate
 # RUN: roundtrip %t.case49.py:QwenForward
 # RUN: roundtrip %t.case49.py:QwenBackward
-# RUN: as_script %t.case49.py:QwenForward %t.case49.py:QwenBackward > %t.printed
-# RUN: diff %t.case49.py %t.printed
+# RUN: roundtrip %t.case49.py:QwenForward %t.case49.py:QwenBackward
 
 """A Qwen-like decoder block: RMSNorm, GQA with RoPE and a causal mask, SwiGLU, residuals."""
 from tilefoundry.dsl import *

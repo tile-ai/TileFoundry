@@ -1,4 +1,5 @@
 # REQUIRES: sm89
+# RUN: roundtrip %s:RowThroughTwoWindows
 # RUN: execute %s:RowThroughTwoWindows %s:Reference --writes c
 
 """A CUDA register view formed from two nested slices."""

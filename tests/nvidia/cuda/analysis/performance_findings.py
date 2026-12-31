@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:_CrossScopePerformance.cross_scope
 # RUN: tilefoundry analyze %s:_CrossScopePerformance.cross_scope %t.cs.json --performance --json --dim seq_len=8192
 # RUN: json_facts %t.cs.json | filecheck %s --check-prefix=CROSS --match-full-lines
 

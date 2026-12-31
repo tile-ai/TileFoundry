@@ -1,13 +1,15 @@
+# RUN: roundtrip %s:Pull
 # RUN: execute %s:Pull %s:Swapped --writes out
 # RUN: execute %s:Push %s:Swapped --writes out
 # RUN: execute %s:PullColumns %s:SwappedColumns --writes out
 # RUN: emit %s:Pull | filecheck %s
-# CHECK: if (a.shape().size() <= 2) throw std::runtime_error("tilefoundry: argument 'a' must be a ShardTensor");
-# CHECK: pull_launch(tilefoundry_gpu_unit_id, a.data_ptr(), static_cast<long long>(a.strides()[2]), out.data_ptr()
+# CHECK: host(tvm::ffi::Tensor a, int64_t a_stride_0, tvm::ffi::Tensor out)
+# CHECK: pull_launch(a.data_ptr(), a_stride_0, out.data_ptr()
 
 """A C++ kernel reads and writes the part of a tensor that the other card holds.
 
-``S`` is the distance between the parts of two cards, in elements. The Tensor carries it.
+``S`` is the distance between the parts of two cards, in elements. The entry takes it after the
+Tensor.
 """
 
 from __future__ import annotations

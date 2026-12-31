@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:UnshardedInScope
 # RUN: tilefoundry analyze %s:UnshardedInScope %t.json --memory --compute-cost --roofline --topology thread --json
 # RUN: json_facts %t.json | filecheck %s --match-full-lines
 

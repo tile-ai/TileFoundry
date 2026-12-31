@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import isl
 
-from tilefoundry.interfaces import access, typeinfer, verify
+from tilefoundry.interfaces import access, typeinfer
 from tilefoundry.ir import dim, expr, pattern, types, utils
 
 from .reduce import workspace_slots
@@ -33,11 +33,6 @@ class Dot(expr.Op):
     )
 
 
-@typeinfer.register(Dot)
-def _(call: "Call", ctx: "TypeInferContext") -> types.TupleType:
-    return types.TupleType.Void
-
-
 def local_numel(ty) -> int | None:
     """The elements one unit holds of *ty*, or ``None`` when undecidable."""
     layout = getattr(ty, "layout", None)
@@ -56,8 +51,8 @@ def local_numel(ty) -> int | None:
     return n
 
 
-@verify.register(Dot)
-def _(call: "Call", ctx: "verify.Context") -> None:
+@typeinfer.register(Dot)
+def _(call: "Call", ctx: "typeinfer.TypeInferContext") -> types.TupleType:
     lhs = ctx.type_of(call.args[0])
     rhs = ctx.type_of(call.args[1])
     dst = ctx.type_of(call.args[2])
@@ -74,7 +69,7 @@ def _(call: "Call", ctx: "verify.Context") -> None:
         ctx.error(call, f"Dot destination must be one cell, got {dst_n} elements")
 
     if len(call.args) < 4:
-        return
+        return types.TupleType.Void
     if not isinstance(getattr(lhs, "layout", None), types.ShardLayout):
         ctx.error(
             call,
@@ -82,6 +77,7 @@ def _(call: "Call", ctx: "verify.Context") -> None:
             "that post a partial are the ones lhs's mesh names; lhs must "
             "carry a ShardLayout",
         )
+    return types.TupleType.Void
 
 
 @access.register_relation(Dot)

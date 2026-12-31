@@ -34,7 +34,7 @@ Visitors and mutators are the standard base classes for **recursive
 IR traversal and rewrite**; manual `isinstance` dispatch is not the convention.
 
 - **Visitor** — read-only traversal returning a user-defined `T`
-  (aggregation, collection, verification).
+  (aggregation, collection, type inference).
 - **Cloner / Mutator** — rewrite returning the same node kind
   (`Expr → Expr`, `Stmt → Stmt`): lowering, simplification, structural rewrite.
 

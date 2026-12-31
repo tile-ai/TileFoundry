@@ -1,4 +1,5 @@
 # RUN: tilefoundry schedule finalize %s:CarryCopies %t.finalized1.py
+# RUN: roundtrip %t.finalized1.py
 # RUN: filecheck %s --check-prefix=SYNC0 --strict-whitespace --match-full-lines --input-file %t.finalized1.py
 
 # SYNC0:    def gemm({{.*}}
@@ -16,11 +17,23 @@
 # SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
 # SYNC0:                    T.sync([[MESH0]])
 # SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
-# SYNC0:                    with Mesh(("thread",), layout=((1,), (1,)), names=("writer",)) as threads_6:
+# SYNC0:                    with Mesh(
+# SYNC0-NEXT:                        ("thread",), layout=ComposedLayout(
+# SYNC0-NEXT:    inner=None,
+# SYNC0-NEXT:    offset=0,
+# SYNC0-NEXT:    outer=Layout((1,), (1,)),
+# SYNC0-NEXT:), names=("writer",)
+# SYNC0-NEXT:                    ) as threads_6:
 # SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
 # SYNC0:                        T.copy({{.*}}
 # SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
-# SYNC0:                    with Mesh(("thread",), layout=((1,), (1,)), names=("writer",)) as threads_7:
+# SYNC0:                    with Mesh(
+# SYNC0-NEXT:                        ("thread",), layout=ComposedLayout(
+# SYNC0-NEXT:    inner=None,
+# SYNC0-NEXT:    offset=0,
+# SYNC0-NEXT:    outer=Layout((1,), (1,)),
+# SYNC0-NEXT:), names=("writer",)
+# SYNC0-NEXT:                    ) as threads_7:
 # SYNC0-NOT:{{ *T\.(sync|copy|fill|tiled_mma|cp_async|wgmma|fence_proxy_async|cuda\.copy_async).*}}
 # SYNC0:                        T.copy({{.*}}
 

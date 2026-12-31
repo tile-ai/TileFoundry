@@ -1,46 +1,46 @@
-# RUN: verify %s:ExpectTxAcceptsPositiveBytes
-# RUN: not verify %s:ExpectTxRefusesZeroBytes 2>&1 | filecheck %s --check-prefix=REFUSED1
-# RUN: not verify %s:ExpectTxRefusesNegativeBytes 2>&1 | filecheck %s --check-prefix=REFUSED2
-# RUN: verify %s:MbarrierInitAcceptsSharedBarrier
-# RUN: not verify %s:MbarrierInitRefusesZeroCount 2>&1 | filecheck %s --check-prefix=REFUSED4
-# RUN: not verify %s:MbarrierInitRefusesNegativeCount 2>&1 | filecheck %s --check-prefix=REFUSED5
-# RUN: verify %s:MbarrierInvalidateAcceptsSharedBarrier
-# RUN: not verify %s:MbarrierRefusesGmemBarrierArriveExpectTx 2>&1 | filecheck %s --check-prefix=REFUSED7
-# RUN: not verify %s:MbarrierRefusesGmemBarrierInit 2>&1 | filecheck %s --check-prefix=REFUSED8
-# RUN: not verify %s:MbarrierRefusesGmemBarrierInvalidate 2>&1 | filecheck %s --check-prefix=REFUSED9
-# RUN: not verify %s:MbarrierRefusesGmemBarrierWaitParity 2>&1 | filecheck %s --check-prefix=REFUSED10
-# RUN: verify %s:WaitParityAcceptsIntegerZero
-# RUN: verify %s:WaitParityAcceptsIntegerOne
-# RUN: verify %s:WaitParityAcceptsBooleanTrue
-# RUN: verify %s:WaitParityAcceptsSharedBarrier
-# RUN: not verify %s:WaitParityRefusesFloatPhase 2>&1 | filecheck %s --check-prefix=REFUSED15
-# RUN: not verify %s:WaitParityRefusesNegativePhase 2>&1 | filecheck %s --check-prefix=REFUSED16
-# RUN: not verify %s:WaitParityRefusesPhaseTwo 2>&1 | filecheck %s --check-prefix=REFUSED17
-# RUN: not verify %s:WaitParityRefusesIntegerComputedAtRunTime 2>&1 | filecheck %s --check-prefix=REFUSED18
+# RUN: roundtrip %s:ExpectTxAcceptsPositiveBytes
+# RUN: not as_script %s:ExpectTxRefusesZeroBytes 2>&1 | filecheck %s --check-prefix=REFUSED1
+# RUN: not as_script %s:ExpectTxRefusesNegativeBytes 2>&1 | filecheck %s --check-prefix=REFUSED2
+# RUN: roundtrip %s:MbarrierInitAcceptsSharedBarrier
+# RUN: not as_script %s:MbarrierInitRefusesZeroCount 2>&1 | filecheck %s --check-prefix=REFUSED4
+# RUN: not as_script %s:MbarrierInitRefusesNegativeCount 2>&1 | filecheck %s --check-prefix=REFUSED5
+# RUN: roundtrip %s:MbarrierInvalidateAcceptsSharedBarrier
+# RUN: not as_script %s:MbarrierRefusesGmemBarrierArriveExpectTx 2>&1 | filecheck %s --check-prefix=REFUSED7
+# RUN: not as_script %s:MbarrierRefusesGmemBarrierInit 2>&1 | filecheck %s --check-prefix=REFUSED8
+# RUN: not as_script %s:MbarrierRefusesGmemBarrierInvalidate 2>&1 | filecheck %s --check-prefix=REFUSED9
+# RUN: not as_script %s:MbarrierRefusesGmemBarrierWaitParity 2>&1 | filecheck %s --check-prefix=REFUSED10
+# RUN: roundtrip %s:WaitParityAcceptsIntegerZero
+# RUN: roundtrip %s:WaitParityAcceptsIntegerOne
+# RUN: roundtrip %s:WaitParityAcceptsBooleanTrue
+# RUN: roundtrip %s:WaitParityAcceptsSharedBarrier
+# RUN: not as_script %s:WaitParityRefusesFloatPhase 2>&1 | filecheck %s --check-prefix=REFUSED15
+# RUN: not as_script %s:WaitParityRefusesNegativePhase 2>&1 | filecheck %s --check-prefix=REFUSED16
+# RUN: not as_script %s:WaitParityRefusesPhaseTwo 2>&1 | filecheck %s --check-prefix=REFUSED17
+# RUN: not as_script %s:WaitParityRefusesIntegerComputedAtRunTime 2>&1 | filecheck %s --check-prefix=REFUSED18
 
-# REFUSED1: {{^}}VerifyError:
+# REFUSED1: {{^}}IRError:
 # REFUSED1: {{tx_bytes: could not satisfy tx_bytes > 0}}
-# REFUSED2: {{^}}VerifyError:
+# REFUSED2: {{^}}IRError:
 # REFUSED2: {{tx_bytes: could not satisfy tx_bytes > 0}}
-# REFUSED4: {{^}}VerifyError:
+# REFUSED4: {{^}}IRError:
 # REFUSED4: {{arrive_count: could not satisfy arrive_count > 0}}
-# REFUSED5: {{^}}VerifyError:
+# REFUSED5: {{^}}IRError:
 # REFUSED5: {{arrive_count: could not satisfy arrive_count > 0}}
-# REFUSED7: {{^}}VerifyError:
+# REFUSED7: {{^}}IRError:
 # REFUSED7: {{barrier: gmem does not match smem}}
-# REFUSED8: {{^}}VerifyError:
+# REFUSED8: {{^}}IRError:
 # REFUSED8: {{barrier: gmem does not match smem}}
-# REFUSED9: {{^}}VerifyError:
+# REFUSED9: {{^}}IRError:
 # REFUSED9: {{barrier: gmem does not match smem}}
-# REFUSED10: {{^}}VerifyError:
+# REFUSED10: {{^}}IRError:
 # REFUSED10: {{barrier: gmem does not match smem}}
-# REFUSED15: {{^}}VerifyError:
+# REFUSED15: {{^}}IRError:
 # REFUSED15: {{phase is 0 or 1, got 1.0}}
-# REFUSED16: {{^}}VerifyError:
+# REFUSED16: {{^}}IRError:
 # REFUSED16: {{phase is 0 or 1, got -1}}
-# REFUSED17: {{^}}VerifyError:
+# REFUSED17: {{^}}IRError:
 # REFUSED17: {{phase is 0 or 1, got 2}}
-# REFUSED18: {{^}}VerifyError:
+# REFUSED18: {{^}}IRError:
 # REFUSED18: {{must be a bool}}
 
 from __future__ import annotations

@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:ScalarBoundsValue
 # RUN: evaluate %s:ScalarBoundsValue %s:ScalarBoundsValueReference --rtol 1e-05 --atol 1e-05
 
 # RUN: tilefoundry analyze %s:PartialMaxPasses | filecheck %s --check-prefix=TYPE0
@@ -7,7 +8,7 @@
 # TYPE0: result =
 # TYPE0: # Tensor[(16, 8), "f32", ShardLayout( layout=Layout((16, 8), (8, 1)), attrs=(P("max"),), mesh=Mesh((Topology("gpu", 4),), layout=(4,), names=("g",)), )]{{$}}
 # TYPE0-NEXT: return result
-# ERROR1: {{^}}VerifyError: {{.*}}{{Clamp}}
+# ERROR1: {{^}}IRError: {{.*}}{{Clamp}}
 
 
 from __future__ import annotations

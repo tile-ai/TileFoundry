@@ -1,7 +1,7 @@
 # RUN: not as_script %s:PartialSumErrors 2>&1 | filecheck %s --check-prefix=ERROR0
 
 
-# ERROR0: {{^}}VerifyError: {{.*}}{{SoftMax}}
+# ERROR0: {{^}}IRError: {{.*}}{{SoftMax}}
 
 
 from __future__ import annotations

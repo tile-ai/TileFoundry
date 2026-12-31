@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:ConstantBounds
 # RUN: execute %s:ConstantBounds %s:BoundRounds --writes out
 # RUN: emit %s:Scalars | filecheck %s
 # RUN: not emit %s:PastI64 2>&1 | filecheck %s --check-prefix=PAST

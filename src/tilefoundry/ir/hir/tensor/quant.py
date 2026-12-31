@@ -129,8 +129,6 @@ def result_layouts(call, ctx, x_ty, scale_shape, group: int):
 @typeinfer.register(Quant)
 def _(call: "expr.Call", ctx: "TypeInferContext") -> types.TupleType:
     x_ty = ctx.type_of(call.args[0])
-    if not x_ty.shape:
-        ctx.error(call, "x must be at least rank-1")
 
     op = call.target
     if op.scheme != "per_token_group":

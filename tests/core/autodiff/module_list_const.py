@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:Stack
 # RUN: not tilefoundry autodiff %s:Stack --wrt x --recompute Stack.layers.1:h 2>&1 | filecheck %s --check-prefix=REFUSED31
 
 # REFUSED31: {{^}}tilefoundry: error: {{.*}}'Layer' holds a ConstTensor

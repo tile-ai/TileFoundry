@@ -2,8 +2,7 @@
 # RUN: tilefoundry autodiff %s:LoopTile %t.case26.py --wrt x,w
 # RUN: roundtrip %t.case26.py:LoopTileForward
 # RUN: roundtrip %t.case26.py:LoopTileBackward
-# RUN: as_script %t.case26.py:LoopTileForward %t.case26.py:LoopTileBackward > %t.printed
-# RUN: diff %t.case26.py %t.printed
+# RUN: roundtrip %t.case26.py:LoopTileForward %t.case26.py:LoopTileBackward
 
 """A tf.tile loop: the induction value is a coordinate that starts each window of x."""
 

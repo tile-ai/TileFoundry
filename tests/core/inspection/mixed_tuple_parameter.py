@@ -1,4 +1,4 @@
-# RUN: verify %s:MixedTupleParameter
+# RUN: roundtrip %s:MixedTupleParameter
 # RUN: roundtrip %s:MixedTupleParameter | filecheck %s
 
 # CHECK-DAG: _M = DimVar("M", 1, 8)

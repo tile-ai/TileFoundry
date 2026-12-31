@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum
 
-from tilefoundry.interfaces import access, typeinfer, verify
+from tilefoundry.interfaces import access, typeinfer
 from tilefoundry.ir import expr, pattern, types, utils
 from tilefoundry.ir.types import int_tuple
 
@@ -22,11 +22,6 @@ class Sync(expr.Op):
     )
 
     mesh = expr.ParamDef(kind="attribute", annotation=types.Mesh)
-
-
-@typeinfer.register(Sync)
-def _(call: "Call", ctx: "TypeInferContext") -> types.TupleType:
-    return types.TupleType.Void
 
 
 def legal_slice_of(m: types.Mesh, e: types.Mesh) -> bool:
@@ -52,7 +47,7 @@ def mesh_str(mesh: types.Mesh) -> str:
     return f"({topologies})[{', '.join(str(d) for d in types.flatten_to_tuple(mesh.layout.shape))}]"
 
 
-def no_enclosing_mesh_error(m: types.Mesh, scope: "tuple[types.Mesh, ...]") -> expr.VerifyError:
+def no_enclosing_mesh_error(m: types.Mesh, scope: "tuple[types.Mesh, ...]") -> expr.IRError:
     """Name which of the three ways a sync failed to reach an enclosing mesh.
 
     All three land on the same check, so saying only "not inside a MeshScope"
@@ -60,26 +55,26 @@ def no_enclosing_mesh_error(m: types.Mesh, scope: "tuple[types.Mesh, ...]") -> e
     enclosing scope that the synced mesh simply does not come from.
     """
     if not scope:
-        return expr.VerifyError(
+        return expr.IRError(
             f"T.sync({mesh_str(m)}): no enclosing mesh scope — a sync must name a mesh "
             "bound by an enclosing `with Mesh(...) as m`"
         )
     enclosing = ", ".join(mesh_str(e) for e in scope)
     if not isinstance(m.layout, types.ComposedLayout):
-        return expr.VerifyError(
+        return expr.IRError(
             f"T.sync({mesh_str(m)}): no enclosing scope binds that mesh; the scopes in "
             f"force bind {enclosing}"
         )
-    return expr.VerifyError(
+    return expr.IRError(
         f"T.sync({mesh_str(m)}): that sub-box is not a slice any enclosing mesh can "
         f"produce; the scopes in force bind {enclosing}, and a sliced sync must name a "
         "sub-box `m[...]` builds from one of them"
     )
 
 
-@verify.register(Sync)
-def _(call: "Call", ctx: "verify.Context") -> None:
-    """Verify a Sync references an enclosing mesh or its legal constant slice.
+@typeinfer.register(Sync)
+def _(call: "Call", ctx: "typeinfer.TypeInferContext") -> types.TupleType:
+    """Check that a Sync references an enclosing mesh or its legal constant slice.
 
     The unit set must classify to a supported barrier; dynamic,
     non-contiguous, and cross-warp-unaligned subsets are rejected.
@@ -88,7 +83,7 @@ def _(call: "Call", ctx: "verify.Context") -> None:
     """
     m = call.target.mesh
     if not isinstance(m, types.Mesh):
-        raise expr.VerifyError(
+        raise expr.IRError(
             f"T.sync expects a Mesh argument (m or a slice m[...]), got {type(m).__name__}"
         )
     scope = ctx.enclosing_meshes()
@@ -99,6 +94,7 @@ def _(call: "Call", ctx: "verify.Context") -> None:
         raise no_enclosing_mesh_error(m, scope)
 
     classify(m)
+    return types.TupleType.Void
 
 
 class SyncBarrier(Enum):
@@ -125,19 +121,19 @@ class SyncScope:
 def sync_scope(mesh: types.Mesh) -> SyncScope:
     """Derive the run of threads that one barrier over ``mesh`` synchronizes.
 
-    Raises ``VerifyError`` for a malformed mesh (dynamic extent) or an
+    Raises ``IRError`` for a malformed mesh (dynamic extent) or an
     unsupported slice (non-contiguous / overlapping).
     """
     domain = int_tuple.product(mesh.topologies)
     if domain is None:
-        raise expr.VerifyError(
+        raise expr.IRError(
             "T.sync: a mesh with a dynamic topology extent cannot be classified; "
             "only a static thread count is supported"
         )
     try:
         outer = types.plain_layout(utils.flat_layout(mesh))
     except ValueError as error:
-        raise expr.VerifyError(f"T.sync: {error}") from error
+        raise expr.IRError(f"T.sync: {error}") from error
     shape = outer.shape
     strides = outer.strides
     if (
@@ -145,22 +141,22 @@ def sync_scope(mesh: types.Mesh) -> SyncScope:
         or any(not isinstance(s, int) for s in shape)
         or any(not isinstance(s, int) for s in strides)
     ):
-        raise expr.VerifyError("T.sync: a mesh with a dynamic layout cannot be classified")
+        raise expr.IRError("T.sync: a mesh with a dynamic layout cannot be classified")
 
     count = types.size(outer)
 
     lins = {mesh.layout(c) for c in range(count)}
     if len(lins) != count:
-        raise expr.VerifyError("T.sync: mesh layout maps several coords to one thread (overlap)")
+        raise expr.IRError("T.sync: mesh layout maps several coords to one thread (overlap)")
     base = min(lins)
     if lins != set(range(base, base + count)):
-        raise expr.VerifyError(
+        raise expr.IRError(
             "T.sync: the sliced mesh is not a contiguous thread interval; only a "
             "single-warp lane subset or a contiguous warp-aligned multi-warp "
             "range is supported"
         )
     if base + count > domain:
-        raise expr.VerifyError("T.sync: the thread run exceeds the block thread domain")
+        raise expr.IRError("T.sync: the thread run exceeds the block thread domain")
 
     full_cta = base == 0 and count == domain
     single_warp = count <= WARP_SIZE and (base // WARP_SIZE == (base + count - 1) // WARP_SIZE)
@@ -178,13 +174,13 @@ def sync_scope(mesh: types.Mesh) -> SyncScope:
 def classify(mesh: types.Mesh) -> SyncBarrier:
     """Pick the hardware barrier for ``mesh``.
 
-    Pick the hardware barrier for ``mesh``. Raises ``VerifyError`` for a
+    Pick the hardware barrier for ``mesh``. Raises ``IRError`` for a
     cross-warp subset that is not warp-aligned.
     """
     topos = mesh.topologies
     if all(t.name == "cta" for t in topos):
         if isinstance(mesh.layout, types.ComposedLayout):
-            raise expr.VerifyError("T.sync: a partial grid sync (cta mesh slice) is unsupported")
+            raise expr.IRError("T.sync: a partial grid sync (cta mesh slice) is unsupported")
         return SyncBarrier.GRID
     p = sync_scope(mesh)
     if p.full_cta:
@@ -192,7 +188,7 @@ def classify(mesh: types.Mesh) -> SyncBarrier:
     if p.single_warp:
         return SyncBarrier.SYNCWARP
     if p.base % WARP_SIZE != 0 or p.count % WARP_SIZE != 0:
-        raise expr.VerifyError(
+        raise expr.IRError(
             "T.sync: a cross-warp subset must be warp-aligned — both the base "
             "and the count must be multiples of 32"
         )

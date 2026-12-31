@@ -24,7 +24,6 @@ __all__ = [
     "simplify_dim",
     "specialize",
     "converter",
-    "verify_call",
 ]
 
 registry = dispatch.Registry("services")
@@ -48,11 +47,6 @@ def render(expr: object) -> str:
 def report_json(result: object) -> str:
     """Render the report data of one analysis result as JSON text."""
     return registry.require(report_json)(result)
-
-
-def verify_call(op: object, args: tuple, mesh: object, *, ctx: object) -> None:
-    """Verify one scheduled TIR call; raise ``VerifyError`` when it is refused."""
-    return registry.require(verify_call)(op, args, mesh, ctx=ctx)
 
 
 def describe_refusal(instruction: str, path: tuple, reason: object) -> str:

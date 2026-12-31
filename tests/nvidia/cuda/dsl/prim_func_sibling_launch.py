@@ -1,5 +1,5 @@
 # RUN: roundtrip %s:_Launch | filecheck %s
-# RUN: verify %s:_Launch
+# RUN: roundtrip %s:_Launch
 
 # CHECK: @module(entry="host",
 # CHECK: def dev(

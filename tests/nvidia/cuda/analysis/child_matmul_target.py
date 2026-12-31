@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:ChildMatmul.run
 # RUN: tilefoundry analyze %s:ChildMatmul.run %t.analysis1.json --compute-cost --memory --roofline --performance --json
 # RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=CASE0 --match-full-lines
 # RUN: tilefoundry analyze %s:ChildMatmulDirect.direct %t.analysis2.json --compute-cost --memory --roofline --performance --json

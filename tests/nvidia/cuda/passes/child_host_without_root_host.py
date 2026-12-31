@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:NoRootHost
 # RUN: not build %s:NoRootHost 2>&1 | filecheck %s
 
 # CHECK: ValueError: {{.*}}no Launch states geometry for

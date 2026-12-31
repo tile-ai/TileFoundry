@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:PartialCacheWrite
 # RUN: evaluate %s:PartialCacheWrite %s:PartialCacheReference --rtol 1e-5 --atol 1e-5
 # RUN: not evaluate %s:NegativeCachePosition %s:CacheReference 2>&1 | filecheck %s --check-prefix=BOUNDS0
 # RUN: not evaluate %s:TooManyCacheRows %s:CacheReference 2>&1 | filecheck %s --check-prefix=BOUNDS1
@@ -11,8 +12,8 @@
 # RUN: not as_script %s:PartialCachePlainNewRejected 2>&1 | filecheck %s --check-prefix=ERROR3
 
 
-# ERROR2: {{^}}VerifyError: {{.*}}{{new carries Partial}}
-# ERROR3: {{^}}VerifyError: {{.*}}{{cache carries a Partial}}
+# ERROR2: {{^}}IRError: {{.*}}{{new carries Partial}}
+# ERROR3: {{^}}IRError: {{.*}}{{cache carries a Partial}}
 
 
 from __future__ import annotations

@@ -11,7 +11,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 
 from tilefoundry import target
-from tilefoundry.interfaces import typeinfer, valuation, verify
+from tilefoundry.interfaces import typeinfer, valuation
 from tilefoundry.ir import core, dim, expr, types
 
 from .errors import Error
@@ -244,9 +244,7 @@ def check_program(
             mesh_scope=mesh,
             memo=bindings,
         )
-        typeinfer.infer_function(definition, context)
-        for value in (*definition.params, definition.body):
-            verify.require_layouts(value)
+        typeinfer.inference_type(definition, context, owns_body=True, ranges=True)
         CheckCalls(derive, label, definition).visit(definition.body, context)
 
     root, module = bound_root, bound_module

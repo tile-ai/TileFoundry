@@ -8,7 +8,7 @@
 
 # RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=SCHEDULE --match-full-lines
 # RUN: tilefoundry schedule finalize %s:CapturedInsertUpdate %t.lowered.py
-# RUN: verify %t.lowered.py
+# RUN: roundtrip %t.lowered.py
 # RUN: filecheck %s --input-file %t.lowered.py --check-prefix=CARRY --strict-whitespace --match-full-lines
 # CARRY:        x: Tensor[{{.*}}], idx: Tensor[{{.*}}], [[CARRY:[a-z_][a-z0-9_]*]]: Tensor[(2, 4), "bf16", "smem"]
 # CARRY-NOT:{{ *}}T.copy{{(_async)?}}({{.*}}

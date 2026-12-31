@@ -2,8 +2,7 @@
 # RUN: tilefoundry autodiff %s:LoopEmpty %t.case22.py --wrt x,w
 # RUN: roundtrip %t.case22.py:LoopEmptyForward
 # RUN: roundtrip %t.case22.py:LoopEmptyBackward
-# RUN: as_script %t.case22.py:LoopEmptyForward %t.case22.py:LoopEmptyBackward > %t.printed
-# RUN: diff %t.case22.py %t.printed
+# RUN: roundtrip %t.case22.py:LoopEmptyForward %t.case22.py:LoopEmptyBackward
 
 """A loop that runs no iteration: its carry passes through."""
 

@@ -254,10 +254,10 @@ def instantiate(
     collector = DimVarCollector(declared, supplied)
     collector.visit_function(function, Context(module, function))
     if collector.cycles:
-        raise expr.VerifyError(f"recursive call path through {collector.cycles[0]!r}")
+        raise expr.IRError(f"recursive call path through {collector.cycles[0]!r}")
     if collector.missing_bodies:
         name, path = collector.missing_bodies[0]
-        raise expr.VerifyError(f"cannot analyze Function {name!r} without a body at {path!r}")
+        raise expr.IRError(f"cannot analyze Function {name!r} without a body at {path!r}")
     unknown = sorted(set(supplied) - declared.keys())
     if unknown:
         if declared:
@@ -328,7 +328,7 @@ def dim_vars_reached(fn: core.Function, ctx=None) -> dict[str, object]:
 
     Same traversal, keeping the `DimVar` rather than only its name, for a caller
     that has to restate the bounds a dimension was declared with. A `DimVar` that only
-    strides read is left out: no size depends on it, and a Tensor states its strides at
+    strides read is left out: no size depends on it, and a call passes the strides at
     run time ([codegen §4.4](docs/spec/codegen.md#44-signatures)).
     """
     found: dict[str, object] = {}

@@ -1,9 +1,10 @@
+# RUN: roundtrip %s:SoftplusValue
 # RUN: evaluate %s:SoftplusValue %s:SoftplusValueReference --rtol 1e-05 --atol 1e-06
 
 # RUN: not as_script %s:PartialSumErrors 2>&1 | filecheck %s --check-prefix=ERROR0
 
 
-# ERROR0: {{^}}VerifyError: {{.*}}{{Softplus}}
+# ERROR0: {{^}}IRError: {{.*}}{{Softplus}}
 
 
 from __future__ import annotations

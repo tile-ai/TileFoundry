@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:OneCardRows
 # RUN: tilefoundry schedule finalize %s:OneCardRows %t.lowered.py
 # RUN: execute %t.lowered.py:OneCardRows %s:RowsReference --writes out
 # RUN: tilefoundry schedule finalize %s:CardColumns %t.columns.py
@@ -14,7 +15,7 @@
 
 """Windows of a tensor that two cards hold in parts, and the programs that cannot read one.
 
-``S`` is the distance between the parts of two cards, in elements. The Tensor states it, so no
+``S`` is the distance between the parts of two cards, in elements. The caller passes it, so no
 command asks for it.
 """
 

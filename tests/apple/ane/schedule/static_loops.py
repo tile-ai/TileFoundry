@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:Looped
 # RUN: tilefoundry schedule finalize %s:Looped %t.Looped.py
 # RUN: filecheck %s --input-file %t.Looped.py --check-prefix=LOOPED
 # RUN: image_sha256 %t.Looped.py | filecheck %s --check-prefix=IMAGE

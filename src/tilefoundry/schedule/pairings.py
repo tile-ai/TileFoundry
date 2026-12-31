@@ -48,7 +48,7 @@ def resolved_reduction(source, result) -> str | None:
         if kind is not None and kept is None
     }
     if len(resolved) > 1:
-        raise schedule.RefusalError(f"a reshard cannot combine Partial reductions {sorted(resolved)} at once")
+        raise typeinfer.RefusalError(f"a reshard cannot combine Partial reductions {sorted(resolved)} at once")
     return resolved.pop() if resolved else None
 
 
@@ -95,5 +95,5 @@ def transpose_operands(call, instruction):
 @schedule.register_candidates(tensor.Arange, (tir.arange.Arange,))
 def arange_operands(call, instruction):
     if not isinstance(call.target.start, int):
-        raise schedule.RefusalError(f"Arange start must be a static integer, got {call.target.start!r}")
+        raise typeinfer.RefusalError(f"Arange start must be a static integer, got {call.target.start!r}")
     return {"start": call.target.start, "step": call.target.step}, (call.type,)

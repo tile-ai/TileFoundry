@@ -1,17 +1,17 @@
-# RUN: verify %s:DotAcceptsEqualRuns0
-# RUN: verify %s:DotAcceptsMixedDtypes0
-# RUN: not verify %s:DotRefusesGmemWorkspace0 2>&1 | filecheck %s --check-prefix=REFUSED2
-# RUN: not verify %s:DotRefusesLengthMismatch0 2>&1 | filecheck %s --check-prefix=REFUSED3
-# RUN: not verify %s:DotRefusesUnshardedBlockLhs0 2>&1 | filecheck %s --check-prefix=REFUSED4
-# RUN: not verify %s:DotRefusesWideDestination0 2>&1 | filecheck %s --check-prefix=REFUSED5
+# RUN: roundtrip %s:DotAcceptsEqualRuns0
+# RUN: roundtrip %s:DotAcceptsMixedDtypes0
+# RUN: not as_script %s:DotRefusesGmemWorkspace0 2>&1 | filecheck %s --check-prefix=REFUSED2
+# RUN: not as_script %s:DotRefusesLengthMismatch0 2>&1 | filecheck %s --check-prefix=REFUSED3
+# RUN: not as_script %s:DotRefusesUnshardedBlockLhs0 2>&1 | filecheck %s --check-prefix=REFUSED4
+# RUN: not as_script %s:DotRefusesWideDestination0 2>&1 | filecheck %s --check-prefix=REFUSED5
 
-# REFUSED2: {{^}}VerifyError:
+# REFUSED2: {{^}}IRError:
 # REFUSED2: {{workspace: gmem does not match smem}}
-# REFUSED3: {{^}}VerifyError:
+# REFUSED3: {{^}}IRError:
 # REFUSED3: {{contract over different lengths}}
-# REFUSED4: {{^}}VerifyError:
+# REFUSED4: {{^}}IRError:
 # REFUSED4: {{must carry a ShardLayout}}
-# REFUSED5: {{^}}VerifyError:
+# REFUSED5: {{^}}IRError:
 # REFUSED5: {{must be one cell}}
 
 from __future__ import annotations
@@ -55,7 +55,7 @@ class DotRefusesGmemWorkspace0:
             "f32",
             ShardLayout(
                 layout=Layout((8,), (1,)),
-                attrs=(B(),),
+                attrs=(V(),),
                 mesh=Mesh((Topology("thread", 32),), layout=(32,), names=("t",)),
             ),
             "rmem",

@@ -2,30 +2,26 @@
 # RUN: tilefoundry autodiff %s:KcpBlock %t.case41.py --wrt x,w
 # RUN: roundtrip %t.case41.py:KcpBlockForward
 # RUN: roundtrip %t.case41.py:KcpBlockBackward
-# RUN: as_script %t.case41.py:KcpBlockForward %t.case41.py:KcpBlockBackward > %t.printed
-# RUN: diff %t.case41.py %t.printed
+# RUN: roundtrip %t.case41.py:KcpBlockForward %t.case41.py:KcpBlockBackward > %t.printed
 # RUN: gradients %s:KcpBlock --wrt x,w --recompute KcpBlock --details | filecheck %s --check-prefix=CASE42 --match-full-lines
 # RUN: tilefoundry autodiff %s:KcpBlock %t.case42.py --wrt x,w --recompute KcpBlock
 # RUN: roundtrip %t.case42.py:KcpBlockForward
 # RUN: roundtrip %t.case42.py:KcpBlockBackward
-# RUN: as_script %t.case42.py:KcpBlockForward %t.case42.py:KcpBlockBackward > %t.printed
-# RUN: diff %t.case42.py %t.printed
+# RUN: roundtrip %t.case42.py:KcpBlockForward %t.case42.py:KcpBlockBackward > %t.printed
 # RUN: gradients %s:KcpList --wrt x --details | filecheck %s --check-prefix=CASE43 --match-full-lines
 # RUN: tilefoundry autodiff %s:KcpList %t.case43.py --wrt x
 # RUN: roundtrip %t.case43.py:KcpListForward
 # RUN: roundtrip %t.case43.py:KcpListBackward
-# RUN: as_script %t.case43.py:KcpListForward %t.case43.py:KcpListBackward > %t.printed
-# RUN: diff %t.case43.py %t.printed
+# RUN: roundtrip %t.case43.py:KcpListForward %t.case43.py:KcpListBackward > %t.printed
 # RUN: gradients %s:KcpLoop --wrt x --details | filecheck %s --check-prefix=CASE44 --match-full-lines
 # RUN: tilefoundry autodiff %s:KcpLoop %t.case44.py --wrt x
 # RUN: roundtrip %t.case44.py:KcpLoopForward
 # RUN: roundtrip %t.case44.py:KcpLoopBackward
-# RUN: as_script %t.case44.py:KcpLoopForward %t.case44.py:KcpLoopBackward > %t.printed
-# RUN: diff %t.case44.py %t.printed
+# RUN: roundtrip %t.case44.py:KcpLoopForward %t.case44.py:KcpLoopBackward
 # RUN: gradients %s:KcpStack --wrt x,w --recompute KcpStack.layers.1:h --details | filecheck %s --check-prefix=CASE45 --match-full-lines
 # RUN: tilefoundry autodiff %s:KcpStack %t.case45.py --wrt x,w --recompute KcpStack.layers.1:h
-# RUN: as_script %t.case45.py:KcpStackForward
-# RUN: as_script %t.case45.py:KcpStackBackward
+# RUN: roundtrip %t.case45.py:KcpStackForward
+# RUN: roundtrip %t.case45.py:KcpStackBackward
 # RUN: not tilefoundry autodiff %s:KcpBlock --wrt x --recompute Kcp:hm 2>&1 | filecheck %s --check-prefix=REFUSED33
 # RUN: not tilefoundry autodiff %s:KcpBlock --wrt x --recompute KcpBlock.kcp 2>&1 | filecheck %s --check-prefix=REFUSED34
 

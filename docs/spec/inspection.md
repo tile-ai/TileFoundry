@@ -312,6 +312,9 @@ dispatch prototype has a `DimVar` parameter, its rendering is a
 **display-only** surface ([§2.7](#27-round-trip-contract)): human-readable, not a round-trip
 validation artifact.
 
+The printer MUST emit a function's weight converters after its definitions using
+`@<name>.converter(weight)` with the corresponding weight name.
+
 ### 2.7 Round-trip contract
 
 For authored TIR, canonical fixture source is the contract:
@@ -488,9 +491,9 @@ Standalone `refusal` renders the path and reason without an instruction id.
 
 This report printer is separate from `PythonPrinter`: it does not inherit the
 round-trip source printer, request import or mesh-name registration, or accept
-a `PrintContext`. Pattern IR produces no text; verification may import this
-printer lazily to render structural `Refusal` evidence without creating an
-`ir` to `inspection` dependency.
+a `PrintContext`. Pattern IR produces no text. Type inference uses
+`services.describe_refusal` to render structural `Refusal` evidence without
+creating an `ir` to `inspection` dependency.
 
 ## 3. Viewer
 

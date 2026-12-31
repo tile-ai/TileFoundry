@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:ParameterBulkStage
 # RUN: execute %s:ParameterBulkStage %s:Reference --writes out
 
 """A (3, 2) parameter staged whole through the strided bulk tier, then read back."""

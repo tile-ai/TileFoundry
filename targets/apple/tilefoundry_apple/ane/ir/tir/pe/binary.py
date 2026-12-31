@@ -3,7 +3,7 @@
 from types import MappingProxyType
 
 from tilefoundry import utils
-from tilefoundry.interfaces import access, evaluator, schedule, typeinfer, verify
+from tilefoundry.interfaces import access, evaluator, schedule, typeinfer
 from tilefoundry.ir import expr, pattern, types
 from tilefoundry.ir.hir import math
 from tilefoundry_apple.ane.ir.tir import evaluation, layout
@@ -81,14 +81,10 @@ class Binary(expr.Op):
 
 @typeinfer.register(Binary)
 def _(call, ctx) -> types.TupleType:
-    return types.TupleType.Void
-
-
-@verify.register(Binary)
-def _(call, ctx) -> None:
     lhs, rhs, _ = (ctx.type_of(arg) for arg in call.args)
     if rhs.shape[-1] != lhs.shape[-1]:
         ctx.error(call, "binary needs matching widths")
+    return types.TupleType.Void
 
 
 access.register_relation(Binary)(access.identity_relations)

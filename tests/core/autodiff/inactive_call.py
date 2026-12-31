@@ -2,8 +2,7 @@
 # RUN: tilefoundry autodiff %s:InactiveCall %t.case17.py --wrt x
 # RUN: roundtrip %t.case17.py:InactiveCallForward
 # RUN: roundtrip %t.case17.py:InactiveCallBackward
-# RUN: as_script %t.case17.py:InactiveCallForward %t.case17.py:InactiveCallBackward > %t.printed
-# RUN: diff %t.case17.py %t.printed
+# RUN: roundtrip %t.case17.py:InactiveCallForward %t.case17.py:InactiveCallBackward
 
 """Calls no gradient reaches: a sibling and a child slot read only a parameter not in wrt."""
 

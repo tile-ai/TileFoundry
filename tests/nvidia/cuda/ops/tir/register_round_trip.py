@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:RegisterRoundTrip
 # RUN: execute %s:RegisterRoundTrip %s:Reference --writes out
 
 """A plain bf16 window round-tripped through thread register fragments."""

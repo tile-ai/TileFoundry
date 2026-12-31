@@ -117,7 +117,7 @@ def mesh_type(mesh: types.Mesh) -> str:
 
 def mesh_name(mesh: types.Mesh, ctx: context.Context) -> str | None:
     """The innermost enclosing mesh object with the same C++ type as *mesh*."""
-    if not ctx.mesh_scopes or is_dynamic_mesh(mesh):
+    if not ctx.mesh_scopes:
         return None
     requested = mesh_type(mesh)
     for scope in reversed(ctx.mesh_scopes):
@@ -134,8 +134,6 @@ def mesh_coord_value(call: expr.Call, ctx: context.Context) -> str:
         raise NotImplementedError("CUDA MeshCoord requires a static mesh axis")
     mesh = mesh_name(call.target.mesh, ctx)
     if mesh is None:
-        if is_dynamic_mesh(call.target.mesh):
-            raise ValueError("CUDA MeshCoord requires its enclosing mesh binding")
         mesh = f"{mesh_type(call.target.mesh)}{{}}"
     return f"cute::get<{mesh_axis}>(cute::flatten(tilefoundry::mesh_coords({mesh}, tilefoundry::unit_ids())))"
 
@@ -146,20 +144,8 @@ def render_mesh_type(mesh: types.Mesh, ctx: context.Context) -> str:
     return mesh_type(mesh) if name is None else f"{name}_t"
 
 
-def is_dynamic_mesh(mesh: types.Mesh) -> bool:
-    """A launch-provided (dynamic) CTA mesh.
-
-    A launch-provided (dynamic) CTA mesh: its topology size or a mesh axis
-    extent is ``None`` and only known at launch time.
-    """
-    if any(t.size is None for t in program_topologies(mesh)):
-        return True
-    return any(s is None for s in mesh.shape)
-
-
 __all__ = [
     "first_unit",
-    "is_dynamic_mesh",
     "mesh_name",
     "mesh_type",
     "program_topologies",
