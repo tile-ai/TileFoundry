@@ -54,6 +54,7 @@ from .ast_pattern import (
     PatternFailure,
     PredicatePattern,
     ReferencePattern,
+    RegionCaptures,
     RepeatPattern,
     SequencePattern,
     ShapeDimRule,
@@ -2614,7 +2615,7 @@ class NamePattern(ElementPattern):
 
     def construct(self, match, children, context):
         name = match.captures["name"]
-        value = context.lexical_scope.lookup(name)
+        value = context.lexical_scope.read(name)
         if value is None:
             try:
                 value = resolve_reference(match.node, context)
@@ -4534,27 +4535,6 @@ def note_authored_call(node, context):
         state.note_unscoped_call(node)
 
 
-def directly_bound_names(statements):
-    """Return names assigned directly by a block's statements."""
-    names: set[str] = set()
-    for statement in statements:
-        if isinstance(statement, (ast.With, ast.For, ast.AsyncFor, ast.FunctionDef, ast.ClassDef)):
-            continue
-        if isinstance(statement, ast.Assign):
-            targets = statement.targets
-        elif isinstance(statement, (ast.AnnAssign, ast.AugAssign)):
-            targets = (statement.target,)
-        else:
-            continue
-        for target in targets:
-            names.update(
-                name.id
-                for name in ast.walk(target)
-                if isinstance(name, ast.Name) and isinstance(name.ctx, ast.Store)
-            )
-    return frozenset(names)
-
-
 def loaded_names(statements):
     """Return names read in a sequence of following statements."""
     return frozenset(
@@ -4563,33 +4543,6 @@ def loaded_names(statements):
         for name in ast.walk(statement)
         if isinstance(name, ast.Name) and isinstance(name.ctx, ast.Load)
     )
-
-
-def read_before_bound(statements):
-    """Return names a block reads before it binds them, in statement order.
-
-    A name a block reads on its way to binding it came from outside the block:
-    an accumulator reads what the last round left before it writes this one.
-    """
-    bound: set[str] = set()
-    live: set[str] = set()
-    for statement in statements:
-        live.update(loaded_names((statement,)) - bound)
-        bound.update(directly_bound_names((statement,)))
-    return frozenset(live)
-
-
-def stored_names(node):
-    """Each name stored under node, mapped to the rank of its first store.
-
-    Carry slots follow this order, not the order in which a `with` exports.
-    """
-    stores = sorted(
-        (child.lineno, child.col_offset, child.id)
-        for child in ast.walk(node)
-        if isinstance(child, ast.Name) and isinstance(child.ctx, ast.Store)
-    )
-    return {name: rank for rank, name in enumerate(dict.fromkeys(name for *_, name in stores))}
 
 
 def live_out(statements, after: frozenset[str] = frozenset()) -> dict[ast.With, frozenset[str]]:
@@ -4635,7 +4588,9 @@ def enter_mesh_scope(context, mesh, binding, match):
         entered = infer.enter_region(scope)
     except ValueError as error:
         raise ParseError.from_node(match.node, context, str(error)) from error
-    context.lexical_scope.push_frame()
+    context.lexical_scope.push_frame(
+        RegionCaptures(infer) if context.function.dialect == "hir" else None
+    )
     context.lexical_scope.define(TYPE_INFER_CONTEXT, entered)
 
 
@@ -4648,102 +4603,6 @@ def scoped_region(mesh, body, params=(), args=()):
         body=body,
         type=body.type,
     )
-
-
-def region_captures(node, context, excluded=frozenset()):
-    """Capture outer expression bindings for one region boundary.
-
-    A loop also captures each name a nested loop assigns. The nested loop may
-    carry it, and then reads its value on entry through this boundary.
-    """
-
-    def free_names(statements, outer_bound=frozenset()):
-        local = directly_bound_names(statements) - read_before_bound(statements)
-        visible = outer_bound | local
-        found = set()
-
-        def visit(statement, bound):
-            if isinstance(statement, ast.With):
-                for item in statement.items:
-                    found.update(
-                        name.id
-                        for name in ast.walk(item.context_expr)
-                        if (
-                            isinstance(name, ast.Name)
-                            and isinstance(name.ctx, ast.Load)
-                            and name.id not in bound
-                        )
-                    )
-                nested_bound = set(bound)
-                for item in statement.items:
-                    if isinstance(item.optional_vars, ast.Name):
-                        nested_bound.add(item.optional_vars.id)
-                nested_bound.update(
-                    directly_bound_names(statement.body) - read_before_bound(statement.body)
-                )
-                for child in statement.body:
-                    visit(child, frozenset(nested_bound))
-                return
-            if isinstance(statement, (ast.For, ast.AsyncFor)):
-                found.update(
-                    name.id
-                    for name in ast.walk(statement.iter)
-                    if isinstance(name, ast.Name)
-                    and isinstance(name.ctx, ast.Load)
-                    and name.id not in bound
-                )
-                targets = {
-                    name.id for name in ast.walk(statement.target) if isinstance(name, ast.Name)
-                }
-                found.update(free_names(statement.body, bound | targets))
-                found.update(free_names(statement.orelse, bound))
-                return
-            for name in ast.walk(statement):
-                if isinstance(name, ast.Name) and isinstance(name.ctx, ast.Load):
-                    if name.id not in bound:
-                        found.add(name.id)
-
-        for statement in statements:
-            visit(statement, visible)
-        return found
-
-    free = free_names(node.body, excluded)
-    if isinstance(node, ast.For):
-        nested = [
-            statement
-            for loop in ast.walk(node)
-            if isinstance(loop, ast.For) and loop is not node
-            for statement in ast.walk(loop)
-            if isinstance(statement, ast.stmt)
-        ]
-        free |= directly_bound_names(nested) - excluded
-    params = []
-    args = []
-    for name in sorted(free):
-        value = context.lexical_scope.lookup(name)
-        if isinstance(value, (bool, int, float)):
-            value = constant(value)
-        if isinstance(value, slice):
-            value = value.start
-        if not isinstance(value, runtime.Expr):
-            continue
-        params.append(runtime.Var(type=value.type, name=name))
-        args.append(value)
-    return tuple(params), tuple(args)
-
-
-def region_capture_bindings(params, context):
-    """Rebuild captured tile windows around the region's new induction parameter."""
-    bindings = {}
-    for param in params:
-        value = context.lexical_scope.lookup(param.name)
-        if isinstance(value, slice):
-            width = runtime.normalize_dim(runtime.simplify_dim("sub", (value.stop, value.start)))
-            stop = runtime.simplify_dim("add", (param, width))
-            bindings[param.name] = slice(param, stop, value.step)
-        else:
-            bindings[param.name] = param
-    return bindings
 
 
 def bind_region_results(context, region, names, node):
@@ -4766,9 +4625,8 @@ def rebind_through_region(context, mesh, names, frame, node, params=(), args=())
 
     A region's computed values are named, and those names are how code after it
     reads them. Rebinding each through the region is what keeps who-ran-this on
-    the graph instead of leaving it to be guessed from a layout. The first name
-    rebound comes back, so a caller with no body value of its own still has one
-    that reaches the region.
+    the graph instead of leaving it to be guessed from a layout. The last name
+    rebound comes back: the value of a block is that of its last statement.
     """
     values = [(name, frame[name]) for name in names]
     if len(values) == 1:
@@ -4779,7 +4637,7 @@ def rebind_through_region(context, mesh, names, frame, node, params=(), args=())
     tuple_body = runtime.IrTuple(type=tuple_type, elements=tuple(value for _, value in values))
     scoped = scoped_region(mesh, tuple_body, params, args)
     bind_region_results(context, scoped, [name for name, _ in values], node)
-    return values[0][0]
+    return values[-1][0]
 
 
 def ends_in_return(statements):
@@ -4796,7 +4654,6 @@ def enter_with(node: object, context: MatchContext, matched: AstMatch[Any]) -> A
     binding = (
         f"_with_{node.lineno}_{node.col_offset}" if item.optional_vars is None else item.optional_vars.id
     )
-    params, args = region_captures(node, context)
     return dataclasses.replace(
         matched,
         pattern_id="statement.with_mesh",
@@ -4804,8 +4661,6 @@ def enter_with(node: object, context: MatchContext, matched: AstMatch[Any]) -> A
         captures={
             **matched.captures,
             "binding": binding,
-            "region_params": params,
-            "region_args": args,
         },
         children=(
             AstChild(
@@ -4822,14 +4677,6 @@ def enter_with(node: object, context: MatchContext, matched: AstMatch[Any]) -> A
                 body_as_ast_module(node.body),
                 "block",
                 "with_body",
-                lexical_bindings=(
-                    region_capture_bindings(params, context)
-                    if context.function.dialect == "hir"
-                    else None
-                ),
-                values={
-                    "loop_captures": (*context.values.get("loop_captures", ()), *zip(params, args))
-                },
             ),
         ),
     )
@@ -4880,21 +4727,19 @@ class WithPattern(ElementPattern):
     def construct(self, match, children, context):
         mesh = children["mesh"]
         scope = authored_infer_context(context).owner
-        frame = context.lexical_scope.pop_frame()
-        frame.pop(match.captures["binding"], None)
         if context.function.dialect == "hir":
+            slots, frame = context.lexical_scope.pop_region()
+            frame.pop(match.captures["binding"], None)
             body = children["body"]
-            params = match.captures.get("region_params", ())
-            entry = {param.name: param for param in params}
+            params, args = zip(*slots.values()) if slots else ((), ())
             live = context.live_out[match.node]
             escaping = tuple(
                 name
                 for name, value in frame.items()
                 if isinstance(value, runtime.Expr)
-                and value is not entry.get(name)
+                and value is not slots.get(name, (None,))[0]
                 and (context.lexical_scope.lookup(name) is not None or name in live)
             )
-            args = match.captures.get("region_args", ())
             rebound = None
             if escaping:
                 rebound = rebind_through_region(
@@ -4903,6 +4748,7 @@ class WithPattern(ElementPattern):
             if body is not None and (rebound is None or ends_in_return(match.node.body)):
                 return scoped_region(mesh, body, params, args)
             return None if rebound is None else context.lexical_scope.lookup(rebound)
+        context.lexical_scope.pop_frame()
         return dataclasses.replace(scope, body=children["body"])
 
     RULES: ClassVar[tuple[AstRule[Any], ...]] = ()
@@ -5258,28 +5104,20 @@ class LoopHeaderPattern(ElementPattern):
             ),
             name=match.captures["target"],
         )
-        params, args = region_captures(
-            match.node, context, frozenset((match.captures["target"],))
-        )
-        bindings = region_capture_bindings(params, context)
-        context.lexical_scope.push_frame()
-        for name, value in bindings.items():
-            context.lexical_scope.define(name, value)
+        inference = authored_infer_context(context)
+        context.lexical_scope.push_frame(RegionCaptures(inference))
         if match.captures["kind"] == "tile":
             stop = runtime.simplify_dim("add", (induction_var, runtime.dim_expr(step)))
             binding = slice(induction_var, stop, 1)
         else:
             binding = induction_var
         context.lexical_scope.define(match.captures["target"], binding)
-        inference = context.lexical_scope.lookup(TYPE_INFER_CONTEXT)
         context.lexical_scope.define(
             TYPE_INFER_CONTEXT,
             dataclasses.replace(
-                inference.with_captures(zip(params, args)),
-                loops=(*inference.loops, (induction_var, start, extent, step)),
+                inference, loops=(*inference.loops, (induction_var, start, extent, step))
             ),
         )
-        context.lexical_scope.push_frame()
         return LoopFrame(
             kind=match.captures["kind"],
             target=match.captures["target"],
@@ -5287,8 +5125,6 @@ class LoopHeaderPattern(ElementPattern):
             start=start,
             extent=extent,
             step=step,
-            params=params,
-            args=args,
         )
 
     BIND_RULES = (TileIteratorQualificationRule(),)
@@ -5394,20 +5230,15 @@ class ForPattern(ElementPattern):
             if bounds is not None:
                 induction_var.attach_metadata(expr.RangeMetadata(*bounds))
             return runtime.For(induction_var, start, stop, step, body)
-        bound = context.lexical_scope.pop_frame()
-        context.lexical_scope.pop_frame()
-        captured = {param.name: (param, arg) for param, arg in zip(frame.params, frame.args)}
+        slots, bound = context.lexical_scope.pop_region()
         carried = {}
-        order = stored_names(match.node)
-        for name in sorted(bound, key=lambda name: order.get(name, len(order))):
-            value = context.lexical_scope.lookup(name)
-            if isinstance(value, runtime.Expr):
-                carried[name] = captured.pop(name, None) or (
-                    runtime.Var(type=value.type, name=name),
-                    value,
+        for name, value in bound.items():
+            outer = context.lexical_scope.read(name)
+            if name != frame.target and isinstance(value, runtime.Expr) and isinstance(outer, runtime.Expr):
+                carried[name] = slots.pop(name, None) or (
+                    runtime.Var(type=outer.type, name=name), outer,
                 )
-        slots = (*carried.values(), *captured.values())
-        params, args = zip(*slots) if slots else ((), ())
+        params, args = zip(*carried.values(), *slots.values()) if carried or slots else ((), ())
         fields = tuple(arg.type for _, arg in carried.values())
         if not fields:
             result_type = body.type

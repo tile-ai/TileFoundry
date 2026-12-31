@@ -89,7 +89,7 @@
 
 # OTHER: T.copy(a, value)
 # OTHER: T.copy(value_1, kept)
-# OTHER: T.copy(value_3, window)
+# OTHER: T.copy(value_2, window)
 # OTHER: T.copy(value_4, window_1)
 # OTHER-NOT: T.copy(
 

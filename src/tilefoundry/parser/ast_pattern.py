@@ -712,21 +712,53 @@ class BindPattern(CombinatorPattern):
         return bound
 
 
+@dataclass(frozen=True)
+class RegionCaptures:
+    """The parameters of one open HIR region: a name read through its boundary gets one."""
+
+    infer: AuthoredInferContext
+    slots: dict[str, tuple[object, object]] = field(default_factory=dict)
+    values: dict[str, object] = field(default_factory=dict)
+
+    def read(self, name: str, value: object) -> object:
+        """The value inside the region of an outer *value*; a tile window moves to its new start."""
+        if name in self.values:
+            return self.values[name]
+        outer = value.start if isinstance(value, slice) else value
+        if not isinstance(outer, runtime.Expr):
+            return value
+        param = runtime.Var(type=outer.type, name=name)
+        self.slots[name] = (param, outer)
+        self.infer.capture(param, outer)
+        inner = param
+        if isinstance(value, slice):
+            width = runtime.normalize_dim(runtime.simplify_dim("sub", (value.stop, outer)))
+            inner = slice(param, runtime.simplify_dim("add", (param, width)), value.step)
+        self.values[name] = inner
+        return inner
+
+
 class LexicalScope:
-    """Parser-local lexical frames shared by sequential child construction."""
+    """Parser-local lexical frames shared by sequential child construction.
+
+    A frame that opens an HIR region holds its captures. `read` passes an outer
+    value through each region boundary; `lookup` only looks.
+    """
 
     def __init__(
         self,
         frames: tuple[Mapping[str, object], ...] | None = None,
         mesh_names: tuple[set[str], ...] | None = None,
+        regions: tuple[RegionCaptures | None, ...] | None = None,
     ):
         source = frames or ({},)
         self.frames = [dict(frame) for frame in source]
         self.mesh_names = [
             set(names) for names in (mesh_names or tuple(set() for _ in source))
         ]
-        if len(self.frames) != len(self.mesh_names):
-            raise ValueError("lexical frames and mesh bindings must have the same length")
+        self.regions = list(regions or (None,) * len(self.frames))
+        if not len(self.frames) == len(self.mesh_names) == len(self.regions):
+            raise ValueError("lexical frames, mesh bindings and regions must have the same length")
 
     def define(self, name: str, value: object) -> None:
         self.frames[-1][name] = value
@@ -742,6 +774,15 @@ class LexicalScope:
                 return frame[name]
         return None
 
+    def read(self, name: str) -> object | None:
+        for depth in reversed(range(len(self.frames))):
+            if name in self.frames[depth]:
+                value = self.frames[depth][name]
+                for region in self.regions[depth + 1 :]:
+                    value = value if region is None else region.read(name, value)
+                return value
+        return None
+
     def lookup_mesh(self, name: str) -> object | None:
         for frame, mesh_names in reversed(tuple(zip(self.frames, self.mesh_names))):
             if name in frame:
@@ -752,17 +793,25 @@ class LexicalScope:
         return LexicalScope(
             tuple(self.frames) + ({},),
             tuple(self.mesh_names) + (set(),),
+            tuple(self.regions) + (None,),
         )
 
-    def push_frame(self) -> None:
+    def push_frame(self, region: RegionCaptures | None = None) -> None:
         self.frames.append({})
         self.mesh_names.append(set())
+        self.regions.append(region)
 
     def pop_frame(self) -> dict[str, object]:
         if len(self.frames) == 1:
             raise RuntimeError("cannot pop the root lexical frame")
         self.mesh_names.pop()
+        self.regions.pop()
         return self.frames.pop()
+
+    def pop_region(self) -> tuple[dict[str, tuple[object, object]], dict[str, object]]:
+        """Close a region: its (parameter, argument) slots by name, and the names its body bound."""
+        slots = dict(sorted(self.regions[-1].slots.items()))
+        return slots, self.pop_frame()
 
     def items(self):
         merged: dict[str, object] = {}
@@ -810,8 +859,6 @@ class LoopFrame:
     start: object
     extent: object
     step: object
-    params: tuple[object, ...]
-    args: tuple[object, ...]
 
 
 @dataclass(frozen=True)
@@ -870,6 +917,10 @@ class FuncContext:
 @dataclass
 class AuthoredInferContext(typeinfer.TypeInferContext):
     """Type inference while a function is parsed; it carries the parsed function's target."""
+
+    def capture(self, param: expr.Var, value: expr.Expr) -> None:
+        """Every context of the function shares the aliases, so an open region can still grow."""
+        self.loop_aliases[id(param)] = self.capture_root(value)
 
 
 @dataclass(frozen=True)
@@ -1517,7 +1568,7 @@ def resolve_reference(node: ast.AST, context: MatchContext) -> object:
         return value
 
     if isinstance(node, ast.Name):
-        lexical = context.lexical_scope.lookup(node.id)
+        lexical = context.lexical_scope.read(node.id)
         if lexical is not None:
             return lexical
         function = context.function
@@ -1724,6 +1775,7 @@ __all__ = [
     "PatternFailure",
     "PredicatePattern",
     "ReferencePattern",
+    "RegionCaptures",
     "RepeatPattern",
     "SequencePattern",
     "ShapeDimRule",
@@ -1776,7 +1828,6 @@ def infer_call(operation, args, context):
     infer_context = context.lexical_scope.lookup(TYPE_INFER_CONTEXT)
     if not isinstance(infer_context, runtime.TypeInferContext):
         infer_context = runtime.TypeInferContext()
-    infer_context = infer_context.with_captures(context.values.get("loop_captures", ()))
     inferred = runtime.inference_type(placeholder, infer_context, owns_body=True)
     return dataclasses.replace(placeholder, type=inferred)
 

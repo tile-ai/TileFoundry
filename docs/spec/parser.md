@@ -91,12 +91,10 @@ rebound to the enclosing `MeshRegion` result. A name escapes when the body chang
 visible before the `with`, or binds a new name in its live-out. The live-out is the
 conservative set of names read after the body. Several escaping names make a tuple region
 with `TupleGetItem` projections. Unchanged captures and new names used
-only inside the body remain local to the scope. Names read inside either a
-MeshRegion or LoopRegion but bound outside it are captured as `args`. The body uses a
-fresh `params` binding. LoopRegion places
-carry slots first. It excludes its own induction name from captures.
-Capture happens one region boundary at a time. Nested regions pass a
-value through each region boundary.
+only inside the body remain local to the scope. The first read of an outer name inside a
+MeshRegion or LoopRegion adds one `params` entry and its `args` value. Later reads in that
+region use the same parameter. A read in nested regions does this at each boundary, from
+the outside in. LoopRegion places carry slots first, in the order in which its body binds them.
 
 In an authored HIR function that opens a mesh, every authored runtime Call
 runs inside a mesh scope. This includes operation and function calls, operator
