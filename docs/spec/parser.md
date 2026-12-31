@@ -86,17 +86,15 @@ parsing ([core-ir §1.4](./core-ir.md#14-function-references)). A failure is a
 It is not a runtime expression in the HIR value graph. A
 `with Mesh(...)` statement delimits an execution domain. It does not describe
 the shard layout of its result. An `as name` binding is lexical. It is available inside
-the `with` body and expires when the statement ends. Each name that escapes the scope is
-rebound to the enclosing `MeshRegion` result. A name escapes when the body changes a name
-visible before the `with`, or binds a new name in its live-out. The live-out is the
-conservative set of names read after the body. Several escaping names make a tuple region
-with `TupleGetItem` projections. Unchanged captures and new names used
-only inside the body remain local to the scope. Names read inside either a
-MeshRegion or LoopRegion but bound outside it are captured as `args`. The body uses a
-fresh `params` binding. LoopRegion places
-carry slots first. It excludes its own induction and carry names from captures.
-Capture happens one region boundary at a time. Nested regions pass a
-value through each region boundary.
+the `with` body and expires when the statement ends. Each name that the body binds
+becomes a result of the `MeshRegion`. Several results make a tuple region with
+`TupleGetItem` projections. A name bound to an outer value or to a constant keeps that
+value and makes no result. When the function ends, the parser removes the region results,
+loop carries and captures that the returned value does not need. The first read of an
+outer name inside a MeshRegion or LoopRegion adds one `params` entry and its `args`
+value. Later reads in that region use the same parameter. A read in nested regions does
+this at each boundary, from the outside in. LoopRegion places carry slots first, in the
+order in which its body last binds them.
 
 In an authored HIR function that opens a mesh, every authored runtime Call
 runs inside a mesh scope. This includes operation and function calls, operator
@@ -122,11 +120,10 @@ floor division, remainder, and operations between two windows MUST raise
 Non-window index arithmetic MUST reject `/` with a diagnostic. The diagnostic directs the
 author to integer division `//`. The operation does not return a float.
 
-A loop body holds `with Mesh(...)` statements. The loop carries the names that these
-statements bind. A `with` exports changed names visible on entry, including loop carry
-parameters, and new names read by following statements. Bindings produced by
-nested loops or mesh scopes follow the same rule. The parser reads a TIR loop
-bound that is not a literal as the dimension arithmetic that the loop was
+A loop carries each name that its body binds and that also has a value outside the loop.
+This includes a name that a nested loop or a `with Mesh(...)` statement in the body binds.
+The `body` of a loop that carries values is its last yielded value. The parser reads a
+TIR loop bound that is not a literal as the dimension arithmetic that the loop was
 lowered from. A bound that names a mesh coordinate reads back as it was printed.
 In a prim_func, `+`, `-`, `*`, `//` and `%` between two integer scalars build
 the dimension ops through `simplify_dim`, as lowering writes scalar arithmetic.
@@ -328,11 +325,7 @@ loop-iterator         ::= 'tf' '.' 'tile' '(' (expression ',' expression | expre
                             ',' expression) ')'
                           | 'range' '(' (expression | expression ',' expression | expression ','
                             expression ',' expression) ')'
-loop-carry-statement  ::= expression '=' expression
-                          | 'for' name 'in' expression ':' loop-carry
-                          | statement
-loop-carry            ::= (loop-carry-statement (newline loop-carry-statement)*)?
-loop-header           ::= 'for' identifier 'in' loop-iterator ':' loop-carry
+loop-header           ::= 'for' identifier 'in' loop-iterator ':' block
 loop-body             ::= (statement (newline statement)*)?
 for                   ::= 'for' name 'in' expression ':' (block | loop-body)
 mesh-context          ::= ('Mesh' | primary '.' 'Mesh') '(' (expression | ('layout' | 'names') '='

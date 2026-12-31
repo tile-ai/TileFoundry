@@ -37,6 +37,5 @@ class DynamicSelection:
             choices = (first, second)
             selected = choices[k]
             with cta[:] as _inner:
-                picked = selected
-            result = tf.add(picked, picked)
+                result = tf.add(selected, selected)
             return result

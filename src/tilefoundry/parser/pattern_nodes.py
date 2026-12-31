@@ -54,6 +54,7 @@ from .ast_pattern import (
     PatternFailure,
     PredicatePattern,
     ReferencePattern,
+    RegionCaptures,
     RepeatPattern,
     SequencePattern,
     ShapeDimRule,
@@ -2614,7 +2615,7 @@ class NamePattern(ElementPattern):
 
     def construct(self, match, children, context):
         name = match.captures["name"]
-        value = context.lexical_scope.lookup(name)
+        value = context.lexical_scope.read(name)
         if value is None:
             try:
                 value = resolve_reference(match.node, context)
@@ -4534,66 +4535,124 @@ def note_authored_call(node, context):
         state.note_unscoped_call(node)
 
 
-def directly_bound_names(statements):
-    """Return names assigned directly by a block's statements."""
-    names: set[str] = set()
-    for statement in statements:
-        if isinstance(statement, (ast.With, ast.For, ast.AsyncFor, ast.FunctionDef, ast.ClassDef)):
-            continue
-        if isinstance(statement, ast.Assign):
-            targets = statement.targets
-        elif isinstance(statement, (ast.AnnAssign, ast.AugAssign)):
-            targets = (statement.target,)
-        else:
-            continue
-        for target in targets:
-            names.update(
-                name.id
-                for name in ast.walk(target)
-                if isinstance(name, ast.Name) and isinstance(name.ctx, ast.Store)
-            )
-    return frozenset(names)
+def region_results(region):
+    """The body value behind each result of a region."""
+    if isinstance(region, runtime.LoopRegion):
+        return region.yield_values or (region.body,)
+    return region.body.elements if isinstance(region.body, runtime.IrTuple) else (region.body,)
 
 
-def loaded_names(statements):
-    """Return names read in a sequence of following statements."""
-    return frozenset(
-        name.id
-        for statement in statements
-        for name in ast.walk(statement)
-        if isinstance(name, ast.Name) and isinstance(name.ctx, ast.Load)
-    )
+def loop_bounds(region) -> dict[str, runtime.Expr]:
+    """The bounds of a loop that are expressions, by field name."""
+    bounds = {name: getattr(region, name) for name in ("start", "extent", "step")}
+    return {name: bound for name, bound in bounds.items() if isinstance(bound, runtime.Expr)}
 
 
-def read_before_bound(statements):
-    """Return names a block reads before it binds them, in statement order.
+def projected_result(node):
+    """The region and the result index that *node* takes from a region with several results."""
+    if isinstance(node, runtime.Call) and isinstance(node.target, runtime.TupleGetItem):
+        region, index = node.args
+        if (
+            isinstance(region, (runtime.LoopRegion, runtime.MeshRegion))
+            and len(region_results(region)) > 1
+        ):
+            return region, index.value
+    return None
 
-    A name a block reads on its way to binding it came from outside the block:
-    an accumulator reads what the last round left before it writes this one.
+
+class UnreadResultRemover(core.ExprCloner):
+    """Remove the region results, loop carries and captures that the value *body* does not read.
+
+    A region returns every name that its body binds, because the statements after
+    it are not parsed yet when it closes. A loop keeps a carry that one of its
+    kept results reads in the next iteration.
     """
-    bound: set[str] = set()
-    live: set[str] = set()
-    for statement in statements:
-        live.update(loaded_names((statement,)) - bound)
-        bound.update(directly_bound_names((statement,)))
-    return frozenset(live)
+
+    def __init__(self, body):
+        super().__init__()
+        kept: dict[int, set[int]] = {}
+        self.read = set()
+        captured, carried = {}, {}
+        pending = [body]
+        while pending:
+            node = pending.pop()
+            if id(node) in self.read:
+                continue
+            self.read.add(id(node))
+            if id(node) in captured:
+                pending.append(captured[id(node)])
+                continue
+            region, index = projected_result(node) or carried.get(id(node), (node, None))
+            if not isinstance(region, runtime.LoopRegion | runtime.MeshRegion):
+                pending.extend(core.expr_children(node))
+                continue
+            results = region_results(region)
+            indices = range(len(results)) if index is None else (index,)
+            kept.setdefault(id(region), set()).update(indices)
+            pending.extend(results[position] for position in indices)
+            captured.update((id(param), argument) for param, argument in region.captures())
+            if isinstance(region, runtime.LoopRegion):
+                pending.extend(region.args[position] for position in indices if region.yield_values)
+                carried.update(
+                    (id(param), (region, position))
+                    for position, (param, _, _) in enumerate(region.carries())
+                )
+                pending.extend(loop_bounds(region).values())
+        self.kept = {key: sorted(indices) for key, indices in kept.items()}
+
+    def slots(self, pairs, ctx):
+        """The parameters of a rebuilt region, and their rebuilt arguments."""
+        return {
+            "params": tuple(param for param, _ in pairs),
+            "args": tuple(self.visit(argument, ctx) for _, argument in pairs),
+        }
+
+    def visit_Call(self, node, ctx):
+        region, index = projected_result(node) or (None, None)
+        if region is None or len(self.kept[id(region)]) == len(region_results(region)):
+            return self.default_visit(node, ctx)
+        kept, rebuilt = self.kept[id(region)], self.visit(region, ctx)
+        if len(kept) == 1:
+            return rebuilt
+        return dataclasses.replace(node, args=(rebuilt, constant(kept.index(index))))
+
+    def visit_LoopRegion(self, node, ctx):
+        kept = self.kept[id(node)]
+        captures = [pair for pair in node.captures() if id(pair[0]) in self.read]
+        bounds = {name: self.visit(bound, ctx) for name, bound in loop_bounds(node).items()}
+        if any(bound is not getattr(node, name) for name, bound in bounds.items()):
+            node = dataclasses.replace(node, **bounds)
+        if len(kept) == len(region_results(node)) and len(captures) == len(node.captures()):
+            return self.default_visit(node, ctx)
+        carries = [node.carries()[position] for position in kept if node.yield_values]
+        yields = tuple(self.visit(value, ctx) for _, _, value in carries)
+        return dataclasses.replace(
+            node,
+            type=result_type(param.type for param, _, _ in carries) if carries else node.type,
+            **self.slots([carry[:2] for carry in carries] + captures, ctx),
+            body=yields[-1] if yields else self.visit(node.body, ctx),
+            yield_values=yields,
+        )
+
+    def visit_MeshRegion(self, node, ctx):
+        kept, results = self.kept[id(node)], region_results(node)
+        captures = [pair for pair in node.captures() if id(pair[0]) in self.read]
+        if len(kept) == len(results) and len(captures) == len(node.captures()):
+            return self.default_visit(node, ctx)
+        values = tuple(self.visit(results[position], ctx) for position in kept)
+        if len(kept) == len(results):
+            body = self.visit(node.body, ctx)
+        elif len(values) == 1:
+            body = values[0]
+        else:
+            body = runtime.IrTuple(type=result_type(value.type for value in values), elements=values)
+        return dataclasses.replace(node, type=body.type, **self.slots(captures, ctx), body=body)
 
 
-def live_out(statements, after: frozenset[str] = frozenset()) -> dict[ast.With, frozenset[str]]:
-    """Each with's conservative live-out: names read by following statements."""
-    found: dict[ast.With, frozenset[str]] = {}
-    for statement in reversed(statements):
-        if isinstance(statement, ast.With):
-            found[statement] = after
-            found.update(live_out(statement.body, after))
-        elif isinstance(statement, (ast.For, ast.While)):
-            found.update(live_out(statement.body))
-            found.update(live_out(statement.orelse))
-        elif isinstance(statement, ast.If):
-            found.update(live_out(statement.body, after))
-            found.update(live_out(statement.orelse, after))
-        after |= loaded_names((statement,))
-    return found
+def result_type(types_):
+    """One result has its own type; several make a tuple type."""
+    fields = tuple(types_)
+    return fields[0] if len(fields) == 1 else runtime.TupleType(fields=fields)
 
 
 def enter_mesh_scope(context, mesh, binding, match):
@@ -4622,7 +4681,9 @@ def enter_mesh_scope(context, mesh, binding, match):
         entered = infer.enter_region(scope)
     except ValueError as error:
         raise ParseError.from_node(match.node, context, str(error)) from error
-    context.lexical_scope.push_frame()
+    context.lexical_scope.push_frame(
+        RegionCaptures(infer) if context.function.dialect == "hir" else None
+    )
     context.lexical_scope.define(TYPE_INFER_CONTEXT, entered)
 
 
@@ -4635,89 +4696,6 @@ def scoped_region(mesh, body, params=(), args=()):
         body=body,
         type=body.type,
     )
-
-
-def region_captures(node, context, excluded=frozenset()):
-    """Capture outer expression bindings for one region boundary."""
-
-    def free_names(statements, outer_bound=frozenset()):
-        local = directly_bound_names(statements) - read_before_bound(statements)
-        visible = outer_bound | local
-        found = set()
-
-        def visit(statement, bound):
-            if isinstance(statement, ast.With):
-                for item in statement.items:
-                    found.update(
-                        name.id
-                        for name in ast.walk(item.context_expr)
-                        if (
-                            isinstance(name, ast.Name)
-                            and isinstance(name.ctx, ast.Load)
-                            and name.id not in bound
-                        )
-                    )
-                nested_bound = set(bound)
-                for item in statement.items:
-                    if isinstance(item.optional_vars, ast.Name):
-                        nested_bound.add(item.optional_vars.id)
-                nested_bound.update(
-                    directly_bound_names(statement.body) - read_before_bound(statement.body)
-                )
-                for child in statement.body:
-                    visit(child, frozenset(nested_bound))
-                return
-            if isinstance(statement, (ast.For, ast.AsyncFor)):
-                found.update(
-                    name.id
-                    for name in ast.walk(statement.iter)
-                    if isinstance(name, ast.Name)
-                    and isinstance(name.ctx, ast.Load)
-                    and name.id not in bound
-                )
-                targets = {
-                    name.id for name in ast.walk(statement.target) if isinstance(name, ast.Name)
-                }
-                found.update(free_names(statement.body, bound | targets))
-                found.update(free_names(statement.orelse, bound))
-                return
-            for name in ast.walk(statement):
-                if isinstance(name, ast.Name) and isinstance(name.ctx, ast.Load):
-                    if name.id not in bound:
-                        found.add(name.id)
-
-        for statement in statements:
-            visit(statement, visible)
-        return found
-
-    free = free_names(node.body, excluded)
-    params = []
-    args = []
-    for name in sorted(free):
-        value = context.lexical_scope.lookup(name)
-        if isinstance(value, (bool, int, float)):
-            value = constant(value)
-        if isinstance(value, slice):
-            value = value.start
-        if not isinstance(value, runtime.Expr):
-            continue
-        params.append(runtime.Var(type=value.type, name=name))
-        args.append(value)
-    return tuple(params), tuple(args)
-
-
-def region_capture_bindings(params, context):
-    """Rebuild captured tile windows around the region's new induction parameter."""
-    bindings = {}
-    for param in params:
-        value = context.lexical_scope.lookup(param.name)
-        if isinstance(value, slice):
-            width = runtime.normalize_dim(runtime.simplify_dim("sub", (value.stop, value.start)))
-            stop = runtime.simplify_dim("add", (param, width))
-            bindings[param.name] = slice(param, stop, value.step)
-        else:
-            bindings[param.name] = param
-    return bindings
 
 
 def bind_region_results(context, region, names, node):
@@ -4740,9 +4718,8 @@ def rebind_through_region(context, mesh, names, frame, node, params=(), args=())
 
     A region's computed values are named, and those names are how code after it
     reads them. Rebinding each through the region is what keeps who-ran-this on
-    the graph instead of leaving it to be guessed from a layout. The first name
-    rebound comes back, so a caller with no body value of its own still has one
-    that reaches the region.
+    the graph instead of leaving it to be guessed from a layout. The last name
+    rebound comes back: the value of a block is that of its last statement.
     """
     values = [(name, frame[name]) for name in names]
     if len(values) == 1:
@@ -4753,7 +4730,7 @@ def rebind_through_region(context, mesh, names, frame, node, params=(), args=())
     tuple_body = runtime.IrTuple(type=tuple_type, elements=tuple(value for _, value in values))
     scoped = scoped_region(mesh, tuple_body, params, args)
     bind_region_results(context, scoped, [name for name, _ in values], node)
-    return values[0][0]
+    return values[-1][0]
 
 
 def ends_in_return(statements):
@@ -4770,7 +4747,6 @@ def enter_with(node: object, context: MatchContext, matched: AstMatch[Any]) -> A
     binding = (
         f"_with_{node.lineno}_{node.col_offset}" if item.optional_vars is None else item.optional_vars.id
     )
-    params, args = region_captures(node, context)
     return dataclasses.replace(
         matched,
         pattern_id="statement.with_mesh",
@@ -4778,8 +4754,6 @@ def enter_with(node: object, context: MatchContext, matched: AstMatch[Any]) -> A
         captures={
             **matched.captures,
             "binding": binding,
-            "region_params": params,
-            "region_args": args,
         },
         children=(
             AstChild(
@@ -4796,14 +4770,6 @@ def enter_with(node: object, context: MatchContext, matched: AstMatch[Any]) -> A
                 body_as_ast_module(node.body),
                 "block",
                 "with_body",
-                lexical_bindings=(
-                    region_capture_bindings(params, context)
-                    if context.function.dialect == "hir"
-                    else None
-                ),
-                values={
-                    "loop_captures": (*context.values.get("loop_captures", ()), *zip(params, args))
-                },
             ),
         ),
     )
@@ -4854,21 +4820,18 @@ class WithPattern(ElementPattern):
     def construct(self, match, children, context):
         mesh = children["mesh"]
         scope = authored_infer_context(context).owner
-        frame = context.lexical_scope.pop_frame()
-        frame.pop(match.captures["binding"], None)
         if context.function.dialect == "hir":
+            slots, frame = context.lexical_scope.pop_region()
+            frame.pop(match.captures["binding"], None)
             body = children["body"]
-            params = match.captures.get("region_params", ())
-            entry = {param.name: param for param in params}
-            live = context.live_out[match.node]
-            escaping = tuple(
-                name
-                for name, value in frame.items()
-                if isinstance(value, runtime.Expr)
-                and value is not entry.get(name)
-                and (context.lexical_scope.lookup(name) is not None or name in live)
-            )
-            args = match.captures.get("region_args", ())
+            params, args = zip(*slots.values()) if slots else ((), ())
+            outer = {id(param): argument for param, argument in slots.values()}
+            escaping = []
+            for name, value in frame.items():
+                if id(value) in outer or isinstance(value, runtime.Constant):
+                    context.lexical_scope.define(name, outer.get(id(value), value))
+                elif isinstance(value, runtime.Expr):
+                    escaping.append(name)
             rebound = None
             if escaping:
                 rebound = rebind_through_region(
@@ -4877,6 +4840,7 @@ class WithPattern(ElementPattern):
             if body is not None and (rebound is None or ends_in_return(match.node.body)):
                 return scoped_region(mesh, body, params, args)
             return None if rebound is None else context.lexical_scope.lookup(rebound)
+        context.lexical_scope.pop_frame()
         return dataclasses.replace(scope, body=children["body"])
 
     RULES: ClassVar[tuple[AstRule[Any], ...]] = ()
@@ -4967,117 +4931,6 @@ class LaunchPattern(ElementPattern):
             ref=ref,
             **options,
         )
-
-    RULES: ClassVar[tuple[AstRule[Any], ...]] = ()
-
-
-def carry_statement_names(node: object, context: MatchContext) -> tuple[str, ...]:
-    """Names a statement binds that the loop carries rather than the loop itself.
-
-    An assignment states its own; a `with` states what its body binds,
-    because a region delimits who runs the work and not who owns the value.
-    Every other statement binds nothing the loop carries.
-    """
-    if not isinstance(node, ast.With):
-        return ()
-    found: list[str] = []
-    for child in ast.walk(node):
-        if not isinstance(child, ast.Assign):
-            continue
-        target = child.targets[0]
-        targets = target.elts if isinstance(target, ast.Tuple) else (target,)
-        found.extend(
-            item.id for item in targets if isinstance(item, ast.Name) and item.id not in found
-        )
-    return tuple(found)
-
-
-def carry_target_names(node: object, context: MatchContext) -> tuple[str, ...]:
-    assert isinstance(node, ast.Assign)
-    target = node.targets[0]
-    targets = target.elts if isinstance(target, ast.Tuple) else (target,)
-    return tuple(item.id for item in targets if isinstance(item, ast.Name))
-
-
-class LoopCarryStatementPattern(ElementPattern):
-    element_name = "loop_carry_statement"
-    syntax = LazyPattern(
-        lambda: ChoicePattern(
-            BranchPattern(
-                "loop_carry_statement",
-                AstNodePattern(
-                    ast.Assign,
-                    FieldPattern(
-                        "targets",
-                        SequencePattern(AstNodePattern(ast.expr)),
-                    ),
-                    CapturePattern("names", carry_target_names),
-                ),
-                pattern_id="loop.carry_statement",
-            ),
-            BranchPattern(
-                "loop_carry_statement",
-                AstNodePattern(
-                    ast.For,
-                    CapturePattern("names", lambda node, context: ()),
-                    FieldPattern(
-                        "body",
-                        ChildPattern(
-                            "nested",
-                            LoopCarryPattern(),
-                            "loop_carry",
-                            transform=body_as_ast_module,
-                        ),
-                    ),
-                ),
-                pattern_id="loop.carry_statement",
-            ),
-            BranchPattern(
-                "loop_carry_statement",
-                AstNodePattern(
-                    ast.stmt,
-                    CapturePattern("names", carry_statement_names),
-                ),
-                pattern_id="loop.carry_statement",
-            ),
-        )
-    )
-
-    def construct(self, match, children, context):
-        return (*match.captures["names"], *children.get("nested", ()))
-
-    RULES: ClassVar[tuple[AstRule[Any], ...]] = ()
-
-
-class LoopCarryPattern(ElementPattern):
-    element_name = "loop_carry"
-    syntax = LazyPattern(
-        lambda: BranchPattern(
-            "loop_carry",
-            AstNodePattern(
-                ast.Module,
-                FieldPattern(
-                    "body",
-                    RepeatPattern(
-                        ChildPattern(
-                            "statement_{index}",
-                            LoopCarryStatementPattern(),
-                            "loop_carry_statement",
-                        )
-                    ),
-                ),
-            ),
-            pattern_id="loop.carry",
-        )
-    )
-
-    def construct(self, match, children, context):
-        names: list[str] = []
-        for statement_names in children.values():
-            for name in statement_names:
-                if name not in names:
-                    names.append(name)
-        return tuple(names)
 
     RULES: ClassVar[tuple[AstRule[Any], ...]] = ()
 
@@ -5232,15 +5085,7 @@ def enter_loop_header(
     else:
         fields = ("start", "extent", "step")
         defaults = {}
-    children = [
-        AstChild(
-            "carry",
-            LoopCarryPattern(),
-            body_as_ast_module(node.body),
-            "loop_carry",
-        )
-    ]
-    children.extend(
+    children = tuple(
         AstChild(
             field_name,
             bound_loop_pattern(argument, context),
@@ -5261,7 +5106,7 @@ def enter_loop_header(
             "fields": fields,
             "defaults": defaults,
         },
-        children=tuple(children),
+        children=children,
     )
 
 
@@ -5273,15 +5118,6 @@ class LoopHeaderPattern(ElementPattern):
                 ast.For,
                 FieldPattern("target", AstNodePattern(ast.Name)),
                 FieldPattern("iter", LoopIteratorPattern()),
-                FieldPattern(
-                    "body",
-                    ChildPattern(
-                        "carry",
-                        LoopCarryPattern(),
-                        "loop_carry",
-                        transform=body_as_ast_module,
-                    ),
-                ),
             ),
             enter_loop_header,
         )
@@ -5324,7 +5160,7 @@ class LoopHeaderPattern(ElementPattern):
                 name=match.captures["target"],
             )
             values = dict(match.captures["defaults"])
-            values.update({name: value for name, value in children.items() if name != "carry"})
+            values.update(children)
             bounds = [values[name] for name in ("start", "extent", "step")]
             bounds = [constant(v) if isinstance(v, (bool, int, float)) else v for v in bounds]
             bounds = [
@@ -5344,7 +5180,7 @@ class LoopHeaderPattern(ElementPattern):
         if context.function is None or context.function.dialect != "hir":
             raise ParseError.from_node(match.node, context, "HIR loop header in a non-HIR context")
         values = dict(match.captures["defaults"])
-        values.update((name, value) for name, value in children.items() if name != "carry")
+        values.update(children)
         try:
             start = runtime.normalize_dim(values["start"])
             extent = runtime.normalize_dim(values["extent"])
@@ -5360,38 +5196,20 @@ class LoopHeaderPattern(ElementPattern):
             ),
             name=match.captures["target"],
         )
-        carry_names = tuple(
-            name
-            for name in children["carry"]
-            if isinstance(context.lexical_scope.lookup(name), runtime.Expr)
-        )
-        carry_inits = tuple(context.lexical_scope.lookup(name) for name in carry_names)
-        phi_vars = tuple(
-            runtime.Var(type=value.type, name=name) for name, value in zip(carry_names, carry_inits)
-        )
-        params, args = region_captures(
-            match.node, context, frozenset((match.captures["target"], *carry_names))
-        )
-        bindings = region_capture_bindings(params, context)
-        context.lexical_scope.push_frame()
-        for name, value in bindings.items():
-            context.lexical_scope.define(name, value)
+        inference = authored_infer_context(context)
+        context.lexical_scope.push_frame(RegionCaptures(inference))
         if match.captures["kind"] == "tile":
             stop = runtime.simplify_dim("add", (induction_var, runtime.dim_expr(step)))
             binding = slice(induction_var, stop, 1)
         else:
             binding = induction_var
         context.lexical_scope.define(match.captures["target"], binding)
-        inference = context.lexical_scope.lookup(TYPE_INFER_CONTEXT)
         context.lexical_scope.define(
             TYPE_INFER_CONTEXT,
             dataclasses.replace(
-                inference.with_captures(zip(params, args)),
-                loops=(*inference.loops, (induction_var, start, extent, step)),
+                inference, loops=(*inference.loops, (induction_var, start, extent, step))
             ),
         )
-        for name, phi in zip(carry_names, phi_vars):
-            context.lexical_scope.define(name, phi)
         return LoopFrame(
             kind=match.captures["kind"],
             target=match.captures["target"],
@@ -5399,10 +5217,6 @@ class LoopHeaderPattern(ElementPattern):
             start=start,
             extent=extent,
             step=step,
-            carry_names=carry_names,
-            phi_vars=phi_vars,
-            params=(*phi_vars, *params),
-            args=(*carry_inits, *args),
         )
 
     BIND_RULES = (TileIteratorQualificationRule(),)
@@ -5453,7 +5267,7 @@ class LoopBodyPattern(ElementPattern):
         value = next(
             (item for item in reversed(tuple(children.values())) if item is not None), None
         )
-        if not isinstance(value, runtime.Expr):
+        if value is not None and not isinstance(value, runtime.Expr):
             raise ParseError.from_node(match.node, context, "loop body must yield an Expr")
         return value
 
@@ -5508,28 +5322,33 @@ class ForPattern(ElementPattern):
             if bounds is not None:
                 induction_var.attach_metadata(expr.RangeMetadata(*bounds))
             return runtime.For(induction_var, start, stop, step, body)
-        yield_values = tuple(context.lexical_scope.lookup(name) for name in frame.carry_names)
-        context.lexical_scope.pop_frame()
-        if frame.carry_names:
-            result_type = (
-                frame.phi_vars[0].type
-                if len(frame.phi_vars) == 1
-                else runtime.TupleType(fields=tuple(phi.type for phi in frame.phi_vars))
-            )
-        else:
-            result_type = body.type
+        slots, bound = context.lexical_scope.pop_region()
+        carried = {}
+        for name, value in bound.items():
+            outer = context.lexical_scope.read(name)
+            if name in slots and value is slots[name][0]:
+                continue
+            if name != frame.target and isinstance(value, runtime.Expr) and isinstance(outer, runtime.Expr):
+                carried[name] = slots.pop(name, None) or (
+                    runtime.Var(type=outer.type, name=name), outer,
+                )
+        params, args = zip(*carried.values(), *slots.values()) if carried or slots else ((), ())
+        if carried:
+            body = bound[tuple(carried)[-1]]
+        if body is None:
+            return None
         grid = runtime.LoopRegion(
-            type=result_type,
+            type=result_type(arg.type for _, arg in carried.values()) if carried else body.type,
             induction_var=frame.induction_var,
-            params=frame.params,
-            args=frame.args,
+            params=params,
+            args=args,
             body=body,
-            yield_values=yield_values,
+            yield_values=tuple(bound[name] for name in carried),
             start=frame.start,
             extent=frame.extent,
             step=frame.step,
         )
-        bind_region_results(context, grid, frame.carry_names, match.node)
+        bind_region_results(context, grid, tuple(carried), match.node)
         return grid
 
     RULES: ClassVar[tuple[AstRule[Any], ...]] = ()
@@ -6150,7 +5969,6 @@ def enter_function(
         situation="function",
         role=function_context.function_kind,
         function=function_context,
-        live_out=live_out(node.body),
     )
     return dataclasses.replace(
         matched,
@@ -6212,6 +6030,8 @@ class FunctionPattern(ElementPattern):
             declared_return = (
                 None if declared_return is None else dim.canonicalize_dims(declared_return)
             )
+            if body is not None:
+                body = UnreadResultRemover(body).visit(body)
             if body is None:
                 return_type = declared_return or runtime.TupleType.Void
             elif context.function.role is FunctionRole.VARIANT:
@@ -6309,8 +6129,6 @@ __all__ = [
     "IndexSlicePattern",
     "LayoutPattern",
     "LoopBodyPattern",
-    "LoopCarryPattern",
-    "LoopCarryStatementPattern",
     "LoopHeaderPattern",
     "MeshAxisPattern",
     "MeshContextPattern",

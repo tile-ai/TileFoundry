@@ -241,7 +241,8 @@ HIR printing MUST preserve existing binding names after identifier normalization
 and collision resolution. Only unnamed values receive generated names. Their
 numeric positions follow definition order independently of which values already
 have names. Name allocation MUST reserve later authored identifiers before
-assigning generated names or collision suffixes.
+assigning generated names or collision suffixes. A loop carry MAY take a name in use only
+when no value with that name is read later.
 Constant tensor parameters MUST retain `ConstTensor` annotations.
 
 A `where(...)` prints on the line that defines its value: `y: where(mesh=cta) = tf.add(x, x)`.

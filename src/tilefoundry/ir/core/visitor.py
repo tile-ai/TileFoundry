@@ -65,7 +65,7 @@ def expr_children(node: expr.Expr) -> tuple[expr.Expr, ...]:
     explicitly.
     """
     match node:
-        case expr.Var() | expr.Constant() | FunctionRef() | ShapeOf():
+        case expr.Var() | expr.Constant() | expr.DimVar() | FunctionRef() | ShapeOf():
             return ()
         case expr.Call(args=args):
             return args
