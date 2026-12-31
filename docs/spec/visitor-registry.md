@@ -72,8 +72,9 @@ know nothing about any registry. The caller decides when to dispatch a rule.
 `typeinfer.register(Fill)` registers the effect Op's type rule. The parser uses
 `typeinfer.infer_type` when it builds the Call. The visitor reads the operand
 types from its context, matches the Op declaration, and applies the registered
-rule. For instructions, matching can project tiles for that rule. The
-declaration supplies operand constraints even when the rule returns `Void`.
+rule to the same Call. Instruction matching reads each operand over the
+execution mesh at its stated shape. The declaration supplies operand
+constraints even when the rule returns `Void`.
 
 ### 1.2 Two ways to write a visitor
 
@@ -301,8 +302,6 @@ class TypeInferContext(valuation.Context):
     """Type inference bindings over the shared valuation environment."""
 
     memo: dict[int, tuple[Expr, Type]] = field(default_factory=dict, repr=False, compare=False)
-    repeat: tuple | None = None
-    order: tuple | None = None
     instruction_bindings: dict | None = field(default=None, repr=False, compare=False)
     bound_vars: set[int] | None = field(default=None, repr=False, compare=False)
     owns_body: bool = False
@@ -372,8 +371,6 @@ inherited execution context ([core-ir §1](./core-ir.md#1-module)).
   - `memo` is the current scope's identity-pinned type table. The visitor
     reads it from the context. A Function starts with its parameter types.
     A region seeds a replaced context with its entry bindings.
-  - `infer_issue` sets `repeat` for `match_declaration` to use when projecting issue tiles.
-  - `infer_issue` sets `order` for `match_declaration` to use when ordering repeat axes.
   - `infer_issue` provides `instruction_bindings` for `visit_leaf_Call` to record the declaration match.
   - `visit_PrimFunction` seeds `bound_vars` with parameter identities, and the statement binder uses it to reject rebinding.
   - `infer_type` sets `owns_body`, which the visitor reads before writing types.
@@ -393,9 +390,9 @@ inherited execution context ([core-ir §1](./core-ir.md#1-module)).
   - A shared access relation asks the context it is given. Inference passes its
     own context. Code that reads typed IR passes its stage's context (analysis
     its `AnalyzeContext`).
-  - Instruction admission passes projected operand types in the rule's
-    memo. `cost.Context.type_of` reads a selected type first and falls back
-    to `expr.type`.
+  - Schedule inference seeds a temporary Call's memo with one issue's operand
+    types over the schedule scope. `cost.Context.type_of` reads a selected
+    type first and falls back to `expr.type`.
   - `local_type_of` is the same read in a context without a topology window;
     contexts with a window override it to project the read type.
 
@@ -448,13 +445,13 @@ def infer_type(node: Expr | PrimFunction, ctx: TypeInferContext | None = None, *
   - For an Op Call, `visit_leaf_Call` reads operand types from the current
     context and matches them against `ParamDef` patterns and `between`
     relations. Instruction declarations also check attributes, capability,
-    and execution mesh, and project operand types to issue tiles. A
-    declaration refusal raises `IRError` through `ctx.error`. The visitor
+    and execution mesh. They match each operand's layout as the instruction
+    reads it on that mesh. This preserves the operand shape. A declaration
+    refusal raises `IRError` through `ctx.error`. The visitor
     then calls the registered type rule with the Call and context. It selects
     a target-specific rule first, then a rule for the Op. An instruction that
     matches without a registered rule has type `Void`. Other Ops require a
-    rule. When projection changes operand types, the rule reads those types
-    in a replaced context. Literal operands keep their values.
+    rule.
   - A `FunctionRef` binds arguments to the callee parameters in a replaced
     context and visits the body with the same visitor ([hir §1.1](./hir.md#11-function)).
     Repeated calls to the same callee with equal argument types and call-site

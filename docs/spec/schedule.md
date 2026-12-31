@@ -94,12 +94,12 @@ Open matching has these steps:
 A rejected extent does not stop other extents from matching. If all non-integer
 bindings fail field admission, the refusal names that field. It does not name an
 unrelated integer extent. Otherwise, if no extent is accepted, the first failed
-closed check supplies the refusal. Candidates and explicit schedules create
-a temporary Call with whole operand types and call `infer_type` with a fresh
-memo. Constants keep their values. The caller's target and mesh are inherited.
-Schedule `repeat` and `order` guide tile projection, so the registered rule
-reads the projected types. An explicit schedule reports a refusal at its
-authored Call.
+closed check supplies the refusal. Candidates and explicit schedules first
+check whether the scope can reach every whole operand. They then use
+`repeat` and `order` to cut one issue's tiles. These tiles keep the enclosing
+scope's mesh. The schedule checks a temporary Call with the tile types in a
+fresh memo through `infer_type`. Constants keep their values. An explicit
+schedule reports a refusal at its authored Call.
 
 Operand, tiling, pattern, and type-rule rejections raise `typeinfer.RefusalError`.
 Errors from implementation code propagate to the caller. This includes

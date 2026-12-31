@@ -22,8 +22,6 @@ class TypeInferContext(valuation.Context):
     """Type inference bindings over the shared valuation environment."""
 
     memo: dict[int, tuple[expr.Expr, types.Type]] = field(default_factory=dict, repr=False, compare=False)
-    repeat: tuple | None = None
-    order: tuple | None = None
     instruction_bindings: dict | None = field(default=None, repr=False, compare=False)
     bound_vars: set[int] | None = field(default=None, repr=False, compare=False)
     owns_body: bool = False

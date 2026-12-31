@@ -318,9 +318,10 @@ class ConvertHIRToTIR(ModulePass):
     that lowering shares registers; only accepted semantic aliases state that sharing.
   - Schedule type inference and candidate admission MUST share one geometric
     projection implementation with lowering. It infers `repeat`, `order`,
-    local issue shapes and `bind`. Type inference checks the execution mesh,
-    operand reachability, projected atom patterns, `between` relations and
-    registered type rules for each candidate.
+    local issue shapes and `bind`. Schedule inference checks reachability on
+    the whole operands and passes the tiles to Call inference. Call inference
+    checks the execution mesh, operand patterns, and `between` relations,
+    then runs the registered type rule.
     Lowering only consumes the projection; it does not repeat admission checks.
     An unscheduled HIR operation MUST have exactly one registered candidate;
     its operand hook supplies any explicit source view (including Transpose).

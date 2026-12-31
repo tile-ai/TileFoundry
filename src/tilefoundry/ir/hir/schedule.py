@@ -177,21 +177,24 @@ def schedule_cost(call: expr.Call, ctx) -> cost.Cost:
 
 
 def infer_issue(op, operand_types, mesh, *, ctx, repeat=None, order=None, operands=None):
-    """Infer an instruction from its whole operands and retain the matched bindings."""
-    params = typeinfer.call_params(op, len(operand_types))
+    """Cut one issue's tiles, infer the instruction on them, and keep the matched bindings."""
+    try:
+        typeinfer.check_input_reachability(op, operand_types, mesh, ctx)
+    except ValueError as error:
+        raise typeinfer.RefusalError(str(error), op=op) from error
+    projection = typeinfer.project(op, operand_types, mesh, repeat=repeat, order=order)
+    params, tile_types = projection.params, projection.operands
     if operands is None:
         operands = (None,) * len(params)
     args = tuple(
         operand if isinstance(operand, expr.Constant) else expr.Var(param.name, type=type_)
-        for operand, param, type_ in zip(operands, params, operand_types, strict=True)
+        for operand, param, type_ in zip(operands, params, tile_types, strict=True)
     )
     bindings = {}
     inner = replace(
         ctx if ctx is not None else typeinfer.TypeInferContext(),
-        memo={id(arg): (arg, type_) for arg, type_ in zip(args, operand_types, strict=True)},
+        memo={id(arg): (arg, type_) for arg, type_ in zip(args, tile_types, strict=True)},
         mesh_scope=mesh,
-        repeat=repeat,
-        order=order,
         instruction_bindings=bindings,
     )
     try:

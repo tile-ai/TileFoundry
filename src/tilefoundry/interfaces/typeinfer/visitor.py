@@ -194,24 +194,15 @@ class TypeInferVisitor(core.StmtExprVisitor[types.Type]):
         fn = registry.get((type(current_target), op_cls), None) if current_target is not None else None
         fn = fn or registry.get(op_cls, None)
         try:
-            bindings, issue = match_declaration(target, arg_types, ctx, has_rule=fn is not None)
-            if issue is None:
+            bindings, instruction = match_declaration(target, arg_types, ctx, has_rule=fn is not None)
+            if not instruction:
                 check_input_reachability(target, arg_types, ctx.mesh_scope, ctx)
         except ValueError as error:
             ctx.error(call, str(error), cause=error)
-
-        if issue is not None:
-            if ctx.instruction_bindings is not None:
-                ctx.instruction_bindings.update(bindings)
-            if fn is None:
-                return types.TupleType.Void
-            if issue.tiles != arg_types:
-                args = tuple(
-                    arg if isinstance(arg, expr.Constant) else expr.Var(param.name, type=tile)
-                    for arg, param, tile in zip(call.args, issue.params, issue.tiles, strict=True)
-                )
-                call = replace(call, args=args)
-                ctx = replace(ctx, memo={id(arg): (arg, tile) for arg, tile in zip(args, issue.tiles, strict=True)})
+        if ctx.instruction_bindings is not None:
+            ctx.instruction_bindings.update(bindings)
+        if fn is None and instruction:
+            return types.TupleType.Void
         if fn is None:
             ctx.error(call, f"no typeinfer registered for {op_cls.__name__}")
         try:

@@ -251,7 +251,8 @@ resolved and an `Evaluate(FunctionRef)` is rejected):
   When `callable` is an instruction Op, type inference visits a temporary
   Call with that Op and the operands. Its declared execution mesh MUST match
   the enclosing mesh and its operands MUST be reachable from that scope.
-  For atom calls, operand patterns apply to the shared projected issue tiles.
+  Each operand MUST describe exactly one tile of its instruction. For atom
+  calls, matching reads it over the execution mesh at its stated shape.
   A context-dependent operand pattern MAY resolve itself against the callable
   before matching. Every input operand MUST match its `ParamDef.pattern` and every
   declared `between` relation MUST hold. A per-Op type rule registered via
