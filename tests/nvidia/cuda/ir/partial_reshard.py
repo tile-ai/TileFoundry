@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:TestBroadcastToPlainAliases0
 # RUN: tilefoundry analyze %s:TestBroadcastToPlainAliases0 %t.0.json --compute-cost --memory --json
 # RUN: json_facts %t.0.json | filecheck %s --check-prefix=ALIAS0 --match-full-lines
 # RUN: tilefoundry analyze %s:TestPartialAliasStatesBefore0After000 %t.1.json --compute-cost --memory --json

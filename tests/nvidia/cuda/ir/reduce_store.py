@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:ReduceStore
 # RUN: tilefoundry analyze %s:ReduceStore %t.json --compute-cost --memory --json
 # RUN: json_facts %t.json | filecheck %s --match-full-lines --check-prefix=COST
 # RUN: not as_script %s:CopyFromPartial 2>&1 | filecheck %s --check-prefix=FROM

@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:LoopDynamic
 # RUN: not tilefoundry autodiff %s --wrt x 2>&1 | filecheck %s --check-prefix=REFUSED6
 
 # REFUSED6: {{^}}tilefoundry: error: {{.*}}trip count is not static

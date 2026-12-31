@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:StoredBounds
 # RUN: build %s
 # RUN: emit %s | filecheck %s --check-prefix=STORED
 

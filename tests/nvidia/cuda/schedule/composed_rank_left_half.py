@@ -1,5 +1,5 @@
 # RUN: roundtrip %s --prepare lower > %t.lowered.py
-# RUN: verify %t.lowered.py
+# RUN: roundtrip %t.lowered.py
 # RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LOWER --match-full-lines
 
 # LOWER: {{.*}}layout=(8, 8, 16, 4) | Swizzle(3, 3, 3), shape=(8, 8, 16, 4)

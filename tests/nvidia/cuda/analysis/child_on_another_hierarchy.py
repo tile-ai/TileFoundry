@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:_Mismatch
 # RUN: not tilefoundry analyze %s:_Mismatch --compute-cost 2>&1 | filecheck %s
 
 # CHECK-NOT: launch

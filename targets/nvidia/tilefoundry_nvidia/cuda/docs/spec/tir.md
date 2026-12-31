@@ -367,9 +367,7 @@ T.cuda.copy_reduce_async_tensor_store(map, start, src, kind="add", execution_mes
     access relations that read or write the shared operand's whole shape.
     `barrier` is state. In all three Ops, `map` and `start` are value inputs
     with effect `READ`, like `MBarrierWaitParity.phase`; their access relations
-    read no memory data. Their registered
-    verifiers admit the TMA legality established by lowering. Core scope and
-    execution-mesh checks still apply; there is no core exemption.
+    read no memory data. The core scope and execution-mesh checks apply.
   - A load uses the first executing thread `t` and word `t // 32` of `barrier`.
     It initializes one arrival, expects the box's bytes, issues the load,
     waits for phase zero, invalidates the word, then synchronizes the mesh.

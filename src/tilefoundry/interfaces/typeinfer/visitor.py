@@ -12,9 +12,11 @@ from tilefoundry.ir import core, dim, expr, types, utils
 from tilefoundry.ir.types import int_tuple
 
 from .context import TypeInferContext, TypeInferResults
+from .layouts import require_layouts
 from .reachability import check_input_reachability
 from .registry import registry
 from .shard_propagate import induction_type, unite, unite_varying, varying_operands
+from .signatures import check_partition, check_return_dims, check_signature_dims, check_variant
 
 
 def require_axis_groups(node, type_, ctx):
@@ -108,6 +110,8 @@ def call_function(
             else callee.return_type
         )
 
+    for param, arg_type in memo.values():
+        require_layouts(param, arg_type)
     inner = replace(callee_ctx, function=callee, owner=callee, parent=None, call_site=None, memo={})
     context = (
         None
@@ -169,6 +173,7 @@ class TypeInferVisitor(valuation.Visitor[types.Type]):
                 except ValueError as error:
                     ctx.error(node, str(error))
             result = utils.canonical(result)
+            require_layouts(node, result)
             if isinstance(node, expr.Call):
                 require_axis_groups(node, result, ctx)
             self.memo[id(node)] = (node, result)
@@ -240,16 +245,13 @@ class TypeInferVisitor(valuation.Visitor[types.Type]):
         arg_types = tuple(self.visit(arg, ctx) for arg in region.args)
 
         valuation.verify_region_isolated(region, ctx)
-        if self.owns_body:
-            for param, arg_type in zip(region.params, arg_types, strict=True):
+        bindings = {}
+        for param, arg_type in zip(region.params, arg_types, strict=True):
+            require_layouts(param, arg_type)
+            if self.owns_body:
                 param.restamp(param.annotation, arg_type)
-        return {
-            **ctx.memo,
-            **{
-                id(param): (param, arg_type)
-                for param, arg_type in zip(region.params, arg_types, strict=True)
-            },
-        }
+            bindings[id(param)] = (param, arg_type)
+        return {**ctx.memo, **bindings}
 
     def visit_LoopRegion(self, region: core.LoopRegion, ctx: TypeInferContext) -> types.Type:
         """Infer a loop after binding its induction and carried variables.
@@ -273,6 +275,7 @@ class TypeInferVisitor(valuation.Visitor[types.Type]):
         index_type = induction_type(
             (region.start, region.extent, region.step), region.induction_var.type, owners, ctx.type_of
         )
+        require_layouts(region.induction_var, index_type)
         memo[id(region.induction_var)] = (region.induction_var, index_type)
         if self.ranges:
             record_range(
@@ -348,9 +351,15 @@ class TypeInferVisitor(valuation.Visitor[types.Type]):
 
     def visit_Function(self, fn: core.Function, ctx: TypeInferContext) -> types.Type:
         """Refresh one complete function after binding its parameter types."""
-        ctx = replace(ctx, owner=fn)
-        if ctx.module is not None and ctx.function is not fn:
-            ctx = replace(ctx, function=fn)
+        ctx = replace(ctx, function=fn, owner=fn)
+        if not all(isinstance(param, expr.Var) for param in fn.params):
+            ctx.error(fn, f"hir Function {fn.name!r}: params must be Vars")
+        inputs = check_signature_dims(fn, ctx)
+        if fn.body is not None:
+            if fn.variants:
+                ctx.error(fn, "a function with variants must have no body (a dispatch prototype's body is None / `pass`)")
+            if not isinstance(fn.body, expr.Expr):
+                ctx.error(fn, f"body must be an Expr or None, got {type(fn.body).__name__}")
         for param in fn.params:
             require_axis_groups(param, param.annotation, ctx)
         memo = {
@@ -359,29 +368,40 @@ class TypeInferVisitor(valuation.Visitor[types.Type]):
             else (param, types.bind_annotation(param.type))
             for param in fn.params
         }
-        if self.owns_body:
-            for param in fn.params:
-                param.restamp(param.annotation, memo[id(param)][1])
+        for param, param_type in memo.values():
+            require_layouts(param, param_type)
+            if self.owns_body:
+                param.restamp(param.annotation, param_type)
         if fn.body is not None:
-            TypeInferVisitor(
+            body_type = TypeInferVisitor(
                 memo=memo,
                 owns_body=self.owns_body,
                 ranges=self.ranges,
             ).visit(fn.body, replace(ctx, memo=memo))
+            if self.owns_body and body_type != fn.return_type:
+                check_return_dims(fn, body_type, inputs, ctx)
+        signatures = set()
         for nested in fn.variants:
+            check_variant(fn, nested, signatures, ctx)
             TypeInferVisitor(
                 owns_body=self.owns_body,
                 ranges=self.ranges,
             ).visit(nested, ctx)
+        if fn.variants:
+            check_partition(fn, inputs, ctx)
         return types.callable_type_for(fn.params, fn.return_type)
 
     def visit_leaf_ShapeOf(self, shape_of: core.ShapeOf, operands, ctx: TypeInferContext) -> types.Type:
-        """A ``tir.ShapeOf`` always carries its own concrete (rank-0 i32) type at construction.
-
-        A ``tir.ShapeOf`` always carries its own concrete (rank-0 i32)
-        type at construction; it has no children to derive from.
-        """
-        return shape_of.type
+        """Read one in-scope tensor axis as an i32 runtime extent."""
+        param, axis = shape_of.param, shape_of.axis
+        if not isinstance(param, expr.Var):
+            ctx.error(shape_of, f"ShapeOf.param must be a Var, got {type(param).__name__}")
+        if type(axis) is not int or axis < 0:
+            ctx.error(shape_of, f"ShapeOf.axis must be a non-negative int, got {axis!r}")
+        type_ = self.visit(param, ctx)
+        if not isinstance(type_, types.TensorType) or axis >= len(type_.shape):
+            ctx.error(shape_of, f"ShapeOf axis {axis} is out of range for {param.name!r}")
+        return types.TensorType.from_scalar(expr.DType.i32, storage=expr.StorageKind.RMEM)
 
     @typing.override
     def default_visit_leaf(self, node: expr.Expr, operands, ctx: TypeInferContext) -> types.Type:

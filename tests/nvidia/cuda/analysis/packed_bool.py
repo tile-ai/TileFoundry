@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:NineBools.read
 # RUN: tilefoundry analyze %s:NineBools.read %t.json --memory --json
 # RUN: json_facts %t.json | filecheck %s --match-full-lines
 

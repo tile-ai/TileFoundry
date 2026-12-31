@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:static_online_attend
 # RUN: dot %s:static_online_attend | filecheck %s
 # CHECK-NOT: TupleType(
 # CHECK: [[LOOP:n[0-9]+]] [label="LoopRegion", fillcolor="#ffffff"];

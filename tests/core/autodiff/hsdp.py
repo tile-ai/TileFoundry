@@ -2,8 +2,7 @@
 # RUN: tilefoundry autodiff %s:Hsdp %t.case15.py --wrt x,w
 # RUN: roundtrip %t.case15.py:HsdpForward
 # RUN: roundtrip %t.case15.py:HsdpBackward
-# RUN: as_script %t.case15.py:HsdpForward %t.case15.py:HsdpBackward > %t.printed
-# RUN: diff %t.case15.py %t.printed
+# RUN: roundtrip %t.case15.py:HsdpForward %t.case15.py:HsdpBackward
 
 # CASE15: reshards[{{[0-9]+}}] = "(Partial(reduction='sum'), Partial(reduction='sum')) -> (Broadcast(), Split(axis=0))"
 """HSDP on a (replicate, shard) mesh: one Reshard reduces the weight gradient on both axes."""

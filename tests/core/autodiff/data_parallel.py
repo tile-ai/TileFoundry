@@ -2,8 +2,7 @@
 # RUN: tilefoundry autodiff %s:DataParallel %t.case10.py --wrt w
 # RUN: roundtrip %t.case10.py:DataParallelForward
 # RUN: roundtrip %t.case10.py:DataParallelBackward
-# RUN: as_script %t.case10.py:DataParallelForward %t.case10.py:DataParallelBackward > %t.printed
-# RUN: diff %t.case10.py %t.printed
+# RUN: roundtrip %t.case10.py:DataParallelForward %t.case10.py:DataParallelBackward
 
 # CASE10: reshards[{{[0-9]+}}] = "(Partial(reduction='sum'),) -> (Broadcast(),)"
 """Data parallel on two GPUs: the batch is split, so the weight gradient is all-reduced."""

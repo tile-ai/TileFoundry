@@ -1,4 +1,5 @@
 # REQUIRES: sm89
+# RUN: roundtrip %s:GatherMatMul
 # RUN: tilefoundry schedule finalize %s:GatherMatMul %t.py
 # RUN: execute %t.py:GatherMatMul %s:Reference --writes out --atol 1e-4
 

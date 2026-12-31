@@ -2,8 +2,7 @@
 # RUN: tilefoundry autodiff %s:IndexSelect %t.case19.py --wrt table
 # RUN: roundtrip %t.case19.py:IndexSelectForward
 # RUN: roundtrip %t.case19.py:IndexSelectBackward
-# RUN: as_script %t.case19.py:IndexSelectForward %t.case19.py:IndexSelectBackward > %t.printed
-# RUN: diff %t.case19.py %t.printed
+# RUN: roundtrip %t.case19.py:IndexSelectForward %t.case19.py:IndexSelectBackward
 
 """Rows selected by an index, some selected twice."""
 

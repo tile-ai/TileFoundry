@@ -3,7 +3,7 @@
 from itertools import permutations
 from types import MappingProxyType
 
-from tilefoundry.interfaces import access, evaluator, schedule, typeinfer, verify
+from tilefoundry.interfaces import access, evaluator, schedule, typeinfer
 from tilefoundry.ir import expr, pattern, types
 from tilefoundry.ir.hir import nn, tensor
 from tilefoundry_apple.ane.ir.tir import evaluation, layout
@@ -62,11 +62,6 @@ class Bypass(expr.Op):
     dst = expr.ParamDef(kind="input", effect=expr.MemoryEffect.WRITE, pattern=DST)
 
 
-@typeinfer.register(Bypass)
-def _(call, ctx) -> types.TupleType:
-    return types.TupleType.Void
-
-
 def axes(op, rank: int) -> tuple:
     """The axis order of a feature map, or of a matrix, whose values keep their coordinates."""
     return (0, 1) if rank == 2 else (0, *(1 + axis for axis in op.perm))
@@ -82,8 +77,8 @@ def _(call, ctx):
     return read, written, written
 
 
-@verify.register(Bypass)
-def _(call, ctx) -> None:
+@typeinfer.register(Bypass)
+def _(call, ctx) -> types.TupleType:
     op = call.target
     src, dst = (ctx.type_of(arg) for arg in call.args)
     if len(dst.shape) != len(src.shape):
@@ -99,6 +94,7 @@ def _(call, ctx) -> None:
     expected = tuple(src.shape[axis] for axis in axes(op, len(src.shape)))
     if tuple(dst.shape) != expected:
         ctx.error(call, f"dst shape {tuple(dst.shape)} differs from the permuted shape {expected}")
+    return types.TupleType.Void
 
 
 @evaluator.register(Bypass)

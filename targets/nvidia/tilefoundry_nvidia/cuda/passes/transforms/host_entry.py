@@ -19,11 +19,6 @@ from tilefoundry_nvidia.cuda.ir.tir import sync
 def product(values: tuple[object, ...]) -> object:
     result: object = 1
     for value in values:
-        if value is None:
-            raise ValueError(
-                "insert_default_host_entry: topology extent cannot be None; "
-                "declare a DimVar-backed host-computable extent"
-            )
         result = result * value
     return result
 

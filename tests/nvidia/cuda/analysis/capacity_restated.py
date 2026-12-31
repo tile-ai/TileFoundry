@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:Tight
 # RUN: tilefoundry analyze %s:Tight %t.tight.json --memory --performance --json
 # RUN: json_facts %t.tight.json | filecheck %s --check-prefix=TIGHT --match-full-lines
 # RUN: tilefoundry analyze %s:Tight --memory | filecheck %s --check-prefix=TEXT

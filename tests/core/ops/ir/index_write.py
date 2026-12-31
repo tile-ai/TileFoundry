@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:TestSplitOffDimKeepsTheDestinationLayoutIndexadd0
 # RUN: evaluate %s:TestSplitOffDimKeepsTheDestinationLayoutIndexadd0 %s:IndexAddColumnsReference
 # RUN: evaluate %s:TestSplitOffDimKeepsTheDestinationLayoutIndexcopy0 %s:IndexCopyColumnsReference
 # RUN: tilefoundry analyze %s:TestAPlainTableTakesBroadcastRowsIndexadd0 | filecheck %s --check-prefix=API0

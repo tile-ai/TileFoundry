@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:CyclicSplitWeight.read
 # RUN: tilefoundry analyze %s:CyclicSplitWeight.read %t.analysis1.json --compute-cost --memory --roofline --performance --json
 # RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=CASE0 --match-full-lines
 # RUN: tilefoundry analyze %s:MeshOrderWeight.read %t.analysis2.json --compute-cost --memory --roofline --performance --json

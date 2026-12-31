@@ -146,8 +146,7 @@ class Return(Stmt):
     inside `body`. When the function's target supplies topology facts, every
     topology in the mesh MUST be named in those facts.
   - `For` runs its body for each index from `start` by `step` while the index is
-    below `stop`. `step` MUST be at least 1. The verifier refuses a step that is an
-    integer literal below 1, also in a loop that runs no round. Any other step
+    below `stop`. `step` MUST be at least 1. Type inference rejects a known step below 1, also in a loop that runs no round. Any other step
     below 1 in a loop that is reached is an error that generated code does not
     check.
 
@@ -200,13 +199,13 @@ the name of the function. The path is relative to the Python file.
   - itself a `Stmt`, not a separate top-level node; returns no value.
   - `add_variant` MUST raise `RuntimeError` once `sealed`. Each variant carries
     exactly one `pattern.Range` in `specializations`. Its dimension variable
-    MUST be derivable from the base parameters. `verify_prim_function` checks
+    MUST be derivable from the base parameters. `infer_prim_function` checks
     each variant with the rules below.
   - A function with `source_file` MUST have the DSL body `...`, an empty `body`, and no
     variants. The C++ function receives the parameters in order, each as its typed tensor
     view. A host can launch the function, and a kernel can call it.
 
-`verifier.verify_prim_function(fn, *, ctx=None)` enforces (`ctx` is the
+`typeinfer.infer_prim_function(fn, ctx=None)` checks the body (`ctx` is the
 `valuation.Context` of the Module declaring `fn`; without it no reference is
 resolved and an `Evaluate(FunctionRef)` is rejected):
 
@@ -227,37 +226,37 @@ resolved and an `Evaluate(FunctionRef)` is rejected):
   whose storage is other than `umat`.
 - **`Allocate` typing**. `Allocate.var.type` MUST be a `TensorType` with
   concrete storage other than `umat`.
-- **Bound values**. A tensor, a tuple and a tuple element reach codegen
-  through the `Var` that binds them ([§2.3](#23-tir-ops)).
-  `Call(TupleGetItem, ...)` MAY only appear
-  directly as `LetStmt.value`, and a `TupleGetItem` selects from a `Var`. An
-  `Evaluate` argument MUST NOT be a `PtrOf`, `TensorView` or `Slice` Call. A
-  `Tuple` bound by a `LetStmt` holds only `Var`s and `Constant`s. `PtrOf`,
-  `TensorView` and `Slice` MAY still nest in the pointer of a `TensorView`.
+- **Bound values**. A rank-one or higher tensor, a memory view, a tuple, or an
+  opaque object MUST be a `Var` or `Constant` when it appears as an `Evaluate` argument, a `Tuple`
+  element, the tuple selected by `TupleGetItem`, or the result of
+  `TupleGetItem` used as another Op's argument. Scalar arithmetic may nest.
+  Coordinate tuples and pointers may nest in Ops such as `PtrOf`, `TensorView`
+  and `Slice` ([§2.3](#23-tir-ops)).
 - **`MeshScope` mesh in scope**. Any embedded `ShardLayout` MUST
   reference one of three meshes. The first is a mesh on the active TIR `MeshScope` traversal cache.
-  The second is the composition of consecutive meshes of that stack. The third is a parameter's `ShardLayout.mesh`.
-- **`For` bound coordinates**. A `MeshCoord` in `For.start`, `.stop`, or
-  `.step` MUST name a literal in-range mesh axis. The mesh MUST be bound by an enclosing
-  `MeshScope`.
+  The second is the composition of consecutive meshes of that stack. Either
+  can be projected onto the topologies named by the layout, keeping the
+  projected mesh axes and unit selection. The third is a parameter's
+  `ShardLayout.mesh`.
+- **Loop and branch typing**. `For.start`, `.stop`, `.step`, and the induction
+  variable MUST be integer scalars. A constant step MUST be at least 1.
+  `MeshCoord` in a loop bound follows the same type rule as any other coordinate
+  use. `If` and `While` require bool scalar conditions.
 - **`Evaluate.callable`**. When `callable` is a `FunctionRef`
   ([§2.1](#21-functionref)), its callee MUST be a `PrimFunction`. An HIR
   callee is valid only as a `Launch` callee. `args` follow
   [core-ir §2.1](./core-ir.md#21-call), and `ref.arguments(args)` MUST strictly
-  equal, in count and type, the parameters the call supplies.
-  Verification rejects recursion over every reference that the reached functions and their
-  variants state, `Launch` callees included. A path that reaches the prototype of a
-  variant under verification is a path back to it. When `callable` is
+  equal, in count and canonical type, the parameters the call supplies.
+  When `callable` is
   an `Op`, it MUST pass the same `check_call` used by ScheduleOp type inference,
   candidate admission, and lowering. Its declared execution mesh MUST match
   the enclosing mesh and its operands MUST be reachable from that scope.
   For atom calls, operand patterns apply to the shared projected issue tiles.
   A context-dependent operand pattern MAY resolve itself against the callable
   before matching. Every input operand MUST match its `ParamDef.pattern` and every
-  declared `between` relation MUST hold. A per-Op verifier registered via
-  `verify.register(Op)` MAY impose additional rules that the declaration
-  does not express. An effect Op with neither an input pattern nor a `between`
-  relation MUST register such a verifier. Verification rejects an Op that states no contract.
+  declared `between` relation MUST hold. A per-Op type rule registered via
+  `typeinfer.register(Op)` MAY impose additional constraints. An effect Op
+  with neither an input pattern nor a `between` relation MUST register a type rule.
   Host `Launch` is checked instead as a function invocation ([§2.3](#23-tir-ops)).
 
 ### 1.4 `Evaluate`
@@ -269,14 +268,14 @@ class Evaluate(Stmt):
 ```
 
 - constraints:
-  - TIR's single Stmt-position wrapper for a no-result invocation; verify and
+  - TIR's single Stmt-position wrapper for a no-result invocation. Type inference and
     lowering dispatch on `type(callable)`.
 
 The `callable` is one of:
 
 - an effect-form `Op` (e.g. `tir.memory.Copy`,
   `tir.reduce.Reduce`, `tir.launch.Launch` [§2.3](#23-tir-ops)). `args` are
-  the Op's operands in `ParamDef` order; verification follows
+  the Op's operands in `ParamDef` order. Type inference follows
   [§1.3](#13-primfunction).
 - a `FunctionRef` ([§2.1](#21-functionref)) naming a callee `PrimFunction`
   in the caller's `Module` tree ([§1.3](#13-primfunction)). `args` follow
@@ -327,8 +326,8 @@ class Sync(Op):
   outer(coord)` over `outer`'s domain. For an un-sliced mesh, they are the plain `layout` at `offset 0`.
   `base` is the minimum. `count = size(outer)`. The block
   domain is the product of the topology extents. `classify` / `sync_scope`
-  are the single source of truth for verify and codegen.
-- **Legal-slice verification.** Verification accepts a mesh equal to an
+  supply the barrier kind to type inference and code generation.
+- **Legal slices.** The type rule accepts a mesh equal to an
   enclosing mesh, sliced or not: a sync on the current sliced scope names that
   scope. It accepts another sliced mesh only if its
   `ComposedLayout` `layout` reconstructs as a constant slice of an enclosing
@@ -339,7 +338,7 @@ class Sync(Op):
   The proof rebuilds `e[key]` and compares, so a forged
   slice cannot pass.
 
-The target's verifier determines which unit sets have a supported
+The target's type rule determines which unit sets have a supported
 barrier. Lowering MUST synchronize exactly those units; unsupported
 sets MUST be rejected rather than broadened or split. Hardware barrier choice,
 identifier allocation, and cross-device occupancy requirements belong to the
@@ -349,7 +348,7 @@ target implementation.
 
 The threads that execute are a compile-time constant, so the mesh and any
 slice of it is a descriptor, not an SSA value. One shared routine derives the
-barrier kind from that set, so verify and codegen cannot disagree.
+barrier kind from that set for both type inference and code generation.
 
 ### 1.7 `Abort`
 
@@ -369,12 +368,13 @@ class Abort(Op):
 ```python
 # example
 @intrinsic
-def <name>(<param>: Expr, ...) -> None: ...    # decorated function's signature defines the synthesized Stmt subclass; its body becomes the verifier
+def <name>(<param>: Expr, ...) -> None: ...
 ```
 
 - constraints:
-  - the decorator synthesises a Stmt subclass, registers the body as its verifier, and wires
-    parser dispatch under the snake-case name.
+  - the signature defines the synthesized Stmt subclass. The body supplies
+    its type rule, which returns `TupleType.Void` after running the body.
+  - parser dispatch uses the function's snake-case name.
   - parameters are annotated `Expr`. The return annotation is `None`.
 
 ## 2. TIR Expr and callable constructs
@@ -399,7 +399,7 @@ class ShapeOf(Expr):
     """Produce one runtime tensor extent.
 
     Attributes:
-        param: attribute; Enclosing primitive-function tensor parameter.
+        param: attribute; Tensor variable visible at the use.
         axis: attribute; Tensor axis.
     """
 
@@ -417,8 +417,8 @@ MUST preserve it. It is distinct from HIR `tf.shape_of`.
   - `type` is a rank-0 `i32` `TensorType` (scalar) in `rmem`: one runtime tensor extent.
   - it carries the `RangeMetadata` of the extent `param.type` states at `axis`,
     where `dim_range` gives that extent one.
-  - `param` MUST resolve to a parameter `Var` of the enclosing
-    `PrimFunction`; `axis` MUST be a valid axis index of `param.type`.
+  - Type inference resolves `param` as a visible tensor `Var`. The `axis`
+    MUST be a valid axis index of its inferred type.
   - the type is the only record that an axis is open.
   - A `PrimFunction` MUST
     NOT carry a second parameter for an extent that its own types already
@@ -431,9 +431,8 @@ MUST preserve it. It is distinct from HIR `tf.shape_of`.
 
 ### 2.3 TIR Ops
 
-Value Ops MUST be anchored by `LetStmt.value` — their result `Var` is the only
-handle. `PtrOf` and `TensorView` MAY also nest in the pointer of a `TensorView`
-([§1.3](#13-primfunction)). Effect Ops appear in Stmt position as `Evaluate(op, args)`
+The binding rule in [§1.3](#13-primfunction) governs where Value Ops may nest.
+Effect Ops appear in Stmt position as `Evaluate(op, args)`
 ([§1.4](#14-evaluate)). Each Op's full contract lives here, in its catalog entry
 below; code carries only a one-line purpose docstring
 ([SPEC-RULES](../SPEC-RULES.md)).
@@ -630,8 +629,10 @@ class Fill(Op):
 ```
 - constraints:
   - `tensor` declares `WRITE`; `value` declares `READ` and MUST be scalar.
-  - a nonconstant value's dtype MUST equal the destination dtype. Constant zero
-    is convertible and MAY use the parser's default scalar dtype.
+  - `value`'s dtype MUST equal the destination dtype. The parser assigns authored
+    numeric constants the destination dtype. An integer destination MUST reject
+    constants that cannot be represented exactly. A floating-point destination
+    rounds to its dtype. Boolean literals retain their boolean dtype.
   - `execution_mesh` is the same mesh referenced by `tensor` when it is rmem;
     the scalar carries no shard mesh.
 
@@ -763,7 +764,7 @@ definitions are [core-ir §4](./core-ir.md#4-shared-operation-kinds).
 `Binary`, `Unary`, `Where`, `Clamp`, `Cast`, `ReLU`, and `Reduce` are target-neutral
 instruction declarations (`OpCapability(None)`) with registered access
 relations. Schedule discovery and an explicit `tf.schedule` consume the same
-contracts as TIR verification. The five elementwise declarations use the
+contracts as TIR type inference. The five elementwise declarations use the
 thread mesh named by their rmem operands. `Reduce` instead walks the source
 coordinates and collapses its declared axes into the destination. Its optional
 workspace is an operand only when the call supplies it.
@@ -910,23 +911,23 @@ block_y, block_z, *forwarded_args)`:
   a device `PrimFunction` whose target is not CPU, or to a HIR `Function`. The callee comes from
   the Module of the calling host function. A launch names a function with
   constant indices. The parser refuses a bare slot (`launch(child, ...)`) and a
-  run-time index. Verification refuses a `Launch` whose path has a `None`
+  run-time index. Type inference refuses a `Launch` whose path has a `None`
   segment, even without a Module context.
   The host-entry pass writes and checks a HIR callee's forwarded args
-  ([passes §7.3](./passes.md#73-inserthostentrypass)). Verification
+  ([passes §7.3](./passes.md#73-inserthostentrypass)). Type inference
   resolves the selector and checks each forwarded argument's form and storage.
 - **grid / block**: `args[1:7]` are the grid then block extents in the fixed
-  order `grid_x, grid_y, grid_z, block_x, block_y, block_z`. Each is an `Expr`
-  — a `Constant` for a static extent, a `ShapeOf` ([§2.2](#22-shapeof)) for a
-  launch-provided (dynamic) one, or a dim-arithmetic `Call` over those. They are
+  order `grid_x, grid_y, grid_z, block_x, block_y, block_z`. Type inference
+  requires each extent to be an integer scalar. An extent can read a runtime
+  tensor size with `ShapeOf` ([§2.2](#22-shapeof)). These are
   launch configuration, not kernel parameters: the device observes geometry
   through the codegen `topology_size` / `topology_shape` accessors, never as
   arguments.
 - **forwarded args**: the remaining `args` bind the callee's parameters, one
-  each, in declaration order. Each MUST be a tensor `Var` in global or host
-  memory. For a `PrimFunction`
-  callee, the count MUST equal the parameter count. For that callee, each type
-  MUST equal its parameter's type. An extent that the callee's types leave open is not
+  each, in declaration order. A tensor argument MUST be in global or host
+  memory. A launch can also forward an opaque object. For a `PrimFunction`
+  callee, the count MUST equal the parameter count and each canonical type
+  MUST match its parameter's. An extent that the callee's types leave open is not
   among them. It travels with the pointer that the convention expands that
   parameter into ([codegen §4.4](./codegen.md#44-signatures)). The host reads it off the
   tensor that it holds.
@@ -948,7 +949,7 @@ that executes one issue. A fixed instruction declaration MAY state a concrete
 pattern is a `pattern.Mesh`. An element-wise Op MAY point directly at the
 same `pattern.Mesh` used by its operand shard declarations. A declaration
 MAY use an `pattern.Or` of mesh patterns when it supports distinct execution
-topologies. The target's verifier enforces any topology-specific restrictions.
+topologies. The target's type rule enforces any topology-specific restrictions.
 These are the supported forms. An instruction whose `execution_mesh` has another form MUST be
 rejected by name rather than treated as running on arbitrary threads.
 
@@ -996,7 +997,7 @@ class CopyAsync(Op):
   - With `index`, only dim 0 is gathered: `dst[r] = src[index[r]]`.
     It is the third positional input: `T.copy_async(src, dst, index, fill=0)`.
     `src`, `dst`, and `index` MUST each have a plain layout or a pure
-    Broadcast ShardLayout. They MUST NOT have Split or Partial attributes. Verification
+    Broadcast ShardLayout. They MUST NOT have Split or Partial attributes. The type rule
     MUST reject other distributions and identify the operand. This restriction
     does not apply to transfers without an index.
     The index MUST be rank-1 i32 or i64, and `dst` MUST have shape

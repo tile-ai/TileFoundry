@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:MatMulReduce
 # RUN: execute %s:MatMulReduce %s:Reference --writes c,buf,flag --rtol 1e-5
 
 """A kernel multiplies the columns that two cards hold, then adds the products of the cards."""

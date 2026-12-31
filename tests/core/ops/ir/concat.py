@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:NonConcatSplitPropagates
 # RUN: not as_script %s:FirstInputConcatSplitRejected 2>&1 | filecheck %s --check-prefix=ERROR0
 # RUN: tilefoundry analyze %s:NonConcatSplitPropagates | filecheck %s --check-prefix=TYPE1
 

@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:AxisBroadcast
 # RUN: execute %s:AxisBroadcast %s:Reference --writes rows,volumes
 # RUN: not build %s:ShardBroadcast 2>&1 | filecheck %s
 # CHECK: {{^}}ValueError: {{.*}}CUDA pointwise rhs axis 1 has a different local extent or split

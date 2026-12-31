@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:SlicedBarrierStage
 # RUN: execute %s:SlicedBarrierStage %s:Reference --writes out
 # RUN: not as_script %s:SplitBarrierStage 2>&1 | filecheck %s
 

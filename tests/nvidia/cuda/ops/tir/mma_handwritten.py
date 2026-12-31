@@ -1,4 +1,5 @@
 # REQUIRES: sm89
+# RUN: roundtrip %s:MmHandwritten
 # RUN: execute %s:MmHandwritten %s:Reference --writes c --rtol 0.02 --atol 0.02
 # RUN: execute %s:MmHandwrittenAda %s:Reference --writes c --rtol 0.02 --atol 0.02
 

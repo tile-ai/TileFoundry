@@ -1,4 +1,4 @@
-# RUN: as_script %s:_Dispatching | filecheck %s
+# RUN: roundtrip %s:_Dispatching | filecheck %s
 
 # CHECK: ConstTensor[
 # CHECK: @dispatch.specialize(pattern.Range("n_print", 1, 8))

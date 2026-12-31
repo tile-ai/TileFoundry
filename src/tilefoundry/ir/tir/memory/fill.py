@@ -6,7 +6,7 @@ write). Wrapped by ``Evaluate(Fill, ...)`` in Stmt position.
 
 from __future__ import annotations
 
-from tilefoundry.interfaces import access, typeinfer, verify
+from tilefoundry.interfaces import access, typeinfer
 from tilefoundry.ir import expr, pattern, types
 
 
@@ -24,22 +24,26 @@ class Fill(expr.Op):
     value = expr.ParamDef(kind="input", effect=expr.MemoryEffect.READ, pattern=pattern.is_scalar_tensor())
 
 
-@typeinfer.register(Fill)
-def _(call: "Call", ctx: "TypeInferContext") -> types.TupleType:
-    return types.TupleType.Void
-
-
 access.register_relation(Fill)(access.identity_relations)
 
 
-@verify.register(Fill)
-def _(call: "Call", ctx: "verify.Context") -> None:
+@typeinfer.register(Fill)
+def _(call: "Call", ctx: "typeinfer.TypeInferContext") -> types.TupleType:
     t_ty = ctx.type_of(call.args[0])
-    v_ty = ctx.type_of(call.args[1])
-    if v_ty.dtype != t_ty.dtype and not (
-        isinstance(call.args[1], expr.Constant) and call.args[1].value == 0
-    ):
-        ctx.error(call, f"Fill dtype mismatch: {v_ty.dtype} vs {t_ty.dtype}")
+    value = call.args[1]
+    v_ty = ctx.type_of(value)
+    dtype = t_ty.dtype
+    if v_ty.dtype != dtype:
+        ctx.error(call, f"Fill dtype mismatch: {v_ty.dtype} vs {dtype}")
+    if isinstance(dtype, expr.IntegerDType) and isinstance(value, expr.Constant):
+        number = value.value
+        limit = 1 << (dtype.bit_width - int(dtype.signed))
+        lower = -limit if dtype.signed else 0
+        if not isinstance(number, (int, float)) or not lower <= number < limit or (
+            isinstance(number, float) and not number.is_integer()
+        ):
+            ctx.error(call, f"Fill literal {number!r} cannot be represented exactly as {dtype.name}")
+    return types.TupleType.Void
 
 
 __all__ = ["Fill"]

@@ -1,6 +1,6 @@
 # RUN: tilefoundry analyze %s:TimesOne | filecheck %s
 # RUN: tilefoundry analyze %s:PlusZero | filecheck %s
-# RUN: as_script %s:CanonicalSymbolic | filecheck %s --check-prefix=SYMBOLIC
+# RUN: roundtrip %s:CanonicalSymbolic | filecheck %s --check-prefix=SYMBOLIC
 
 # CHECK: window = {{.*}}  # Tensor[(2, rows), "f32", ((2, rows), (rows, 1))]{{$}}
 # CHECK: swapped = {{.*}}  # Tensor[(rows, 2), "f32"]{{$}}

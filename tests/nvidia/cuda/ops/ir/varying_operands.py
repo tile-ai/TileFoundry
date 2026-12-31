@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:BinaryLiteralArithmeticIsBroadcast
 # RUN: tilefoundry analyze %s:BinaryLiteralArithmeticIsBroadcast | filecheck %s --check-prefix=TYPE0
 # RUN: tilefoundry analyze %s:BinaryLiteralScaleKeepsPartialSum | filecheck %s --check-prefix=TYPE1
 # RUN: not as_script %s:BinaryLiteralShiftRefusesPartialSum 2>&1 | filecheck %s --check-prefix=ERROR2

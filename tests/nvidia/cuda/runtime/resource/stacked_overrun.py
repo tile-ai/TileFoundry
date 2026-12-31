@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:Overrun
 # RUN: not tilefoundry check %s:Overrun --device cpu --inputs random --weights random --out output --fn nan_inf 2>&1 | filecheck %s --check-prefix=OVERRUN
 # RUN: not tilefoundry check %s:StackedScaledParent --device cpu --inputs random --out output --fn nan_inf 2>&1 | filecheck %s --check-prefix=MISSING
 # OVERRUN: index 3 out of range for N=3

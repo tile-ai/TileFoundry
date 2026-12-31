@@ -6,7 +6,7 @@
 
 # RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=SCHEDULE --match-full-lines
 # RUN: tilefoundry schedule finalize %s:MeshZerosSubmesh %t.lowered.py
-# RUN: verify %t.lowered.py
+# RUN: roundtrip %t.lowered.py
 # RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
 
 # RUN: filecheck %s --input-file %t.lowered.py --check-prefix=SYNC0 --strict-whitespace --match-full-lines
@@ -15,7 +15,13 @@
 # SYNC0:        with Mesh(("cta",), layout=(1,), names=("block",)) as cta:
 # SYNC0:            with Mesh(("thread",), layout=(32,), names=("lane",)) as [[MESH0:[a-zA-Z_][a-zA-Z0-9_]*]]:
 # SYNC0:                with [[MESH0]][:16] as scope_1:
-# SYNC0:                    with Mesh(("thread",), layout=((1,), (1,)), names=("writer",)) as threads:
+# SYNC0:                    with Mesh(
+# SYNC0-NEXT:                        ("thread",), layout=ComposedLayout(
+# SYNC0-NEXT:    inner=None,
+# SYNC0-NEXT:    offset=0,
+# SYNC0-NEXT:    outer=Layout((1,), (1,)),
+# SYNC0-NEXT:), names=("writer",)
+# SYNC0-NEXT:                    ) as threads:
 # SYNC0:                        T.fill({{.*}}
 
 """Fill shared storage only in the submesh containing its zeros operation."""

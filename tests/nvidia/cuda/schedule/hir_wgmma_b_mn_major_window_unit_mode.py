@@ -8,7 +8,7 @@
 
 # RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=SCHEDULE --match-full-lines
 # RUN: tilefoundry schedule finalize %s:WindowedMnMajorB %t.lowered.py
-# RUN: verify %t.lowered.py
+# RUN: roundtrip %t.lowered.py
 # RUN: filecheck %s --input-file %t.lowered.py --check-prefix=SLOTS
 
 # SLOTS: [[LHS:[a-zA-Z_][a-zA-Z_0-9]*]] = T.tensor_view(

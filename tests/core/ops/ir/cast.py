@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:CastFp8e4m3
 # RUN: evaluate %s:CastFp8e4m3 %s:Fp8e4m3Reference
 # RUN: evaluate %s:CastF8e8m0 %s:F8e8m0Reference
 # RUN: tilefoundry analyze %s:TestCastCarriesShardedLayout0 | filecheck %s --check-prefix=LAYOUT0

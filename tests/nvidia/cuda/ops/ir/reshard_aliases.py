@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:TestBroadcastRegistersAliasInAnotherNotation0
 # RUN: tilefoundry analyze %s:TestBroadcastRegistersAliasInAnotherNotation0 %t.0.json --memory --json
 # RUN: json_facts %t.0.json | filecheck %s --check-prefix=ALIAS0 --match-full-lines
 # RUN: tilefoundry analyze %s:TestBroadcastSplitAliasFollowsStorageGmem0 %t.1.json --memory --json

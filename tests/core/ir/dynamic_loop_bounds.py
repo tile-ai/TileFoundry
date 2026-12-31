@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:SumOfFive
 # RUN: evaluate %s:SumOfFive %s:DynamicExtent --rtol 1e-5 --atol 1e-8
 # RUN: evaluate %s:SumTwoOfEight %s:DynamicCeilDiv
 # RUN: evaluate %s:SumThreeOfTen %s:DynamicCeilDiv

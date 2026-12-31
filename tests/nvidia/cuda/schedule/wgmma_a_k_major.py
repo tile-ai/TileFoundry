@@ -16,11 +16,11 @@
 
 # RUN: json_facts %t.finalized.json | filecheck %s --check-prefix=JSON --match-full-lines
 # RUN: json_facts %t.finalized.json --key /source > %t.finalized.py
-# RUN: verify %t.finalized.py
+# RUN: roundtrip %t.finalized.py
 # RUN: tilefoundry analyze %s:WGMMA_A_K_MAJOR %t.analysis1.json --memory --json
 # RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=SCHEDULE --match-full-lines
 # RUN: filecheck %s --input-file %t.finalized.py --check-prefix=LAUNCH
-# RUN: execute %s:WGMMA_A_K_MAJOR --reload
+# RUN: execute %s:WGMMA_A_K_MAJOR
 
 # QUIET-NOT: {{.+}}
 # JSON: $ keys = ["source"]

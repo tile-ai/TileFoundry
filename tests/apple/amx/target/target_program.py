@@ -1,6 +1,6 @@
 # RUN: tilefoundry target list | filecheck %s --check-prefix=LIST
 # RUN: tilefoundry target show apple.m2_pro | filecheck %s --check-prefix=SHOW
-# RUN: as_script %s:Default | filecheck %s --check-prefix=PRINTED
+# RUN: roundtrip %s:Default | filecheck %s --check-prefix=PRINTED
 # RUN: roundtrip %s:Default
 # RUN: tilefoundry analyze %s:Default | filecheck %s --check-prefix=ANALYZE
 # RUN: tilefoundry analyze %s:Symbolic --dim workers=12 | filecheck %s --check-prefix=ANALYZE

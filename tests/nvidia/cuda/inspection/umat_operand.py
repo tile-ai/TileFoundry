@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:UmatOperand
 # RUN: tilefoundry analyze %s:UmatOperand %t.json --memory --operands --json
 # RUN: json_facts %t.json | filecheck %s
 # CHECK: $.functions[0].calls[0].memory.operands[0].type = "i64[] umat"

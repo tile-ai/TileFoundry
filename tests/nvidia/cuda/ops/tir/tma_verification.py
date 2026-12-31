@@ -1,12 +1,12 @@
-# RUN: verify %s:TmaAcceptsGmemToSmem0
-# RUN: verify %s:TmaAdmitsOffGrainTransfer1Dtype10
-# RUN: verify %s:TmaAdmitsOffGrainTransfer5Dtype00
-# RUN: verify %s:TmaAdmitsOffGrainTransfer7Dtype20
-# RUN: not verify %s:TmaRefusesDtypeChange0 2>&1 | filecheck %s --check-prefix=REFUSED4
-# RUN: not verify %s:TmaRefusesGmemBarrier0 2>&1 | filecheck %s --check-prefix=REFUSED5
-# RUN: not verify %s:TmaRefusesShapeChange0 2>&1 | filecheck %s --check-prefix=REFUSED6
-# RUN: not verify %s:TmaRefusesWrongDirection0 2>&1 | filecheck %s --check-prefix=REFUSED7
-# RUN: not verify %s:TmaRefusesWrongDirection1 2>&1 | filecheck %s --check-prefix=REFUSED8
+# RUN: roundtrip %s:TmaAcceptsGmemToSmem0
+# RUN: roundtrip %s:TmaAdmitsOffGrainTransfer1Dtype10
+# RUN: roundtrip %s:TmaAdmitsOffGrainTransfer5Dtype00
+# RUN: roundtrip %s:TmaAdmitsOffGrainTransfer7Dtype20
+# RUN: not as_script %s:TmaRefusesDtypeChange0 2>&1 | filecheck %s --check-prefix=REFUSED4
+# RUN: not as_script %s:TmaRefusesGmemBarrier0 2>&1 | filecheck %s --check-prefix=REFUSED5
+# RUN: not as_script %s:TmaRefusesShapeChange0 2>&1 | filecheck %s --check-prefix=REFUSED6
+# RUN: not as_script %s:TmaRefusesWrongDirection0 2>&1 | filecheck %s --check-prefix=REFUSED7
+# RUN: not as_script %s:TmaRefusesWrongDirection1 2>&1 | filecheck %s --check-prefix=REFUSED8
 
 # REFUSED4: {{^}}VerifyError:
 # REFUSED4: {{reads src.dtype = dst.dtype}}

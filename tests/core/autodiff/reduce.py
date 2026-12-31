@@ -2,8 +2,7 @@
 # RUN: tilefoundry autodiff %s:Reduce %t.case50.py --wrt x
 # RUN: roundtrip %t.case50.py:ReduceForward
 # RUN: roundtrip %t.case50.py:ReduceBackward
-# RUN: as_script %t.case50.py:ReduceForward %t.case50.py:ReduceBackward > %t.printed
-# RUN: diff %t.case50.py %t.printed
+# RUN: roundtrip %t.case50.py:ReduceForward %t.case50.py:ReduceBackward
 
 """SUM, MEAN and MAX reductions, kept and dropped axes, and a maximum that ties."""
 

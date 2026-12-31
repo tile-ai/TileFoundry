@@ -5,7 +5,7 @@
 # CASE0_SOURCE: for ni in tf.tile(384 * cta.y, (384 * cta.y) + 384, 64):
 # CASE0_SOURCE: for ki in tf.tile(4096, 32):
 # CASE0_SOURCE: tf.insert_slice(out, {{[a-z_][a-z0-9_]*}}, (mi, ni))
-# RUN: as_script %s:PersistentGemmTiled | filecheck %s --check-prefix=START
+# RUN: roundtrip %s:PersistentGemmTiled | filecheck %s --check-prefix=START
 
 # START: for mi in tf.tile({{[0-9]+}} * cta.x,
 

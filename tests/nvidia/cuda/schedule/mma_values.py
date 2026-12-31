@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:WarpMma
 # RUN: evaluate %s:WarpMma %s:WarpReference
 # RUN: evaluate %s:SharedWgmma %s:GroupReference
 # RUN: evaluate %s:RegisterWgmma %s:GroupReference

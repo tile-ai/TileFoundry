@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:Shards
 # RUN: emit %s:Shards | filecheck %s
 # CHECK: __shared__ __align__(128) float stage_{{[0-9]+}}_buf[512];
 # CHECK: __shared__ __align__(128) float split_{{[0-9]+}}_buf[1024];

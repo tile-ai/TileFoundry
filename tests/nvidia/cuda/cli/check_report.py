@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:Pair
 # RUN: tilefoundry check %s:ExactTwin --inputs random --out output[0] --fn allclose --atol 1e-3 --rtol 4e-3 --out output[1] --fn equal | filecheck %s --check-prefix=DTYPES
 # RUN: not tilefoundry check %s:OneOffTwin --inputs random --out output[0] --fn allclose --atol 1e-3 --rtol 4e-3 --out output[1] --fn equal > %t.one-off.txt
 # RUN: filecheck %s --input-file %t.one-off.txt --check-prefixes=ONE_OFF,LIMITS

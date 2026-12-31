@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:AlignedContractionCtaProjection
 # RUN: tilefoundry analyze %s:AlignedContractionCtaProjection %t.0.json --compute-cost --memory --json
 # RUN: json_facts %t.0.json | filecheck %s --check-prefix=COST0 --match-full-lines
 # RUN: tilefoundry analyze %s:GroupedCtaBatchProjection %t.1.json --compute-cost --memory --json

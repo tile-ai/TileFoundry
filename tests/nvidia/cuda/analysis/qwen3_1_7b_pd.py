@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:PrefillLayer.layer_decode
 # RUN: tilefoundry analyze %s:PrefillLayer.layer_decode %t.analysis1.json --compute-cost --memory --roofline --performance --json --dim seq=128 --dim ctx_len=128
 # RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=CASE0 --match-full-lines
 # RUN: json_facts %t.analysis1.json --key /source | filecheck %s --check-prefix=CASE0_SOURCE

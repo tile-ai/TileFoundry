@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:TestArgmaxLayoutKeepsSurvivingSplit0
 # RUN: tilefoundry analyze %s:TestArgmaxLayoutKeepsSurvivingSplit0 | filecheck %s --check-prefix=LAYOUT0
 # RUN: tilefoundry analyze %s:TestArgmaxLayoutKeepsSurvivingSplit1 | filecheck %s --check-prefix=LAYOUT1
 

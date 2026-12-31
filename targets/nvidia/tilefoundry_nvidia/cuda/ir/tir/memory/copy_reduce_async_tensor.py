@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 from tilefoundry import core
-from tilefoundry.interfaces import access, cost, evaluator, typeinfer, verify
+from tilefoundry.interfaces import access, cost, evaluator, typeinfer
 from tilefoundry.ir import expr, pattern, types, utils
 
 from .copy_async_tensor import (
-    admit_tensor_map_transfer,
     tensor_tx_access,
     tma_box_pattern,
     tma_global_pattern,
@@ -75,7 +74,6 @@ class CopyReduceAsyncTensorStore(expr.Op):
 
 
 access.register_relation(CopyReduceAsyncTensorStore)(tensor_tx_access)
-verify.register(CopyReduceAsyncTensorStore)(admit_tensor_map_transfer)
 
 
 @typeinfer.register(CopyReduceAsyncTensorStore)

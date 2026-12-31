@@ -263,7 +263,9 @@ def canonical(type_: Type) -> Type: ...
     on a `FunctionRef` call, nor on an Op that states its result
     (`result_rule = "stated"`: `Bitcast`, `Reshard`, `ScheduleOp`), whose rule
     checks the operands itself. A field read (`result_rule = "field"`:
-    `TupleGetItem`) reads only its index.
+    `TupleGetItem`) reads only its index. `result_rule = "view"` identifies a
+    view that follows the TIR binding rule ([tir §1.3](./tir.md#13-primfunction)).
+    It uses the usual propagation of `Varying`.
   - `induction_type` gives a loop index its shard type, for the visitor and the
     parser alike.
   - `canonical` writes an all-`Broadcast` `ShardLayout` whose mesh covers every

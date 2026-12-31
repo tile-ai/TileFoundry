@@ -57,10 +57,9 @@ class Context(EmitContext):
     including a single named barrier counter and grid barrier flag.
   - `name_parameter` records the name `<param>_tensor` for use in the body.
     The kernel signature uses `<param>` for the raw pointer.
-  - A `MeshScope` that emits a C++ mesh object pushes itself onto `mesh_scopes`
-    while writing its body and pops itself when the body ends. A dynamic mesh
-    emits no object and stays off the stack. A reference to a mesh uses the
-    innermost enclosing object with the same generated C++ mesh type.
+  - A `MeshScope` emits a C++ mesh object and stays on `mesh_scopes` while
+    writing its body. A reference to a mesh uses the innermost enclosing
+    object with the same generated C++ mesh type.
   - Each CUDA source file includes one declaration of the byte-addressed
     dynamic shared-memory base `tilefoundry_smem_base`, aligned to 1024 bytes,
     in its preamble. Static shared arrays use the swizzle period for a nonzero

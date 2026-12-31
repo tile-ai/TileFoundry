@@ -2,8 +2,7 @@
 # RUN: tilefoundry autodiff %s:VoidCallee %t.case68.py --wrt x
 # RUN: roundtrip %t.case68.py:VoidCalleeForward
 # RUN: roundtrip %t.case68.py:VoidCalleeBackward
-# RUN: as_script %t.case68.py:VoidCalleeForward %t.case68.py:VoidCalleeBackward > %t.printed
-# RUN: diff %t.case68.py %t.printed
+# RUN: roundtrip %t.case68.py:VoidCalleeForward %t.case68.py:VoidCalleeBackward
 
 """A callee that returns the empty tuple: its forward returns only its saved tuple."""
 

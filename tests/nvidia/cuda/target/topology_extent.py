@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:WideGrid
 # RUN: tilefoundry analyze %s:WideGrid --memory
 # RUN: tilefoundry analyze %s:External --memory
 # RUN: tilefoundry analyze %s:Symbolic --memory --dim ctas=310000

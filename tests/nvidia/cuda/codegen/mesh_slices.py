@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:StridedInner
 # RUN: not emit %s:BackwardValue 2>&1 | filecheck %s --check-prefix=REFUSE0
 # RUN: not emit %s:BackwardInCta1Value 2>&1 | filecheck %s --check-prefix=REFUSE1
 # RUN: not emit %s:AcrossCtasValue 2>&1 | filecheck %s --check-prefix=REFUSE2

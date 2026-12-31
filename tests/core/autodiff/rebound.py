@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:Rebound
 # RUN: tilefoundry autodiff %s:Rebound --wrt x --saved > %t.BUFFER5.table
 # RUN: filecheck %s --input-file %t.BUFFER5.table --check-prefix=BUFFER5_VALUES --match-full-lines
 # RUN: filecheck %s --input-file %t.BUFFER5.table --check-prefix=BUFFER5_RULES --match-full-lines

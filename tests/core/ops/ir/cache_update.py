@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:PartialCacheWrite
 # RUN: evaluate %s:PartialCacheWrite %s:PartialCacheReference --rtol 1e-5 --atol 1e-5
 # RUN: not evaluate %s:NegativeCachePosition %s:CacheReference 2>&1 | filecheck %s --check-prefix=BOUNDS0
 # RUN: not evaluate %s:TooManyCacheRows %s:CacheReference 2>&1 | filecheck %s --check-prefix=BOUNDS1

@@ -1,4 +1,5 @@
 # REQUIRES: sm89
+# RUN: roundtrip %s:Fp8Gemm
 # RUN: execute %s:Fp8Gemm %s:Reference --writes c
 # RUN: execute %s:Fp8GemmAda %s:Reference --writes c
 

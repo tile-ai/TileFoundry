@@ -2,8 +2,7 @@
 # RUN: tilefoundry autodiff %s:IndexAdd %t.case18.py --wrt dst,src
 # RUN: roundtrip %t.case18.py:IndexAddForward
 # RUN: roundtrip %t.case18.py:IndexAddBackward
-# RUN: as_script %t.case18.py:IndexAddForward %t.case18.py:IndexAddBackward > %t.printed
-# RUN: diff %t.case18.py %t.printed
+# RUN: roundtrip %t.case18.py:IndexAddForward %t.case18.py:IndexAddBackward
 
 """Rows added into a destination by an index, some rows named more than once."""
 

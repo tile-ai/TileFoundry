@@ -181,10 +181,9 @@ the scope already active. The pass list is [§7.2](#72-target-pass-points). The
 `jit` convenience, which also accepts a bare Function, and its cache contract
 are owned by [runtime §1.6](./runtime.md#16-compiler).
 
-### Dirty-scope retype / verify
+### Dirty-scope type inference
 
-`typeinfer` and `verify` are not standalone pipeline stages, and there is no
-`TypeInferPass`. The parser already runs eager typeinfer
+The parser runs eager type inference
 ([parser](./parser.md)), so a `Module` entering the pipeline has `Expr.type`
 filled. After each pass, `PassManager` rechecks the pass's **dirty scope**. The
 dirty scope contains every function on the Module's call paths whose object identity
@@ -193,10 +192,10 @@ those by calls or launches at any depth, variants included. A reference that doe
 resolve raises.
 Rechecking is per whole function.
 
-- HIR: `verify_function`, then type inference with ranges, which refreshes
-  `RangeMetadata` over the complete function.
-- TIR: `verify_prim_function`, which retriggers `typeinfer` on the embedded Expr
-  fields and refreshes their `.type`.
+- HIR runs `inference_type` with ranges, checking the signature and body
+  and refreshing `RangeMetadata` over the complete function.
+- TIR runs `infer_prim_function`, checking the statements against the types
+  it derives for their expressions.
 
 A rewrite that keeps a function's identity, and changes no function it reaches,
 is therefore not rechecked.
@@ -207,7 +206,7 @@ is therefore not rechecked.
 
 ```python
 class ConvertHIRToTIR(ModulePass):
-    """Replace one selected scheduled HIR entry with verified TIR."""
+    """Replace one selected scheduled HIR entry with TIR."""
 
     visitor: ClassVar[type[Lowering]] = Lowering
     options: passes.Options = passes.Options()
@@ -322,7 +321,7 @@ class ConvertHIRToTIR(ModulePass):
     projection implementation with lowering. It infers `repeat`, `order`,
     local issue shapes and `bind`. Type inference and candidates additionally
     call `check_call` to check the declared execution mesh, operand reachability,
-    projected atom patterns, `between` relations and registered leaf verifiers.
+    projected atom patterns, `between` relations and registered type rules.
     Lowering only consumes the projection; it does not repeat admission checks.
     An unscheduled HIR operation MUST have exactly one registered candidate;
     its operand hook supplies any explicit source view (including Transpose).

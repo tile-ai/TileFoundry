@@ -1,4 +1,5 @@
 # REQUIRES: sm89
+# RUN: roundtrip %s:Sm89OneThreadCpAsync
 # RUN: execute %s:Sm89OneThreadCpAsync %s:ReferenceOneThreadCpAsync
 # RUN: tilefoundry schedule finalize %s:OneThreadCpAsync %t.finalized1.py
 # RUN: filecheck %s --check-prefix=SYNC0 --strict-whitespace --match-full-lines --input-file %t.finalized1.py

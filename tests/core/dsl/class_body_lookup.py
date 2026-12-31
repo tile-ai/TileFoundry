@@ -1,4 +1,4 @@
-# RUN: as_script %s:_Demo | filecheck %s --check-prefix=ORDER
+# RUN: roundtrip %s:_Demo | filecheck %s --check-prefix=ORDER
 # RUN: roundtrip %s:_Demo.leaf | filecheck %s --check-prefix=LOOKUP
 # RUN: not as_script %s:_Demo.not_a_function 2>&1 | filecheck %s --check-prefix=UNKNOWN
 # RUN: not tilefoundry check %s:_WithMethod.describe --device cpu --inputs random --out output --fn nan_inf 2>&1 | filecheck %s --check-prefix=METHOD

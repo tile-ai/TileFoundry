@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:TmaStoreWrappedCtaMesh
 # RUN: tilefoundry analyze %s:TmaStoreWrappedCtaMesh %t.analysis1.json --memory --json
 # RUN: not tilefoundry schedule candidates %s:TmaStoreWrappedCtaMesh %t.candidates1.json --json 2>&1 | filecheck %s --check-prefix=SCHEDULE_CANDIDATES
 # SCHEDULE_CANDIDATES: source has no unscheduled candidate site

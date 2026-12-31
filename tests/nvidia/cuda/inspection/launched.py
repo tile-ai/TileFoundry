@@ -1,4 +1,4 @@
-# RUN: verify %s:Launched
+# RUN: roundtrip %s:Launched
 # RUN: roundtrip %s:Launched | filecheck %s
 
 # CHECK-DAG: cluster=(1, 1, 1), dynamic_smem=512)

@@ -2,8 +2,7 @@
 # RUN: tilefoundry autodiff %s:Softmax %t.case59.py --wrt x
 # RUN: roundtrip %t.case59.py:SoftmaxForward
 # RUN: roundtrip %t.case59.py:SoftmaxBackward
-# RUN: as_script %t.case59.py:SoftmaxForward %t.case59.py:SoftmaxBackward > %t.printed
-# RUN: diff %t.case59.py %t.printed
+# RUN: roundtrip %t.case59.py:SoftmaxForward %t.case59.py:SoftmaxBackward
 
 """SoftMax along an axis that is not the last."""
 

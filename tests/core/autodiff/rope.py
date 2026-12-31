@@ -2,8 +2,7 @@
 # RUN: tilefoundry autodiff %s:Rope %t.case54.py --wrt q,k
 # RUN: roundtrip %t.case54.py:RopeForward
 # RUN: roundtrip %t.case54.py:RopeBackward
-# RUN: as_script %t.case54.py:RopeForward %t.case54.py:RopeBackward > %t.printed
-# RUN: diff %t.case54.py %t.printed
+# RUN: roundtrip %t.case54.py:RopeForward %t.case54.py:RopeBackward
 
 """RoPE as the models call it: one input passed twice, one result kept; halves repeat."""
 

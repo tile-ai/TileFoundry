@@ -12,5 +12,5 @@ class ConstantPastI64Shape:
     def run(x: Tensor[(4 + (N - 9223372036854775807 - 2),), "f32"]):
         return x
 
-# RUN: as_script %s:ConstantPastI64Shape | filecheck %s
+# RUN: roundtrip %s:ConstantPastI64Shape | filecheck %s
 # CHECK: N - 9223372036854775805

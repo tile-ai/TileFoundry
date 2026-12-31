@@ -10,7 +10,7 @@
 
 # RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=SCHEDULE --match-full-lines
 # RUN: tilefoundry schedule finalize %s:LoopVariableRebound %t.lowered.py
-# RUN: verify %t.lowered.py
+# RUN: roundtrip %t.lowered.py
 
 """Keep a tensor alive across a loop which reuses its authored name."""
 from tilefoundry.dsl import *

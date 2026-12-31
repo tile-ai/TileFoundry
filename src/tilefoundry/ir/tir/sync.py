@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum
 
-from tilefoundry.interfaces import access, typeinfer, verify
+from tilefoundry.interfaces import access, typeinfer
 from tilefoundry.ir import expr, pattern, types, utils
 from tilefoundry.ir.types import int_tuple
 
@@ -22,11 +22,6 @@ class Sync(expr.Op):
     )
 
     mesh = expr.ParamDef(kind="attribute", annotation=types.Mesh)
-
-
-@typeinfer.register(Sync)
-def _(call: "Call", ctx: "TypeInferContext") -> types.TupleType:
-    return types.TupleType.Void
 
 
 def legal_slice_of(m: types.Mesh, e: types.Mesh) -> bool:
@@ -77,8 +72,8 @@ def no_enclosing_mesh_error(m: types.Mesh, scope: "tuple[types.Mesh, ...]") -> e
     )
 
 
-@verify.register(Sync)
-def _(call: "Call", ctx: "verify.Context") -> None:
+@typeinfer.register(Sync)
+def _(call: "Call", ctx: "typeinfer.TypeInferContext") -> types.TupleType:
     """Verify a Sync references an enclosing mesh or its legal constant slice.
 
     The unit set must classify to a supported barrier; dynamic,
@@ -99,6 +94,7 @@ def _(call: "Call", ctx: "verify.Context") -> None:
         raise no_enclosing_mesh_error(m, scope)
 
     classify(m)
+    return types.TupleType.Void
 
 
 class SyncBarrier(Enum):

@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:OffsetZero
 # RUN: tilefoundry schedule finalize %s:OffsetZero %t.zero.py
 # RUN: filecheck %s --input-file %t.zero.py --check-prefix=ZERO
 # RUN: tilefoundry schedule finalize %s:OffsetEight %t.eight.py

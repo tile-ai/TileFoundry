@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:TestLayerNormPreservesPrefixSplit0
 # RUN: tilefoundry analyze %s:TestLayerNormPreservesPrefixSplit0 | filecheck %s --check-prefix=LAYOUT0
 
 # LAYOUT0: result =

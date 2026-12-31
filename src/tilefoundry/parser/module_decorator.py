@@ -6,7 +6,6 @@ import inspect
 import sys
 
 from tilefoundry import target as tilefoundry_target
-from tilefoundry import verifier
 from tilefoundry.interfaces import typeinfer, valuation
 from tilefoundry.ir import core, types
 
@@ -152,9 +151,8 @@ def module(
                         function,
                         typeinfer.TypeInferContext(module=result, function=function),
                     )
-                    verifier.verify_function(function, module=result)
                 elif isinstance(function, core.PrimFunction):
-                    verifier.verify_prim_function(function, ctx=valuation.Context(result, function))
+                    typeinfer.infer_prim_function(function, valuation.Context(result, function))
             return result
         except Exception:
             consume_module_context(context)

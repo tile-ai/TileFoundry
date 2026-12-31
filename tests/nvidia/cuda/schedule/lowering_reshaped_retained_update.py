@@ -21,5 +21,6 @@ class InplaceOutputUpdate:
         with Mesh(("cta",), layout=(1,), names=("block",)) as _cta:
             return tf.reshape(update(out, x), (4, 2))
 
+# RUN: roundtrip %s:InplaceOutputUpdate
 # RUN: not tilefoundry schedule finalize %s %t.finalized1.py 2>&1 | filecheck %s
 # CHECK: requires a non-identity inverse relation

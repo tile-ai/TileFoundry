@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:Sound
 # RUN: tilefoundry analyze %s:Sound --compute-cost --json > %t.sound.json
 # RUN: json_facts %t.sound.json | filecheck %s --check-prefix=SOUND
 # RUN: not tilefoundry analyze %s --compute-cost --json 2>&1 | filecheck %s --check-prefix=REFUSED

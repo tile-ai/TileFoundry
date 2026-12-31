@@ -74,9 +74,6 @@ class CudaEmitter(codegen.CppEmitter):
         name = f"{ctx.name_for(node.binding)}_mesh"
         ctx.emit(f"// mesh scope: {stmts.program_topologies(node.mesh)[0].name}")
         with ctx.cpp_scope():
-            if stmts.is_dynamic_mesh(node.mesh):
-                self.visit(node.body, ctx)
-                return
             ctx.emit(f"using {name}_t = {stmts.mesh_type(node.mesh)};")
             ctx.emit(f"constexpr {name}_t {name}{{}};")
             ctx.mesh_scopes.append(node)

@@ -1,5 +1,5 @@
 # RUN: roundtrip %s --prepare lower > %t.lowered.py
-# RUN: verify %t.lowered.py
+# RUN: roundtrip %t.lowered.py
 # RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LOWER --match-full-lines
 
 # LOWER: {{ *}}[[BASE:[A-Za-z_][A-Za-z0-9_]*]] = T.alloc_tensor(

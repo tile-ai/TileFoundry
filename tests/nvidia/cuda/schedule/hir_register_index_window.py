@@ -10,7 +10,7 @@
 
 # RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=SCHEDULE --match-full-lines
 # RUN: tilefoundry schedule finalize %s:DynWindow %t.lowered.py
-# RUN: verify %t.lowered.py
+# RUN: roundtrip %t.lowered.py
 
 """Lower a scalar register index through a dynamic slice window."""
 from tilefoundry.dsl import *

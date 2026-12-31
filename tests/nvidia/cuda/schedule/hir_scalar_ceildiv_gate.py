@@ -10,7 +10,7 @@
 
 # RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=SCHEDULE --match-full-lines
 # RUN: tilefoundry schedule finalize %s:ScalarCeildivGate %t.lowered.py
-# RUN: verify %t.lowered.py
+# RUN: roundtrip %t.lowered.py
 
 """Round-trip a scalar ceildiv whose numerator is a mesh coordinate."""
 from tilefoundry.dsl import *

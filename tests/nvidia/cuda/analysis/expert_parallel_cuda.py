@@ -1,4 +1,5 @@
 # RUN: tilefoundry autodiff %s:ExpertParallel %t.py --wrt tokens,w
+# RUN: roundtrip %t.py:ExpertParallelForward
 # RUN: tilefoundry analyze %t.py:ExpertParallelBackward %t.analysis1.json --compute-cost --memory --roofline --performance --json --dim n=4
 # RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=CASE0 --match-full-lines
 # RUN: tilefoundry analyze %t.py:ExpertParallelForward %t.analysis2.json --compute-cost --memory --roofline --performance --json --dim n=4

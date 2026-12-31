@@ -13,6 +13,8 @@ from tilefoundry.ir import expr, pattern, types
 class PtrOf(expr.Op):
     """Take the device address of a tensor for downstream view ops (value form)."""
 
+    result_rule = "view"
+
     tensor = expr.ParamDef(kind="input", pattern=pattern.is_ranked_tensor())
 
 

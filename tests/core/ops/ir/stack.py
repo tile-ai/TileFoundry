@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:TestStackResultHasFreshLayout0
 # RUN: tilefoundry analyze %s:TestStackResultHasFreshLayout0 | filecheck %s --check-prefix=LAYOUT0
 # RUN: tilefoundry analyze %s:TestStackShiftsSplitPastAxis0 | filecheck %s --check-prefix=LAYOUT1
 # RUN: tilefoundry analyze %s:TestStackCarriesUniformPartial0 | filecheck %s --check-prefix=LAYOUT2

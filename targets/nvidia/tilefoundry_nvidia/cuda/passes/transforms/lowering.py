@@ -6,11 +6,12 @@ See [passes §7.1](targets/nvidia/tilefoundry_nvidia/cuda/docs/spec/passes.md#71
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
-from math import prod
+from math import isnan, nan, prod
 from types import MappingProxyType
 
 from tilefoundry import services, target
-from tilefoundry.interfaces import schedule, valuation
+from tilefoundry import utils as tf_utils
+from tilefoundry.interfaces import evaluator, schedule, typeinfer, valuation
 from tilefoundry.ir import core, dim, expr, hir, tir, types, utils
 from tilefoundry.ir.tir import memory
 from tilefoundry.passes import transforms
@@ -356,10 +357,22 @@ class CudaLowering(transforms.Lowering):
 
     def fill(self, call: expr.Call, ctx) -> expr.Expr:
         """Declare *call*'s result and fill it with the call's value, else zero."""
+        dtype = call.type.dtype
+        number = 0.0
+        if isinstance(call.target, hir.tensor.FullLike):
+            value = call.target.value
+            try:
+                number = tf_utils.torch.full(
+                    (), float(value), dtype=evaluator.to_torch_dtype(dtype), device="cpu"
+                ).item()
+            except (evaluator.EvalError, OverflowError, RuntimeError, TypeError, ValueError) as error:
+                raise transforms.LoweringError(
+                    f"FullLike value {value!r} cannot be converted to {dtype.name}"
+                ) from error
+            if isinstance(number, float) and isnan(number):
+                number = nan
+        scalar = expr.Constant(number, type=types.TensorType.from_scalar(dtype))
         result = ctx.result(call)
-        scalar = expr.Constant(
-            getattr(call.target, "value", 0.0), type=types.TensorType.from_scalar(call.type.dtype)
-        )
         self.emit_steps(call, None, ctx)
         ctx.builder.transfer(scalar, result, op=memory.Fill(), ctx=ctx)
         return result
@@ -383,7 +396,7 @@ class CudaLowering(transforms.Lowering):
         else:
             locals_ = self.local_operands(op, issue, ctx)
             self.issue_at_points(call, op, issue, locals_, ctx, emit)
-        return self.result_value(call, issue)
+        return self.result_value(issue)
 
     def visit_T_TiledMma(self, call, op, operands, ctx):
         def emit(issued_op, issued):
@@ -535,15 +548,13 @@ class CudaLowering(transforms.Lowering):
             self.emit_steps(call, "issue", ctx)
             ctx.builder.add(core.Evaluate(lowered, args))
             self.emit_steps(call, "after", ctx)
-        return self.result_value(call, issue)
+        return self.result_value(issue)
 
-    def result_value(self, call: expr.Call, issue: Issue) -> expr.Expr:
-        """The value lowering gives *call*: the operand written in place, else its result."""
+    def result_value(self, issue: Issue) -> expr.Expr:
+        """Return the operand written in place or the result allocated for it."""
         result = analysis.result_param(issue.plan.params)
         if result.effect & expr.MemoryEffect.READ:
             return issue.read_values[result.name]
-        if issue.written is None:
-            raise transforms.LoweringError(f"{transforms.label(call)} produced no addressable result")
         return issue.written
 
     def prepare_operands(self, call: expr.Call, op, operands, ctx) -> Issue:
@@ -632,8 +643,7 @@ class CudaLowering(transforms.Lowering):
         One the first group's lanes hold is held by each group on an issue mesh of
         several groups, ``over_groups``. A local view's type, and the TensorView
         that states it, keep every dimension in normal form. The unit's coordinate
-        such a view starts from is a dimension, so it is bound in the rank-0
-        unmaterialized type ([types §10](docs/spec/types.md#10-unmaterialized-values)).
+        such a view starts from is bound with the Varying type inferred for that coordinate.
         """
         plan, type_list = issue.plan, issue.types
         required = analysis.required_execution_mesh(op)
@@ -664,9 +674,12 @@ class CudaLowering(transforms.Lowering):
                 ):
                     key = id(binding_mesh), mesh_axis
                     if key not in mesh_coordinates:
-                        index = types.TensorType.from_umat_scalar()
                         axis = (dim.i64_const(mesh_axis),)
-                        coord = expr.Call(dim.MeshCoord(mesh=binding_mesh), axis, type=index)
+                        coord = expr.Call(dim.MeshCoord(mesh=binding_mesh), axis, type=transforms.INDEX)
+                        index = typeinfer.inference_type(
+                            coord, typeinfer.TypeInferContext(target=ctx.target, mesh_scope=ctx.mesh_scope)
+                        )
+                        coord.retype(index)
                         mesh_coordinates[key] = ctx.builder.bind(
                             expr.Var(ctx.names.fresh("coord"), type=index), coord
                         )
@@ -773,7 +786,7 @@ class CudaConvertHIRToTIR(transforms.ConvertHIRToTIR):
                             for axis, dimension in enumerate(parameter.type.shape):
                                 if isinstance(dimension, expr.DimVar):
                                     sources[id(dimension)] = (actual, axis)
-                    mutator = tir.launch.LaunchExtentMutator(sources, tir.launch.DIM_OPS, transforms.INDEX, core.ShapeOf)
+                    mutator = tir.launch.LaunchExtentMutator(sources)
                     layout = types.Layout(tuple(mutator.visit(dimension) if isinstance(dimension, (expr.Expr, expr.DimVar)) else dimension for dimension in binding.layout.shape), binding.layout.strides)
                     call = expr.Call(cuda_memory.TensorMap(layout=layout, box=binding.box, swizzle=binding.swizzle), (tensor,), type=map_.type)
                     call.attach_metadata(expr.BindingMetadata(map_.name))

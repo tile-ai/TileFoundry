@@ -1,6 +1,7 @@
 # INDEX: $.functions[0].function_records["compute-cost"].flops.f32.per_unit[0] = 9
 # INDEX: $.functions[0].function_records["compute-cost"].topologies[0] = "gpu"
 
+# RUN: roundtrip %s:IndexAddColumns.forward
 # RUN: tilefoundry analyze %s:IndexAddColumns.forward %t.analysis1.json --compute-cost --memory --roofline --performance --json
 # RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=INDEX --match-full-lines
 # RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=CASE0 --match-full-lines

@@ -2,8 +2,7 @@
 # RUN: tilefoundry autodiff %s:LoopCall %t.case21.py --wrt keys,decay
 # RUN: roundtrip %t.case21.py:LoopCallForward
 # RUN: roundtrip %t.case21.py:LoopCallBackward
-# RUN: as_script %t.case21.py:LoopCallForward %t.case21.py:LoopCallBackward > %t.printed
-# RUN: diff %t.case21.py %t.printed
+# RUN: roundtrip %t.case21.py:LoopCallForward %t.case21.py:LoopCallBackward
 
 """A recurrence whose step is a function, the shape of a GDN single-step update."""
 

@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:Npu
 # RUN: tilefoundry analyze %s:Npu %t.json --memory --roofline --json
 # RUN: json_facts %t.json | filecheck %s --check-prefix=FACTS
 # RUN: tilefoundry analyze %s:NpuMatmul %t.matmul.json --roofline --json

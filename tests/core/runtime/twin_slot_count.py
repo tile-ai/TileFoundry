@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:Child
 # RUN: not tilefoundry check %s:WrongName --inputs random --out output --fn nan_inf 2>&1 | filecheck %s --check-prefix=NAME
 # RUN: not tilefoundry check %s:WrongCount --inputs random --out output --fn nan_inf 2>&1 | filecheck %s --check-prefix=COUNT
 # RUN: not tilefoundry check %s:WrongIndexing --inputs random --out output --fn nan_inf 2>&1 | filecheck %s --check-prefix=INDEX

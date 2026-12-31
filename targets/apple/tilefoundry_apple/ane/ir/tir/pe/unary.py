@@ -3,7 +3,7 @@
 from types import MappingProxyType
 
 from tilefoundry import utils
-from tilefoundry.interfaces import access, evaluator, schedule, typeinfer, verify
+from tilefoundry.interfaces import access, evaluator, schedule, typeinfer
 from tilefoundry.ir import expr, pattern, types
 from tilefoundry.ir.hir import math
 from tilefoundry_apple.ane.ir.tir import evaluation, layout
@@ -70,21 +70,17 @@ class Unary(expr.Op):
     between = (pattern.SameConstraint("shape", "src", "dst"),)
 
 
-@typeinfer.register(Unary)
-def _(call, ctx) -> types.TupleType:
-    return types.TupleType.Void
-
-
 access.register_relation(Unary)(access.identity_relations)
 
 
-@verify.register(Unary)
-def _(call, ctx) -> None:
+@typeinfer.register(Unary)
+def _(call, ctx) -> types.TupleType:
     for name, operand in zip(("src", "dst"), call.args, strict=True):
         try:
             layout.feature_dma_strides(ctx.type_of(operand))
         except ValueError as error:
             ctx.error(call, f"{name}: {error}")
+    return types.TupleType.Void
 
 
 @evaluator.register(Unary)

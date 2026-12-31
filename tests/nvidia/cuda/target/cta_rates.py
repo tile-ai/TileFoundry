@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:OneCta
 # RUN: tilefoundry analyze %s %t.json --compute-cost --performance --json
 # RUN: json_facts %t.json | filecheck %s --match-full-lines
 

@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:Kernel
 # RUN: not tilefoundry analyze %s:Kernel --memory 2>&1 | filecheck %s --match-full-lines
 # CHECK-NOT: Traceback
 # CHECK: tilefoundry: error: analyze requires an authored HIR entry, got PrimFunction

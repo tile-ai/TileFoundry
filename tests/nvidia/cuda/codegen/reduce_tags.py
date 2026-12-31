@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:PartialTags
 # RUN: emit %s:PartialTags | filecheck %s
 # CHECK: tilefoundry::shard::P<tilefoundry::primitive::add_op>
 # CHECK: tilefoundry::shard::P<tilefoundry::ops::mean_op>

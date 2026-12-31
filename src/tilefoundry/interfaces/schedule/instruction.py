@@ -9,7 +9,7 @@ from math import prod
 
 from tilefoundry import services
 from tilefoundry import target as tilefoundry_target
-from tilefoundry.interfaces import access, typeinfer, verify
+from tilefoundry.interfaces import access, typeinfer
 from tilefoundry.ir import expr, pattern, types, utils
 from tilefoundry.ir.types import int_tuple, layout_algebra
 
@@ -479,7 +479,7 @@ def check_call(op, operands, mesh, *, ctx, repeat=None, order=None, projection=N
     """Match whole fields, project atom tiles, then check one closed declaration.
 
     Operands may be types for candidate admission or typed expressions for
-    verification; expressions retain literal values needed by leaf verifiers.
+    verification; expressions retain literal values needed by type rules.
     """
     params = call_params(op, len(operands))
     if not access.relation_registry.has(type(op)):
@@ -487,17 +487,22 @@ def check_call(op, operands, mesh, *, ctx, repeat=None, order=None, projection=N
             f"{type(op).__name__} states no access relations; register one with register_access_relation",
             op=op,
         )
-    handler = verify.registry.get(type(op), None)
+    type_rule = typeinfer.registry.get(type(op), None)
     if (
-        handler is None
+        type_rule is None
         and not any(param.pattern is not None for param in params)
         and not pattern.between_rules(type(op))
     ):
         raise RefusalError(
-            f"{type(op).__name__} has no input pattern, between relation, or registered verifier",
+            f"{type(op).__name__} has no input pattern, between relation, or type rule",
             op=op,
         )
-    whole = tuple(value.type if isinstance(value, expr.Expr) else value for value in operands)
+    whole = tuple(
+        ctx.type_of(value) if ctx is not None and id(value) in ctx.memo
+        else value.type if isinstance(value, expr.Expr)
+        else value
+        for value in operands
+    )
     atom = getattr(op, "atom", None)
     matcher = pattern.Matcher(
         dict(getattr(atom, "bindings", {})),
@@ -580,27 +585,19 @@ def check_call(op, operands, mesh, *, ctx, repeat=None, order=None, projection=N
             raise RefusalError(rule.refused(named), path=matcher.bindings, op=op)
     if matcher.solve() is not True:
         raise pattern_refusal(matcher, op)
-    if handler is not None:
+    if type_rule is not None:
         args = tuple(
             value if isinstance(value, expr.Constant) else expr.Var(param.name, type=type_)
             for value, param, type_ in zip(operands, params, tiles.tiles, strict=True)
         )
         call = expr.Call(op, args, type=types.TupleType.Void)
-        verify_ctx = (
-            replace(
-                ctx,
-                memo={
-                    id(arg): (arg, type_) for arg, type_ in zip(args, tiles.tiles, strict=True)
-                },
-                mesh_scope=mesh,
-            )
-            if isinstance(ctx, verify.Context)
-            else verify.Context(
-                module=None if ctx is None else ctx.module, function=None if ctx is None else ctx.function, target=None if ctx is None else ctx.target, topologies=None if ctx is None else ctx.topologies, mesh_scope=mesh
-            )
+        rule_ctx = replace(
+            ctx if ctx is not None else typeinfer.TypeInferContext(),
+            memo={id(arg): (arg, type_) for arg, type_ in zip(args, tiles.tiles, strict=True)},
+            mesh_scope=mesh,
         )
         try:
-            handler(call, verify_ctx)
+            type_rule(call, rule_ctx)
         except expr.VerifyError as error:
             raise RefusalError(str(error), path=matcher.bindings, op=op) from error
     return dict(matcher.bindings), tiles

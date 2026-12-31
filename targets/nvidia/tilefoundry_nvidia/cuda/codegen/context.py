@@ -13,10 +13,9 @@ NAMED_BARRIERS = 15
 class Context(codegen.EmitContext):
     """Write one CUDA kernel.
 
-    ``mesh_scopes`` holds open mesh scopes that emit a C++ object, innermost last.
-    Dynamic meshes emit no object and are omitted. ``barriers`` counts the named
-    barriers taken, and ``grid_barrier`` records whether the kernel uses a grid barrier.
-    ``includes`` holds the C++ files whose functions the kernel calls.
+    ``mesh_scopes`` holds open mesh scopes, innermost last. ``barriers`` counts
+    the named barriers taken, and ``grid_barrier`` records whether the kernel
+    uses a grid barrier. ``includes`` holds the C++ files the kernel calls.
     """
 
     dynamic_extents: dict[str, str] = field(default_factory=dict)

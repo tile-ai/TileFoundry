@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:Stage0
 # RUN: not tilefoundry autodiff %s:Stage0 --wrt table,wn1,wq,wk,wv,gq,gk,wo,wn2,wr,wg,wu,wd --recompute FlashAttention0 2>&1 | filecheck %s --check-prefix=RULE
 # RUN: tilefoundry autodiff %s:Stage0 %t.stage.py --wrt table,wn1,wq,wk,wv,gq,gk,wo,wn2,wr,wg,wu,wd
 # RUN: filecheck %s --check-prefix=STAGE --input-file %t.stage.py

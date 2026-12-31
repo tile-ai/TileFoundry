@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:_LargeRooflineRounding
 # RUN: tilefoundry analyze %s:_LargeRooflineRounding %t.json --roofline --json
 # RUN: json_facts %t.json | filecheck %s --match-full-lines
 

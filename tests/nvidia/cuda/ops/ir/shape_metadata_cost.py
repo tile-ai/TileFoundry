@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:FullLike
 # RUN: tilefoundry analyze %s:FullLike %t.0.json --compute-cost --memory --json
 # RUN: json_facts %t.0.json | filecheck %s --check-prefix=COST0 --match-full-lines
 # RUN: tilefoundry analyze %s:Rank %t.1.json --compute-cost --memory --json --dim runtime_shape=7

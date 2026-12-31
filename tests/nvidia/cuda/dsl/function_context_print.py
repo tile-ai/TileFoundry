@@ -1,5 +1,5 @@
-# RUN: as_script %s:standalone | filecheck %s --check-prefix=STANDALONE
-# RUN: as_script %s:empty | filecheck %s --check-prefix=EMPTY
+# RUN: roundtrip %s:standalone | filecheck %s --check-prefix=STANDALONE
+# RUN: roundtrip %s:empty | filecheck %s --check-prefix=EMPTY
 # RUN: not as_script %s:plain 2>&1 | filecheck %s --check-prefix=PLAIN
 
 # STANDALONE: @module(

@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:TripCount
 # RUN: tilefoundry analyze %s:TripCount | filecheck %s --check-prefix=GPU
 # RUN: tilefoundry analyze %s:OutsideBound | filecheck %s --check-prefix=CTA
 # RUN: tilefoundry analyze %s:TupleField | filecheck %s --check-prefix=TUPLE

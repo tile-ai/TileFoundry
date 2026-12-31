@@ -14,6 +14,8 @@ from tilefoundry.ir import expr, pattern, types
 class Span(expr.Op):
     """Re-interpret a memory region as a typed tensor (value form)."""
 
+    result_rule = "view"
+
     x = expr.ParamDef(kind="input", pattern=pattern.is_ranked_tensor())
 
 

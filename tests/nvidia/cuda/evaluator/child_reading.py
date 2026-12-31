@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:FusedScaledParent
 # RUN: tilefoundry check %s:FusedTwin --device cpu --inputs random --weights random --out output --fn equal | filecheck %s --check-prefix=FUSED
 # RUN: tilefoundry check %s:PairedTwin --device cpu --inputs random --weights random --out output --fn equal | filecheck %s --check-prefix=PAIRED
 # RUN: tilefoundry check %s:StackedTwin --device cpu --inputs random --weights random --out output --fn equal | filecheck %s --check-prefix=STACKED

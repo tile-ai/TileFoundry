@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:RuntimeRows
 # RUN: tilefoundry schedule candidates %s:RuntimeRows %t.runtime.json --json 2>&1 | filecheck %s --check-prefix=QUIET --allow-empty
 # RUN: json_facts %t.runtime.json --key /lines | filecheck %s --check-prefix=ROWS --match-full-lines
 # RUN: tilefoundry schedule candidates %s:LiteralRows %t.literal.json --json 2>&1 | filecheck %s --check-prefix=QUIET --allow-empty

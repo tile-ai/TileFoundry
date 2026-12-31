@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:SameName
 # RUN: not tilefoundry autodiff %s:SameName --wrt x --recompute Block:h 2>&1 | filecheck %s --check-prefix=REFUSED17
 
 # REFUSED17: {{^}}tilefoundry: error: {{.*}}2 different Modules are named 'Block'

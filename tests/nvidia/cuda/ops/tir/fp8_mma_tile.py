@@ -1,4 +1,5 @@
 # REQUIRES: sm89
+# RUN: roundtrip %s:Fp8MmaTile
 # RUN: execute %s:Fp8MmaTile %s:Reference --writes c --rtol 0.02 --atol 0.02
 # RUN: execute %s:Fp8MmaTileAda %s:Reference --writes c --rtol 0.02 --atol 0.02
 

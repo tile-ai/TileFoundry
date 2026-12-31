@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:CounterRing
 # RUN: execute %s:CounterRing %s:Reference --writes out
 
 """``staged_dynamic_inner``'s two-stage smem ring, driven by an rmem stage counter."""

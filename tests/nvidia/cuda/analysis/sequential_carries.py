@@ -1,7 +1,7 @@
 # RUN: tilefoundry analyze %s:SequentialCarries %t.json --memory --json
 # RUN: json_facts %t.json --key /functions/0/calls | filecheck %s --match-full-lines
 # RUN: tilefoundry schedule finalize %s:SequentialCarries %t.finalized.py
-# RUN: verify %t.finalized.py
+# RUN: roundtrip %t.finalized.py
 
 # CHECK: $[0].memory.buffer_bytes = 96
 # CHECK: $[0].value = "out:{{[0-9]+}}"

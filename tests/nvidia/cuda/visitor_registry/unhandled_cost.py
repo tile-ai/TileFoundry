@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:Extension
 # RUN: not tilefoundry analyze %s --compute-cost 2>&1 | filecheck %s
 # CHECK: {{^}}tilefoundry: error: no cost evaluator registered for NoCost
 

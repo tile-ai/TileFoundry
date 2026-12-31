@@ -43,8 +43,7 @@ src/tilefoundry/
   core/           7   ShardTensor and local_type, shared by the evaluator and   evaluator
                       the runtime.
   interfaces/     9   One subpackage per interface: valuation, typeinfer,       visitor-registry,
-                      verify, cost, access, evaluator, schedule.                evaluator
-  verifier/      11   Whole-function and whole-module verification.            visitor-registry §5
+                      cost, access, evaluator, schedule, autodiff.              evaluator
   analysis/      12   One module per analysis family over typed HIR.            analysis
   parser/        12   DSL to IR parsing and the authoring decorators.           parser
   inspection/    13   Printers, DOT, the viewer and analysis reports.           inspection
@@ -157,15 +156,14 @@ each get their own file. A language structure (`PrimFunction`, `MeshScope`,
   ([visitor-registry §12](./visitor-registry.md#12-instance-5--autodiff)).
   `differentiate` refuses an Op that has none and names it.
 - **TIR effect Op file** (`ir/tir/<cat>/<name>.py`): Op class +
-  `@typeinfer.register(Op)` (returning `TupleType.Void`) + an access relation +
-  `@verify.register(Op)`, and `@evaluator.register(Op)` when a schedule can
-  select the Op. The verify rule keys on the Op class
-  even though the invocation is an `Evaluate(op, args)` Stmt — see
-  [visitor-registry §5](./visitor-registry.md#5-instance-2--verify).
+  `@typeinfer.register(Op)` + an access relation, and
+  `@evaluator.register(Op)` when a schedule can select the Op. The type rule
+  checks operands and returns `TupleType.Void`. For an `Evaluate(op, args)`
+  Stmt, admission invokes the rule keyed by the Op class
+  ([visitor-registry §4](./visitor-registry.md#4-instance-1--typeinfer)).
 - **TIR-owned Expr Op file** (`ir/tir/memory/{ptr_of,memory_span,remote,tensor_view}.py`,
   …): Op class + `@typeinfer.register(Op)` + `@cost.register(Op)`
-  (if any). Call-position constraints are checked by the enclosing Stmt's
-  `@verify.register`.
+  (if any). The enclosing Stmt's rules check call-position constraints.
 
 The file of an Op registers its per-instance flops and bytes. No target package
 registers them. The work an operation asks for follows from its own semantics

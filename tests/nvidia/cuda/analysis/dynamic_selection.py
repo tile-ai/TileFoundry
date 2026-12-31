@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:DynamicSelection
 # RUN: tilefoundry analyze %s:DynamicSelection %t.json --memory --json
 # RUN: json_facts %t.json --key /functions/0 | filecheck %s --match-full-lines
 

@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:UnsupportedKind
 # RUN: not tilefoundry autodiff %s --wrt x 2>&1 | filecheck %s --check-prefix=REFUSED5
 
 # REFUSED5: {{^}}tilefoundry: error: {{.*}}Binary MIN has no autodiff rule

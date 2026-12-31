@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:HighToLowDynamicBareAxisMaterializesPerInstance
 # RUN: tilefoundry analyze %s:HighToLowDynamicBareAxisMaterializesPerInstance --dim seq_len=3 | filecheck %s --check-prefix=TYPE0
 
 # TYPE0: result =

@@ -2,8 +2,7 @@
 # RUN: tilefoundry autodiff %s:LoopSharded %t.case25.py --wrt h0,w
 # RUN: roundtrip %t.case25.py:LoopShardedForward
 # RUN: roundtrip %t.case25.py:LoopShardedBackward
-# RUN: as_script %t.case25.py:LoopShardedForward %t.case25.py:LoopShardedBackward > %t.printed
-# RUN: diff %t.case25.py %t.printed
+# RUN: roundtrip %t.case25.py:LoopShardedForward %t.case25.py:LoopShardedBackward
 
 """A recurrence over a batch split on two GPUs: each stack keeps the split, one axis further in."""
 

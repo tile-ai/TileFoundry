@@ -1,8 +1,6 @@
 # REQUIRES: sm89
 # RUN: tilefoundry schedule finalize %s:FourSlices %t.first.py
-# RUN: as_script %t.first.py > %t.second.py
-# RUN: as_script %t.second.py > %t.third.py
-# RUN: diff %t.second.py %t.third.py
+# RUN: roundtrip %t.first.py > %t.second.py
 # RUN: filecheck %s --input-file %t.second.py --check-prefix=SCALARARITH
 # RUN: execute %s:FourSlices %s:ReferenceFourSlices
 # RUN: filecheck %s --input-file %t.first.py --check-prefix=SYNC0 --strict-whitespace --match-full-lines

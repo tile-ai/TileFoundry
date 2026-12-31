@@ -1,6 +1,7 @@
 """Program operations shared by program tests and unit tests."""
 
 import ast
+import difflib
 import json
 import os
 import re
@@ -17,8 +18,8 @@ import torch
 
 import tilefoundry
 from tests import _program_cache
-from tilefoundry import analysis, cli, codegen, inspection, passes, runtime, verifier
-from tilefoundry.interfaces import autodiff, evaluator, valuation
+from tilefoundry import analysis, cli, codegen, inspection, passes, runtime
+from tilefoundry.interfaces import autodiff, evaluator, typeinfer, valuation
 from tilefoundry.ir import core, dim, expr, types, utils
 from tilefoundry.ir.hir import sharding
 from tilefoundry.passes import transforms
@@ -26,7 +27,17 @@ from tilefoundry.passes.transforms import differentiate as autodiff_pass
 from tilefoundry.schedule import finalize
 from tilefoundry.target import cpu
 
-verify = verifier.verify_module
+
+def _infer_module(module: core.Module) -> None:
+    """Run type inference for every function in the selected Module tree."""
+    for ctx in valuation.collect_functions(module).values():
+        fn = ctx.function
+        if isinstance(fn, core.PrimFunction):
+            typeinfer.infer_prim_function(fn, ctx)
+        else:
+            typeinfer.inference_type(
+                fn, typeinfer.TypeInferContext(module=ctx.module, function=fn, target=ctx.target, topologies=ctx.topologies)
+            )
 
 
 def _program_scope(runs):
@@ -77,7 +88,7 @@ def emit(
     module: core.Module, dims: Mapping[str, int] | None = None, *, contracts: bool = False,
 ) -> str:
     """Join generated device and host sources in build order."""
-    lowered = _lower_for_build(module, dims)
+    lowered = _reload(_lower_for_build(module, dims))
     parts = codegen.build_module(lowered)
     if contracts:
         _linkable_contracts(lowered, parts)
@@ -114,16 +125,13 @@ def _reload(module, *, printed=None):
         return cli.load_authored_ir(f"{path}:{module.name}")
 
 
-def _compile(module, dims=None, *, reload=False):
-    lowered = _lower_for_build(module, dims)
-    if reload:
-        lowered = _reload(lowered)
-    return tilefoundry.build(lowered)
+def _compile(module, dims=None):
+    return tilefoundry.build(_reload(_lower_for_build(module, dims)))
 
 
-def build(module: core.Module, dims: Mapping[str, int] | None = None, *, reload: bool = False) -> None:
-    """Compile lowered code, optionally after printing and reloading it, without execution."""
-    _compile(module, dims, reload=reload)
+def build(module: core.Module, dims: Mapping[str, int] | None = None) -> None:
+    """Compile lowered code after printing and reloading it, without execution."""
+    _compile(module, dims)
 
 
 def image_sha256(module: core.Module) -> str:
@@ -321,9 +329,9 @@ def _mapped(declared, part, handles):
     )
 
 
-def _on_cards(module, inputs, *, reload=False):
+def _on_cards(module, inputs):
     """Run the entry on every card, each on its parts, and copy what it wrote back into them."""
-    entry = _compile(module, reload=reload)
+    entry = _compile(module)
     entry.load(runtime.DictResource({}), placement=runtime.placement_from_env())
     params = module.entry_function().params
     handles = []
@@ -343,10 +351,10 @@ def _on_cards(module, inputs, *, reload=False):
     return run
 
 
-def _compiled_candidate(module, inputs, *, reload=False):
+def _compiled_candidate(module, inputs):
     if "LOCAL_RANK" in os.environ:
-        return _on_cards(module, inputs, reload=reload)
-    compiled = _compile(module, reload=reload)
+        return _on_cards(module, inputs)
+    compiled = _compile(module)
     trailing = tuple(
         _poisoned(tuple(param.type.shape), evaluator.to_torch_dtype(param.type.dtype), "cuda")
         for param in compiled.type.params[len(inputs):]
@@ -440,7 +448,6 @@ def execute(
     atol: float = 0,
     copies: int = 1,
     launches: int = 1,
-    reload: bool = False,
 ) -> None:
     """Compile and compare returns or named written parameters; preserve other inputs.
 
@@ -454,7 +461,7 @@ def execute(
         raise ValueError("written parameters require an explicit reference")
     _compare(
         module, module if reference is None else reference,
-        lambda held, inputs, _: _compiled_candidate(held, inputs, reload=reload),
+        lambda held, inputs, _: _compiled_candidate(held, inputs),
         device="cuda", dims=dims, writes=writes, rtol=rtol, atol=atol, copies=copies, launches=launches,
     )
 
@@ -493,22 +500,33 @@ def json_facts(source: str, *, key: str | None = None) -> str:
     return value if key is not None and isinstance(value, str) else _fact_lines(value, "$")
 
 
-def _difference(a, b, path: str, seen=None) -> str | None:
-    """Exclude authored return_annotation (docs/spec/hir.md, Return type)."""
-    if a is b:
+def _difference(a, b, path: str, seen=None, bindings=None) -> str | None:
+    """Compare the binding structure while allowing renames of local Vars."""
+    if a is b and not isinstance(a, expr.Var):
         return None
     if seen is None:
-        seen = set()
+        seen = {}
+        bindings = ({}, {})
     pair = (id(a), id(b))
     if pair in seen:
         return None
-    seen.add(pair)
+    seen[pair] = (a, b)
     if type(a) is not type(b):
         return path
     if isinstance(a, expr.Var):
-        if a.name != b.name or a.is_const != b.is_const:
+        left, right = bindings
+        if left.setdefault(id(a), id(b)) != id(b) or right.setdefault(id(b), id(a)) != id(a):
+            return path
+        if a.is_const != b.is_const:
             return path
         pairs = [(".type", a.type, b.type)]
+    elif isinstance(a, types.TensorType):
+        a_layout = None if a.layout is None else types.normalize_layout(a.layout)
+        b_layout = None if b.layout is None else types.normalize_layout(b.layout)
+        pairs = [
+            (".shape", a.shape, b.shape), (".dtype", a.dtype, b.dtype),
+            (".storage", a.storage, b.storage), (".layout", a_layout, b_layout),
+        ]
     elif isinstance(a, (tuple, list)):
         if len(a) != len(b):
             return path
@@ -520,6 +538,10 @@ def _difference(a, b, path: str, seen=None) -> str | None:
             if param.kind == "attribute"
         ]
     elif is_dataclass(a) and not isinstance(a, type):
+        if isinstance(a, (core.Function, core.PrimFunction)) and (
+            tuple(param.name for param in a.params) != tuple(param.name for param in b.params)
+        ):
+            return path + ".params"
         pairs = [
             (f".{field.name}", getattr(a, field.name), getattr(b, field.name))
             for field in fields(a)
@@ -529,7 +551,7 @@ def _difference(a, b, path: str, seen=None) -> str | None:
     else:
         return None if a == b else path
     for step, x, y in pairs:
-        if (found := _difference(x, y, path + step, seen)) is not None:
+        if (found := _difference(x, y, path + step, seen, bindings)) is not None:
             return found
     return None
 
@@ -542,24 +564,37 @@ def _require_call_spans(contexts):
                     assert expr.get_metadata(node, expr.SourceSpanMetadata) is not None
 
 
-def roundtrip(module: core.Module, *, prepare: str | None = None) -> str:
+def roundtrip(module: core.Module, *others: core.Module, prepare: str | None = None) -> str:
     """Require a print fixed point and structural equality, optionally after lowering."""
-    before = valuation.collect_functions(module)
-    _require_call_spans(before)
+    modules = (module, *others)
+    for item in modules:
+        _infer_module(item)
     if prepare not in (None, "lower"):
         raise ValueError("prepare must be lower")
     if prepare == "lower":
-        module = _lower_for_build(module)
-        before = valuation.collect_functions(module)
-    printed = inspection.as_script(module)
-    rebuilt = _reload(module, printed=printed)
-    after = valuation.collect_functions(rebuilt)
-    _require_call_spans(after)
-    assert inspection.as_script(rebuilt) == printed
-    assert before.keys() == after.keys()
-    for ref in before:
-        difference = _difference(before[ref].function, after[ref].function, ref.qualified_name)
-        assert difference is None, difference
+        modules = tuple(_lower_for_build(item) for item in modules)
+    printed = as_script(*modules)
+    if len(modules) == 1:
+        rebuilt = (_reload(modules[0], printed=printed),)
+    else:
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "reload.py"
+            path.write_text(printed)
+            namespace, _ = cli.load_namespace(str(path))
+            rebuilt = tuple(cli.select_ir(namespace, item.name) for item in modules)
+    reprinted = as_script(*rebuilt)
+    if reprinted != printed:
+        difference = difflib.unified_diff(printed.splitlines(), reprinted.splitlines())
+        changed = "\n".join(line for _, line in zip(range(20), difference))
+        raise AssertionError(f"roundtrip changed the printed program\n{changed}")
+    for item, loaded in zip(modules, rebuilt, strict=True):
+        before = valuation.collect_functions(item)
+        after = valuation.collect_functions(loaded)
+        _require_call_spans(after)
+        assert before.keys() == after.keys()
+        for ref in before:
+            difference = _difference(before[ref].function, after[ref].function, ref.qualified_name)
+            assert difference is None, difference
     return printed
 
 
@@ -764,5 +799,4 @@ __all__ = [
     "image_sha256",
     "json_facts",
     "roundtrip",
-    "verify",
 ]

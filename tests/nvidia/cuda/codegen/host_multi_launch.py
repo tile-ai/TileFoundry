@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:Ordered
 # RUN: emit %s:Ordered > %t.ordered.cu
 # RUN: filecheck %s --input-file %t.ordered.cu --check-prefix=ORDER
 # RUN: filecheck %s --input-file %t.ordered.cu --check-prefix=BLOCKS

@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:NestedWriter
 # RUN: not tilefoundry schedule finalize %s:CtaWithoutThreads %t.refused.py 2>&1 | filecheck %s --check-prefix=CTA
 # CTA: sync: Fill is issued on a mesh not within its scope's
 # RUN: tilefoundry schedule finalize %s:NestedWriter %t.nested.py

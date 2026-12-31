@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:Layer
 # RUN: evaluate %s:Training %s:Reference --rtol 0.0000013 --atol 0.00001
 
 """A training step written by hand around a generated forward and backward (D27)."""

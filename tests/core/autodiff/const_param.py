@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:ConstParam
 # RUN: not tilefoundry autodiff %s --wrt w 2>&1 | filecheck %s --check-prefix=REFUSED3
 
 # REFUSED3: {{^}}tilefoundry: error: {{.*}}wrt 'w' is a ConstTensor

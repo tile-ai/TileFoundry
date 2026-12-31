@@ -1,4 +1,4 @@
-# RUN: verify %s:DimsSharingAName
+# RUN: roundtrip %s:DimsSharingAName
 # RUN: roundtrip %s:DimsSharingAName | filecheck %s
 # RUN: roundtrip %s:SuffixNamedLikeParameter | filecheck %s --check-prefix=PARAMS
 

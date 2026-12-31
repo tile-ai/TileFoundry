@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:RoundTies
 # RUN: evaluate %s:RoundTies %s:RoundTiesReference --rtol 1e-5 --atol 1e-5
 # RUN: evaluate %s:AbsF32Value %s:AbsF32ValueReference --rtol 1e-05 --atol 1e-05
 # RUN: evaluate %s:ExpBf16Value %s:ExpBf16ValueReference --rtol 1e-05 --atol 1e-05

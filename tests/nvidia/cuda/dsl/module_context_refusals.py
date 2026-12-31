@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:Inheriting
 # RUN: not tilefoundry analyze %s:Leveled --memory --topology block 2>&1 | filecheck %s --check-prefix=LEVEL
 # RUN: not tilefoundry analyze %s:TargetMismatch --compute-cost 2>&1 | filecheck %s --check-prefix=TARGET
 # RUN: not tilefoundry analyze %s:Bare --compute-cost 2>&1 | filecheck %s --check-prefix=BARE

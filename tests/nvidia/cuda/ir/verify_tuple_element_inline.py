@@ -14,4 +14,4 @@ class TupleElementInline:
 
 # RUN: not as_script %s 2>&1 | filecheck %s
 # CHECK: VerifyError:
-# CHECK-SAME: Call(TupleGetItem, ...) may only appear as a direct LetStmt.value; found nested inside another Expr
+# CHECK-SAME: TupleGetItem: bind this value with a LetStmt and use its Var

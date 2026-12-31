@@ -7,10 +7,12 @@ is emitted into the generated host entry and is not carried past codegen.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from enum import Enum
 
+from tilefoundry.interfaces import typeinfer
 from tilefoundry.ir import core, expr, types
+from tilefoundry.target import cpu
 
 
 @dataclass(unsafe_hash=True)
@@ -33,15 +35,43 @@ class Launch(expr.Op):
     attrs = expr.ParamDef(kind="attribute", default=LaunchAttrs())
 
 
-DIM_OPS = (
-    expr.DimAdd,
-    expr.DimSub,
-    expr.DimMul,
-    expr.DimFloorDiv,
-    expr.DimMod,
-    expr.DimMin,
-    expr.DimMax,
-)
+@typeinfer.register(Launch)
+def _(stmt, ctx) -> types.TupleType:
+    """Check the CPU launch ABI and the signature of a resolved device callee."""
+    if not isinstance(ctx.function.target, cpu.Target):
+        ctx.error(stmt, f"Launch in {ctx.function.name!r}: a launch must be in a CPU function")
+    if not stmt.args or not isinstance(stmt.args[0], core.FunctionRef):
+        ctx.error(stmt, "Launch: args[0] must be a FunctionRef callee")
+    ref = stmt.args[0]
+    label = f"Launch of {ref.qualified_name!r}"
+    if None in ref.path:
+        ctx.error(stmt, f"{label}: a launch index must be a constant")
+    if len(stmt.args) < 7:
+        ctx.error(stmt, f"{label}: expected at least 7 args (callee + six grid/block extents), got {len(stmt.args)}")
+    for extent in stmt.args[1:7]:
+        type_ = ctx.type_of(extent)
+        if not (isinstance(type_, types.TensorType) and not type_.shape and type_.dtype in (expr.DType.i32, expr.DType.i64)):
+            ctx.error(stmt, f"{label}: grid/block extent must be a rank-0 integer, got {type_}")
+    forwarded = stmt.args[7:]
+    for index, arg in enumerate(forwarded):
+        type_ = ctx.type_of(arg)
+        if isinstance(type_, types.ObjectType):
+            continue
+        if not isinstance(type_, types.TensorType):
+            ctx.error(stmt, f"{label}: forwarded arg[{index}] must be a tensor or object")
+        if type_.storage not in (expr.StorageKind.GMEM, expr.StorageKind.HOST):
+            ctx.error(stmt, f"{label}: forwarded arg[{index}] must be in global or host memory, got {type_.storage!r}")
+    if ctx.module is None:
+        return types.TupleType.Void
+    try:
+        callee = ctx.enter_reference(ref).function
+    except ValueError as error:
+        ctx.error(stmt, str(error))
+    if isinstance(callee, core.PrimFunction):
+        if isinstance(callee.target, cpu.Target):
+            ctx.error(stmt, f"Launch callee {callee.name!r} must target a device, not the CPU")
+        typeinfer.match_signature(stmt, forwarded, callee.params, label, ctx, kind="forwarded arg")
+    return types.TupleType.Void
 
 
 class LaunchExtentMutator(core.ExprCloner):
@@ -50,18 +80,9 @@ class LaunchExtentMutator(core.ExprCloner):
     A ``ShapeOf`` already names its tensor and axis, as the TIR printer writes it, and is kept.
     """
 
-    def __init__(self, dimvar_src, dim_ops, i32, shape_of) -> None:
+    def __init__(self, dimvar_src) -> None:
         super().__init__()
         self.dimvar_src = dimvar_src
-        self.dim_ops = dim_ops
-        self.i32 = i32
-        self.shape_of = shape_of
-
-    def visit_Constant(self, dim, ctx=None):
-        return dim
-
-    def visit_ShapeOf(self, dim, ctx=None):
-        return dim
 
     def visit_DimVar(self, dim, ctx=None):
         src = self.dimvar_src.get(id(dim))
@@ -72,19 +93,7 @@ class LaunchExtentMutator(core.ExprCloner):
                 f"tensor argument; its runtime extent cannot be resolved"
             )
         arg, axis = src
-        return self.shape_of(type=self.i32, param=arg, axis=axis)
-
-    def visit_Call(self, dim, ctx=None):
-        if not isinstance(dim.target, self.dim_ops):
-            raise ValueError(
-                f"launch_call: unsupported launch extent {type(dim).__name__}"
-            )
-        return replace(dim, args=tuple(self.visit(arg, ctx) for arg in dim.args))
-
-    def default_visit(self, dim, ctx=None):
-        raise ValueError(
-            f"launch_call: unsupported launch extent {type(dim).__name__}"
-        )
+        return core.ShapeOf(param=arg, axis=axis)
 
 
 def launch_call(
@@ -110,7 +119,6 @@ def launch_call(
     """
     forwarded_args = tuple(forwarded_args)
     i64 = types.TensorType.from_scalar(expr.DType.i64, storage=expr.StorageKind.RMEM)
-    i32 = types.TensorType.from_scalar(expr.DType.i32, storage=expr.StorageKind.RMEM)
 
     dimvar_src: dict[int, tuple] = {}
     for param, arg in zip(callee.params, forwarded_args):
@@ -130,15 +138,14 @@ def launch_call(
                 )
             dimvar_src.setdefault(id(dim), src)
 
+    mutator = LaunchExtentMutator(dimvar_src)
+
     def canon(dim):
-        if isinstance(dim, bool):
-            raise ValueError(f"launch_call: bool is not a launch extent: {dim!r}")
-        if isinstance(dim, int):
+        if type(dim) is int:
             return expr.Constant(type=i64, value=dim)
-        if isinstance(dim, (expr.Constant, expr.DimVar, core.ShapeOf, expr.Call)):
-            mutator = LaunchExtentMutator(dimvar_src, DIM_OPS, i32, core.ShapeOf)
+        if isinstance(dim, (expr.Expr, expr.DimVar)):
             return mutator.visit(dim)
-        raise ValueError(f"launch_call: unsupported launch extent {type(dim).__name__}")
+        return dim
 
     grid_e = tuple(canon(d) for d in grid)
     block_e = tuple(canon(d) for d in block)

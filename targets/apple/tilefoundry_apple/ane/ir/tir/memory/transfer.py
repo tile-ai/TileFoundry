@@ -1,7 +1,6 @@
 """The rules a transfer between unified memory and the L2 buffer shares."""
 
 from tilefoundry.interfaces import access, evaluator, typeinfer
-from tilefoundry.interfaces import verify as interfaces_verify
 from tilefoundry.ir.tir import memory
 from tilefoundry_apple.ane.ir.tir import evaluation
 
@@ -27,12 +26,9 @@ def transfer_value(ctx):
 
 
 def register_transfer(op):
-    """Reuse Copy's type and verify rules; the value is the source in the destination's shape."""
+    """Reuse Copy's type rule and read the source in the destination's shape."""
     typeinfer.register(op)(typeinfer.registry.require(memory.Copy))
     access.register_relation(op)(relations)
-    rule = interfaces_verify.registry.get(memory.Copy, None)
-    if rule is not None:
-        interfaces_verify.register(op)(rule)
     evaluator.register(op)(transfer_value)
     return op
 

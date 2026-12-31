@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:InplaceOutputUpdate
 # RUN: not tilefoundry schedule finalize %s %t.placement.py 2>&1 | filecheck %s --check-prefix=PLACED
 # PLACED: return leaf () cannot be placed on its output
 # RUN: tilefoundry analyze %s %t.analysis1.json --memory --json

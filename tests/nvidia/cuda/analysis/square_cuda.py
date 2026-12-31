@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:Model.main
 # RUN: tilefoundry analyze %s:Model.main %t.analysis1.json --compute-cost --memory --roofline --performance --json
 # RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=CASE0 --match-full-lines
 

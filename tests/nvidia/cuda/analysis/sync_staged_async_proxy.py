@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:WgmmaReadsRings
 # RUN: tilefoundry schedule finalize %s:TensorMapWrittenAfterCopy %t.finalized1.py
 # RUN: filecheck %s --check-prefix=SYNC0 --strict-whitespace --match-full-lines --input-file %t.finalized1.py
 # RUN: tilefoundry schedule finalize %s:WgmmaReadsRings %t.finalized2.py

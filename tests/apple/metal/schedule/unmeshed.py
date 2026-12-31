@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:Program
 # RUN: not tilefoundry schedule finalize %s:Program %t.case0.py 2>&1 | filecheck %s --check-prefix=CASE0
 # RUN: evaluate %s:Program %s:Reference
 

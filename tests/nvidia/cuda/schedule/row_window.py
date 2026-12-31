@@ -1,5 +1,5 @@
 # RUN: tilefoundry schedule finalize %s %t.lowered.py
-# RUN: verify %t.lowered.py
+# RUN: roundtrip %t.lowered.py
 # RUN: filecheck %s --input-file %t.lowered.py
 # RUN: roundtrip %s --prepare lower
 

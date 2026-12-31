@@ -8,7 +8,7 @@
 # RUN: tilefoundry analyze %s:SubmeshSliceInSibling %t.analysis1.json --memory --json
 # RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=SCHEDULE --match-full-lines
 # RUN: tilefoundry schedule finalize %s:SubmeshSliceInSibling %t.lowered.py
-# RUN: verify %t.lowered.py
+# RUN: roundtrip %t.lowered.py
 # RUN: filecheck %s --input-file %t.lowered.py --check-prefix=LAUNCH
 
 """A shared slice produced in one thread submesh remains usable in its sibling."""

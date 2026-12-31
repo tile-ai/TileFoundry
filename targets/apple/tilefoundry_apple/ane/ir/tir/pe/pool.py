@@ -4,7 +4,7 @@ from math import prod
 from types import MappingProxyType
 
 from tilefoundry import utils
-from tilefoundry.interfaces import access, evaluator, schedule, typeinfer, verify
+from tilefoundry.interfaces import access, evaluator, schedule, typeinfer
 from tilefoundry.ir import expr, pattern, types
 from tilefoundry.ir.hir import nn
 from tilefoundry_apple.ane.ir.tir import evaluation, layout
@@ -79,11 +79,6 @@ def windows(size: int, kernel: int, stride: int, padding: int, ceil_mode: bool) 
     return count - 1 if ceil_mode and (count - 1) * stride >= size + padding else count
 
 
-@typeinfer.register(Pool)
-def _(call, ctx) -> types.TupleType:
-    return types.TupleType.Void
-
-
 @access.register_relation(Pool)
 def _(call, ctx):
     op = call.target
@@ -101,8 +96,8 @@ def _(call, ctx):
     return reached, written, written
 
 
-@verify.register(Pool)
-def _(call, ctx) -> None:
+@typeinfer.register(Pool)
+def _(call, ctx) -> types.TupleType:
     op = call.target
     src, dst = (ctx.type_of(arg) for arg in call.args)
     expected = (
@@ -116,6 +111,7 @@ def _(call, ctx) -> None:
     )
     if tuple(dst.shape) != expected:
         ctx.error(call, f"dst shape {tuple(dst.shape)} differs from the pooled shape {expected}")
+    return types.TupleType.Void
 
 
 @evaluator.register(Pool)

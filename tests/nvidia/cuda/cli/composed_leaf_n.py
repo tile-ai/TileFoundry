@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:Composed.root
 # RUN: tilefoundry analyze %s:Composed.root --dim n_cli=4 | filecheck %s
 # RUN: tilefoundry check %s:Composed.root --device cpu --inputs random --weights random --out output --fn nan_inf --dim n_cli=4 | filecheck %s --check-prefix=CHECK_RUN
 

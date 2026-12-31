@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:FusedBoundary.root
 # RUN: tilefoundry analyze %s:FusedBoundary.root %t.analysis1.json --compute-cost --memory --roofline --performance --json
 # RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=CASE0 --match-full-lines
 # RUN: tilefoundry analyze %s:FusedBoundary.stage %t.analysis2.json --compute-cost --memory --roofline --performance --json

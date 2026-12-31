@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:TupleElementTwoCalls
 # RUN: tilefoundry analyze %s:TupleElementTwoCalls %t.json --memory --json
 # RUN: json_facts %t.json | filecheck %s --match-full-lines
 

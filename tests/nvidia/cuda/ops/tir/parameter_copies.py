@@ -1,4 +1,5 @@
 # REQUIRES: sm89
+# RUN: roundtrip %s:ViewIntoParameter
 # RUN: execute %s:ViewIntoParameter %s:Reference --writes out
 # RUN: execute %s:ColumnsIntoRows %s:Reference --writes out
 # RUN: execute %s:ViewIntoParameterAda %s:Reference --writes out

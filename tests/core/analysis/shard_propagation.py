@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:SplitOneAxisTwice
 # RUN: tilefoundry analyze %s:SplitOneAxisTwice | filecheck %s --check-prefix=ONE
 # RUN: tilefoundry analyze %s:SplitTwoAxes | filecheck %s --check-prefix=TWO
 # RUN: tilefoundry analyze %s:PartialOnOneAxis | filecheck %s --check-prefix=PARTIAL

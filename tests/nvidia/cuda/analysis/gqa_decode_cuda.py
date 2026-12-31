@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:GqaOnline.gqa_online_attend
 # RUN: tilefoundry analyze %s:GqaOnline._ctx_combine %t.analysis1.json --compute-cost --memory --roofline --performance --json
 # RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=CASE0 --match-full-lines
 # RUN: tilefoundry analyze %s:GqaOnline._ctx_partials %t.analysis2.json --compute-cost --memory --roofline --performance --json --dim ctx_len=128

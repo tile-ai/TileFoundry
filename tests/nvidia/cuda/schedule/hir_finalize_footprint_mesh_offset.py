@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:FootprintMeshCoord
 # RUN: tilefoundry analyze %s:FootprintMeshCoord %t.analysis1.json --memory --json
 # SCHEDULE_CANDIDATES-DAG: $.lines length = 2
 # RUN: tilefoundry schedule candidates %s:FootprintMeshCoord %t.schedule.candidates.json --json

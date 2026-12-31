@@ -21,8 +21,7 @@
 # RUN: tilefoundry analyze %s:SparseDecode %t.analysis1.json --memory --json
 # RUN: json_facts %t.analysis1.json | filecheck %s --check-prefix=SCHEDULE --match-full-lines
 # RUN: filecheck %s --input-file %t.finalized.py --check-prefix=LAUNCH
-# RUN: as_script %t.finalized.py > %t.reprinted.py
-# RUN: diff %t.finalized.py %t.reprinted.py
+# RUN: roundtrip %t.finalized.py
 # RUN: filecheck %s --input-file %t.finalized.py --check-prefix=STORAGE
 
 # STORAGE: T.{{(tensor_view|alloc_tensor)}}(

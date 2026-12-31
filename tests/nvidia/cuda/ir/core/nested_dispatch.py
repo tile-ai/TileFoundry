@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:_NestedDispatch
 # RUN: tilefoundry analyze %s:_NestedDispatch --dim nested_n=64 | filecheck %s --check-prefix=SMALL
 # RUN: tilefoundry analyze %s:_NestedDispatch --dim nested_n=512 | filecheck %s --check-prefix=LARGE
 

@@ -1,5 +1,5 @@
 # RUN: tilefoundry schedule finalize %s:NoRound %t.lowered.py
-# RUN: verify %t.lowered.py
+# RUN: roundtrip %t.lowered.py
 # RUN: filecheck %s --input-file %t.lowered.py
 
 # CHECK: for i in range(0, 1, 1):

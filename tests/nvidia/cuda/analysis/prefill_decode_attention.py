@@ -2,7 +2,7 @@
 # RUN: evaluate %s:FractionalAttention.prefill %s:Reference.prefill --dim seq=130 --dim ctx=1 --rtol 0.02 --atol 0.02
 # RUN: evaluate %s:FractionalAttention.decode %s:Reference.decode --dim seq=1 --dim ctx=128 --rtol 0.02 --atol 0.02
 # RUN: evaluate %s:FractionalAttention.decode %s:Reference.decode --dim seq=1 --dim ctx=130 --rtol 0.02 --atol 0.02
-# RUN: as_script %s:PrefillDecodeAttention | filecheck %s --check-prefix=ATTENTION
+# RUN: roundtrip %s:PrefillDecodeAttention | filecheck %s --check-prefix=ATTENTION
 
 # ATTENTION-LABEL: @attend.specialize(
 # ATTENTION-DAG: tf.arange(

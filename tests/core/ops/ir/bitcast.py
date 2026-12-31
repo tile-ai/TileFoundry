@@ -1,3 +1,4 @@
+# RUN: roundtrip %s:CompactToFactored
 # RUN: evaluate %s:CompactToFactored %s:Identity
 # RUN: evaluate %s:FactoredToCompact %s:Identity
 

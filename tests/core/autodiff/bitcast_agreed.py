@@ -2,8 +2,7 @@
 # RUN: tilefoundry autodiff %s:BitcastAgreed %t.case0.py --wrt x,w
 # RUN: roundtrip %t.case0.py:BitcastAgreedForward
 # RUN: roundtrip %t.case0.py:BitcastAgreedBackward
-# RUN: as_script %t.case0.py:BitcastAgreedForward %t.case0.py:BitcastAgreedBackward > %t.printed
-# RUN: diff %t.case0.py %t.printed
+# RUN: roundtrip %t.case0.py:BitcastAgreedForward %t.case0.py:BitcastAgreedBackward
 
 """A Bitcast that keeps the layout states a value's copies are equal before a Broadcast reader.
 
