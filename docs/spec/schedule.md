@@ -95,7 +95,8 @@ A rejected extent does not stop other extents from matching. If all non-integer
 bindings fail field admission, the refusal names that field. It does not name an
 unrelated integer extent. Otherwise, if no extent is accepted, the first failed
 closed check supplies the refusal. Candidates and explicit schedules first
-check whether the scope can reach every whole operand. They then use
+match the instruction's declared attributes and execution mesh. They then
+check whether the scope can reach every whole operand and use
 `repeat` and `order` to cut one issue's tiles. These tiles keep the enclosing
 scope's mesh. The schedule checks a temporary Call with the tile types in a
 fresh memo through `infer_type`. Constants keep their values. An explicit

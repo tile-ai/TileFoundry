@@ -178,10 +178,12 @@ def schedule_cost(call: expr.Call, ctx) -> cost.Cost:
 
 def infer_issue(op, operand_types, mesh, *, ctx, repeat=None, order=None, operands=None):
     """Cut one issue's tiles, infer the instruction on them, and keep the matched bindings."""
+    matcher = pattern.Matcher()
+    typeinfer.admit_fields(op, operand_types, mesh, matcher, target=None if ctx is None else ctx.target)
     try:
         typeinfer.check_input_reachability(op, operand_types, mesh, ctx)
     except ValueError as error:
-        raise typeinfer.RefusalError(str(error), op=op) from error
+        raise typeinfer.RefusalError(str(error), path=matcher.bindings, op=op) from error
     projection = typeinfer.project(op, operand_types, mesh, repeat=repeat, order=order)
     params, tile_types = projection.params, projection.operands
     if operands is None:
