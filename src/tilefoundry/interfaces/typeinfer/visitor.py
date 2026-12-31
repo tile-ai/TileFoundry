@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import typing
 from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 from itertools import combinations
@@ -620,7 +619,6 @@ class TypeInferVisitor(core.StmtExprVisitor[types.Type]):
         rule(stmt, inner)
 
 
-    @typing.override
     def default_visit_leaf(self, node: expr.Expr, operands, ctx: TypeInferContext) -> types.Type:
         ctx.error(node, f"no typeinfer rule for Expr subclass {type(node).__name__}")
 
