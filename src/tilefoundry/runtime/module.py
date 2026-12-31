@@ -131,20 +131,14 @@ class CompiledModule(Module):
         super().load(resource, placement=placement)
 
     def forward(self, *args):
-        topologies = tuple(unit_id.topology for unit_id in self.type.unit_ids)
-        if topologies and self.placement is None:
-            raise ValueError(
-                f"{self.type.name}: needs the ids of {topologies} and no Placement "
-                f"says which unit this is; pass placement= to load()"
-            )
         n_in = self.type.input_count
-        data = core.as_arguments(self.type.params, args, topologies, self.placement)
+        data = core.as_arguments(self.type.params, args, self.placement)
         if len(args) == len(self.type.params):
             outs = args[n_in:]
             self.fn(*data)
         elif len(args) == n_in:
             outs = self.alloc_outputs(data)
-            self.fn(*data, *outs)
+            self.fn(*data, *core.as_arguments(self.type.output_params, outs, self.placement))
         else:
             raise TypeError(
                 f"{self.type.name}: expected {n_in} inputs (auto-alloc) or "

@@ -32,21 +32,3 @@ static __device__ unsigned int tilefoundry_grid_bar_state[2];
 
 #include "{{ path }}"
 {%- endfor %}
-{%- if gpu_unit_ids %}
-
-#include <tvm/ffi/function.h>
-
-static void tilefoundry_load_gpu_unit_id(int64_t given) {
-  int id = static_cast<int>(given);
-  if (cudaError_t error = cudaMemcpyToSymbol(tilefoundry::gpu_unit_id, &id, sizeof(id))) {
-    TVM_FFI_THROW(RuntimeError) << "tilefoundry: load of the gpu unit id failed: " << cudaGetErrorString(error);
-  }
-}
-
-TVM_FFI_STATIC_INIT_BLOCK() {
-{%- for name in gpu_unit_ids %}
-  tvm::ffi::Function::SetGlobal("{{ name }}",
-      tvm::ffi::Function::FromTyped(tilefoundry_load_gpu_unit_id, "{{ name }}"), /*override=*/true);
-{%- endfor %}
-}
-{%- endif %}

@@ -107,9 +107,14 @@ CUTE_HOST_DEVICE constexpr auto program_topologies() noexcept {
     return detail::topologies_from<program_topology()>();
 }
 
-/// The unit id of the card. No register holds it, so the host writes it once,
-/// when it loads the program. Each translation unit has its own.
-static __constant__ int gpu_unit_id;
+/// The unit ids that no register holds, one entry for each topology level.
+struct Placement {
+    int unit_id[int(TopologyLevel::topology_count)];
+};
+
+/// Where this program runs. The host writes it once, when it loads the program,
+/// and only the ``gpu`` entry has a value. Each translation unit has its own.
+static __constant__ Placement placement;
 
 /// The unit id within topology L.
 template <TopologyLevel L> CUTE_HOST_DEVICE size_t unit_id() noexcept {
@@ -118,7 +123,7 @@ template <TopologyLevel L> CUTE_HOST_DEVICE size_t unit_id() noexcept {
                   "unit_id: only gpu, cta and thread have an id");
 #if defined(__CUDA_ARCH__)
     if constexpr (L == TopologyLevel::gpu) {
-        return size_t(gpu_unit_id);
+        return size_t(placement.unit_id[int(TopologyLevel::gpu)]);
     } else if constexpr (L == TopologyLevel::cta) {
         return size_t(blockIdx.x) + size_t(blockIdx.y) * size_t(gridDim.x) +
                size_t(blockIdx.z) * size_t(gridDim.x) * size_t(gridDim.y);

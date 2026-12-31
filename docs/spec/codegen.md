@@ -129,7 +129,6 @@ def build_module(root: core.Module) -> tuple[LinkableModule, ...]: ...
 class EmitContext:
     symbol: str
     module: core.Module | None
-    unit_ids: tuple[UnitIdSignature, ...]
 
     def emit(self, line: str) -> None: ...
     def emit_declaration(self, var: Var, text: str) -> None: ...
@@ -141,9 +140,8 @@ class EmitContext:
     def name_for(self, var: Var) -> str: ...
 ```
 
-- `symbol` is the root of the C++ names of the function, `module` the Module that
-  holds it, and `unit_ids` the ids a call has to carry. All are empty when a test
-  writes one statement alone.
+- `symbol` is the root of the C++ names of the function and `module` the Module that
+  holds it. Both are empty when a test writes one statement alone.
 - Each C++ function uses one context for its output lines and variable names.
   Generated name suffixes start at 1 in each function.
 - `emit_declaration` writes `auto <name> = <text>;` using the variable's C++ name.
@@ -321,6 +319,8 @@ def link_module(modules: tuple[LinkableModule, ...], *, workdir: str | Path, nam
 
 
 class CMakeProject:
+    load_unit_ids: list[str]
+
     def __init__(self, workdir: str | Path, lib_name: str) -> None: ...
     def add_source(self, name: str, text: str) -> None: ...
     def enable_language(self, language: str) -> None: ...
@@ -342,6 +342,11 @@ class CMakeProject:
     include directories, and append target-owned CMake commands. Its `sources`
     mapping MUST preserve source insertion order. Reusing a source name MUST
     fail rather than overwrite the previous unit.
+  - A device source whose kernels read a unit id that no register holds MUST define
+    a function that writes it, and add the name of that function to
+    `CMakeProject.load_unit_ids` in its `link`. The host source links last. When the
+    list is not empty, it MUST export `tilefoundry_load_unit_ids`, which calls each
+    of these functions. The runtime calls it in `load`.
   - Core MUST assemble one CMake project and run one configure/build sequence.
     Compiler launcher settings such as ccache MUST remain effective. Backend
     `LinkableModule` subclasses own compiler flags and include directories.
@@ -363,15 +368,10 @@ class TensorSignature:
     name: str
     type: TensorType
 
-class UnitIdSignature:
-    name: str
-    topology: str
-
 class CallableSignature:
     name: str
     params: tuple[TensorSignature, ...] = ()
     output_count: int = 0
-    unit_ids: tuple[UnitIdSignature, ...] = ()
 ```
 
 - constraints:
@@ -382,16 +382,22 @@ class CallableSignature:
     `output_count` counts the
     trailing outputs. `input_count` is `len(params) - output_count`;
     `input_params` and `output_params` are the corresponding slices.
-  - A `TensorSignature` retains its IR `TensorType`. Source emitters read
-    the `DimVar` axes directly from each parameter's type and pass those
-    extents beside the pointer in the launcher ABI.
-  - A mode that a mesh axis of a topology in `unit_ids` splits can have a `DimVar` stride. The
-    Tensor argument carries the value. After the axes of its shape, it has one axis of extent one
-    for each such mesh axis, in mesh axis order, and its stride is the value. Source emitters pass
-    the value beside the pointer, as they pass an extent.
-  - `mangle(root, ref)` MUST be the unique source of generated function-symbol
-    roots: `tilefoundry_` followed by the encoded root Module name, path segments
-    and function name of the `FunctionRef`. Functions of different Modules may
+  - A `TensorSignature` retains its IR `TensorType`, and only that type decides
+    what a function takes for the tensor: the pointer, then each dynamic extent,
+    then each dynamic stride. The kernel, the launcher and the caller of the
+    launcher MUST expand it in this order.
+  - A dynamic extent is a `DimVar` axis of the shape. A dynamic stride is a
+    `DimVar` stride of a mode that a `Split` names, when the variable is not an
+    extent of the same shape (`utils.dynamic_strides`). An extent that is also a
+    stride is passed one time.
+  - A host entry takes a TVM FFI `Tensor`, which has the pointer and the extents.
+    It takes each dynamic stride as an `int64_t` after that `Tensor`, because the
+    stride is the distance to another piece and the `Tensor` of one piece does not
+    have it.
+  - `mangle(root, path)` MUST be the unique source of generated symbol roots of
+    functions and Modules: `tilefoundry_` followed by the encoded root Module name
+    and path segments. The path of a function is the path of its `FunctionRef` and
+    its name. Functions of different Modules may
     share a name, so the path is part of the symbol. C identifier
     segments retain decimal length followed by spelling. Pure decimal index
     segments use `I<decimal length>_<digits>`; all other segments raise with the
@@ -413,31 +419,11 @@ class CallableSignature:
   - User parameter names are used verbatim. They MUST be C identifiers. They
     MUST NOT be C++ keywords. They MUST NOT start with `tilefoundry_`. They MUST
     NOT collide with another parameter. They MUST NOT collide with a derived
-    view name (`<name>_tensor` or each dynamic `<name>_shape_<axis>`). Errors name
-    the function path and parameter.
+    view name (`<name>_tensor`, each dynamic `<name>_shape_<axis>`, or each dynamic
+    `<name>_stride_<mode>`). Errors name the function path and parameter.
   - The loader combines the TVM FFI registration name with the
-    `LinkedFunction.signature` to obtain the runtime entry. Each entry of
-    `unit_ids` names a topology whose unit id the host reads from a `Placement`
-    ([shard §5](./shard.md#5-mesh)). Its `name` is the registration name of the
-    function that writes the id. `load` calls it. No launch carries an id.
-
-```python
-def unit_id_signatures(
-    name: str, topologies: tuple[Topology, ...], target: Target
-) -> tuple[UnitIdSignature, ...]:
-    """The ids to load for *target* to run the kernel *name* of *topologies*."""
-    ...
-
-```
-
-- constraints:
-  - `unit_id_signatures` is the one place that asks which topology levels supply
-    their own unit ids. These are the topology levels whose `TopologyFacts`
-    entry is `from_target` ([target §1](./target.md#1-target)). The result keeps
-    only the topology levels that the function's Module declares. A topology level
-    stated that way has no register that the device can read. `load`
-    writes its id. The name of the function that writes it is the path of the
-    kernel's Module and `tilefoundry_<topology>_unit_id`.
+    `LinkedFunction.signature` to obtain the runtime entry. A signature holds no
+    unit id, and no launch carries one.
 
 ## 5. Specialization dispatch
 

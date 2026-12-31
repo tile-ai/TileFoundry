@@ -159,6 +159,7 @@ struct GenRowMajor {};
 }
 #define CUTE_HOST_DEVICE inline
 #define __device__
+#define __constant__
 #define __global__
 #define __forceinline__ inline
 namespace tilefoundry {

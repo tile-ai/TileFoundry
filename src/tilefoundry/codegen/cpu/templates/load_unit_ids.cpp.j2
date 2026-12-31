@@ -1,0 +1,12 @@
+{%- if functions %}
+{% for function in functions -%}
+extern "C" const char* {{ function }}(int gpu);
+{% endfor -%}
+static void tilefoundry_load_unit_ids(int64_t gpu) {
+  for (auto load : { {{- functions | join(", ") -}} }) {
+    if (const char* error = load(static_cast<int>(gpu)))
+      TVM_FFI_THROW(RuntimeError) << "tilefoundry: load of the unit ids failed: " << error;
+  }
+}
+TVM_FFI_DLL_EXPORT_TYPED_FUNC(tilefoundry_load_unit_ids, tilefoundry_load_unit_ids)
+{% endif -%}

@@ -23,6 +23,7 @@ from .compatible import (
 from .leaves import leaf_rank, leaf_span, leaves_of, map_tensor_types, result_fields, tensor_types
 from .local import (
     divided_axes,
+    dynamic_strides,
     filter_topologies,
     find_execution_mesh,
     local_type_of,

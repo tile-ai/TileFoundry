@@ -15,12 +15,13 @@ hand-written constraints state semantics and design reasons.
 ([runtime §1.1](../../../../../../docs/spec/runtime.md#11-runtimemodulepy)).
 
 - constraints:
-  - `load(resource, placement=...)` MUST write the unit id of each entry of
-    `type.unit_ids` through the function registered as its `name`. The preamble
-    of a `.cu` whose Module declares `gpu` registers that function.
-  - `load` writes to the current device. Set the device before `load`.
-  - The id belongs to the loaded library and the device. A later `load` on the
-    same device replaces it.
+  - Each `.cu` whose Module declares `gpu` MUST define `<Module symbol>_load_unit_ids`,
+    which writes its own `placement`. `load` MUST write the `gpu` id of the `Placement` to
+    all of them, through the `tilefoundry_load_unit_ids` that the library exports
+    ([codegen §4.3](../../../../../../docs/spec/codegen.md#43-linkedmodule)). When the
+    library exports it and `load` received no `Placement`, `forward` MUST raise `ValueError`.
+  - `load` writes to the current device, so set the device first. A later `load` of the
+    same library on the same device replaces the id.
 
 ## 2. C++ Runtime Surface
 
@@ -52,7 +53,11 @@ CUTE_HOST_DEVICE constexpr TopologyLevel program_topology() noexcept;
 
 CUTE_HOST_DEVICE constexpr auto program_topologies() noexcept;
 
-static __constant__ int gpu_unit_id;
+struct Placement {
+    int unit_id[int(TopologyLevel::topology_count)];
+};
+
+static __constant__ Placement placement;
 
 template <TopologyLevel L> CUTE_HOST_DEVICE size_t unit_id() noexcept;
 
@@ -66,11 +71,9 @@ CUTE_HOST_DEVICE auto unit_ids() noexcept;
   - `unit_id<TopologyLevel::gpu>()` MUST equal the host `Placement`'s id
     ([runtime §1.10](../../../../../../docs/spec/runtime.md#110-shardtensor)).
     Devices have no register for their coord in the host's mesh.
-  - The id is in the constant memory of the card, in `gpu_unit_id`. `load`
-    writes it once ([§1.1](#11-cudacompiledmodule)). No launch carries it.
-    The `cta` and `thread` ids are in registers.
-  - Each `.cu` is a device program of its own and has its own `gpu_unit_id`.
-    The kernels in one `.cu` share it.
+  - The id is in the constant memory of the card, in the `gpu` entry of `placement`. `load`
+    writes it one time ([§1.1](#11-cudacompiledmodule)), and no launch carries it. Each `.cu`
+    has its own `placement`. The `cta` and `thread` ids are in registers.
   - The runtime MUST NOT use static shared memory. A launch can then use all the
     shared memory that the target gives to a CTA.
   - Every length indexed by topology level MUST derive from `topology_count`, including `unit_id`, `unit_ids()` and mesh coords. Refuse short coords. Do not read the id of an adjacent topology.

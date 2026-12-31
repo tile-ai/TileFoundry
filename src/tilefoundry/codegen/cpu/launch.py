@@ -2,7 +2,7 @@
 
 from tilefoundry import target
 from tilefoundry.codegen import emitter, registry, scalar_expr
-from tilefoundry.ir import core, expr, tir, types
+from tilefoundry.ir import core, expr, tir, types, utils
 from tilefoundry.target import cpu
 
 from .context import Context
@@ -69,15 +69,9 @@ def emit_launch(node: core.Evaluate, ctx: Context) -> None:
             arguments.append(f"&{ctx.expr(arg)}")
             continue
         ctx.emit(storage_check_line(arg.name, param.type.storage, callee.target))
-        strides = emitter.dynamic_strides(arg, launcher.signature.unit_ids)
-        if strides:
-            ctx.emit(
-                f"if ({arg.name}.shape().size() <= {max(strides)}) "
-                f'throw std::runtime_error("tilefoundry: argument {arg.name!r} must be a ShardTensor");'
-            )
         arguments.append(f"{arg.name}.data_ptr()")
         arguments.extend(f"static_cast<long long>({arg.name}.shape()[{axis}])" for axis in emitter.dynamic_axes(arg))
-        arguments.extend(f"static_cast<long long>({arg.name}.strides()[{axis}])" for axis in strides)
+        arguments.extend(emitter.stride_name(arg, mode) for mode in utils.dynamic_strides(arg.type))
     arguments.extend((extent(node.args[1], ctx), extent(node.args[4], ctx), str(static_smem(node.callable.dynamic_smem))))
     with ctx.cpp_scope(f"if (const char* error = {launcher.signature.name}({', '.join(arguments)}))"):
         ctx.emit(f'TVM_FFI_THROW(RuntimeError) << "tilefoundry: launch of {callee.name} failed: " << error;')

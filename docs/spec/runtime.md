@@ -114,14 +114,14 @@ trailing params are outputs):
 - **Pre-alloc**: `len(args) == len(type.params)` — uses the provided output
   tensors and returns them. Any other argument count raises `TypeError`.
 - **Return**: single output → bare tensor; multiple outputs → `tuple`.
-- **Unit ids**: when `type.unit_ids` is non-empty, `load` gives the unit ids of those topologies
-  in its `Placement` to the device. The target's `CompiledModule` does this. A call carries no unit id.
-  With no `Placement` the call raises `ValueError`.
-- **`ShardTensor`**: the call passes the piece that the `Placement` holds. The Tensor of the piece
-  carries the distances to the other pieces ([codegen §4.4](./codegen.md#44-signatures)). The dtype, the shape, the
-  layout of the piece, and the split on each unit of `type.unit_ids` MUST be equal to those of the
-  parameter. Else the call raises `ValueError`. A parameter whose type has a `DimVar` stride for such
-  a split takes only a `ShardTensor`, also when it is an output.
+- **Unit ids**: a call carries no unit id. When a kernel reads a unit id that the device has no
+  register for, the target's `CompiledModule` gives it to the device in `load`, from the `Placement`.
+- **`ShardTensor`**: the call passes the piece that the `Placement` holds. After its Tensor, it passes
+  the dynamic strides of the parameter ([codegen §4.4](./codegen.md#44-signatures)), which it reads from
+  the type of the `ShardTensor`. The dtype, the shape, the layout of the piece, each split that the
+  `Placement` divides, and each fixed stride of such a split MUST be equal to those of the parameter.
+  Else the call raises `ValueError`. A parameter with a dynamic stride takes only a `ShardTensor`, also
+  when it is an output. Else the call raises `ValueError`.
 
 Output shape and dtype come from `CallableSignature.output_params` (set by
 codegen from lowered IR, never guessed at runtime). This convention is specific
@@ -908,9 +908,7 @@ class ShardTensor:
     def window(self, whole, shard: types.ShardLayout, placement: types.Placement): ...
 
 
-def as_arguments(
-    params, values, topologies: tuple[str, ...], placement: "types.Placement | None"
-) -> tuple: ...
+def as_arguments(params, values, placement: "types.Placement | None") -> tuple: ...
 ```
 <!-- /generated -->
 

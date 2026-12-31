@@ -20,7 +20,7 @@ def build_function(
     functions built so far, by identity, so a call finds its callee there.
     """
     fn = ctx.function
-    return fn.target.resolve(LinkableFunction, ctx, export_name(root, ref, fn), mangle(root, ref), written)
+    return fn.target.resolve(LinkableFunction, ctx, export_name(root, ref, fn), mangle(root, (*ref.path, ref.name)), written)
 
 
 def build_module(root: core.Module) -> tuple[LinkableModule, ...]:

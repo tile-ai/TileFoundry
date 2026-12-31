@@ -86,7 +86,7 @@ CPP_KEYWORDS = frozenset(
 )
 
 
-def check_parameter_names(path, params, unit_ids=()) -> None:
+def check_parameter_names(path, params) -> None:
     """Check parameter spellings and collisions with every generated view name."""
     occupied = {}
     for param in params:
@@ -99,7 +99,7 @@ def check_parameter_names(path, params, unit_ids=()) -> None:
             raise ValueError(f"codegen: invalid parameter {name!r} in {path!r}")
         generated = [] if isinstance(param.type, types.ObjectType) else [f"{name}_tensor"]
         generated += [codegen.extent_name(param, axis) for axis in codegen.dynamic_axes(param)]
-        generated += [codegen.stride_name(param, axis) for axis in codegen.dynamic_strides(param, unit_ids)]
+        generated += [codegen.stride_name(param, mode) for mode in utils.dynamic_strides(param.type)]
         for spelling in (name, *generated):
             if spelling in occupied:
                 raise ValueError(

@@ -19,6 +19,7 @@ from .mesh_scope import (
 
 __all__ = [
     "divided_axes",
+    "dynamic_strides",
     "filter_topologies",
     "find_execution_mesh",
     "local_type_of",
@@ -236,17 +237,27 @@ def local_type_of(
     )
 
 
-def split_strides(type: types.Type, topologies: tuple[str, ...]) -> tuple:
-    """The stride of the mode that each ``Split`` of *topologies* names, in mesh axis order."""
+def split_strides(type: types.Type) -> dict[int, object]:
+    """The stride of the mode that each ``Split`` names, by mesh axis."""
     shard = types.shard_layout_of(getattr(type, "layout", None))
     if shard is None:
-        return ()
+        return {}
     strides = types.flatten(types.plain_layout(shard.layout)).strides
-    return tuple(
-        strides[attr.axis]
-        for attr, (topology, _) in zip(shard.attrs, axis_keys(shard.mesh), strict=True)
-        if topology in topologies and isinstance(attr, types.Split)
-    )
+    return {axis: strides[attr.axis] for axis, attr in enumerate(shard.attrs) if isinstance(attr, types.Split)}
+
+
+def dynamic_strides(type: types.Type) -> dict[int, expr.DimVar]:
+    """The strides that a caller passes beside the pointer and the dynamic extents, by mode.
+
+    They are the variable strides of the modes that a ``Split`` names. A variable that is
+    an extent of the shape is passed as that extent.
+    """
+    shard = types.shard_layout_of(getattr(type, "layout", None))
+    return {
+        shard.attrs[axis].axis: stride
+        for axis, stride in split_strides(type).items()
+        if isinstance(stride, expr.DimVar) and stride not in type.shape
+    }
 
 
 def topology_level(topology: str, topologies: tuple[types.Topology, ...]) -> int:

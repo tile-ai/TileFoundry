@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from tilefoundry import codegen
-from tilefoundry.ir import core, expr, types
+from tilefoundry.ir import core, expr, types, utils
 
 from .abi import OBJECT_CPP, dtype_to_cpp
 from .context import Context
@@ -24,10 +24,7 @@ class CudaEmitter(codegen.CppEmitter):
                 continue
             declared.append(f"{dtype_to_cpp(param.type.dtype.name)}* {param.name}")
             declared.extend(f"int {codegen.extent_name(param, axis)}" for axis in codegen.dynamic_axes(param))
-            declared.extend(
-                f"long long {codegen.stride_name(param, axis)}"
-                for axis in codegen.dynamic_strides(param, ctx.unit_ids)
-            )
+            declared.extend(f"long long {codegen.stride_name(param, mode)}" for mode in utils.dynamic_strides(param.type))
         with ctx.cpp_scope(f"__global__ void {ctx.symbol}_kernel({', '.join(declared)})"):
             ctx.bind_extents(node.params)
             self.visit_body(node, ctx)
