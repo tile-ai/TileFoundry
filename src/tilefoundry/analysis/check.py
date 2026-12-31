@@ -244,7 +244,7 @@ def check_program(
             mesh_scope=mesh,
             memo=bindings,
         )
-        typeinfer.infer_type(definition, context, owns_body=True, ranges=True)
+        typeinfer.inference_type(definition, context, owns_body=True, ranges=True)
         CheckCalls(derive, label, definition).visit(definition.body, context)
 
     root, module = bound_root, bound_module

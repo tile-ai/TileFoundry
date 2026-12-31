@@ -199,13 +199,13 @@ the name of the function. The path is relative to the Python file.
   - itself a `Stmt`, not a separate top-level node; returns no value.
   - `add_variant` MUST raise `RuntimeError` once `sealed`. Each variant carries
     exactly one `pattern.Range` in `specializations`. Its dimension variable
-    MUST be derivable from the base parameters. `infer_type` checks
+    MUST be derivable from the base parameters. `inference_type` checks
     each variant with the rules below.
   - A function with `source_file` MUST have the DSL body `...`, an empty `body`, and no
     variants. The C++ function receives the parameters in order, each as its typed tensor
     view. A host can launch the function, and a kernel can call it.
 
-`typeinfer.infer_type(fn, ctx=None)` checks the body (`ctx` is the
+`typeinfer.inference_type(fn, ctx=None)` checks the body (`ctx` is the
 `TypeInferContext` of the Module declaring `fn`; without it no reference is
 resolved and an `Evaluate(FunctionRef)` is rejected):
 

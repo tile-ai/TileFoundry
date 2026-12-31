@@ -70,7 +70,7 @@ to find the per-class handler and call it). A walk follows one template:
 know nothing about any registry. The caller decides when to dispatch a rule.
 
 `typeinfer.register(Fill)` registers the effect Op's type rule. The parser uses
-`typeinfer.infer_type` when it builds the Call. The visitor reads the operand
+`typeinfer.inference_type` when it builds the Call. The visitor reads the operand
 types from its context, matches the Op declaration, and applies the registered
 rule to the same Call. Instruction matching reads each operand over the
 execution mesh at its stated shape. The declaration supplies operand
@@ -373,8 +373,8 @@ inherited execution context ([core-ir §1](./core-ir.md#1-module)).
     A region seeds a replaced context with its entry bindings.
   - `infer_issue` provides `instruction_bindings` for `visit_leaf_Call` to record the declaration match.
   - `visit_PrimFunction` seeds `bound_vars` with parameter identities, and the statement binder uses it to reject rebinding.
-  - `infer_type` sets `owns_body`, which the visitor reads before writing types.
-  - `infer_type` sets `ranges`, which the visitor reads before writing range metadata.
+  - `inference_type` sets `owns_body`, which the visitor reads before writing types.
+  - `inference_type` sets `ranges`, which the visitor reads before writing range metadata.
   - When entering a called function for type inference, the visitor sets
     both `owns_body` and `ranges` to `False` in the callee context.
   - `instantiated_memo` is the traversal-wide Function-call result table,
@@ -386,7 +386,7 @@ inherited execution context ([core-ir §1](./core-ir.md#1-module)).
     by an earlier walk is never an input. A value this inference has not
     visited or bound is an error through `ctx.error`. It never starts a
     traversal or infers a type on demand. A caller may seed `memo` with known
-    input types before calling `infer_type`.
+    input types before calling `inference_type`.
   - A shared access relation asks the context it is given. Inference passes its
     own context. Code that reads typed IR passes its stage's context (analysis
     its `AnalyzeContext`).
@@ -415,13 +415,13 @@ def register(cls: type, *, target: type[Target] | None = None) -> Callable[[Call
 
 Visitor:
 
-`tilefoundry.interfaces.typeinfer.infer_type` is the entry point for
+`tilefoundry.interfaces.typeinfer.inference_type` is the entry point for
 expressions, HIR functions, and TIR primitive functions. One
 `TypeInferVisitor` handles their values and statements.
 
 ```python
 class TypeInferVisitor(StmtExprVisitor[Type]):
-    def visit(self, node: Expr | Stmt, ctx: TypeInferContext) -> Type: ...
+    def visit(self, node: Expr | Stmt, ctx: TypeInferContext, *, as_expr=False) -> Type: ...
     def visit_Function(self, fn: Function, ctx: TypeInferContext) -> Type: ...
     def visit_PrimFunction(self, fn: PrimFunction, ctx: TypeInferContext) -> Type: ...
     def visit_leaf_Var(self, var: Var, operands, ctx): ...
@@ -432,7 +432,7 @@ class TypeInferVisitor(StmtExprVisitor[Type]):
     def visit_MeshRegion(self, region, ctx): ...
     def visit_leaf_ShapeOf(self, shape_of: ShapeOf, operands, ctx) -> Type: ...
 
-def infer_type(node: Expr | PrimFunction, ctx: TypeInferContext | None = None, *, owns_body=False, ranges=False) -> Type: ...
+def inference_type(node: Expr | PrimFunction, ctx: TypeInferContext | None = None, *, owns_body=False, ranges=False) -> Type: ...
 ```
 
 - constraints:
@@ -473,7 +473,7 @@ def infer_type(node: Expr | PrimFunction, ctx: TypeInferContext | None = None, *
     replaced context seeded from the region's entry bindings.
     The region result type is the body's type.
   - `visit_leaf_ShapeOf` checks the referenced tensor axis and derives a rank-0 i32 type.
-  - `infer_type` creates one visitor per invocation. With `owns_body=True`,
+  - `inference_type` creates one visitor per invocation. With `owns_body=True`,
     it writes inferred expression types and the HIR function's return type.
     With `ranges=True`, it replaces or removes derived `RangeMetadata`.
     Partial parser inference writes types only. TIR bodies are checked with
@@ -617,7 +617,7 @@ def aliased_operand(call: Call, owners: StorageOwners) -> int | None: ...
 
 ## 5. Inferring TIR statements
 
-`typeinfer.infer_type(fn, ctx)` checks a primitive-function signature and
+`typeinfer.inference_type(fn, ctx)` checks a primitive-function signature and
 visits its statements and variants. The visitor infers each statement's
 embedded expressions in the current bindings. It
 keeps the visible variables and the identities already bound in the function.

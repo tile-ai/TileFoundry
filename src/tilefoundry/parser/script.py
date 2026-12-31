@@ -283,7 +283,7 @@ def func(fn=None, *, topologies=UNDECLARED, target=None):
             target=resolved_target,
             topologies=declared_topologies,
         )
-        typeinfer.infer_type(
+        typeinfer.inference_type(
             ir, typeinfer.TypeInferContext(function=ir, target=resolved_target, topologies=declared_topologies)
         )
         if not declares_context:
@@ -330,11 +330,11 @@ def specialize_function(self: core.Function, declared: Any):
         ir.relabel(name, display_name=fn_inner.__name__)
         if dialect == "hir":
             owner = enclosing_declaration()
-            typeinfer.infer_type(
+            typeinfer.inference_type(
                 ir, typeinfer.TypeInferContext(function=ir, target=None if owner is None else owner.target)
             )
         else:
-            typeinfer.infer_type(ir)
+            typeinfer.inference_type(ir)
         return ir
 
     return wrap_variant
@@ -364,7 +364,7 @@ def convert_function(self: core.Function, weight_name: str):
 
         ir.relabel(f"{self.name}.converter[{weight_name}]")
         owner = enclosing_declaration()
-        typeinfer.infer_type(
+        typeinfer.inference_type(
             ir, typeinfer.TypeInferContext(function=ir, target=None if owner is None else owner.target)
         )
         return ir
@@ -423,7 +423,7 @@ def prim_func(fn=None, *, target=None, output_count=1, source_file=None):
             source_file=source,
         )
         if module_context is None:
-            typeinfer.infer_type(ir)
+            typeinfer.inference_type(ir)
         return ir
 
     if fn is not None:

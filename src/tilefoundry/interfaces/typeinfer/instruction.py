@@ -112,28 +112,27 @@ def project(op, operand_types, mesh, *, repeat=None, order=None, fragments=True)
         **getattr(op, "bindings", {}),
     }
     patterns = tuple(operand_pattern(param, op, bindings, mesh) for param in params)
-    whole = {param.name: type_ for param, type_ in zip(params, operand_types, strict=True)}
+    declared_shapes = tuple(pattern.declared_shape(declared, bindings) for declared in patterns)
+    fixed = any(shape is not None for shape in declared_shapes)
     if (
         getattr(op, "atom", None) is None
         and fragments
         and repeat is None
         and order is None
-        and not any(pattern.declared_shape(declared, bindings) is not None for declared in patterns)
+        and not fixed
     ):
         return Projection(params, writes, patterns, operand_types, (), (), (), (), operands=operand_types)
     try:
-        whole_relations = operand_relations(op, tuple(whole[param.name] for param in params))
+        whole_relations = operand_relations(op, operand_types)
     except ValueError as error:
         raise RefusalError(str(error), path=bindings, op=op) from error
     whole_shape = iteration_shape(whole_relations)
-    whole_types = tuple(whole[param.name] for param in params)
     shapes = tuple(
-        pattern.declared_shape(declared, bindings) or tuple(type_.shape)
-        for declared, type_ in zip(patterns, whole_types, strict=True)
+        shape or tuple(type_.shape) for shape, type_ in zip(declared_shapes, operand_types, strict=True)
     )
     provisional = tuple(
         types.TensorType(shape, type_.dtype, type_.layout, type_.storage)
-        for shape, type_ in zip(shapes, whole_types, strict=True)
+        for shape, type_ in zip(shapes, operand_types, strict=True)
     )
     try:
         single = operand_relations(op, provisional)
@@ -156,7 +155,6 @@ def project(op, operand_types, mesh, *, repeat=None, order=None, fragments=True)
         inferred.append(whole_extent // single_extent)
     inferred = tuple(inferred)
     repeat = inferred if repeat is None else repeat
-    fixed = any(pattern.declared_shape(declared, bindings) is not None for declared in patterns)
     if not fixed and any(count != 1 for count in repeat):
         raise RefusalError("transfer tiling is not yet supported", path=bindings, op=op)
     if repeat != inferred:
@@ -175,17 +173,13 @@ def project(op, operand_types, mesh, *, repeat=None, order=None, fragments=True)
         else getattr(declaration, "required_execution_mesh", getattr(declaration, "execution_mesh", None))
     )
     if not isinstance(required_execution_mesh, types.Mesh):
-        return Projection(params, writes, patterns, whole_types, (), repeat, order, single_shape, operands=whole_types)
+        return Projection(params, writes, patterns, operand_types, (), repeat, order, single_shape, operands=operand_types)
     if not fragments:
-        inner_types = tuple(
-            types.TensorType(shape, type_.dtype, type_.layout, type_.storage)
-            for shape, type_ in zip(shapes, whole_types, strict=True)
-        )
-        return Projection(params, writes, patterns, inner_types, (), repeat, order, single_shape)
+        return Projection(params, writes, patterns, provisional, (), repeat, order, single_shape)
     tiles, rests, axes, logical_rests, scope_tiles = [], [], [], [], []
     try:
         for param, type_, shape, declared, boundary in zip(
-            params, whole_types, shapes, patterns, single[: len(params)], strict=True
+            params, operand_types, shapes, patterns, single[: len(params)], strict=True
         ):
             name = param.name
             top = type_.layout if isinstance(type_.layout, types.ComposedLayout) else None
@@ -523,6 +517,8 @@ def match_declaration(op, operand_types, ctx, *, has_rule):
         if len(inputs) == 1 and expr.variadic_item_annotation(inputs[0]) is not None
         else call_params(op, len(operand_types))
     )
+    rules = pattern.between_rules(type(op))
+    matched_operands = operand_types
     if not instruction:
         matcher = pattern.Matcher(getattr(op, "bindings", {}))
         for param, type_ in zip(params, operand_types, strict=True):
@@ -531,105 +527,97 @@ def match_declaration(op, operand_types, ctx, *, has_rule):
                 if isinstance(matcher.refusal.pattern, pattern.Ranked):
                     raise ValueError(f"{param.name} must be at least rank-1")
                 raise pattern_refusal(matcher, op, param.name)
-        named = dict(zip((p.name for p in params), operand_types, strict=True))
-        for rule in pattern.between_rules(type(op)):
-            if not rule.holds(named):
-                raise RefusalError(rule.refused(named), path=matcher.bindings, op=op)
-        if matcher.solve() is not True:
-            raise pattern_refusal(matcher, op)
-        return {}, False
-
-    if not access.relation_registry.has(type(op)):
-        raise RefusalError(
-            f"{type(op).__name__} states no access relations; register one with register_access_relation",
-            op=op,
+    else:
+        if not access.relation_registry.has(type(op)):
+            raise RefusalError(
+                f"{type(op).__name__} states no access relations; register one with register_access_relation",
+                op=op,
+            )
+        if not has_rule and not any(param.pattern is not None for param in params) and not rules:
+            raise RefusalError(
+                f"{type(op).__name__} has no input pattern, between relation, or type rule",
+                op=op,
+            )
+        mesh = ctx.mesh_scope
+        atom = getattr(op, "atom", None)
+        matcher = pattern.Matcher(
+            dict(getattr(atom, "bindings", {})),
+            mesh=mesh,
+            owners=ctx.target.storage_owners
+            if mesh is not None and ctx.target is not None
+            else tilefoundry_target.StorageOwners(),
         )
-    if not has_rule and not any(param.pattern is not None for param in params) and not pattern.between_rules(type(op)):
-        raise RefusalError(
-            f"{type(op).__name__} has no input pattern, between relation, or type rule",
-            op=op,
-        )
-    mesh = ctx.mesh_scope
-    atom = getattr(op, "atom", None)
-    matcher = pattern.Matcher(
-        dict(getattr(atom, "bindings", {})),
-        mesh=mesh,
-        owners=ctx.target.storage_owners
-        if mesh is not None and ctx.target is not None
-        else tilefoundry_target.StorageOwners(),
-    )
-    admit_fields(op, operand_types, mesh, matcher, target=ctx.target)
-    patterns = tuple(operand_pattern(param, op, matcher.bindings, mesh) for param in params)
-    try:
-        check_input_reachability(op, operand_types, mesh, ctx)
-    except ValueError as error:
-        raise RefusalError(str(error), path=matcher.bindings, op=op) from error
-    declaration = getattr(op, "atom", op)
-    required_execution_mesh = getattr(
-        declaration, "required_execution_mesh", getattr(declaration, "execution_mesh", None)
-    )
-    held = operand_types
-    if isinstance(required_execution_mesh, types.Mesh):
+        admit_fields(op, operand_types, mesh, matcher, target=ctx.target)
+        patterns = tuple(operand_pattern(param, op, matcher.bindings, mesh) for param in params)
         try:
-            held = tuple(on_execution_mesh(type_, required_execution_mesh) for type_ in operand_types)
+            check_input_reachability(op, operand_types, mesh, ctx)
         except ValueError as error:
             raise RefusalError(str(error), path=matcher.bindings, op=op) from error
-    needs_execution_mesh = any(
-        isinstance(declared, pattern.Tensor)
-        and isinstance(declared.layout, pattern.ShardLayout)
-        and types.shard_layout_of(type_.layout) is None
-        for declared, type_ in zip(patterns, held, strict=True)
-    )
-    if needs_execution_mesh and isinstance(required_execution_mesh, types.Mesh) and mesh is not None:
-        selected = utils.filter_topologies(
-            types.ShardLayout(
-                types.Layout(()),
-                tuple(types.Broadcast() for _ in types.flatten_to_tuple(mesh.layout.shape)),
-                mesh,
-            ),
-            required_execution_mesh,
-        ).mesh
-        try:
-            execution_mesh, _ = utils.find_execution_mesh(selected, required_execution_mesh)
-        except ValueError as error:
-            raise RefusalError(
-                f"scope {mesh!r} does not contain execution mesh {required_execution_mesh!r}",
-                path=matcher.bindings,
-                op=op,
-            ) from error
-        matcher.use_mesh(execution_mesh)
-    view = getattr(atom, "match_view", None)
-    for param, declared, type_ in zip(params, patterns, held, strict=True):
-        match_type = type_ if view is None else view(param.name, type_)
-        if declared is not None and not matcher.match(declared, match_type):
-            refusal = pattern_refusal(matcher, op, param.name)
-            if (
-                isinstance(declared, pattern.Tensor)
-                and isinstance(declared.layout, pattern.ShardLayout)
-                and isinstance(declared.layout.attrs, tuple)
-                and matcher.mesh is not None
-            ):
-                states = utils.attrs_by_axis(match_type, matcher.mesh, matcher.owners)
-                for mesh_axis, (required, (key, held)) in enumerate(
-                    zip(declared.layout.attrs, states.items())
+        declaration = getattr(op, "atom", op)
+        required_execution_mesh = getattr(
+            declaration, "required_execution_mesh", getattr(declaration, "execution_mesh", None)
+        )
+        if isinstance(required_execution_mesh, types.Mesh):
+            try:
+                matched_operands = tuple(on_execution_mesh(type_, required_execution_mesh) for type_ in operand_types)
+            except ValueError as error:
+                raise RefusalError(str(error), path=matcher.bindings, op=op) from error
+        needs_execution_mesh = any(
+            isinstance(declared, pattern.Tensor)
+            and isinstance(declared.layout, pattern.ShardLayout)
+            and types.shard_layout_of(type_.layout) is None
+            for declared, type_ in zip(patterns, matched_operands, strict=True)
+        )
+        if needs_execution_mesh and isinstance(required_execution_mesh, types.Mesh) and mesh is not None:
+            selected = utils.filter_topologies(
+                types.ShardLayout(
+                    types.Layout(()),
+                    tuple(types.Broadcast() for _ in types.flatten_to_tuple(mesh.layout.shape)),
+                    mesh,
+                ),
+                required_execution_mesh,
+            ).mesh
+            try:
+                execution_mesh, _ = utils.find_execution_mesh(selected, required_execution_mesh)
+            except ValueError as error:
+                raise RefusalError(
+                    f"scope {mesh!r} does not contain execution mesh {required_execution_mesh!r}",
+                    path=matcher.bindings,
+                    op=op,
+                ) from error
+            matcher.use_mesh(execution_mesh)
+        view = getattr(atom, "match_view", None)
+        for param, declared, type_ in zip(params, patterns, matched_operands, strict=True):
+            match_type = type_ if view is None else view(param.name, type_)
+            if declared is not None and not matcher.match(declared, match_type):
+                refusal = pattern_refusal(matcher, op, param.name)
+                if (
+                    isinstance(declared, pattern.Tensor)
+                    and isinstance(declared.layout, pattern.ShardLayout)
+                    and isinstance(declared.layout.attrs, tuple)
+                    and matcher.mesh is not None
                 ):
-                    topology = key[0]
-                    if required == types.Broadcast() and isinstance(held, types.Varying):
-                        refusal = RefusalError(
-                            f"{refusal.reason}; mesh axis {mesh_axis} ({topology}) is Varying; "
-                            f"bitcast({param.name}, <its layout>) to declare equal values",
-                            path=refusal.path,
-                            op=op,
-                        )
-                        break
-            raise refusal
-    named = dict(zip((p.name for p in params), held, strict=True))
-    for rule in pattern.between_rules(type(op)):
+                    states = utils.attrs_by_axis(match_type, matcher.mesh, matcher.owners)
+                    for mesh_axis, (required, (key, held)) in enumerate(
+                        zip(declared.layout.attrs, states.items())
+                    ):
+                        topology = key[0]
+                        if required == types.Broadcast() and isinstance(held, types.Varying):
+                            refusal = RefusalError(
+                                f"{refusal.reason}; mesh axis {mesh_axis} ({topology}) is Varying; "
+                                f"bitcast({param.name}, <its layout>) to declare equal values",
+                                path=refusal.path,
+                                op=op,
+                            )
+                            break
+                raise refusal
+    named = dict(zip((p.name for p in params), matched_operands, strict=True))
+    for rule in rules:
         if not rule.holds(named):
             raise RefusalError(rule.refused(named), path=matcher.bindings, op=op)
     if matcher.solve() is not True:
         raise pattern_refusal(matcher, op)
-    return dict(matcher.bindings), True
+    return (dict(matcher.bindings) if instruction else {}), instruction
 
 
 __all__ = [

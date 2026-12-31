@@ -99,7 +99,7 @@ match the instruction's declared attributes and execution mesh. They then
 check whether the scope can reach every whole operand and use
 `repeat` and `order` to cut one issue's tiles. These tiles keep the enclosing
 scope's mesh. The schedule checks a temporary Call with the tile types in a
-fresh memo through `infer_type`. Constants keep their values. An explicit
+fresh memo through `inference_type`. Constants keep their values. An explicit
 schedule reports a refusal at its authored Call.
 
 Operand, tiling, pattern, and type-rule rejections raise `typeinfer.RefusalError`.

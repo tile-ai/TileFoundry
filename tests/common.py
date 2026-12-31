@@ -32,7 +32,7 @@ def _infer_module(module: core.Module) -> None:
     """Run type inference for every function in the selected Module tree."""
     for ctx in valuation.collect_functions(module).values():
         fn = ctx.function
-        typeinfer.infer_type(
+        typeinfer.inference_type(
             fn, typeinfer.TypeInferContext(module=ctx.module, function=fn, target=ctx.target, topologies=ctx.topologies)
         )
 

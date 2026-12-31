@@ -676,7 +676,7 @@ class CudaLowering(transforms.Lowering):
                     if key not in mesh_coordinates:
                         axis = (dim.i64_const(mesh_axis),)
                         coord = expr.Call(dim.MeshCoord(mesh=binding_mesh), axis, type=transforms.INDEX)
-                        index = typeinfer.infer_type(
+                        index = typeinfer.inference_type(
                             coord, typeinfer.TypeInferContext(target=ctx.target, mesh_scope=ctx.mesh_scope)
                         )
                         coord.retype(index)

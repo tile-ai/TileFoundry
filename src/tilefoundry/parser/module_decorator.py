@@ -146,7 +146,7 @@ def module(
         try:
             result = context.finalize(cls_inner)
             for function in result.functions:
-                typeinfer.infer_type(
+                typeinfer.inference_type(
                     function,
                     typeinfer.TypeInferContext(module=result, function=function),
                     owns_body=True,

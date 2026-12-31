@@ -39,7 +39,7 @@ IR_OPERATIONS = {
     "schedule": {"finalize"},
     "tensor": {"eval_bitcast"},
     "transforms": {"transfer_meshes"},
-    "typeinfer": {"derive_output_shard_layout", "infer_type"},
+    "typeinfer": {"derive_output_shard_layout", "inference_type"},
     "utils": {"check_multilinear_partials"},
 }
 

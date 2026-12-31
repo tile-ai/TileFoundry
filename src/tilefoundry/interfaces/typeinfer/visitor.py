@@ -102,11 +102,14 @@ def require_mesh(mesh, call, ctx):
 class TypeInferVisitor(core.StmtExprVisitor[types.Type]):
     """Infer expressions and check statements in one lexical context."""
 
-    def visit(self, node, ctx: TypeInferContext) -> types.Type:
+    def visit(self, node, ctx: TypeInferContext, *, as_expr: bool = False) -> types.Type:
         if isinstance(node, core.Stmt):
-            if ctx.bound_vars is None and not isinstance(node, core.PrimFunction):
+            if ctx.bound_vars is None and (as_expr or not isinstance(node, core.PrimFunction)):
                 raise expr.IRError(f"expected an Expr, got Stmt node {type(node).__name__}")
-            return core.StmtVisitor.visit(self, node, ctx)
+            if not as_expr:
+                return core.StmtVisitor.visit(self, node, ctx)
+        if as_expr and not isinstance(node, expr.Expr):
+            ctx.error(ctx.owner, f"non-IR node {type(node).__name__}")
         hit = ctx.memo.get(id(node))
         if hit is None:
             inner = ctx.enter_call(node) if isinstance(node, expr.Call) else ctx
@@ -144,11 +147,7 @@ class TypeInferVisitor(core.StmtExprVisitor[types.Type]):
         return held
 
     def visit_expr(self, node, ctx):
-        if not isinstance(node, expr.Expr):
-            if ctx.bound_vars is None and isinstance(node, core.Stmt):
-                raise expr.IRError(f"expected an Expr, got Stmt node {type(node).__name__}")
-            ctx.error(ctx.owner, f"non-IR node {type(node).__name__}")
-        return self.visit(node, ctx)
+        return self.visit(node, ctx, as_expr=True)
 
     def visit_operands(self, node: expr.Expr, ctx: TypeInferContext) -> tuple[types.Type, ...]:
         children = core.expr_children(node)
@@ -626,7 +625,7 @@ def match_signature(stmt, args, params, label, ctx, *, kind="arg"):
             ctx.error(stmt, f"{label}: {kind}[{index}] type {arg_type} != param {param.name!r} type {param.type}")
 
 
-def infer_type(
+def inference_type(
     node: expr.Expr | core.PrimFunction,
     ctx: TypeInferContext | None = None,
     *,
@@ -641,4 +640,4 @@ def infer_type(
     )
 
 
-__all__ = ["infer_type", "loop_range", "match_signature"]
+__all__ = ["inference_type", "loop_range", "match_signature"]

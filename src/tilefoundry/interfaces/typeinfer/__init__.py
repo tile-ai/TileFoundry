@@ -14,4 +14,4 @@ from .instruction import (
 from .reachability import check_input_reachability
 from .registry import register, registry
 from .shard_propagate import derive_output_shard_layout, induction_type, unite_varying
-from .visitor import infer_type, loop_range, match_signature
+from .visitor import inference_type, loop_range, match_signature

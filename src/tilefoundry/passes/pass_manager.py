@@ -87,7 +87,7 @@ class PassManager:
                 id(inner.function) in changed for inner in valuation.reached_contexts(ctx)
             ):
                 continue
-            typeinfer.infer_type(
+            typeinfer.inference_type(
                 fn,
                 typeinfer.TypeInferContext(module=ctx.module, function=fn, target=ctx.target, topologies=ctx.topologies),
                 ranges=True,

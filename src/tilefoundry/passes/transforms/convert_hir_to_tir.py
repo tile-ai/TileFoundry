@@ -105,7 +105,7 @@ def typed_call(op, base, indices, loops=()) -> expr.Call:
     keys = expr.Tuple(tuple(indices), type=types.TupleType(tuple(index.type for index in indices)))
     call = expr.Call(op, (base, keys), type=base.type)
     source = expr.Var(base.stem, type=base.type) if isinstance(base, View) else base
-    inferred = typeinfer.infer_type(
+    inferred = typeinfer.inference_type(
         replace(call, args=(source, keys)) if source is not base else call,
         typeinfer.TypeInferContext(memo={id(arg): (arg, arg.type) for arg in (source, keys, *indices)}, loops=loops),
     )
@@ -595,7 +595,7 @@ class ScopeCoordinates(core.ExprCloner):
             axis = expr.static_dim_value(call.args[0])
             key = id(call) if axis is None else (call.target.mesh, axis)
             if key not in scope.coordinates:
-                inferred = typeinfer.infer_type(
+                inferred = typeinfer.inference_type(
                     call, typeinfer.TypeInferContext(target=self.ctx.target, mesh_scope=scope.mesh_scope)
                 )
                 var = expr.Var(self.ctx.names.fresh("coord"), type=inferred)

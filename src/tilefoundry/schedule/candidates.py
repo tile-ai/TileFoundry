@@ -73,7 +73,7 @@ def candidates(
                     if capability.attribute is not None:
                         attributes[capability.attribute] = capability.declaration
                     try:
-                        instances.extend(hir.schedule.match_instruction(op_type, attributes, type_list, mesh, ctx=ctx))
+                        instances.extend(hir.schedule.match_instruction(op_type, attributes, type_list, ctx=ctx))
                     except (typeinfer.RefusalError, ValueError, TypeError) as error:
                         rejection = error
                 if not instances:

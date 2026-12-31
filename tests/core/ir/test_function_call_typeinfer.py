@@ -27,7 +27,7 @@ def test_loop_cannot_yield_more_values_than_parameters():
     )
 
     with pytest.raises(expr.IRError, match="LoopRegion yields 5 values but has 4 params"):
-        typeinfer.infer_type(region)
+        typeinfer.inference_type(region)
 
 
 def test_hir_body_rejects_nested_statement() -> None:
@@ -36,12 +36,12 @@ def test_hir_body_rejects_nested_statement() -> None:
     fn = core.Function.from_parts(name="broken", params=(), body=body, return_type=result)
 
     with pytest.raises(expr.IRError, match="expected an Expr, got Stmt node Return"):
-        typeinfer.infer_type(fn)
+        typeinfer.inference_type(fn)
 
 
-def test_infer_type_rejects_standalone_statement() -> None:
+def test_inference_type_rejects_standalone_statement() -> None:
     with pytest.raises(expr.IRError, match="^expected an Expr, got Stmt node Sequential$"):
-        typeinfer.infer_type(core.Sequential(()))
+        typeinfer.inference_type(core.Sequential(()))
 
 
 def test_evaluate_rejects_value_op() -> None:
@@ -50,4 +50,4 @@ def test_evaluate_rejects_value_op() -> None:
     fn = core.PrimFunction("invalid_evaluate", (tensor,), core.Sequential((stmt,)))
 
     with pytest.raises(expr.IRError, match="Evaluate: a statement invocation must return Void"):
-        typeinfer.infer_type(fn)
+        typeinfer.inference_type(fn)

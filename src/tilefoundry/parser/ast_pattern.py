@@ -230,7 +230,7 @@ runtime = SimpleNamespace(
     TensorType=types.TensorType,
     TupleType=types.TupleType,
     TypeInferContext=typeinfer.TypeInferContext,
-    infer_type=typeinfer.infer_type,
+    inference_type=typeinfer.inference_type,
     induction_type=typeinfer.induction_type,
     loop_range=typeinfer.loop_range,
     bind_annotation=types.bind_annotation,
@@ -1779,7 +1779,7 @@ def infer_call(operation, args, context):
     if not isinstance(infer_context, runtime.TypeInferContext):
         infer_context = runtime.TypeInferContext()
     infer_context = infer_context.with_captures(context.values.get("loop_captures", ()))
-    inferred = runtime.infer_type(placeholder, infer_context, owns_body=True)
+    inferred = runtime.inference_type(placeholder, infer_context, owns_body=True)
     return dataclasses.replace(placeholder, type=inferred)
 
 

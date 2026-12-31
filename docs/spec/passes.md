@@ -192,7 +192,7 @@ those by calls or launches at any depth, variants included. A reference that doe
 resolve raises.
 Rechecking is per whole function.
 
-`typeinfer.infer_type` rechecks both HIR and TIR. It checks HIR signatures
+`typeinfer.inference_type` rechecks both HIR and TIR. It checks HIR signatures
 and bodies and refreshes `RangeMetadata`. It checks TIR statements against
 the types inferred for their expressions.
 
