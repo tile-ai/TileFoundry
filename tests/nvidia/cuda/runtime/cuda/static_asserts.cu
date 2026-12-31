@@ -204,6 +204,35 @@ __global__ void k() {
                       int(cute::get<0>(cute::get<1>(tilefoundry::mesh_coords(
                           whole_mesh{}, cute::make_tuple(2, 255))))) == 255,
                   "thread 255 of CTA 2 is unit (1, 255) of the slice");
+
+    /// The offset coord over the two-topology mesh: zero on each nest whose
+    /// topology holds the pointer at its own part already, the unit's coord on
+    /// the rest. Only shared memory zeros one nest and keeps the other, so only
+    /// its type changes when a nest is matched with the wrong topology. The
+    /// nests differ in rank, so a nest taken from the wrong position changes
+    /// all three types.
+    using gmem = decltype(cute::make_tensor(
+        cute::make_gmem_ptr(static_cast<float *>(nullptr)), cute::Int<1>{}));
+    using smem = decltype(cute::make_tensor(
+        cute::make_smem_ptr(static_cast<float *>(nullptr)), cute::Int<1>{}));
+    using rmem = decltype(cute::make_tensor(
+        cute::make_rmem_ptr(static_cast<float *>(nullptr)), cute::Int<1>{}));
+    using zero = cute::Int<0>;
+    static_assert(
+        std::is_same_v<decltype(tilefoundry::detail::offset_coords<gmem>(
+                           mesh{})),
+                       cute::tuple<cute::tuple<int, int>, cute::tuple<int>>>,
+        "global memory: each unit's own CTA and thread coord");
+    static_assert(
+        std::is_same_v<decltype(tilefoundry::detail::offset_coords<smem>(
+                           mesh{})),
+                       cute::tuple<cute::tuple<zero, zero>, cute::tuple<int>>>,
+        "shared memory: zero on the CTA nest, the own thread coord");
+    static_assert(
+        std::is_same_v<decltype(tilefoundry::detail::offset_coords<rmem>(
+                           mesh{})),
+                       cute::tuple<cute::tuple<zero, zero>, cute::tuple<zero>>>,
+        "registers: zero on both nests");
     static_assert(tilefoundry::floor_div(-7, 2) == -4,
                   "a device unit reaches the integer helpers here");
 }
