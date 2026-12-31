@@ -29,7 +29,7 @@ class ScheduleOp(expr.Op):
     result_rule = "stated"
 
     operands = expr.ParamDef(
-        kind="input", annotation=Tuple[pattern.is_ranked_tensor()], pattern=pattern.is_ranked_tensor()
+        kind="input", annotation=Tuple[pattern.Tensor()], pattern=pattern.Tensor()
     )
     op = expr.ParamDef(kind="attribute", annotation=expr.Op)
     repeat = expr.ParamDef(kind="attribute", annotation=tuple, optional=True, default=None)

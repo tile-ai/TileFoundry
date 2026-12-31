@@ -25,6 +25,8 @@ class TypeInferContext(valuation.Context):
     repeat: tuple | None = None
     order: tuple | None = None
     instruction_bindings: dict | None = field(default=None, repr=False, compare=False)
+    bound_vars: set[int] | None = field(default=None, repr=False, compare=False)
+    read_only: bool = False
     instantiated_memo: dict[tuple, types.Type] = field(default_factory=dict, repr=False, compare=False)
 
     def type_of(self, node: expr.Expr) -> types.Type:
@@ -42,6 +44,12 @@ class TypeInferContext(valuation.Context):
     def remember_instance(self, key: tuple, result: types.Type) -> None:
         """Keep the type one function instance inferred, so a repeat call reuses it."""
         self.instantiated_memo[key] = result
+
+    def remember(self, node: expr.Expr, type_: types.Type) -> None:
+        self.memo[id(node)] = (node, type_)
+
+    def forget(self, node: expr.Var) -> None:
+        del self.memo[id(node)]
 
     def local_type_of(self, node: expr.Expr) -> types.Type:
         """Read an expression type without topology projection."""
