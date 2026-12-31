@@ -26,7 +26,8 @@ class TypeInferContext(valuation.Context):
     order: tuple | None = None
     instruction_bindings: dict | None = field(default=None, repr=False, compare=False)
     bound_vars: set[int] | None = field(default=None, repr=False, compare=False)
-    read_only: bool = False
+    owns_body: bool = False
+    ranges: bool = False
     instantiated_memo: dict[tuple, types.Type] = field(default_factory=dict, repr=False, compare=False)
 
     def type_of(self, node: expr.Expr) -> types.Type:
@@ -71,11 +72,7 @@ class TypeInferContext(valuation.Context):
         else:
             loc = getattr(node, "loc", None)
             where = f"\n  at {loc}" if loc else ""
-        prefix = f"{name}: " if where or cause is None else ""
-        error = expr.IRError(f"{prefix}{msg}{where}", span=span)
-        if cause is not None:
-            raise error from cause
-        raise error
+        raise expr.IRError(f"{name}: {msg}{where}", span=span) from cause
 
 
 __all__ = ["TypeInferContext", "TypeInferResults"]

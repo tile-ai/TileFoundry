@@ -39,7 +39,6 @@ flowchart LR
         CCtx["<b>EmitContext</b>"]
     end
 
-    ExprVis --> TypeVis
     StmtVis --> StmtExprVis
     StmtExprVis --> TypeVis
     StmtExprVis --> CodegenVis
@@ -408,7 +407,7 @@ expressions, HIR functions, and TIR primitive functions. One
 `TypeInferVisitor` handles their values and statements.
 
 ```python
-class TypeInferVisitor(StmtExprVisitor[Type], valuation.Visitor[Type]):
+class TypeInferVisitor(StmtExprVisitor[Type]):
     def visit(self, node: Expr | Stmt, ctx: TypeInferContext) -> Type: ...
     def visit_Function(self, fn: Function, ctx: TypeInferContext) -> Type: ...
     def visit_PrimFunction(self, fn: PrimFunction, ctx: TypeInferContext) -> Type: ...

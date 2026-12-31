@@ -36,8 +36,6 @@ def _(call: "expr.Call", ctx: "TypeInferContext") -> types.TupleType:
     q_ty = ctx.type_of(call.args[0])
     k_ty = ctx.type_of(call.args[1])
     cos_ty, sin_ty, pos_ty = map(ctx.type_of, call.args[2:])
-    if not q_ty.shape or not k_ty.shape:
-        ctx.error(call, "q and k must be at least rank-1")
     if len(q_ty.shape) != len(k_ty.shape):
         ctx.error(call, f"q rank {len(q_ty.shape)} != k rank {len(k_ty.shape)}")
     head_dim_q = q_ty.shape[-1]

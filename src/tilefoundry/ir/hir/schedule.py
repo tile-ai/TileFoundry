@@ -204,7 +204,7 @@ def infer_issue(op, operand_types, mesh, *, ctx, repeat=None, order=None, operan
 
 
 def match_instruction(op_type, attributes, operand_types, mesh, *, ctx, repeat=None, order=None):
-    """Enumerate atoms, admitting each concrete call through the shared checker."""
+    """Enumerate atoms, admitting each concrete Call through `infer_type`."""
     op = op_type(**attributes)
     params, _ = instruction_schema(op, len(operand_types))
     if not all(isinstance(type_, types.TensorType) for type_ in operand_types):

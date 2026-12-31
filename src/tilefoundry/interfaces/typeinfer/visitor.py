@@ -14,7 +14,7 @@ from tilefoundry.ir import core, dim, expr, pattern, types, utils
 from tilefoundry.ir.types import int_tuple
 
 from .context import TypeInferContext, TypeInferResults
-from .instruction import RefusalError, match_declaration
+from .instruction import match_declaration
 from .layouts import require_layouts
 from .reachability import check_input_reachability
 from .registry import registry
@@ -100,19 +100,17 @@ def require_mesh(mesh, call, ctx):
     ctx.error(call, f"ShardLayout references mesh {mesh!r} that is not in current MeshScope stack nor bound by any param")
 
 
-class TypeInferVisitor(core.StmtExprVisitor[types.Type], valuation.Visitor[types.Type]):
+class TypeInferVisitor(core.StmtExprVisitor[types.Type]):
     """Infer expressions and check statements in one lexical context."""
-
-    def __init__(self, *, owns_body: bool = True, ranges: bool = False) -> None:
-        self.owns_body = owns_body
-        self.ranges = ranges
 
     def visit(self, node, ctx: TypeInferContext) -> types.Type:
         if isinstance(node, core.Stmt):
+            if ctx.bound_vars is None and not isinstance(node, core.PrimFunction):
+                raise expr.IRError(f"expected an Expr, got Stmt node {type(node).__name__}")
             return core.StmtVisitor.visit(self, node, ctx)
         hit = ctx.memo.get(id(node))
         if hit is None:
-            inner = self.on_call_start(node, ctx) if isinstance(node, expr.Call) else ctx
+            inner = ctx.enter_call(node) if isinstance(node, expr.Call) else ctx
             name = type(node).__name__
             leaf = getattr(self, f"visit_leaf_{name}", None)
             if leaf is not None:
@@ -140,17 +138,16 @@ class TypeInferVisitor(core.StmtExprVisitor[types.Type], valuation.Visitor[types
         if isinstance(node, expr.Call):
             require_axis_groups(node, held, ctx)
         ctx.remember(node, held)
-        if not ctx.read_only:
-            if self.owns_body:
-                node.retype(held)
-            if self.ranges and hit is None:
-                record_range(node, results)
+        if ctx.owns_body:
+            node.retype(held)
+        if ctx.ranges and hit is None:
+            record_range(node, results)
         return held
 
     def visit_expr(self, node, ctx):
         if not isinstance(node, expr.Expr):
             if ctx.bound_vars is None and isinstance(node, core.Stmt):
-                core.expr_children(node)
+                raise expr.IRError(f"expected an Expr, got Stmt node {type(node).__name__}")
             ctx.error(ctx.owner, f"non-IR node {type(node).__name__}")
         return self.visit(node, ctx)
 
@@ -201,10 +198,8 @@ class TypeInferVisitor(core.StmtExprVisitor[types.Type], valuation.Visitor[types
             bindings, issue = match_declaration(target, arg_types, ctx, has_rule=fn is not None)
             if issue is None:
                 check_input_reachability(target, arg_types, ctx.mesh_scope, ctx)
-        except RefusalError as error:
-            ctx.error(call, str(error), cause=error)
         except ValueError as error:
-            ctx.error(call, str(error), cause=error if ctx.instruction_bindings is not None else None)
+            ctx.error(call, str(error), cause=error)
 
         if issue is not None:
             if ctx.instruction_bindings is not None:
@@ -225,7 +220,7 @@ class TypeInferVisitor(core.StmtExprVisitor[types.Type], valuation.Visitor[types
         except expr.IRError:
             raise
         except ValueError as error:
-            ctx.error(call, str(error), cause=error if ctx.instruction_bindings is not None else None)
+            ctx.error(call, str(error), cause=error)
 
     def call_function(
         self,
@@ -278,7 +273,10 @@ class TypeInferVisitor(core.StmtExprVisitor[types.Type], valuation.Visitor[types
 
         for param, arg_type in memo.values():
             require_layouts(param, arg_type)
-        inner = replace(callee_ctx, function=callee, owner=callee, parent=None, call_site=None, memo=memo, read_only=True)
+        inner = replace(
+            callee_ctx, function=callee, owner=callee, parent=None, call_site=None,
+            memo=memo, owns_body=False, ranges=False,
+        )
         context = (
             None
             if inner.module is None
@@ -317,7 +315,7 @@ class TypeInferVisitor(core.StmtExprVisitor[types.Type], valuation.Visitor[types
         bindings = {}
         for param, arg_type in zip(region.params, arg_types, strict=True):
             require_layouts(param, arg_type)
-            if self.owns_body and not ctx.read_only:
+            if ctx.owns_body:
                 param.restamp(param.annotation, arg_type)
             bindings[id(param)] = (param, arg_type)
         return {**ctx.memo, **bindings}
@@ -346,7 +344,7 @@ class TypeInferVisitor(core.StmtExprVisitor[types.Type], valuation.Visitor[types
         )
         require_layouts(region.induction_var, index_type)
         memo[id(region.induction_var)] = (region.induction_var, index_type)
-        if self.ranges and not ctx.read_only:
+        if ctx.ranges:
             record_range(
                 region.induction_var,
                 TypeInferResults(
@@ -429,11 +427,11 @@ class TypeInferVisitor(core.StmtExprVisitor[types.Type], valuation.Visitor[types
         }
         for param, param_type in memo.values():
             require_layouts(param, param_type)
-            if self.owns_body and not ctx.read_only:
+            if ctx.owns_body:
                 param.restamp(param.annotation, param_type)
         if fn.body is not None:
             body_type = self.visit(fn.body, replace(ctx, memo=memo))
-            if self.owns_body and not ctx.read_only:
+            if ctx.owns_body:
                 if body_type != fn.return_type:
                     check_return_dims(fn, body_type, inputs, ctx)
                 fn.restamp_return(body_type)
@@ -485,7 +483,6 @@ class TypeInferVisitor(core.StmtExprVisitor[types.Type], valuation.Visitor[types
             topologies=ctx.topologies,
             memo=memo,
             bound_vars=set(memo),
-            read_only=True,
         )
         self.visit(fn.body, inner)
         return types.callable_type_for_prim_function(fn)
@@ -586,13 +583,15 @@ class TypeInferVisitor(core.StmtExprVisitor[types.Type], valuation.Visitor[types
             require_variable(arg, self.visit_expr(arg, inner), inner)
         if isinstance(op, core.FunctionRef):
             self.visit_invocation(stmt, inner)
-        elif rule is not None:
-            if rule(stmt, inner).type != types.TupleType.Void:
-                inner.error(stmt, "a statement invocation must return Void")
+            return
+        if rule is not None:
+            result = rule(stmt, inner).type
         elif isinstance(op, expr.Op):
-            self.visit_expr(expr.Call(op, stmt.args, type=types.TupleType.Void), inner)
+            result = self.visit_expr(expr.Call(op, stmt.args, type=types.TupleType.Void), inner)
         else:
             inner.error(stmt, f"non-IR node {type(op).__name__}")
+        if result != types.TupleType.Void:
+            inner.error(stmt, "a statement invocation must return Void")
 
     def visit_invocation(self, stmt, ctx):
         ref = stmt.callable
@@ -644,9 +643,8 @@ def infer_type(
     ranges: bool = False,
 ) -> types.Type:
     """Infer types with an optional write-back of expression types and value ranges."""
-    return TypeInferVisitor(owns_body=owns_body, ranges=ranges).visit(
-        node, ctx if ctx is not None else TypeInferContext()
-    )
+    ctx = ctx if ctx is not None else TypeInferContext()
+    return TypeInferVisitor().visit(node, replace(ctx, owns_body=owns_body, ranges=ranges))
 
 
 __all__ = ["infer_type", "loop_range", "match_signature"]

@@ -306,45 +306,6 @@ def validate(op):
         raise ValueError("X/Y destination register must be0..7")
 
 
-def require_operand_count(op, count):
-    if hasattr(op, "index_mode"):
-        expected = (
-            1
-            if op.mnemonic in ("MATINT", "VECINT") and op.alu == IntALU.SHIFT
-            else 3 + int(op.index_mode != IndexMode.NONE)
-        )
-        if count != expected:
-            raise TypeError(f"{op.mnemonic}: this mode requires {expected} logical operands")
-
-
-def bound_value(value, bindings):
-    if isinstance(value, pattern.Switch):
-        return bound_value(dict(value.branches)[bindings[value.param]], bindings)
-    if isinstance(value, (expr.DType, expr.StorageKind)):
-        return value
-    return pattern.fixed_value(value, bindings)
-
-
-def operand_types(op):
-    out = []
-    for p in expr.collect_param_defs(type(op)):
-        if p.kind != "input":
-            continue
-        declared = pattern.selected(p.pattern, op.bindings)
-        if declared is None and p.optional:
-            continue
-        shape = pattern.fixed_value(declared.shape, op.bindings)
-        dtype = bound_value(declared.dtype, op.bindings)
-        storage = bound_value(declared.storage, op.bindings)
-        lp = pattern.selected(declared.layout, op.bindings)
-        layout = types.Layout(
-            pattern.fixed_value(lp.shape, op.bindings), pattern.fixed_value(lp.strides, op.bindings)
-        )
-        out.append(types.TensorType(shape, dtype, layout, storage))
-    require_operand_count(op, len(out))
-    return tuple(out)
-
-
 def layout_offsets(t):
     """The byte address of each element of *t*, in row-major order of its logical shape."""
     layout = t.layout
@@ -361,10 +322,15 @@ def encode(op):
 
 
 def infer(call, ctx):
-    try:
-        require_operand_count(call.target, len(call.args))
-    except TypeError as error:
-        ctx.error(call, str(error))
+    op = call.target
+    if hasattr(op, "index_mode"):
+        expected = (
+            1
+            if op.mnemonic in ("MATINT", "VECINT") and op.alu == IntALU.SHIFT
+            else 3 + int(op.index_mode != IndexMode.NONE)
+        )
+        if len(call.args) != expected:
+            ctx.error(call, f"{op.mnemonic}: this mode requires {expected} logical operands")
     return types.TupleType.Void
 
 
@@ -720,7 +686,6 @@ __all__ = [
     "TYPES",
     "TransferCount",
     "access",
-    "bound_value",
     "cost",
     "covered_relation",
     "emulator",
@@ -730,6 +695,5 @@ __all__ = [
     "instruction_versions",
     "layout_offsets",
     "operand_addresses",
-    "operand_types",
     "validate",
 ]

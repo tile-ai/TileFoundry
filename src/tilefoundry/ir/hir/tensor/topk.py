@@ -114,8 +114,6 @@ def dim_upper_bound(d) -> "int | None":
 @typeinfer.register(TopK)
 def _(call: "expr.Call", ctx: "TypeInferContext") -> types.TupleType:
     x_ty = ctx.type_of(call.args[0])
-    if not x_ty.shape:
-        ctx.error(call, "x must be at least rank-1")
     rank = len(x_ty.shape)
     axis = call.target.axis
     if axis < 0:

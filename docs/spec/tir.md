@@ -247,6 +247,7 @@ resolved and an `Evaluate(FunctionRef)` is rejected):
   callee is valid only as a `Launch` callee. `args` follow
   [core-ir §2.1](./core-ir.md#21-call), and `ref.arguments(args)` MUST strictly
   equal, in count and canonical type, the parameters the call supplies.
+  An Op invocation in an `Evaluate` MUST infer a `TupleType.Void` result.
   When `callable` is an instruction Op, type inference visits a temporary
   Call with that Op and the operands. Its declared execution mesh MUST match
   the enclosing mesh and its operands MUST be reachable from that scope.
