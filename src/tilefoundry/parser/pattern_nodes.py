@@ -4579,6 +4579,19 @@ def read_before_bound(statements):
     return frozenset(live)
 
 
+def stored_names(node):
+    """Each name stored under node, mapped to the rank of its first store.
+
+    Carry slots follow this order, not the order in which a `with` exports.
+    """
+    stores = sorted(
+        (child.lineno, child.col_offset, child.id)
+        for child in ast.walk(node)
+        if isinstance(child, ast.Name) and isinstance(child.ctx, ast.Store)
+    )
+    return {name: rank for rank, name in enumerate(dict.fromkeys(name for *_, name in stores))}
+
+
 def live_out(statements, after: frozenset[str] = frozenset()) -> dict[ast.With, frozenset[str]]:
     """Each with's conservative live-out: names read by following statements."""
     found: dict[ast.With, frozenset[str]] = {}
@@ -4638,7 +4651,11 @@ def scoped_region(mesh, body, params=(), args=()):
 
 
 def region_captures(node, context, excluded=frozenset()):
-    """Capture outer expression bindings for one region boundary."""
+    """Capture outer expression bindings for one region boundary.
+
+    A loop also captures each name a nested loop assigns. The nested loop may
+    carry it, and then reads its value on entry through this boundary.
+    """
 
     def free_names(statements, outer_bound=frozenset()):
         local = directly_bound_names(statements) - read_before_bound(statements)
@@ -4691,6 +4708,15 @@ def region_captures(node, context, excluded=frozenset()):
         return found
 
     free = free_names(node.body, excluded)
+    if isinstance(node, ast.For):
+        nested = [
+            statement
+            for loop in ast.walk(node)
+            if isinstance(loop, ast.For) and loop is not node
+            for statement in ast.walk(loop)
+            if isinstance(statement, ast.stmt)
+        ]
+        free |= directly_bound_names(nested) - excluded
     params = []
     args = []
     for name in sorted(free):
@@ -4971,114 +4997,6 @@ class LaunchPattern(ElementPattern):
     RULES: ClassVar[tuple[AstRule[Any], ...]] = ()
 
 
-def carry_statement_names(node: object, context: MatchContext) -> tuple[str, ...]:
-    """Names a statement binds that the loop carries rather than the loop itself.
-
-    An assignment states its own, annotated or not; a `with` states what its
-    body assigns, because a region delimits who runs the work and not who owns
-    the value. Every other statement binds nothing the loop carries.
-    """
-    if isinstance(node, ast.AnnAssign):
-        return carry_target_names(node, context)
-    if not isinstance(node, ast.With):
-        return ()
-    found: list[str] = []
-    for child in ast.walk(node):
-        if isinstance(child, (ast.Assign, ast.AnnAssign)):
-            found.extend(name for name in carry_target_names(child, context) if name not in found)
-    return tuple(found)
-
-
-def carry_target_names(node: object, context: MatchContext) -> tuple[str, ...]:
-    assert isinstance(node, (ast.Assign, ast.AnnAssign))
-    target = node.targets[0] if isinstance(node, ast.Assign) else node.target
-    targets = target.elts if isinstance(target, ast.Tuple) else (target,)
-    return tuple(item.id for item in targets if isinstance(item, ast.Name))
-
-
-class LoopCarryStatementPattern(ElementPattern):
-    element_name = "loop_carry_statement"
-    syntax = LazyPattern(
-        lambda: ChoicePattern(
-            BranchPattern(
-                "loop_carry_statement",
-                AstNodePattern(
-                    ast.Assign,
-                    FieldPattern(
-                        "targets",
-                        SequencePattern(AstNodePattern(ast.expr)),
-                    ),
-                    CapturePattern("names", carry_target_names),
-                ),
-                pattern_id="loop.carry_statement",
-            ),
-            BranchPattern(
-                "loop_carry_statement",
-                AstNodePattern(
-                    ast.For,
-                    CapturePattern("names", lambda node, context: ()),
-                    FieldPattern(
-                        "body",
-                        ChildPattern(
-                            "nested",
-                            LoopCarryPattern(),
-                            "loop_carry",
-                            transform=body_as_ast_module,
-                        ),
-                    ),
-                ),
-                pattern_id="loop.carry_statement",
-            ),
-            BranchPattern(
-                "loop_carry_statement",
-                AstNodePattern(
-                    ast.stmt,
-                    CapturePattern("names", carry_statement_names),
-                ),
-                pattern_id="loop.carry_statement",
-            ),
-        )
-    )
-
-    def construct(self, match, children, context):
-        return (*match.captures["names"], *children.get("nested", ()))
-
-    RULES: ClassVar[tuple[AstRule[Any], ...]] = ()
-
-
-class LoopCarryPattern(ElementPattern):
-    element_name = "loop_carry"
-    syntax = LazyPattern(
-        lambda: BranchPattern(
-            "loop_carry",
-            AstNodePattern(
-                ast.Module,
-                FieldPattern(
-                    "body",
-                    RepeatPattern(
-                        ChildPattern(
-                            "statement_{index}",
-                            LoopCarryStatementPattern(),
-                            "loop_carry_statement",
-                        )
-                    ),
-                ),
-            ),
-            pattern_id="loop.carry",
-        )
-    )
-
-    def construct(self, match, children, context):
-        names: list[str] = []
-        for statement_names in children.values():
-            for name in statement_names:
-                if name not in names:
-                    names.append(name)
-        return tuple(names)
-
-    RULES: ClassVar[tuple[AstRule[Any], ...]] = ()
-
-
 def tile_iterator_callee():
     return AstNodePattern(
         ast.Attribute,
@@ -5229,15 +5147,7 @@ def enter_loop_header(
     else:
         fields = ("start", "extent", "step")
         defaults = {}
-    children = [
-        AstChild(
-            "carry",
-            LoopCarryPattern(),
-            body_as_ast_module(node.body),
-            "loop_carry",
-        )
-    ]
-    children.extend(
+    children = tuple(
         AstChild(
             field_name,
             bound_loop_pattern(argument, context),
@@ -5258,7 +5168,7 @@ def enter_loop_header(
             "fields": fields,
             "defaults": defaults,
         },
-        children=tuple(children),
+        children=children,
     )
 
 
@@ -5270,15 +5180,6 @@ class LoopHeaderPattern(ElementPattern):
                 ast.For,
                 FieldPattern("target", AstNodePattern(ast.Name)),
                 FieldPattern("iter", LoopIteratorPattern()),
-                FieldPattern(
-                    "body",
-                    ChildPattern(
-                        "carry",
-                        LoopCarryPattern(),
-                        "loop_carry",
-                        transform=body_as_ast_module,
-                    ),
-                ),
             ),
             enter_loop_header,
         )
@@ -5321,7 +5222,7 @@ class LoopHeaderPattern(ElementPattern):
                 name=match.captures["target"],
             )
             values = dict(match.captures["defaults"])
-            values.update({name: value for name, value in children.items() if name != "carry"})
+            values.update(children)
             bounds = [values[name] for name in ("start", "extent", "step")]
             bounds = [constant(v) if isinstance(v, (bool, int, float)) else v for v in bounds]
             bounds = [
@@ -5341,7 +5242,7 @@ class LoopHeaderPattern(ElementPattern):
         if context.function is None or context.function.dialect != "hir":
             raise ParseError.from_node(match.node, context, "HIR loop header in a non-HIR context")
         values = dict(match.captures["defaults"])
-        values.update((name, value) for name, value in children.items() if name != "carry")
+        values.update(children)
         try:
             start = runtime.normalize_dim(values["start"])
             extent = runtime.normalize_dim(values["extent"])
@@ -5357,17 +5258,8 @@ class LoopHeaderPattern(ElementPattern):
             ),
             name=match.captures["target"],
         )
-        carry_names = tuple(
-            name
-            for name in children["carry"]
-            if isinstance(context.lexical_scope.lookup(name), runtime.Expr)
-        )
-        carry_inits = tuple(context.lexical_scope.lookup(name) for name in carry_names)
-        phi_vars = tuple(
-            runtime.Var(type=value.type, name=name) for name, value in zip(carry_names, carry_inits)
-        )
         params, args = region_captures(
-            match.node, context, frozenset((match.captures["target"], *carry_names))
+            match.node, context, frozenset((match.captures["target"],))
         )
         bindings = region_capture_bindings(params, context)
         context.lexical_scope.push_frame()
@@ -5387,8 +5279,7 @@ class LoopHeaderPattern(ElementPattern):
                 loops=(*inference.loops, (induction_var, start, extent, step)),
             ),
         )
-        for name, phi in zip(carry_names, phi_vars):
-            context.lexical_scope.define(name, phi)
+        context.lexical_scope.push_frame()
         return LoopFrame(
             kind=match.captures["kind"],
             target=match.captures["target"],
@@ -5396,10 +5287,8 @@ class LoopHeaderPattern(ElementPattern):
             start=start,
             extent=extent,
             step=step,
-            carry_names=carry_names,
-            phi_vars=phi_vars,
-            params=(*phi_vars, *params),
-            args=(*carry_inits, *args),
+            params=params,
+            args=args,
         )
 
     BIND_RULES = (TileIteratorQualificationRule(),)
@@ -5505,28 +5394,37 @@ class ForPattern(ElementPattern):
             if bounds is not None:
                 induction_var.attach_metadata(expr.RangeMetadata(*bounds))
             return runtime.For(induction_var, start, stop, step, body)
-        yield_values = tuple(context.lexical_scope.lookup(name) for name in frame.carry_names)
+        bound = context.lexical_scope.pop_frame()
         context.lexical_scope.pop_frame()
-        if frame.carry_names:
-            result_type = (
-                frame.phi_vars[0].type
-                if len(frame.phi_vars) == 1
-                else runtime.TupleType(fields=tuple(phi.type for phi in frame.phi_vars))
-            )
-        else:
+        captured = {param.name: (param, arg) for param, arg in zip(frame.params, frame.args)}
+        carried = {}
+        order = stored_names(match.node)
+        for name in sorted(bound, key=lambda name: order.get(name, len(order))):
+            value = context.lexical_scope.lookup(name)
+            if isinstance(value, runtime.Expr):
+                carried[name] = captured.pop(name, None) or (
+                    runtime.Var(type=value.type, name=name),
+                    value,
+                )
+        slots = (*carried.values(), *captured.values())
+        params, args = zip(*slots) if slots else ((), ())
+        fields = tuple(arg.type for _, arg in carried.values())
+        if not fields:
             result_type = body.type
+        else:
+            result_type = fields[0] if len(fields) == 1 else runtime.TupleType(fields=fields)
         grid = runtime.LoopRegion(
             type=result_type,
             induction_var=frame.induction_var,
-            params=frame.params,
-            args=frame.args,
+            params=params,
+            args=args,
             body=body,
-            yield_values=yield_values,
+            yield_values=tuple(bound[name] for name in carried),
             start=frame.start,
             extent=frame.extent,
             step=frame.step,
         )
-        bind_region_results(context, grid, frame.carry_names, match.node)
+        bind_region_results(context, grid, tuple(carried), match.node)
         return grid
 
     RULES: ClassVar[tuple[AstRule[Any], ...]] = ()
@@ -6306,8 +6204,6 @@ __all__ = [
     "IndexSlicePattern",
     "LayoutPattern",
     "LoopBodyPattern",
-    "LoopCarryPattern",
-    "LoopCarryStatementPattern",
     "LoopHeaderPattern",
     "MeshAxisPattern",
     "MeshContextPattern",

@@ -94,7 +94,7 @@ with `TupleGetItem` projections. Unchanged captures and new names used
 only inside the body remain local to the scope. Names read inside either a
 MeshRegion or LoopRegion but bound outside it are captured as `args`. The body uses a
 fresh `params` binding. LoopRegion places
-carry slots first. It excludes its own induction and carry names from captures.
+carry slots first. It excludes its own induction name from captures.
 Capture happens one region boundary at a time. Nested regions pass a
 value through each region boundary.
 
@@ -122,12 +122,13 @@ floor division, remainder, and operations between two windows MUST raise
 Non-window index arithmetic MUST reject `/` with a diagnostic. The diagnostic directs the
 author to integer division `//`. The operation does not return a float.
 
-A loop body holds `with Mesh(...)` statements. The loop carries the names that these
-statements bind. A `with` exports changed names visible on entry, including loop carry
-parameters, and new names read by following statements. Bindings produced by
-nested loops or mesh scopes follow the same rule. The parser reads a TIR loop
-bound that is not a literal as the dimension arithmetic that the loop was
-lowered from. A bound that names a mesh coordinate reads back as it was printed.
+A loop carries each name that its body binds and that also has a value outside the loop.
+This includes a name that a `with Mesh(...)` statement in the body binds. A `with`
+exports changed names visible on entry, including loop carry parameters, and new names
+read by following statements. Bindings produced by nested loops or mesh scopes follow
+the same rule. The parser reads a TIR loop bound that is not a literal as the dimension
+arithmetic that the loop was lowered from. A bound that names a mesh coordinate reads
+back as it was printed.
 In a prim_func, `+`, `-`, `*`, `//` and `%` between two integer scalars build
 the dimension ops through `simplify_dim`, as lowering writes scalar arithmetic.
 The scalars may carry any integer dtype, and the result is an `i64` dimension
@@ -328,11 +329,7 @@ loop-iterator         ::= 'tf' '.' 'tile' '(' (expression ',' expression | expre
                             ',' expression) ')'
                           | 'range' '(' (expression | expression ',' expression | expression ','
                             expression ',' expression) ')'
-loop-carry-statement  ::= expression '=' expression
-                          | 'for' name 'in' expression ':' loop-carry
-                          | statement
-loop-carry            ::= (loop-carry-statement (newline loop-carry-statement)*)?
-loop-header           ::= 'for' identifier 'in' loop-iterator ':' loop-carry
+loop-header           ::= 'for' identifier 'in' loop-iterator ':' block
 loop-body             ::= (statement (newline statement)*)?
 for                   ::= 'for' name 'in' expression ':' (block | loop-body)
 mesh-context          ::= ('Mesh' | primary '.' 'Mesh') '(' (expression | ('layout' | 'names') '='

@@ -810,8 +810,6 @@ class LoopFrame:
     start: object
     extent: object
     step: object
-    carry_names: tuple[str, ...]
-    phi_vars: tuple[object, ...]
     params: tuple[object, ...]
     args: tuple[object, ...]
 

@@ -377,9 +377,8 @@ multiply by `step`.
   call time against concrete argument shapes. The trip count is not
   statically recoverable from the node alone.
 
-**Carry-out semantics.** The parser populates the carry chain when an HIR
-grid-loop body contains an `ast.Assign` or `ast.AnnAssign` whose single
-`Name` target binds an outer-scope name:
+**Carry-out semantics.** The parser populates the carry chain when the scope of
+an HIR grid-loop body binds a name that also has a value outside the loop:
 
 - the carried name becomes a phi `Var` in `params`,
 - the pre-loop binding of that name becomes the matching entry in
