@@ -51,7 +51,7 @@ CASES: dict[int, str | None] = {
     28: "operands must be one atom's lane fragments",
     29: "operands must be one atom's lane fragments",
     30: "these two views share no run wide enough for cp.async",
-    31: "ops::copy_async_bulk: both projected views must put each coordinate at the same offset",
+    31: "ops::copy_async_bulk: both projected views must be one static block of memory in the same order",
     32: "remote: only global memory is accessible on a mesh axis of its owner",
     33: "remote: the layout states no distance between the parts on this mesh axis",
     34: "remote: one mesh axis must hold the whole of each selected mode",
