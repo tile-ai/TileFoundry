@@ -301,13 +301,21 @@ class TypeInferContext(valuation.Context):
     """Type inference bindings over the shared valuation environment."""
 
     memo: dict[int, tuple[Expr, Type]] = field(default_factory=dict, repr=False, compare=False)
+    repeat: tuple | None = None
+    order: tuple | None = None
+    instruction_bindings: dict | None = field(default=None, repr=False, compare=False)
+    bound_vars: set[int] | None = field(default=None, repr=False, compare=False)
+    owns_body: bool = False
+    ranges: bool = False
     instantiated_memo: dict[tuple, Type] = field(
         default_factory=dict, repr=False, compare=False
     )
 
     def type_of(self, expr: Expr) -> Type: ...
+    def remember(self, node: Expr, type_: Type) -> None: ...
+    def forget(self, node: Var) -> None: ...
     def local_type_of(self, expr: Expr) -> Type: ...
-    def error(self, node: Expr | Stmt, msg: str) -> NoReturn: ...
+    def error(self, node: Expr | Stmt, msg: str, *, cause: Exception | None = None) -> NoReturn: ...
 ```
 
 `TypeInferContext` extends `valuation.Context`, and `cost.Context` extends
@@ -364,6 +372,14 @@ inherited execution context ([core-ir §1](./core-ir.md#1-module)).
   - `memo` is the current scope's identity-pinned type table. The visitor
     reads it from the context. A Function starts with its parameter types.
     A region seeds a replaced context with its entry bindings.
+  - `infer_issue` sets `repeat` for `match_declaration` to use when projecting issue tiles.
+  - `infer_issue` sets `order` for `match_declaration` to use when ordering repeat axes.
+  - `infer_issue` provides `instruction_bindings` for `visit_leaf_Call` to record the declaration match.
+  - `visit_PrimFunction` seeds `bound_vars` with parameter identities, and the statement binder uses it to reject rebinding.
+  - `infer_type` sets `owns_body`, which the visitor reads before writing types.
+  - `infer_type` sets `ranges`, which the visitor reads before writing range metadata.
+  - When entering a called function for type inference, the visitor sets
+    both `owns_body` and `ranges` to `False` in the callee context.
   - `instantiated_memo` is the traversal-wide Function-call result table,
     keyed by callee identity, argument types, current mesh, and effective
     Module execution context. Crossing a Function
