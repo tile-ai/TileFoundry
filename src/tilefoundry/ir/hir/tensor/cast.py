@@ -9,7 +9,7 @@ from tilefoundry.ir import expr, pattern, types
 
 @expr.register_op(dialect='tf', category='tensor')
 class Cast(expr.Op):
-    x = expr.ParamDef(kind="input", pattern=pattern.is_ranked_tensor())
+    x = expr.ParamDef(kind="input", pattern=pattern.Tensor())
     dtype = expr.ParamDef(kind="attribute", annotation=expr.DType)
 
 

@@ -16,7 +16,9 @@ class InsertSlice(expr.Op):
     dst = expr.ParamDef(kind="input", pattern=pattern.is_ranked_tensor())
     update = expr.ParamDef(kind="input", pattern=pattern.is_ranked_tensor())
 
-    offsets = expr.ParamDef(kind="input", pattern=pattern.is_scalar_tensor())
+    offsets = expr.ParamDef(
+        kind="input", pattern=pattern.Or(pattern.is_scalar_tensor(), pattern.Star(pattern.is_scalar_tensor()))
+    )
 
 
 def offset_axes(call: "expr.Call", rank: int) -> tuple:

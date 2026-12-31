@@ -8,7 +8,6 @@ from .instruction import (
     RefusalError,
     admit_fields,
     call_params,
-    check_call,
     operand_relations,
     project,
 )

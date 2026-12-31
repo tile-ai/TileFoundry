@@ -20,7 +20,7 @@ class Reshard(expr.Op):
     scope_inputs = ()
     result_rule = "stated"
 
-    x = expr.ParamDef(kind="input", pattern=pattern.is_ranked_tensor())
+    x = expr.ParamDef(kind="input", pattern=pattern.Tensor())
     layout = expr.ParamDef(kind="attribute", annotation=types.LayoutBase, default=None)
     storage = expr.ParamDef(kind="attribute", default=None)
 

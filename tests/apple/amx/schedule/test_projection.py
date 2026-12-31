@@ -20,8 +20,10 @@ def test_indexed_matfp_refuses_missing_table() -> None:
         types.TensorType((4,), expr.DType.u8, types.Layout((4,), (1,)), rmem),
     )
 
-    with pytest.raises(typeinfer.RefusalError, match="MATFP: this mode requires 4 logical operands"):
-        typeinfer.check_call(op, operands, op.execution_mesh, ctx=None)
+    args = tuple(expr.Var(f"arg{index}", type=held) for index, held in enumerate(operands))
+    call = expr.Call(op, args, type=types.TupleType.Void)
+    with pytest.raises(expr.IRError, match="MATFP: this mode requires 4 logical operands"):
+        typeinfer.inference_type(call, typeinfer.TypeInferContext(mesh_scope=op.execution_mesh))
 
 
 def test_matmul_instruction_repeats():
@@ -44,7 +46,7 @@ def test_matmul_instruction_repeats():
         matches = hir.schedule.match_instruction(instruction, attrs, operands, ctx.mesh_scope, ctx=ctx)
         assert matches
         for match in matches:
-            _, projection = typeinfer.check_call(match.op, operands, ctx.mesh_scope, ctx=ctx)
+            projection = typeinfer.project(match.op, operands, ctx.mesh_scope, bindings=dict(match.path))
             assert projection.repeat == expected, (label, projection.repeat)
 
 

@@ -12,6 +12,7 @@ from tilefoundry.ir import core, dim, expr, types, utils
 from tilefoundry.ir.types import int_tuple
 
 from .context import TypeInferContext, TypeInferResults
+from .instruction import RefusalError, match_declaration
 from .layouts import require_layouts
 from .reachability import check_input_reachability
 from .registry import registry
@@ -209,12 +210,29 @@ class TypeInferVisitor(valuation.Visitor[types.Type]):
             except (KeyError, ValueError) as error:
                 ctx.error(call, str(error))
             return call_function(call, arg_types, ctx, callee_ctx)
-        try:
-            check_input_reachability(target, arg_types, ctx.mesh_scope, ctx)
-        except ValueError as error:
-            ctx.error(call, str(error))
         op_cls = type(target)
         fn = target_rule(op_cls, ctx) or registry.get(op_cls, None)
+        try:
+            bindings, issue = match_declaration(target, arg_types, ctx, has_rule=fn is not None)
+            if issue is None:
+                check_input_reachability(target, arg_types, ctx.mesh_scope, ctx)
+        except RefusalError as error:
+            ctx.error(call, str(error), cause=error)
+        except ValueError as error:
+            ctx.error(call, str(error))
+
+        if issue is not None:
+            if ctx.instruction_bindings is not None:
+                ctx.instruction_bindings.update(bindings)
+            if fn is None:
+                return types.TupleType.Void
+            if issue.tiles != arg_types:
+                args = tuple(
+                    arg if isinstance(arg, expr.Constant) else expr.Var(param.name, type=tile)
+                    for arg, param, tile in zip(call.args, issue.params, issue.tiles, strict=True)
+                )
+                call = replace(call, args=args)
+                ctx = replace(ctx, memo={id(arg): (arg, tile) for arg, tile in zip(args, issue.tiles, strict=True)})
         if fn is None:
             ctx.error(call, f"no typeinfer registered for {op_cls.__name__}")
         try:

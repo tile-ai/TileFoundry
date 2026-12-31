@@ -13,9 +13,7 @@ from tilefoundry.interfaces import access
 from tilefoundry.ir import expr, pattern, types, utils
 from tilefoundry.ir.types import int_tuple, layout_algebra
 
-from .context import TypeInferContext
 from .reachability import check_input_reachability
-from .registry import registry
 
 
 class RefusalError(ValueError):
@@ -479,49 +477,54 @@ def admit_fields(op, operands, mesh, matcher, *, target=None):
             raise pattern_refusal(matcher, op, param.name)
 
 
-def check_call(op, operands, mesh, *, ctx, repeat=None, order=None, projection=None):
-    """Check the Op's ParamDef declaration, then run its registered type rule.
+def match_declaration(op, whole, ctx, *, has_rule):
+    """Match the Op's input declaration, projecting instruction tiles where needed."""
+    schema = expr.schema_of(type(op))
+    if schema is None:
+        return {}, None
+    inputs = tuple(param for param in schema.signature if param.kind == "input")
+    instruction = schema.dialect == "T" and all(param.effect is not None for param in inputs)
+    params = (
+        inputs * len(whole)
+        if len(inputs) == 1 and expr.variadic_item_annotation(inputs[0]) is not None
+        else call_params(op, len(whole))
+    )
+    if not instruction:
+        matcher = pattern.Matcher(getattr(op, "bindings", {}))
+        for param, type_ in zip(params, whole, strict=True):
+            subject = type_.fields if isinstance(type_, types.TupleType) else type_
+            if param.pattern is not None and not matcher.match(param.pattern, subject):
+                raise pattern_refusal(matcher, op, param.name)
+        named = dict(zip((p.name for p in params), whole, strict=True))
+        for rule in pattern.between_rules(type(op)):
+            if not rule.holds(named):
+                raise RefusalError(rule.refused(named), path=matcher.bindings, op=op)
+        if matcher.solve() is not True:
+            raise pattern_refusal(matcher, op)
+        return {}, None
 
-    The declaration matches whole operand fields and projected tiles. The type
-    rule, when registered, sees the projected types and retains literal operands.
-    """
-    params = call_params(op, len(operands))
     if not access.relation_registry.has(type(op)):
         raise RefusalError(
             f"{type(op).__name__} states no access relations; register one with register_access_relation",
             op=op,
         )
-    type_rule = registry.get(type(op), None)
-    if (
-        type_rule is None
-        and not any(param.pattern is not None for param in params)
-        and not pattern.between_rules(type(op))
-    ):
+    if not has_rule and not any(param.pattern is not None for param in params) and not pattern.between_rules(type(op)):
         raise RefusalError(
             f"{type(op).__name__} has no input pattern, between relation, or type rule",
             op=op,
         )
-    whole = tuple(
-        ctx.type_of(value) if ctx is not None and id(value) in ctx.memo
-        else value.type if isinstance(value, expr.Expr)
-        else value
-        for value in operands
-    )
+    mesh = ctx.mesh_scope
     atom = getattr(op, "atom", None)
     matcher = pattern.Matcher(
         dict(getattr(atom, "bindings", {})),
         mesh=mesh,
         owners=ctx.target.storage_owners
-        if mesh is not None and ctx is not None and ctx.target is not None
+        if mesh is not None and ctx.target is not None
         else tilefoundry_target.StorageOwners(),
     )
-    admit_fields(op, whole, mesh, matcher, target=None if ctx is None else ctx.target)
+    admit_fields(op, whole, mesh, matcher, target=ctx.target)
     try:
-        tiles = (
-            projection
-            if projection is not None
-            else project(op, whole, mesh, bindings=matcher.bindings, repeat=repeat, order=order)
-        )
+        tiles = project(op, whole, mesh, bindings=matcher.bindings, repeat=ctx.repeat, order=ctx.order)
     except RefusalError:
         raise
     except ValueError as error:
@@ -589,21 +592,6 @@ def check_call(op, operands, mesh, *, ctx, repeat=None, order=None, projection=N
             raise RefusalError(rule.refused(named), path=matcher.bindings, op=op)
     if matcher.solve() is not True:
         raise pattern_refusal(matcher, op)
-    if type_rule is not None:
-        args = tuple(
-            value if isinstance(value, expr.Constant) else expr.Var(param.name, type=type_)
-            for value, param, type_ in zip(operands, params, tiles.tiles, strict=True)
-        )
-        call = expr.Call(op, args, type=types.TupleType.Void)
-        rule_ctx = replace(
-            ctx if ctx is not None else TypeInferContext(),
-            memo={id(arg): (arg, type_) for arg, type_ in zip(args, tiles.tiles, strict=True)},
-            mesh_scope=mesh,
-        )
-        try:
-            type_rule(call, rule_ctx)
-        except expr.IRError as error:
-            raise RefusalError(str(error), path=matcher.bindings, op=op) from error
     return dict(matcher.bindings), tiles
 
 
@@ -612,7 +600,7 @@ __all__ = [
     "RefusalError",
     "admit_fields",
     "call_params",
-    "check_call",
+    "match_declaration",
     "operand_relations",
     "project",
 ]

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Tuple
 
 import isl
@@ -176,6 +176,33 @@ def schedule_cost(call: expr.Call, ctx) -> cost.Cost:
     return cost.Cost({}, tuple(moved))
 
 
+def infer_issue(op, operand_types, mesh, *, ctx, repeat=None, order=None, operands=None):
+    """Infer an instruction from its whole operands and retain the matched bindings."""
+    params = typeinfer.call_params(op, len(operand_types))
+    if operands is None:
+        operands = (None,) * len(params)
+    args = tuple(
+        operand if isinstance(operand, expr.Constant) else expr.Var(param.name, type=type_)
+        for operand, param, type_ in zip(operands, params, operand_types, strict=True)
+    )
+    bindings = {}
+    inner = replace(
+        ctx if ctx is not None else typeinfer.TypeInferContext(),
+        memo={id(arg): (arg, type_) for arg, type_ in zip(args, operand_types, strict=True)},
+        mesh_scope=mesh,
+        repeat=repeat,
+        order=order,
+        instruction_bindings=bindings,
+    )
+    try:
+        typeinfer.inference_type(expr.Call(op, args, type=types.TupleType.Void), inner)
+    except expr.IRError as error:
+        if isinstance(error.__cause__, typeinfer.RefusalError):
+            raise error.__cause__
+        raise typeinfer.RefusalError(str(error), path=bindings, op=op) from error
+    return InstructionMatch(op, tuple(bindings.items()))
+
+
 def match_instruction(op_type, attributes, operand_types, mesh, *, ctx, repeat=None, order=None):
     """Enumerate atoms, admitting each concrete call through the shared checker."""
     op = op_type(**attributes)
@@ -184,13 +211,7 @@ def match_instruction(op_type, attributes, operand_types, mesh, *, ctx, repeat=N
         raise typeinfer.RefusalError(f"{op_type.__name__} schedule operands must be tensors", op=op)
     atom = getattr(op, "atom", None)
     if not isinstance(atom, type):
-        matcher = pattern.Matcher(dict(getattr(atom, "bindings", {})))
-        typeinfer.admit_fields(op, operand_types, mesh, matcher, target=None if ctx is None else ctx.target)
-        tiles = typeinfer.project(op, operand_types, mesh, bindings=matcher.bindings, repeat=repeat, order=order)
-        bindings, _ = typeinfer.check_call(
-            op, operand_types, mesh, ctx=ctx, repeat=repeat, order=order, projection=tiles
-        )
-        return (InstructionMatch(op, tuple(bindings.items())),)
+        return (infer_issue(op, operand_types, mesh, ctx=ctx, repeat=repeat, order=order),)
     atom_param = next(param for param in expr.schema_of(op_type).signature if param.name == "atom")
     if atom not in atom_param.pattern.declarations:
         raise typeinfer.RefusalError(
@@ -237,20 +258,9 @@ def match_instruction(op_type, attributes, operand_types, mesh, *, ctx, repeat=N
     for state in states:
         instance = op_type(**{**attributes, "atom": atom(**state)})
         try:
-            tiles = typeinfer.project(instance, operand_types, mesh, repeat=repeat, order=order)
-            bindings, _ = typeinfer.check_call(
-                instance,
-                operand_types,
-                mesh,
-                ctx=ctx,
-                repeat=repeat,
-                order=order,
-                projection=tiles,
-            )
+            accepted.append(infer_issue(instance, operand_types, mesh, ctx=ctx, repeat=repeat, order=order))
         except typeinfer.RefusalError as error:
             refusal = refusal or error
-        else:
-            accepted.append(InstructionMatch(instance, tuple(bindings.items())))
     if not accepted:
         raise refusal or typeinfer.RefusalError(
             f"{expr.get_registered_name(atom)} has no admitted tile parameters", op=op
@@ -261,7 +271,8 @@ def match_instruction(op_type, attributes, operand_types, mesh, *, ctx, repeat=N
 @typeinfer.register(ScheduleOp)
 def infer_schedule(call: expr.Call, ctx) -> types.TensorType:
     op = call.target.op
-    if not all(isinstance(ctx.type_of(arg), types.TensorType) for arg in call.args):
+    operand_types = tuple(ctx.type_of(arg) for arg in call.args)
+    if not all(isinstance(type_, types.TensorType) for type_ in operand_types):
         ctx.error(call, f"{type(op).__name__} schedule operands must be tensors")
     try:
         if isinstance(getattr(op, "atom", None), type):
@@ -273,35 +284,21 @@ def infer_schedule(call: expr.Call, ctx) -> types.TensorType:
             match_instruction(
                 type(op),
                 attributes,
-                tuple(ctx.type_of(arg) for arg in call.args),
+                operand_types,
                 ctx.mesh_scope,
                 ctx=ctx,
                 repeat=call.target.repeat,
                 order=call.target.order,
             )
         else:
-            typeinfer.admit_fields(
+            infer_issue(
                 op,
-                tuple(ctx.type_of(arg) for arg in call.args),
-                ctx.mesh_scope,
-                pattern.Matcher(dict(getattr(getattr(op, "atom", None), "bindings", {}))),
-                target=ctx.target,
-            )
-            tiles = typeinfer.project(
-                op,
-                tuple(ctx.type_of(arg) for arg in call.args),
-                ctx.mesh_scope,
-                repeat=call.target.repeat,
-                order=call.target.order,
-            )
-            typeinfer.check_call(
-                op,
-                tuple(ctx.type_of(arg) for arg in call.args),
+                operand_types,
                 ctx.mesh_scope,
                 ctx=ctx,
                 repeat=call.target.repeat,
                 order=call.target.order,
-                projection=tiles,
+                operands=call.args,
             )
     except typeinfer.RefusalError as error:
         ctx.error(call, str(error))
