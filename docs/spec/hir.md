@@ -1790,7 +1790,7 @@ def residual_dims(fn: Function, ctx: valuation.Context | None = None) -> tuple[s
     """Return every dimension still stated as a range.
 
     A dimension that only strides read is not in the result. No size depends on it, and a
-    Tensor states its strides at run time.
+    call passes the strides at run time.
 
     Args:
         fn: Function to inspect recursively.
