@@ -46,7 +46,7 @@ def test_matmul_instruction_repeats():
         matches = hir.schedule.match_instruction(instruction, attrs, operands, ctx.mesh_scope, ctx=ctx)
         assert matches
         for match in matches:
-            projection = typeinfer.project(match.op, operands, ctx.mesh_scope, bindings=dict(match.path))
+            projection = typeinfer.project(match.op, operands, ctx.mesh_scope)
             assert projection.repeat == expected, (label, projection.repeat)
 
 

@@ -103,17 +103,14 @@ def call_params(op, count):
     return tuple(p for p in params if not p.optional or id(p) in included)
 
 
-def project(op, operand_types, mesh, *, bindings=None, repeat=None, order=None, fragments=True):
+def project(op, operand_types, mesh, *, repeat=None, order=None, fragments=True):
     operand_types = tuple(operand_types)
     params = call_params(op, len(operand_types))
     writes = tuple(param for param in params if param.effect and param.effect & expr.MemoryEffect.WRITE)
-    if bindings is None:
-        bindings = {
-            **getattr(getattr(op, "atom", None), "bindings", {}),
-            **getattr(op, "bindings", {}),
-        }
-    else:
-        bindings = dict(bindings)
+    bindings = {
+        **getattr(getattr(op, "atom", None), "bindings", {}),
+        **getattr(op, "bindings", {}),
+    }
     patterns = tuple(operand_pattern(param, op, bindings, mesh) for param in params)
     whole = {param.name: type_ for param, type_ in zip(params, operand_types, strict=True)}
     if (
@@ -514,7 +511,7 @@ def on_execution_mesh(type_, required):
     return replace(type_, layout=types.ShardLayout(address, source.attrs[dropped:], mesh))
 
 
-def match_declaration(op, whole, ctx, *, has_rule):
+def match_declaration(op, operand_types, ctx, *, has_rule):
     """Match input declarations using the operand types of a single Call."""
     schema = expr.schema_of(type(op))
     if schema is None:
@@ -522,19 +519,19 @@ def match_declaration(op, whole, ctx, *, has_rule):
     inputs = tuple(param for param in schema.signature if param.kind == "input")
     instruction = schema.dialect == "T" and all(param.effect is not None for param in inputs)
     params = (
-        inputs * len(whole)
+        inputs * len(operand_types)
         if len(inputs) == 1 and expr.variadic_item_annotation(inputs[0]) is not None
-        else call_params(op, len(whole))
+        else call_params(op, len(operand_types))
     )
     if not instruction:
         matcher = pattern.Matcher(getattr(op, "bindings", {}))
-        for param, type_ in zip(params, whole, strict=True):
+        for param, type_ in zip(params, operand_types, strict=True):
             subject = type_.fields if isinstance(type_, types.TupleType) else type_
             if param.pattern is not None and not matcher.match(param.pattern, subject):
                 if isinstance(matcher.refusal.pattern, pattern.Ranked):
                     raise ValueError(f"{param.name} must be at least rank-1")
                 raise pattern_refusal(matcher, op, param.name)
-        named = dict(zip((p.name for p in params), whole, strict=True))
+        named = dict(zip((p.name for p in params), operand_types, strict=True))
         for rule in pattern.between_rules(type(op)):
             if not rule.holds(named):
                 raise RefusalError(rule.refused(named), path=matcher.bindings, op=op)
@@ -561,20 +558,20 @@ def match_declaration(op, whole, ctx, *, has_rule):
         if mesh is not None and ctx.target is not None
         else tilefoundry_target.StorageOwners(),
     )
-    admit_fields(op, whole, mesh, matcher, target=ctx.target)
+    admit_fields(op, operand_types, mesh, matcher, target=ctx.target)
     patterns = tuple(operand_pattern(param, op, matcher.bindings, mesh) for param in params)
     try:
-        check_input_reachability(op, whole, mesh, ctx)
+        check_input_reachability(op, operand_types, mesh, ctx)
     except ValueError as error:
         raise RefusalError(str(error), path=matcher.bindings, op=op) from error
     declaration = getattr(op, "atom", op)
     required_execution_mesh = getattr(
         declaration, "required_execution_mesh", getattr(declaration, "execution_mesh", None)
     )
-    held = whole
+    held = operand_types
     if isinstance(required_execution_mesh, types.Mesh):
         try:
-            held = tuple(on_execution_mesh(type_, required_execution_mesh) for type_ in whole)
+            held = tuple(on_execution_mesh(type_, required_execution_mesh) for type_ in operand_types)
         except ValueError as error:
             raise RefusalError(str(error), path=matcher.bindings, op=op) from error
     needs_execution_mesh = any(
