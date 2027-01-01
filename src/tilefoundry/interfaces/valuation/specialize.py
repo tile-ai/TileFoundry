@@ -249,6 +249,10 @@ def instantiate(
     signature of *function*; a name that nothing reachable declares is refused.
     The authored Module and Function are untouched.
     """
+    if isinstance(function, core.PrimFunction):
+        raise SpecializationError(
+            f"{function.name!r} is a prim_func: it reads its dimensions at run time and takes no --dim"
+        )
     supplied = {} if dims is None else dict(dims)
     declared = {}
     collector = DimVarCollector(declared, supplied)

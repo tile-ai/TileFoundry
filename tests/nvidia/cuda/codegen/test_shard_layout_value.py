@@ -55,7 +55,7 @@ def test_scope_and_shard_value_refuse_a_mesh_without_a_slice_box() -> None:
     )
     ctx = cuda_codegen.CudaEmitter(cuda.Target("nvidia.h200_sxm")).context()
     with pytest.raises(NotImplementedError, match="states an identity box"):
-        stmts.mesh_type(mesh)
+        stmts.mesh_value(mesh, ctx)
     with pytest.raises(NotImplementedError, match="states an identity box"):
         memory.render_shard_layout_value(shard, expr.StorageKind.SMEM, ctx)
     with pytest.raises(NotImplementedError, match="states an identity box"):

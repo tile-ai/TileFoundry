@@ -260,7 +260,6 @@ CUTE_HOST_DEVICE constexpr reduce_dispatch_info reduce_dispatch() {
     bool thread_axis[m_rank] = {};
     auto const m_shape = cute::flatten(cute::shape(m_layout_t{}));
     [&]<size_t... Is>(std::index_sequence<Is...>) {
-        ((m_ext[Is] = int(cute::get<Is>(m_shape))), ...);
         ((reduced[Is] =
               is_reducible_attr_v<
                   cute::remove_cvref_t<decltype(cute::get<Is>(src_attrs{}))>> &&
@@ -271,6 +270,23 @@ CUTE_HOST_DEVICE constexpr reduce_dispatch_info reduce_dispatch() {
         ((thread_axis[Is] = mesh_t::template mesh_axis_topology<int(Is)>() ==
                             TopologyLevel::thread),
          ...);
+        /// An axis that no thread runs and no value is reduced over can have a
+        /// run-time extent. Nothing below reads it.
+        (
+            [&] {
+                if constexpr (is_reducible_attr_v<cute::remove_cvref_t<
+                                  decltype(cute::get<Is>(src_attrs{}))>> ||
+                              mesh_t::template mesh_axis_topology<int(Is)>() ==
+                                  TopologyLevel::thread) {
+                    static_assert(
+                        cute::is_static<cute::remove_cvref_t<
+                            decltype(cute::get<Is>(m_shape))>>::value,
+                        "ops::reduce: a thread or reduced mesh axis needs a "
+                        "compile-time extent");
+                    m_ext[Is] = int(cute::get<Is>(m_shape));
+                }
+            }(),
+            ...);
     }(std::make_index_sequence<m_rank>{});
 
     /// How each mesh axis divides into lanes and warps. A mesh axis of the

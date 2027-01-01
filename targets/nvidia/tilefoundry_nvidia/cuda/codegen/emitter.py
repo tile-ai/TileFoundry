@@ -71,8 +71,9 @@ class CudaEmitter(codegen.CppEmitter):
         name = f"{ctx.name_for(node.binding)}_mesh"
         ctx.emit(f"// mesh scope: {stmts.program_topologies(node.mesh)[0].name}")
         with ctx.cpp_scope():
-            ctx.emit(f"using {name}_t = {stmts.mesh_type(node.mesh)};")
-            ctx.emit(f"constexpr {name}_t {name}{{}};")
+            qualifier = "constexpr " if stmts.is_static_mesh(node.mesh) else ""
+            ctx.emit(f"{qualifier}auto {name} = {stmts.mesh_value(node.mesh, ctx)};")
+            ctx.emit(f"using {name}_t = cute::remove_cvref_t<decltype({name})>;")
             ctx.mesh_scopes.append(node)
             try:
                 if isinstance(node.mesh.layout, types.ComposedLayout):

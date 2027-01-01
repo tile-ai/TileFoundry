@@ -26,7 +26,7 @@ class ShapeOf(expr.DimensionOperators, expr.Expr):
 
     type: types.TensorType = field(
         default_factory=lambda: types.TensorType.from_scalar(
-            expr.DType.i32, storage=expr.StorageKind.RMEM
+            expr.DType.i64, storage=expr.StorageKind.RMEM
         ),
         kw_only=True,
     )

@@ -104,52 +104,22 @@ template <class SL, int Axis> CUTE_HOST_DEVICE constexpr int shard_mesh_axis() {
     return shard_mesh_axis_over<SL, Axis>(seq{});
 }
 
-/// What tensor axis ``Axis`` is divided by: every mesh axis cutting it.
-///
-/// Several may. Two mesh axes of one topology cut a tensor axis into a grid,
-/// and so do two topologies, one taking a block of what the other left. Each
-/// division is of what the previous one left, so their extents multiply.
-template <class SL, int Axis, size_t... Is>
-CUTE_HOST_DEVICE constexpr int shard_divisor_over(std::index_sequence<Is...>) {
-    using attrs_t = typename SL::attrs;
-    int divisor = 1;
-    ((attr_axis<cute::remove_cvref_t<decltype(cute::get<Is>(attrs_t{}))>>::
-                  value == Axis
-          ? void(divisor *=
-                 int(cute::size(cute::get<Is>(shard_mesh_flat_t<SL>{}))))
-          : void()),
-     ...);
-    return divisor;
-}
-
-template <class SL, int Axis> CUTE_HOST_DEVICE constexpr int shard_divisor() {
-    return shard_divisor_over<SL, Axis>(
-        std::make_index_sequence<
-            cute::tuple_size<shard_mesh_flat_t<SL>>::value>{});
-}
-
-/// How much of tensor axis ``Axis`` one step of mesh axis ``Ax`` steps over.
-///
-/// The mesh axes cutting one tensor axis are ordered outermost first, so a step
-/// of one of them clears everything the mesh axes inside it hold.
-template <class SL, size_t Ax, int Axis, size_t... Is>
-CUTE_HOST_DEVICE constexpr int shard_inner_over(std::index_sequence<Is...>) {
-    using attrs_t = typename SL::attrs;
-    int inner = 1;
-    ((Is > Ax && attr_axis<cute::remove_cvref_t<decltype(cute::get<Is>(
-                         attrs_t{}))>>::value == Axis
-          ? void(inner *=
-                 int(cute::size(cute::get<Is>(shard_mesh_flat_t<SL>{}))))
-          : void()),
-     ...);
-    return inner;
-}
-
-template <class SL, size_t Ax, int Axis>
-CUTE_HOST_DEVICE constexpr int shard_inner() {
-    return shard_inner_over<SL, Ax, Axis>(
-        std::make_index_sequence<
-            cute::tuple_size<shard_mesh_flat_t<SL>>::value>{});
+/// The product of the mesh axes past ``After`` that cut tensor axis ``Axis``,
+/// read off the mesh's value: a compile-time number when each of them is one.
+template <int Axis, int After, class SL>
+CUTE_HOST_DEVICE constexpr auto shard_cut(SL const &sl) {
+    auto const mesh = cute::flatten(cute::shape(sl.mesh_value.layout));
+    return [&]<size_t... Is>(std::index_sequence<Is...>) {
+        return (cute::Int<1>{} * ... * [&] {
+            using attr_t = cute::remove_cvref_t<decltype(cute::get<Is>(
+                typename SL::attrs{}))>;
+            if constexpr (int(Is) > After && attr_axis<attr_t>::value == Axis)
+                return cute::size(cute::get<Is>(mesh));
+            else
+                return cute::Int<1>{};
+        }());
+    }(std::make_index_sequence<
+               cute::tuple_size<shard_mesh_flat_t<SL>>::value>{});
 }
 
 /// The part of a layout that carries strides.
@@ -172,12 +142,8 @@ affine_portion(cute::ComposedLayout<A, O, B> const &layout) {
 /// Local extent of tensor axis I.
 template <size_t I, class L, class A, class M>
 CUTE_HOST_DEVICE constexpr auto local_extent(ShardLayout<L, A, M> const &sl) {
-    auto const ext = cute::get<I>(cute::shape(sl.layout_value));
-    constexpr int divisor = shard_divisor<ShardLayout<L, A, M>, int(I)>();
-    if constexpr (divisor == 1)
-        return ext;
-    else
-        return ext / cute::Int<divisor>{};
+    return cute::get<I>(cute::shape(sl.layout_value)) /
+           shard_cut<int(I), -1>(sl);
 }
 
 }
@@ -190,9 +156,8 @@ CUTE_HOST_DEVICE constexpr auto stride(ShardLayout<L, A, M> const &sl) {
     using attr_t = cute::remove_cvref_t<decltype(cute::get<Ax>(A{}))>;
     constexpr int k = detail::attr_axis<attr_t>::value;
     if constexpr (k >= 0) {
-        constexpr int inner =
-            detail::shard_inner<ShardLayout<L, A, M>, Ax, k>();
-        return detail::local_extent<size_t(k)>(sl) * cute::Int<inner>{} *
+        return detail::local_extent<size_t(k)>(sl) *
+               detail::shard_cut<k, int(Ax)>(sl) *
                cute::stride<k>(detail::affine_portion(sl.layout_value));
     } else {
         static_assert(detail::attr_leaves_tensor_whole<attr_t>(),

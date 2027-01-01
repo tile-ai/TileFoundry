@@ -797,3 +797,35 @@ template <class D = void> __global__ void k(float *p, float *q) {
 void use() { (void)&k<>; }
 }
 #endif
+
+#if CASE == 35 || CASE == ALL
+namespace case_35 {
+/// A barrier counts its mesh's threads, and a run-time extent has no count.
+template <class D = void> __device__ void k(int n) {
+    auto mesh =
+        make_mesh<TopologyLevel::thread>(cute::make_shape(dep_t<int, D>(n)));
+    ops::sync(mesh);
+}
+__global__ void g(int n) { k<>(n); }
+}
+#endif
+
+#if CASE == 36 || CASE == ALL
+namespace case_36 {
+/// A reduction over a mesh axis whose extent is only known at run time.
+template <class D = void> __device__ void k(float *p, float *q, int n) {
+    auto mesh =
+        make_mesh<TopologyLevel::thread>(cute::make_shape(dep_t<int, D>(n)));
+    auto layout = cute::make_layout(cute::make_shape(cute::Int<32>{}));
+    auto in = make_shard_tensor(
+        cute::make_tensor(cute::make_gmem_ptr(p), layout), layout,
+        make_shard_layout(layout, mesh, cute::make_tuple(shard::S<0>{})));
+    auto one = cute::make_layout(cute::make_shape(cute::Int<1>{}));
+    auto out = make_shard_tensor(
+        cute::make_tensor(cute::make_gmem_ptr(q), one), one,
+        make_shard_layout(one, mesh, cute::make_tuple(shard::B{})));
+    ops::reduce<primitive::add_op, cute::tuple<cute::Int<0>>>(in, out);
+}
+__global__ void g(float *p, float *q, int n) { k<>(p, q, n); }
+}
+#endif

@@ -148,8 +148,9 @@ template <class T> CUTE_HOST_DEVICE constexpr int lane_axis_extent() {
     using mesh_t = typename cute::remove_cvref_t<T>::shard_layout_type::mesh;
     using axes_t = cute::remove_cvref_t<decltype(cute::flatten(
         detail::plain_layout(typename mesh_t::layout_type{})))>;
-    return int(cute::get<decltype(cute::rank(axes_t{}))::value - 1>(
-        cute::shape(axes_t{})));
+    return int(decltype(cute::size(
+        cute::get<decltype(cute::rank(axes_t{}))::value - 1>(
+            cute::shape(axes_t{}))))::value);
 }
 
 /// The contraction lives inside a warp: one butterfly finishes it.

@@ -52,6 +52,9 @@ template <class TMesh> CUTE_HOST_DEVICE constexpr int units() {
     static_assert(TMesh::topology_count == 1,
                   "ops::sync: a barrier is over one topology's "
                   "units, and this mesh names several");
+    static_assert(cute::is_static<typename TMesh::layout_type>::value,
+                  "ops::sync: a barrier's mesh must state compile-time "
+                  "extents");
     return int(cute::size(typename TMesh::layout_type{}));
 }
 
