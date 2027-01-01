@@ -25,6 +25,6 @@ from .isl_utils import (
 )
 from .lazy import F, LazyModule, torch
 from .markdown import Heading, anchor, headings
-from .python_source import PythonExpr, dataclass_to_python, merge_imports
+from .python_source import PythonExpr, dataclass_to_python, merge_imports, string_literal
 from .spec_ref import spec_ref_render
 from .units import format_bytes

@@ -87,7 +87,7 @@ class DimNames:
 
     def declarations(self) -> list[str]:
         return [
-            f'{name} = DimVar("{var.name}", {var.lo}, {var.hi})'
+            f"{name} = DimVar({utils.string_literal(var.name)}, {var.lo}, {var.hi})"
             for name, var in self.variables.items()
         ]
 

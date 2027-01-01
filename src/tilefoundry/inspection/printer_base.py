@@ -690,7 +690,7 @@ class PythonPrinter(core.PrinterBase, expr.Functor[str], types.TypeFunctor[str])
         return f"Tuple[{', '.join(self.visit(field, ctx) for field in value.fields)}]"
 
     def visit_ObjectType(self, value: types.ObjectType, ctx=None) -> str:
-        return f"Object[{json.dumps(value.kind)}]"
+        return f"Object[{utils.string_literal(value.kind)}]"
 
     def visit_PointerType(self, value: types.PointerType, ctx=None) -> str:
         return f"PointerType(DType.{value.dtype.name}, StorageKind.{value.storage.name})"
@@ -719,7 +719,7 @@ class PythonPrinter(core.PrinterBase, expr.Functor[str], types.TypeFunctor[str])
             shape = self.shape_tuple(layout.shape, ctx)
             if layout.strides != types.compact_row_major(layout.shape):
                 shape = f"({shape}, {self.shape_tuple(layout.strides, ctx)})"
-            names = ", ".join(json.dumps(name) for name in value.names)
+            names = ", ".join(map(utils.string_literal, value.names))
             names = f"({names}{',' if len(value.names) == 1 else ''})"
             return f"Mesh({selection}, layout={shape}, names={names})"
         return self.mesh_text(value, ctx, header=True)
@@ -731,9 +731,9 @@ class PythonPrinter(core.PrinterBase, expr.Functor[str], types.TypeFunctor[str])
         and strides are ``(shape, strides)``. Elsewhere Python calls ``Mesh`` with the values.
         """
         topologies = ", ".join(
-            json.dumps(topology.name)
+            utils.string_literal(topology.name)
             if header and ctx is not None and topology in ctx.topologies
-            else f'Topology("{topology.name}", {self.dim_entry(topology.size, ctx)})'
+            else f"Topology({utils.string_literal(topology.name)}, {self.dim_entry(topology.size, ctx)})"
             for topology in value.topologies
         )
         topologies = f"({topologies}{',' if len(value.topologies) == 1 else ''})"
@@ -756,7 +756,7 @@ class PythonPrinter(core.PrinterBase, expr.Functor[str], types.TypeFunctor[str])
             rendered = self.layout_surface(written, ctx) if header else self.visit(written, ctx)
         result = f"Mesh({topologies}, layout={rendered}"
         if value.names:
-            names = ", ".join(json.dumps(name) for name in value.names)
+            names = ", ".join(map(utils.string_literal, value.names))
             result += f", names=({names}{',' if len(value.names) == 1 else ''})"
         return result + ")"
 
@@ -866,7 +866,7 @@ class PythonPrinter(core.PrinterBase, expr.Functor[str], types.TypeFunctor[str])
         return f"{name}({value.axis})"
 
     def visit_Partial(self, value: types.Partial, ctx=None) -> str:
-        return f'P("{value.reduction}")'
+        return f"P({utils.string_literal(value.reduction)})"
 
     def print(self, value, ctx=None, indent: str = "") -> str:
         """*value* as canonical Python source: the one entry callers print through.
@@ -913,7 +913,7 @@ class PythonPrinter(core.PrinterBase, expr.Functor[str], types.TypeFunctor[str])
             if math.isnan(value):
                 return ctx.use(utils.PythonExpr(("import math",), "math.nan")) if ctx is not None else "math.nan"
         if isinstance(value, str):
-            return json.dumps(value)
+            return utils.string_literal(value)
         if value is None or isinstance(value, (int, float, bool)):
             return repr(value)
         printed = self.visit(value, ctx)
@@ -921,7 +921,7 @@ class PythonPrinter(core.PrinterBase, expr.Functor[str], types.TypeFunctor[str])
 
     def render_pattern(self, declared: pattern.Pattern, ctx=None) -> str:
         if isinstance(declared, pattern.Range):
-            return f'pattern.Range("{declared.dim_var}", {declared.lo}, {declared.hi})'
+            return f"pattern.Range({utils.string_literal(declared.dim_var)}, {declared.lo}, {declared.hi})"
         return repr(declared)
 
 

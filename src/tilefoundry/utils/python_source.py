@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass, fields, is_dataclass
 
-__all__ = ["PythonExpr", "dataclass_to_python", "merge_imports"]
+__all__ = ["PythonExpr", "dataclass_to_python", "merge_imports", "string_literal"]
 
 
 @dataclass(frozen=True)
@@ -34,12 +33,21 @@ def merge_imports(*imports: tuple[str, ...]) -> tuple[str, ...]:
     return tuple(sorted([*merged, *other]))
 
 
+def string_literal(text: str) -> str:
+    """*text* as a double-quoted Python literal of ASCII characters that reads back as *text*.
+
+    ``json.dumps`` writes a character outside the basic plane as two escaped surrogates,
+    which Python reads as two characters.
+    """
+    return '"' + text.encode("unicode_escape").decode("ascii").replace('"', '\\"') + '"'
+
+
 def value_to_python(value: object) -> PythonExpr:
     to_python = getattr(value, "to_python", None)
     if callable(to_python):
         return to_python()
     if isinstance(value, str):
-        return PythonExpr((), json.dumps(value))
+        return PythonExpr((), string_literal(value))
     if value is None or isinstance(value, (bool, int, float)):
         return PythonExpr((), repr(value))
     if isinstance(value, tuple):
