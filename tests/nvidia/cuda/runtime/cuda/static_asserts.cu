@@ -257,7 +257,8 @@ __global__ void k_same_order(float *p, float *q) {
 }
 
 /// The one-block check takes layouts of any rank and nesting without a template
-/// error. CuTe answers it for plain and swizzled layouts.
+/// error. CuTe answers it for plain and swizzled layouts. Under one swizzle the
+/// entry also checks that the swizzle keeps the block.
 template <class L>
 using gview = decltype(cute::make_tensor(
     cute::make_gmem_ptr(static_cast<float *>(nullptr)), L{}));
@@ -293,6 +294,34 @@ static_assert(
 static_assert(!copy_async_bulk_impl::one_block_v<gview<swizzled_at_8>,
                                                  gview<swizzled_at_8>>,
               "a swizzled view whose first element is not its first byte");
+/// Swizzle<1, 3, 2> swaps offsets 32 to 39 with 40 to 47, so a run of 40 under
+/// it reaches offset 47 and a run of 48 keeps its offsets. Swizzle<2, 2, -2>
+/// moves offset 4 of a run of 20 to offset 20. Swizzle<1, 3, 27> reads bit 30
+/// and keeps offsets 0 to 15. Swizzle<1, 3, -28> sets bit 31 of offset 8.
+template <int B, int M, int S, int N>
+using swizzled_run =
+    cute::ComposedLayout<cute::Swizzle<B, M, S>, cute::Int<0>,
+                         cute::Layout<cute::Int<N>, cute::Int<1>>>;
+static_assert(
+    !copy_async_bulk_impl::one_block_v<gview<swizzled_run<1, 3, 2, 40>>,
+                                       gview<swizzled_run<1, 3, 2, 40>>>,
+    "one swizzle that moves offsets out of the block");
+static_assert(
+    copy_async_bulk_impl::one_block_v<gview<swizzled_run<1, 3, 2, 48>>,
+                                      gview<swizzled_run<1, 3, 2, 48>>>,
+    "one swizzle that keeps a block of part of its span");
+static_assert(
+    !copy_async_bulk_impl::one_block_v<gview<swizzled_run<2, 2, -2, 20>>,
+                                       gview<swizzled_run<2, 2, -2, 20>>>,
+    "one swizzle with a negative shift that moves offsets out of the block");
+static_assert(
+    copy_async_bulk_impl::one_block_v<gview<swizzled_run<1, 3, 27, 16>>,
+                                      gview<swizzled_run<1, 3, 27, 16>>>,
+    "one swizzle that reads a high bit and keeps the block");
+static_assert(
+    !copy_async_bulk_impl::one_block_v<gview<swizzled_run<1, 3, -28, 16>>,
+                                       gview<swizzled_run<1, 3, -28, 16>>>,
+    "one swizzle that moves an offset into the top bit");
 /// 16 elements, cosize 16: offsets 1 and 14 are skipped, 6 and 9 held twice.
 using gapped = cute::Layout<cute::Shape<cute::Int<4>, cute::Int<4>>,
                             cute::Stride<cute::Int<2>, cute::Int<3>>>;
