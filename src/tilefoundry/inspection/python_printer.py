@@ -366,7 +366,7 @@ def layout_constraint_str(constraint: clause.Layout, printer: PythonPrinter, ctx
         if isinstance(attr, types.Broadcast):
             binding_str.append(f"{constraint_value_str(topology)} @ B()")
         elif isinstance(attr, types.Partial):
-            binding_str.append(f'{constraint_value_str(topology)} @ P("{attr.reduction}")')
+            binding_str.append(f"{constraint_value_str(topology)} @ {printer.visit(attr, ctx)}")
         else:
             raise TypeError(f"unsupported layout binding {type(attr).__name__}")
     return f"{dims_str} @ {{{', '.join(binding_str)}}}"
@@ -1448,7 +1448,7 @@ def module_decorator_lines(mod: core.Module, entry_name: str | None, ctx: HirPri
         ctx.imports.update(rendered.imports)
         kwargs.append(f"target={rendered.text}")
     if mod.topologies is not None:
-        topo_strs = [f'Topology("{t.name}", {printer.visit(t.size, ctx)})' for t in mod.topologies]
+        topo_strs = [f"Topology({utils.string_literal(t.name)}, {printer.visit(t.size, ctx)})" for t in mod.topologies]
         rendered_topologies = f"({', '.join(topo_strs)},)" if topo_strs else "()"
         kwargs.append(f"topologies={rendered_topologies}")
     line = f"@module({', '.join(kwargs)})"
