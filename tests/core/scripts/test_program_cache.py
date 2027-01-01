@@ -75,6 +75,7 @@ def test_reuse_does_not_make_keys_outside_a_program():
     (("build %s:Root --dim n=1", "build %s:Root --dim n=2"), 2),
     (("build %s:Root", "build %s:Other"), 2),
     (("build %s:Root", "execute %s:Root %s:Reference"), 1),
+    (("execute %s:Root %s:Reference --dim n=1", "execute %s:Root %s:Reference --dim n=2"), 1),
     (("tilefoundry analyze %s:Root", "tilefoundry analyze %s:Root"), 2),
 ])
 def test_program_admits_only_repeated_work(runs, expected):

@@ -38,7 +38,7 @@ def _infer_module(module: core.Module) -> None:
 
 
 def _program_scope(runs):
-    """Keep work only when a Program names one source more than once."""
+    """Keep work only when a Program repeats a source's bindings, or executes one source again."""
     requests = Counter()
     for run in runs:
         for command in run.split("|"):
@@ -49,7 +49,13 @@ def _program_scope(runs):
                 words[0] == "roundtrip" and "--prepare" in words
             ):
                 continue
-            requests[words[1]] += 1
+            options = tuple(sorted(
+                (word, words[index + 1]) for index, word in enumerate(words[:-1])
+                if word == "--dim"
+            ))
+            requests[words[1], options] += 1
+            if words[0] == "execute":
+                requests[words[1]] += 1
     return _program_cache.scope() if any(count > 1 for count in requests.values()) else nullcontext()
 
 
