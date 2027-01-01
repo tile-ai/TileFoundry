@@ -364,6 +364,7 @@ expressions without this alternative.
 <!-- parser-constraints:start -->
 | Owner | Situation | Rule | Statement | Source |
 | --- | --- | --- | --- | --- |
+| allocate, mesh_context, op_call, scalar_type, tensor, where_annotation | annotation, call_attribute, expression, mesh_context, slice_endpoint, subscript_index, type_annotation, variadic_input | ExternalMeshTopologyRule | A Mesh that reaches a with header, a where mesh, a type or an attribute of the outer op call, alone or inside a layout, takes each topology it names by string from the @module. A Topology object stays as written. | src/tilefoundry/parser/ast_pattern.py |
 | binary_expression, matmul_expression, op_call, unary_expression | expression, slice_endpoint, subscript_index, variadic_input | AuthoredCallScopeRule | An authored HIR call must run inside a mesh if its function opens one. | src/tilefoundry/parser/pattern_nodes.py |
 | binary_expression, matmul_expression, op_call, unary_expression | expression, slice_endpoint, subscript_index, variadic_input | CallTypeInferenceRule | A call's result type must be inferred from its binding. | src/tilefoundry/parser/pattern_nodes.py |
 | call | call_attribute, expression, layout, mesh_layout, slice_endpoint, static_item, static_key, static_layout, static_mesh, static_operand, static_owner, static_slice, subscript_index, type_constructor | InlineMeshCallRule | Inside an open mesh scope, Mesh constructors open a with header unless used as a ShardLayout mesh value. | src/tilefoundry/parser/pattern_nodes.py |

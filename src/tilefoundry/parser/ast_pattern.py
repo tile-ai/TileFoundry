@@ -462,6 +462,18 @@ class LexicalMeshReferenceRule:
         return value
 
 
+@dataclass(frozen=True)
+class ExternalMeshTopologyRule:
+    STATEMENT: ClassVar[str] = (
+        "A Mesh that reaches a with header, a where mesh, a type or an attribute of the outer "
+        "op call, alone or inside a layout, takes each topology it names by string from the "
+        "@module. A Topology object stays as written."
+    )
+
+    def apply(self, value, *, node, context):
+        return with_declared_topologies(value, node, context)
+
+
 class ReferencePattern(CombinatorPattern):
     REFERENCE_RULES: ClassVar[tuple[object, ...]] = (LexicalMeshReferenceRule(),)
 
@@ -1324,10 +1336,12 @@ class MatchContext:
             values=function.hardware_context,
         )
         for name, mesh in function.meshes.items():
+            node = ast.Name(id=name)
             topologies = resolve_mesh_topologies_at(
-                mesh.topologies, function.topologies, ast.Name(id=name), context
+                mesh.topologies, function.topologies, node, context
             )
-            scope.define_mesh(name, dataclasses.replace(mesh, topologies=topologies))
+            parent = with_declared_topologies(mesh.parent, node, context)
+            scope.define_mesh(name, dataclasses.replace(mesh, topologies=topologies, parent=parent))
         scope.define(
             TYPE_INFER_CONTEXT,
             AuthoredInferContext(module=function.module, mesh_scope=None, target=function.target),
@@ -1472,6 +1486,47 @@ def resolve_mesh_topologies_at(topologies, declared, node, context):
         ) from error
     except TypeError as error:
         raise ParseError.from_node(node, context, str(error)) from error
+
+
+def with_declared_topologies(value, node, context):
+    """*value* with each Mesh it carries naming its topologies from the @module.
+
+    A Mesh names its topologies by string until a module says which topologies
+    those are. The walk follows IR fields only: the parent of a slice, the layout
+    and mesh of a ShardLayout, both sides of a ComposedLayout and the layout of
+    each tensor in a type. A Topology object stays as written, and a part with
+    nothing to resolve keeps its identity. A Mesh parent takes no part in
+    equality, so each part is compared by identity.
+    """
+    if context.function is None:
+        return value
+    declared = context.function.topologies
+
+    def resolved(item):
+        if isinstance(item, types.Mesh):
+            topologies = item.topologies
+            if any(isinstance(topology, str) for topology in topologies):
+                topologies = resolve_mesh_topologies_at(topologies, declared, node, context)
+            parent = None if item.parent is None else resolved(item.parent)
+            return replaced(item, topologies=topologies, parent=parent)
+        if isinstance(item, types.ShardLayout):
+            return replaced(item, layout=resolved(item.layout), mesh=resolved(item.mesh))
+        if isinstance(item, types.ComposedLayout):
+            return replaced(item, inner=resolved(item.inner), outer=resolved(item.outer))
+        if isinstance(item, (types.TensorType, types.TupleType)):
+            return utils.map_tensor_types(
+                item, lambda leaf: replaced(leaf, layout=resolved(leaf.layout))
+            )
+        return item
+
+    return resolved(value)
+
+
+def replaced(value, **fields):
+    """*value* with *fields*, or *value* itself when it already holds each of them."""
+    if all(getattr(value, name) is held for name, held in fields.items()):
+        return value
+    return dataclasses.replace(value, **fields)
 
 
 def unclaimed_detail(node: ast.AST) -> str | None:
@@ -1755,6 +1810,7 @@ __all__ = [
     "ChoicePattern",
     "ConditionPattern",
     "ElementPattern",
+    "ExternalMeshTopologyRule",
     "FieldPattern",
     "FuncContext",
     "FunctionRole",
@@ -1799,6 +1855,7 @@ __all__ = [
     "runtime",
     "slice_size",
     "target_hardware_context",
+    "with_declared_topologies",
 ]
 
 

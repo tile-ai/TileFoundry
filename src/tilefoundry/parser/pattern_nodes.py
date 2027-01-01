@@ -39,6 +39,7 @@ from .ast_pattern import (
     ConditionPattern,
     DeclarationOrderError,
     ElementPattern,
+    ExternalMeshTopologyRule,
     FieldPattern,
     FuncContext,
     FunctionRole,
@@ -71,6 +72,7 @@ from .ast_pattern import (
     resolve_reference,
     runtime,
     slice_size,
+    with_declared_topologies,
 )
 
 DIMENSION_OPERATORS: Mapping[type[ast.operator], str] = MappingProxyType({
@@ -1598,8 +1600,9 @@ class TensorPattern(ElementPattern):
             "tir_output",
         }:
             return dataclasses.replace(type_, layout=runtime.Layout(shape))
-        return type_
+        return self.BIND_RULES[0].apply(type_, node=match.node, context=context)
 
+    BIND_RULES = (ExternalMeshTopologyRule(),)
     RULES: ClassVar[tuple[AstRule[Any], ...]] = (
         TensorPositionRule(),
     )
@@ -1636,8 +1639,9 @@ class ScalarTypePattern(ElementPattern):
             (runtime.TensorType, runtime.TupleType, runtime.PointerType, runtime.ObjectType),
         ):
             raise ParseError.from_node(match.node, context, "annotation did not resolve to IR Type")
-        return value
+        return self.BIND_RULES[0].apply(value, node=match.node, context=context)
 
+    BIND_RULES = (ExternalMeshTopologyRule(),)
     RULES: ClassVar[tuple[AstRule[Any], ...]] = ()
 
 
@@ -1809,10 +1813,7 @@ class WhereTopologyStatesRule:
 
 
 def parse_constraint_bindings(node: ast.AST, context: MatchContext):
-    value = None
-    for rule in WhereAnnotationPattern.BIND_RULES:
-        value = rule.apply(value, node=node, context=context)
-    return value
+    return WhereAnnotationPattern.BIND_RULES[0].apply(None, node=node, context=context)
 
 
 def where_static(node: ast.AST, context: MatchContext):
@@ -1864,7 +1865,7 @@ def parse_layout_constraint(node: ast.AST, context: MatchContext):
 
 class WhereAnnotationPattern(ElementPattern):
     element_name = "where_annotation"
-    BIND_RULES = (WhereTopologyStatesRule(),)
+    BIND_RULES = (WhereTopologyStatesRule(), ExternalMeshTopologyRule())
     syntax = BranchPattern(
         "where_annotation",
         AstNodePattern(
@@ -1912,7 +1913,11 @@ class WhereAnnotationPattern(ElementPattern):
                 elif keyword.arg == "mesh":
                     constraints.append(
                         clause.Mesh(
-                            mesh=where_static(keyword.value, context),
+                            mesh=self.BIND_RULES[1].apply(
+                                where_static(keyword.value, context),
+                                node=keyword.value,
+                                context=context,
+                            ),
                             source_loc=location,
                             provenance=clause.Provenance.AUTHOR,
                         )
@@ -3448,8 +3453,10 @@ class CallPattern(ElementPattern):
                     value for name, value in children.items() if name.startswith("input_")
                 )
             attrs = {
-                name.removeprefix("attr_"): (
-                    value.layout if isinstance(value, PlacedLayout) else value
+                name.removeprefix("attr_"): self.BIND_RULES[0].apply(
+                    value.layout if isinstance(value, PlacedLayout) else value,
+                    node=match.node,
+                    context=context,
                 )
                 for name, value in children.items()
                 if name.startswith("attr_")
@@ -3511,6 +3518,7 @@ class CallPattern(ElementPattern):
             )
         raise RuntimeError(f"no constructor branch for {match.branch_id!r}")
 
+    BIND_RULES = (ExternalMeshTopologyRule(),)
     RULES: ClassVar[tuple[AstRule[Any], ...]] = (
         CallVariadicInputFormRule(),
         AuthoredCallScopeRule(),
@@ -4492,11 +4500,12 @@ class MeshContextPattern(ElementPattern):
             mesh = children["value"]
             if not isinstance(mesh, runtime.Mesh):
                 raise ParseError.from_node(match.node, context, "with context is not Mesh")
+            mesh = self.BIND_RULES[2].apply(mesh, node=match.node, context=context)
         else:
             raise RuntimeError(f"no constructor branch for {match.branch_id!r}")
         return finish_mesh_context(mesh, match, context)
 
-    BIND_RULES = (SelectionBindingRule(), SelectionLayoutFormRule())
+    BIND_RULES = (SelectionBindingRule(), SelectionLayoutFormRule(), ExternalMeshTopologyRule())
     RULES: ClassVar[tuple[AstRule[Any], ...]] = (
         SelectionLevelRule(), SelectionSizeRule(), SelectionCoverRule(), SelectionStrideRule(),
         SelectionConstructionRule(),
@@ -5501,17 +5510,9 @@ def resolved_mesh(value, match, context):
     arrive as complete as one a `with` opens: it names its topologies by string, and
     the module is what says which topologies those are.
     """
-    if not isinstance(value, runtime.Mesh) or context.function is None:
+    if not isinstance(value, runtime.Mesh):
         return value
-    if not any(isinstance(topology, str) for topology in value.topologies):
-        return value
-    topologies = resolve_mesh_topologies_at(
-        value.topologies,
-        context.function.topologies,
-        match.node,
-        context,
-    )
-    return dataclasses.replace(value, topologies=topologies)
+    return with_declared_topologies(value, match.node, context)
 
 
 def allocation_position_failure(node: ast.Call) -> PatternFailure:
@@ -5561,11 +5562,14 @@ class AllocatePattern(ElementPattern):
     def construct(self, match, children, context):
         if context.function.dialect != "tir":
             raise ParseError.from_node(match.node, context, "T.alloc_tensor is a TIR statement")
-        tensor_type = children["tensor_type"]
+        tensor_type = self.BIND_RULES[0].apply(
+            children["tensor_type"], node=match.node, context=context
+        )
         if not isinstance(tensor_type, runtime.TensorType):
             raise ParseError.from_node(match.node, context, "T.alloc_tensor requires a TensorType")
         return runtime.Allocate(runtime.Var(type=tensor_type, name=context.binding_name))
 
+    BIND_RULES = (ExternalMeshTopologyRule(),)
     RULES: ClassVar[tuple[AstRule[Any], ...]] = ()
 
 
