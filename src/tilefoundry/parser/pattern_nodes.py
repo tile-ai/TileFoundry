@@ -2361,52 +2361,6 @@ class StaticCallConstructionRule:
             raise ParseError.from_node(match.node, context, str(error)) from error
 
 
-def is_ceildiv(node, context):
-    try:
-        return (
-            isinstance(node, (ast.Name, ast.Attribute))
-            and resolve_reference(node, context) is dim.ceildiv
-        )
-    except ParseError:
-        return False
-
-
-def is_shape_of(node, context):
-    try:
-        return isinstance(node, ast.Call) and resolve_reference(node.func, context) is core.shape_of
-    except ParseError:
-        return False
-
-
-class CeildivExpressionPattern(ElementPattern):
-    element_name = "ceildiv_expression"
-    syntax = LazyPattern(
-        lambda: AstNodePattern(
-            ast.Call,
-            FieldPattern(
-                "func",
-                PredicatePattern(
-                    "ceildiv",
-                    is_ceildiv,
-                ),
-            ),
-            FieldPattern(
-                "args",
-                SequencePattern(
-                    ChildPattern("left", IndexEndpointPattern(), "slice_endpoint"),
-                    ChildPattern("right", IndexEndpointPattern(), "slice_endpoint"),
-                ),
-            ),
-            FieldPattern("keywords", SequencePattern()),
-        )
-    )
-
-    def construct(self, match, children, context):
-        return dim.ceildiv(children["left"], children["right"])
-
-    RULES: ClassVar[tuple[AstRule[Any], ...]] = ()
-
-
 def enter_static_call(
     node: object, context: MatchContext, matched: AstMatch[Any]
 ) -> AstMatch[Any] | MatchFailure | None:
@@ -3372,7 +3326,20 @@ def enter_call(
         )
     schema = callee if isinstance(callee, runtime.OpSchema) else expr.schema_of(callee)
     if not isinstance(schema, runtime.OpSchema):
-        return None
+        if not inspect.isfunction(callee):
+            return None
+        return dataclasses.replace(
+            matched,
+            pattern_id="call.python",
+            branch_id="python_call",
+            captures={**matched.captures, "callee": callee},
+            children=(
+                *(AstChild(f"arg_{index}", IndexEndpointPattern(), argument, "slice_endpoint")
+                  for index, argument in enumerate(node.args)),
+                *(AstChild(f"kw_{keyword.arg}", IndexEndpointPattern(), keyword.value, "slice_endpoint")
+                  for keyword in node.keywords),
+            ),
+        )
     children = schema_children(node, schema, context)
     if children is None or isinstance(children, MatchFailure):
         return children
@@ -3517,6 +3484,14 @@ class CallPattern(ElementPattern):
                 target=runtime.FunctionRef((), callee.name),
                 args=tuple(children.values()),
             )
+        elif match.branch_id == "python_call":
+            try:
+                return match.captures["callee"](
+                    *(value for name, value in children.items() if name.startswith("arg_")),
+                    **{name[3:]: value for name, value in children.items() if name.startswith("kw_")},
+                )
+            except (TypeError, ValueError) as error:
+                raise ParseError.from_node(match.node, context, str(error)) from error
         raise RuntimeError(f"no constructor branch for {match.branch_id!r}")
 
     RULES: ClassVar[tuple[AstRule[Any], ...]] = (
@@ -4127,8 +4102,6 @@ class ExpressionPattern(ElementPattern):
     element_name = "runtime_expression"
     syntax = LazyPattern(
         lambda: ChoicePattern(
-            ConditionPattern("shape_of", is_shape_of, StaticCallPattern()),
-            CeildivExpressionPattern(),
             CallPattern(),
             LaunchPattern(),
             SubscriptExpressionPattern(),

@@ -3,7 +3,6 @@
 from . import mesh_scope
 from .mesh_scope import (
     first_unit,
-    is_static_mesh,
     mesh_name,
     mesh_value,
     program_topologies,

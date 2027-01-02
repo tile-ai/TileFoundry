@@ -55,14 +55,3 @@ def reuse(key, compute):
     result = compute()
     cache[key] = _clone(result)
     return result
-
-
-def share(key, compute):
-    """Hand every request of this program the same object, for one that cannot be copied."""
-    cache = _CURRENT.get()
-    if cache is None:
-        return compute()
-    key = "shared", key()
-    if key not in cache:
-        cache[key] = compute()
-    return cache[key]

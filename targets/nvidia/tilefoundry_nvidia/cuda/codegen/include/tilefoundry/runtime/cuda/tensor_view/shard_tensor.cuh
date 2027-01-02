@@ -107,8 +107,8 @@ CUTE_HOST_DEVICE constexpr void check_remote_axis() {
             cute::tuple_size<shard_mesh_flat_t<SL>>::value>;
         constexpr int extent =
             int(cute::size(cute::get<k>(cute::shape(typename SL::layout{}))));
-        static_assert(decltype(shard_cut<k, -1>(
-                          std::declval<SL const &>()))::value == extent &&
+        static_assert(decltype(cute::size(shard_divisor<k>(
+                          std::declval<SL const &>())))::value == extent &&
                           shard_mesh_axes_over<SL, k>(seq{}) == 1,
                       "remote: one mesh axis must hold the whole of each "
                       "selected mode");

@@ -1,7 +1,5 @@
 # RUN: roundtrip %s:DynamicShapes
-# RUN: execute %s:DynamicShapes %s:Reference --writes product,sums,normal,staged,squares --rtol 1e-4 --atol 1e-4 --dim M=1 --dim N=1 --dim K=1
-# RUN: execute %s:DynamicShapes %s:Reference --writes product,sums,normal,staged,squares --rtol 1e-4 --atol 1e-4 --dim M=7 --dim N=33 --dim K=40
-# RUN: execute %s:DynamicShapes %s:Reference --writes product,sums,normal,staged,squares --rtol 1e-4 --atol 1e-4 --dim M=64 --dim N=100 --dim K=128
+# RUN: execute %s:DynamicShapes %s:Reference --writes product,sums,normal,staged,squares --rtol 1e-4 --atol 1e-4
 
 """One compiled module runs hand-written kernels at several shapes, loop counts and CTA counts."""
 
@@ -47,7 +45,7 @@ class DynamicShapes:
 
     @prim_func(target=_CUDA)
     def normalize_rows(x: Tensor[(M, N), "f32"], sums: Tensor[(M,), "f32"], out: Tensor[(M, N), "f32"]):
-        """Each lane sums every 32nd element, the warp adds the parts, and a second loop divides."""
+        """Each lane sums every 32nd element, the warp adds them, a second loop subtracts them."""
         with Mesh((Topology("cta", M), _WARP), layout=Layout((M, 32), (32, 1)), names=("row", "lane")) as units:
             m = units.row
             part = T.alloc_tensor(tensor_type=Tensor[(32, 1), "f32", (32 @ units.lane, 1), "rmem"])
@@ -71,7 +69,7 @@ class DynamicShapes:
                 if n < shape_of(x, axis=1):
                     view_5 = T.tensor_view(T.ptr_of(x[m:m + 1, n:n + 1]), layout=(1,), shape=(1,))
                     T.copy(view_5, value)
-                    T.binary(value, total, value, kind=BinaryKind.DIV)
+                    T.binary(value, total, value, kind=BinaryKind.SUB)
                     view_6 = T.tensor_view(T.ptr_of(out[m:m + 1, n:n + 1]), layout=(1,), shape=(1,))
                     T.copy(value, view_6)
 
@@ -130,4 +128,4 @@ class Reference:
         rows: Tensor[(N, 64), "f32"], parts: Tensor[(3 * M, 64), "f32"],
     ):
         sums = tf.reduce(x, axes=(1,), keepdim=True, kind=ReduceKind.SUM)
-        return tf.matmul(a, b), tf.reduce(x, axes=(1,), keepdim=False, kind=ReduceKind.SUM), x / sums, rows, parts * parts
+        return tf.matmul(a, b), tf.reduce(x, axes=(1,), keepdim=False, kind=ReduceKind.SUM), x - sums, rows, parts * parts

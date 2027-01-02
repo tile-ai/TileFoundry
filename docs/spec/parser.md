@@ -270,14 +270,6 @@ type-annotation       ::= tensor
                           | scalar-type
 signature             ::= (name ':' type-annotation (',' name ':' type-annotation)*)?
 return-type           ::= type-annotation
-slice-endpoint-binary ::= index-endpoint dim-op index-endpoint
-index-endpoint        ::= literal
-                          | primary
-                          | slice-endpoint-binary
-                          | mesh-coordinate
-                          | runtime-expression
-                          | expression
-ceildiv-expression    ::= ceildiv '(' index-endpoint ',' index-endpoint ')'
 variadic-inputs       ::= '[' (runtime-expression (',' runtime-expression)*)? ']'
                           | '(' (runtime-expression (',' runtime-expression)*)? ')'
                           | listcomp
@@ -288,6 +280,13 @@ op-value              ::= primary '(' ((expression | keyword-name '=' expression
 op-call               ::= (primary | expression '[' expression ']') '(' ((expression | keyword-name
                           '=' expression) (',' (expression | keyword-name '=' expression))*)? ')'
 launch                ::= callee '(' ')'
+slice-endpoint-binary ::= index-endpoint dim-op index-endpoint
+index-endpoint        ::= literal
+                          | primary
+                          | slice-endpoint-binary
+                          | mesh-coordinate
+                          | runtime-expression
+                          | expression
 index-slice           ::= (index-endpoint)? ':' (index-endpoint)? (':' index-endpoint)?
 subscript-index       ::= '(' ((index-slice | index-endpoint) (',' (index-slice |
                             index-endpoint))*)? ')'
@@ -306,9 +305,7 @@ constant              ::= boolean-literal
 unary-expression      ::= unary-op runtime-expression
 name                  ::= identifier
 tuple-expression      ::= '(' (runtime-expression (',' runtime-expression)*)? ')'
-runtime-expression    ::= call
-                          | ceildiv-expression
-                          | op-call
+runtime-expression    ::= op-call
                           | launch
                           | subscript-expression
                           | matmul-expression
@@ -367,8 +364,8 @@ expressions without this alternative.
 | --- | --- | --- | --- | --- |
 | binary_expression, matmul_expression, op_call, unary_expression | expression, slice_endpoint, subscript_index, variadic_input | AuthoredCallScopeRule | An authored HIR call must run inside a mesh if its function opens one. | src/tilefoundry/parser/pattern_nodes.py |
 | binary_expression, matmul_expression, op_call, unary_expression | expression, slice_endpoint, subscript_index, variadic_input | CallTypeInferenceRule | A call's result type must be inferred from its binding. | src/tilefoundry/parser/pattern_nodes.py |
-| call | call_attribute, expression, layout, mesh_layout, slice_endpoint, static_item, static_key, static_layout, static_mesh, static_operand, static_owner, static_slice, subscript_index, type_constructor, variadic_input | InlineMeshCallRule | Inside an open mesh scope, Mesh constructors open a with header unless used as a ShardLayout mesh value. | src/tilefoundry/parser/pattern_nodes.py |
-| call | call_attribute, expression, layout, mesh_layout, slice_endpoint, static_item, static_key, static_layout, static_mesh, static_operand, static_owner, static_slice, subscript_index, type_constructor, variadic_input | StaticCallConstructionRule | A static call has a callable target and constructs a valid Python value. | src/tilefoundry/parser/pattern_nodes.py |
+| call | call_attribute, expression, layout, mesh_layout, slice_endpoint, static_item, static_key, static_layout, static_mesh, static_operand, static_owner, static_slice, subscript_index, type_constructor | InlineMeshCallRule | Inside an open mesh scope, Mesh constructors open a with header unless used as a ShardLayout mesh value. | src/tilefoundry/parser/pattern_nodes.py |
+| call | call_attribute, expression, layout, mesh_layout, slice_endpoint, static_item, static_key, static_layout, static_mesh, static_operand, static_owner, static_slice, subscript_index, type_constructor | StaticCallConstructionRule | A static call has a callable target and constructs a valid Python value. | src/tilefoundry/parser/pattern_nodes.py |
 | composed_layout | call_attribute, layout, tensor_optional_slot | ComposedLayoutConstructionRule | A checked composition constructs its inner, offset, and outer layout. | src/tilefoundry/parser/pattern_nodes.py |
 | composed_layout | call_attribute, layout, tensor_optional_slot | ComposedLayoutInnerRule | A composed layout's inner is a Swizzle or LayoutBase. | src/tilefoundry/parser/pattern_nodes.py |
 | composed_layout | call_attribute, layout, tensor_optional_slot | ComposedLayoutOffsetRule | A composed layout has one offset before its inner layout; compound offsets are parenthesized. | src/tilefoundry/parser/pattern_nodes.py |

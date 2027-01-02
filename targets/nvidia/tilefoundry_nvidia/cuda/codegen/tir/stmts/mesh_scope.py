@@ -103,13 +103,6 @@ def mesh_layout(mesh: types.Mesh) -> types.Layout:
     return types.Layout(shape, strides)
 
 
-def is_static_mesh(mesh: types.Mesh) -> bool:
-    """Whether every extent and stride of *mesh* is a compile-time number."""
-    layout = mesh_layout(mesh)
-    entries = (*types.flatten_to_tuple(layout.shape), *types.flatten_to_tuple(layout.strides))
-    return all(expr.static_dim_value(entry) is not None for entry in entries)
-
-
 def mesh_value(mesh: types.Mesh, ctx: context.Context) -> str:
     """The C++ ``tilefoundry::Mesh`` value for *mesh*, offset included."""
     base = first_unit(mesh)
@@ -151,7 +144,6 @@ def render_mesh_type(mesh: types.Mesh, ctx: context.Context) -> str:
 
 __all__ = [
     "first_unit",
-    "is_static_mesh",
     "mesh_name",
     "mesh_value",
     "program_topologies",
