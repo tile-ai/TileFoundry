@@ -42,16 +42,6 @@ def render_attr(a) -> str:
     return f"/* unknown attr {type(a).__name__} */"
 
 
-def composed_mesh_layout(layout: str, base: int) -> str:
-    """A mesh layout value expression, its slice origin folded in.
-
-    [runtime §2.3.2](targets/nvidia/tilefoundry_nvidia/cuda/docs/spec/runtime.md#232-layoutmeshcuh).
-    """
-    if not base:
-        return layout
-    return f"cute::make_composed_layout(cute::identity{{}}, cute::Int<{base}>{{}}, {layout})"
-
-
 def shard_engine_layout(shard: types.ShardLayout, storage: expr.StorageKind) -> types.Layout:
     """Read the physical layout of the storage this shard tensor wraps.
 
@@ -97,25 +87,11 @@ def render_shard_layout_value(sl: types.ShardLayout, storage: expr.StorageKind, 
                 "and rebuilding this layout from register strides would drop it"
             )
         sll = types.Layout(shape=sll.shape, strides=utils.register_strides(sl))
-    ml_base = stmts.first_unit(sl.mesh)
-    stated = sl.mesh.layout
-    if isinstance(stated, types.ComposedLayout):
-        stated = stated.outer
-    topos = stmts.program_topologies(sl.mesh)
-    mesh_axes = types.flatten(types.plain_layout(stated))
-
     attrs = ", ".join(render_attr(a) for a in sl.attrs)
     sl_layout = cute_layout.render_layout_value(sll, ctx)
     mesh = stmts.mesh_name(sl.mesh, ctx)
     if mesh is None:
-        if len(topos) == 1:
-            mesh_shape, mesh_strides = mesh_axes.shape, mesh_axes.strides
-        else:
-            mesh_shape, mesh_strides = stmts.raw_groups(sl.mesh)
-        scope = ", ".join(abi.topology_enumerator(t.name) for t in topos)
-        raw_layout = cute_layout.render_layout_value(types.Layout(mesh_shape, mesh_strides), ctx)
-        layout = composed_mesh_layout(raw_layout, ml_base)
-        mesh = f"tilefoundry::make_mesh_from_layout<{scope}>({layout})"
+        mesh = stmts.mesh_value(sl.mesh, ctx)
     return f"tilefoundry::make_shard_layout({sl_layout}, {mesh}, cute::tuple<{attrs}>{{}})"
 
 

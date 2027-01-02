@@ -2,6 +2,7 @@
 
 import ast
 import difflib
+import functools
 import json
 import os
 import re
@@ -324,9 +325,9 @@ def _mapped(declared, part, handles):
     )
 
 
-def _on_cards(module, inputs):
+def _on_cards(module, inputs, build):
     """Run the entry on every card, each on its parts, and copy what it wrote back into them."""
-    entry = _compile(module)
+    entry = build()
     entry.load(runtime.DictResource({}), placement=runtime.placement_from_env())
     params = module.entry_function().params
     handles = []
@@ -346,10 +347,10 @@ def _on_cards(module, inputs):
     return run
 
 
-def _compiled_candidate(module, inputs):
+def _compiled_candidate(module, inputs, build):
     if "LOCAL_RANK" in os.environ:
-        return _on_cards(module, inputs)
-    compiled = _compile(module)
+        return _on_cards(module, inputs, build)
+    compiled = build()
     trailing = tuple(
         _poisoned(tuple(param.type.shape), evaluator.to_torch_dtype(param.type.dtype), "cuda")
         for param in compiled.type.params[len(inputs):]
@@ -447,6 +448,8 @@ def execute(
     """Compile and compare returns or named written parameters; preserve other inputs.
 
     The module is built *copies* times. Each build runs *launches* times, on the same inputs.
+    A ``prim_func`` entry that reads dimensions at run time, given no *dims*, is built once
+    and compared at their lower, middle and upper bounds.
     """
     copies = int(copies)
     launches = int(launches)
@@ -454,11 +457,24 @@ def execute(
         raise ValueError("copies and launches must be at least 1")
     if writes and reference is None:
         raise ValueError("written parameters require an explicit reference")
-    _compare(
-        module, module if reference is None else reference,
-        lambda held, inputs, _: _compiled_candidate(held, inputs),
-        device="cuda", dims=dims, writes=writes, rtol=rtol, atol=atol, copies=copies, launches=launches,
-    )
+    sizes = {}
+    entry = module.entry_function()
+    if dims is None and isinstance(entry, core.PrimFunction):
+        sizes = dim.vars_by_name(tuple(param.type for param in entry.params), strides=False)
+    build = functools.partial(_compile, module)
+    chosen = (dims,)
+    if sizes:
+        build = functools.cache(build)
+        chosen = tuple(
+            {name: pick(var) for name, var in sizes.items()}
+            for pick in (lambda var: var.lo, lambda var: (var.lo + var.hi) // 2, lambda var: var.hi)
+        )
+    for values in chosen:
+        _compare(
+            module, module if reference is None else reference,
+            lambda held, inputs, _: _compiled_candidate(held, inputs, build),
+            device="cuda", dims=values, writes=writes, rtol=rtol, atol=atol, copies=copies, launches=launches,
+        )
 
 
 def evaluate(

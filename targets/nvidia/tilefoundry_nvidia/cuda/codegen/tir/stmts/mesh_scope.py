@@ -40,11 +40,6 @@ def raw_groups(mesh: types.Mesh) -> tuple[tuple, tuple]:
     return tuple(shapes), tuple(strides)
 
 
-def grouped_layout(mesh: types.Mesh) -> str:
-    """One nest per topology, strides in the index over all topologies."""
-    return cute_layout.render_layout_type(*raw_groups(mesh))
-
-
 def first_unit(mesh: types.Mesh) -> int:
     """The index over all topologies of the first unit of *mesh*, ``layout(0)``.
 
@@ -100,28 +95,31 @@ def first_unit(mesh: types.Mesh) -> int:
     return base
 
 
-def mesh_type(mesh: types.Mesh) -> str:
-    """The C++ ``tilefoundry::Mesh`` type for *mesh*, offset included."""
-    topos = program_topologies(mesh)
+def mesh_layout(mesh: types.Mesh) -> types.Layout:
+    """The layout the emitted mesh states: flat for one topology, else one nest per topology."""
+    shape, strides = raw_groups(mesh)
+    if len(shape) == 1:
+        return types.Layout(shape[0], strides[0])
+    return types.Layout(shape, strides)
+
+
+def mesh_value(mesh: types.Mesh, ctx: context.Context) -> str:
+    """The C++ ``tilefoundry::Mesh`` value for *mesh*, offset included."""
     base = first_unit(mesh)
-    if len(topos) == 1:
-        flat = types.flatten(types.plain_layout(mesh.layout))
-        shape, strides = flat.shape or (1,), flat.strides or (0,)
-        layout = cute_layout.render_layout_type(shape, strides)
-    else:
-        layout = grouped_layout(mesh)
+    layout = cute_layout.render_layout_value(mesh_layout(mesh), ctx)
     if base:
-        layout = f"cute::ComposedLayout<cute::identity, cute::Int<{base}>, {layout}>"
-    return f"tilefoundry::Mesh<{layout}, {', '.join(abi.topology_enumerator(t.name) for t in topos)}>"
+        layout = f"cute::make_composed_layout(cute::identity{{}}, cute::Int<{base}>{{}}, {layout})"
+    scope = ", ".join(abi.topology_enumerator(t.name) for t in program_topologies(mesh))
+    return f"tilefoundry::make_mesh_from_layout<{scope}>({layout})"
 
 
 def mesh_name(mesh: types.Mesh, ctx: context.Context) -> str | None:
-    """The innermost enclosing mesh object with the same C++ type as *mesh*."""
+    """The innermost enclosing mesh object with the same C++ value as *mesh*."""
     if not ctx.mesh_scopes:
         return None
-    requested = mesh_type(mesh)
+    requested = mesh_value(mesh, ctx)
     for scope in reversed(ctx.mesh_scopes):
-        if mesh_type(scope.mesh) == requested:
+        if mesh_value(scope.mesh, ctx) == requested:
             return f"{ctx.name_for(scope.binding)}_mesh"
     return None
 
@@ -134,20 +132,20 @@ def mesh_coord_value(call: expr.Call, ctx: context.Context) -> str:
         raise NotImplementedError("CUDA MeshCoord requires a static mesh axis")
     mesh = mesh_name(call.target.mesh, ctx)
     if mesh is None:
-        mesh = f"{mesh_type(call.target.mesh)}{{}}"
+        mesh = mesh_value(call.target.mesh, ctx)
     return f"cute::get<{mesh_axis}>(cute::flatten(tilefoundry::mesh_coords({mesh}, tilefoundry::unit_ids())))"
 
 
 def render_mesh_type(mesh: types.Mesh, ctx: context.Context) -> str:
     """The C++ mesh type, using its enclosing alias when available."""
     name = mesh_name(mesh, ctx)
-    return mesh_type(mesh) if name is None else f"{name}_t"
+    return f"decltype({mesh_value(mesh, ctx)})" if name is None else f"{name}_t"
 
 
 __all__ = [
     "first_unit",
     "mesh_name",
-    "mesh_type",
+    "mesh_value",
     "program_topologies",
     "raw_groups",
     "render_mesh_type",

@@ -55,6 +55,8 @@ CASES: dict[int, str | None] = {
     32: "remote: only global memory is accessible on a mesh axis of its owner",
     33: "remote: the layout states no distance between the parts on this mesh axis",
     34: "remote: one mesh axis must hold the whole of each selected mode",
+    35: "ops::sync: a barrier's mesh must state compile-time extents",
+    36: "ops::reduce: a thread or reduced mesh axis needs a compile-time extent",
 }
 
 _DIAGNOSTIC = re.compile(r"\n(?=\S+\(\d+\): (?!note))")

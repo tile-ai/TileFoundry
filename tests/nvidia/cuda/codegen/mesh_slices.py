@@ -8,7 +8,7 @@
 # RUN: not emit %s:Thread128Value 2>&1 | filecheck %s --check-prefix=THREAD128
 # RUN: not emit %s:NegativeThreadValue 2>&1 | filecheck %s --check-prefix=NEGATIVE
 # RUN: not emit %s:ReorderedValue 2>&1 | filecheck %s --check-prefix=REORDERED
-# RUN: not emit %s:SymbolicCtas 2>&1 | filecheck %s --check-prefix=SYMBOLIC
+# RUN: emit %s:SymbolicCtas | filecheck %s --check-prefix=SYMBOLIC
 # RUN: not emit %s:GappedThreads 2>&1 | filecheck %s --check-prefix=GAP
 # RUN: not emit %s:GappedThreadsValue 2>&1 | filecheck %s --check-prefix=GAP
 # RUN: not emit %s:MultiCtaHoles 2>&1 | filecheck %s --check-prefix=GAP
@@ -22,16 +22,16 @@
 # RUN: emit %s:WholeCtas | filecheck %s --check-prefix=OFFSET2
 # RUN: emit %s:OneUnitAxisBack | filecheck %s --check-prefix=OFFSET3
 
-# RUN: emit %s:OneTopology | filecheck %s --check-prefix=ONE
+# RUN: emit %s:OneTopology | filecheck %s --check-prefix=ONE_VALUE
 # RUN: emit %s:OneTopologyValue | filecheck %s --check-prefix=ONE_VALUE
-# RUN: emit %s:InnerIdentity | filecheck %s --check-prefix=ONE
+# RUN: emit %s:InnerIdentity | filecheck %s --check-prefix=ONE_VALUE
 # RUN: emit %s:InnerIdentityValue | filecheck %s --check-prefix=ONE_VALUE
-# RUN: emit %s:CtaOfOne | filecheck %s --check-prefix=CTA_ONE
+# RUN: emit %s:CtaOfOne | filecheck %s --check-prefix=CTA_ONE_VALUE
 # RUN: emit %s:CtaOfOneValue | filecheck %s --check-prefix=CTA_ONE_VALUE
-# RUN: emit %s:OneUnitAxisBackFull | filecheck %s --check-prefix=BACK_ONE
+# RUN: emit %s:OneUnitAxisBackFull | filecheck %s --check-prefix=BACK_ONE_VALUE
 # RUN: emit %s:OneUnitAxisBackValue | filecheck %s --check-prefix=BACK_ONE_VALUE
 # RUN: emit %s:UnslicedValue | filecheck %s --check-prefix=UNSLICED
-# RUN: emit %s:TwoTopologies | filecheck %s --check-prefix=TOPOLOGIES
+# RUN: emit %s:TwoTopologies | filecheck %s --check-prefix=TOPOLOGIES_VALUE
 # RUN: emit %s:TwoTopologiesValue | filecheck %s --check-prefix=TOPOLOGIES_VALUE
 # RUN: emit %s:StridedInnerValue | filecheck %s --check-prefix=STRIDED_VALUE
 # RUN: emit %s:OneCtaThreadsValue | filecheck %s --check-prefix=THREADS_VALUE
@@ -43,16 +43,12 @@
 # RUN: not emit %s:NegativeThread 2>&1 | filecheck %s --check-prefix=NEGATIVE
 # RUN: not emit %s:Reordered 2>&1 | filecheck %s --check-prefix=REORDERED
 
-# ONE: cute::ComposedLayout<cute::identity, cute::Int<64>, cute::Layout<cute::Shape<cute::Int<2>, cute::Int<32>>, cute::Stride<cute::Int<32>, cute::Int<1>>>>
 # ONE_VALUE: cute::make_composed_layout(cute::identity{}, cute::Int<64>{}, cute::make_layout(cute::make_shape(cute::Int<2>{}, cute::Int<32>{}), cute::make_stride(cute::Int<32>{}, cute::Int<1>{})))
-# CTA_ONE: cute::ComposedLayout<cute::identity, cute::Int<32>, cute::Layout<cute::Shape<cute::Shape<cute::Int<1>>, cute::Shape<cute::Int<2>, cute::Int<32>>>, cute::Stride<cute::Stride<cute::Int<0>>, cute::Stride<cute::Int<32>, cute::Int<1>>>>>
 # CTA_ONE_VALUE: cute::make_composed_layout(cute::identity{}, cute::Int<32>{}, cute::make_layout(cute::make_shape(cute::make_shape(cute::Int<1>{}), cute::make_shape(cute::Int<2>{}, cute::Int<32>{})), cute::make_stride(cute::make_stride(cute::Int<0>{}), cute::make_stride(cute::Int<32>{}, cute::Int<1>{}))))
-# BACK_ONE: cute::Layout<cute::Shape<cute::Int<1>, cute::Int<32>>, cute::Stride<cute::Int<-7>, cute::Int<1>>>
 # BACK_ONE_VALUE: cute::make_layout(cute::make_shape(cute::Int<1>{}, cute::Int<32>{}), cute::make_stride(cute::Int<-7>{}, cute::Int<1>{}))
 # UNSLICED-NOT: cute::make_composed_layout
 # UNSLICED: tilefoundry::make_mesh_from_layout<tilefoundry::TopologyLevel::thread>(cute::make_layout(cute::make_shape(cute::Int<4>{}, cute::Int<32>{}), cute::make_stride(cute::Int<32>{}, cute::Int<1>{})))
 # UNSLICED-NOT: cute::make_composed_layout
-# TOPOLOGIES: tilefoundry::Mesh<cute::Layout<cute::Shape<cute::Shape<cute::Int<2>>, cute::Shape<cute::Int<4>, cute::Int<32>>>, cute::Stride<cute::Stride<cute::Int<128>>, cute::Stride<cute::Int<32>, cute::Int<1>>>>, tilefoundry::TopologyLevel::cta, tilefoundry::TopologyLevel::thread>
 # TOPOLOGIES_VALUE: tilefoundry::make_mesh_from_layout<tilefoundry::TopologyLevel::cta, tilefoundry::TopologyLevel::thread>(cute::make_layout(cute::make_shape(cute::make_shape(cute::Int<2>{}), cute::make_shape(cute::Int<4>{}, cute::Int<32>{})), cute::make_stride(cute::make_stride(cute::Int<128>{}), cute::make_stride(cute::Int<32>{}, cute::Int<1>{}))))
 # STRIDED_VALUE: cute::make_composed_layout(cute::identity{}, cute::Int<32>{}, cute::make_layout(cute::make_shape(cute::Int<1>{}), cute::make_stride(cute::Int<1>{})))
 # THREADS_VALUE: cute::make_composed_layout(cute::identity{}, cute::Int<160>{},
@@ -62,17 +58,17 @@
 # THREAD128: thread ids of this mesh run from 0 to 128, outside its units 0 to 127
 # NEGATIVE: thread ids of this mesh run from -32 to -1, outside its units 0 to 127
 # REORDERED: takes unit 1 of this mesh to 2
-# SYMBOLIC: is not a static int
+# SYMBOLIC: auto {{.*}}_mesh = tilefoundry::make_mesh_from_layout<tilefoundry::TopologyLevel::cta>(cute::make_layout(cute::make_shape({{.*}}x_shape_0
 # GAP: the sliced mesh is not a contiguous thread interval
 
 # REFUSE0: NotImplementedError: {{.*}}steps back by 1
 # REFUSE1: NotImplementedError: {{.*}}steps back by 1
 # REFUSE2: NotImplementedError: {{.*}}thread ids of this mesh run from 96 to 159, outside its units 0 to 127
 # REFUSE3: NotImplementedError: {{.*}}cta ids of this mesh run from -1 to -1, outside its units 0 to 1
-# OFFSET0: cute::ComposedLayout<cute::identity, cute::Int<32>,
-# OFFSET1: cute::ComposedLayout<cute::identity, cute::Int<160>,
-# OFFSET2: cute::ComposedLayout<cute::identity, cute::Int<128>,
-# OFFSET3: cute::ComposedLayout<cute::identity, cute::Int<32>,
+# OFFSET0: cute::make_composed_layout(cute::identity{}, cute::Int<32>{},
+# OFFSET1: cute::make_composed_layout(cute::identity{}, cute::Int<160>{},
+# OFFSET2: cute::make_composed_layout(cute::identity{}, cute::Int<128>{},
+# OFFSET3: cute::make_composed_layout(cute::identity{}, cute::Int<32>{},
 
 """Units of a sliced mesh fill a tensor, one program per slice, each built by ``fill``.
 

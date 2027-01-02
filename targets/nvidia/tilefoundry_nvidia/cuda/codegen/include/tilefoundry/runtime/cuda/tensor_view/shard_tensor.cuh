@@ -107,7 +107,8 @@ CUTE_HOST_DEVICE constexpr void check_remote_axis() {
             cute::tuple_size<shard_mesh_flat_t<SL>>::value>;
         constexpr int extent =
             int(cute::size(cute::get<k>(cute::shape(typename SL::layout{}))));
-        static_assert(shard_divisor<SL, k>() == extent &&
+        static_assert(decltype(cute::size(shard_divisor<k>(
+                          std::declval<SL const &>())))::value == extent &&
                           shard_mesh_axes_over<SL, k>(seq{}) == 1,
                       "remote: one mesh axis must hold the whole of each "
                       "selected mode");
@@ -305,5 +306,5 @@ using local_view_t =
 /// How many units the mesh of ``T``'s shard layout spreads it over.
 template <class T> CUTE_HOST_DEVICE constexpr int shard_mesh_units() {
     using mesh_t = typename cute::remove_cvref_t<T>::shard_layout_type::mesh;
-    return int(cute::size(typename mesh_t::layout_type{}));
+    return int(decltype(cute::size(typename mesh_t::layout_type{}))::value);
 }

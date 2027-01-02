@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any, ClassVar, Literal, get_args, get_origin
 
+from tilefoundry import services
 from tilefoundry import target as tilefoundry_target
 from tilefoundry.ir import clause, core, dim, expr, pattern, tir, types, utils
 from tilefoundry.ir.hir import nn
@@ -2360,45 +2361,6 @@ class StaticCallConstructionRule:
             raise ParseError.from_node(match.node, context, str(error)) from error
 
 
-def is_ceildiv(node, context):
-    try:
-        return (
-            isinstance(node, (ast.Name, ast.Attribute))
-            and resolve_reference(node, context) is dim.ceildiv
-        )
-    except ParseError:
-        return False
-
-
-class CeildivExpressionPattern(ElementPattern):
-    element_name = "ceildiv_expression"
-    syntax = LazyPattern(
-        lambda: AstNodePattern(
-            ast.Call,
-            FieldPattern(
-                "func",
-                PredicatePattern(
-                    "ceildiv",
-                    is_ceildiv,
-                ),
-            ),
-            FieldPattern(
-                "args",
-                SequencePattern(
-                    ChildPattern("left", IndexEndpointPattern(), "slice_endpoint"),
-                    ChildPattern("right", IndexEndpointPattern(), "slice_endpoint"),
-                ),
-            ),
-            FieldPattern("keywords", SequencePattern()),
-        )
-    )
-
-    def construct(self, match, children, context):
-        return dim.ceildiv(children["left"], children["right"])
-
-    RULES: ClassVar[tuple[AstRule[Any], ...]] = ()
-
-
 def enter_static_call(
     node: object, context: MatchContext, matched: AstMatch[Any]
 ) -> AstMatch[Any] | MatchFailure | None:
@@ -3364,7 +3326,20 @@ def enter_call(
         )
     schema = callee if isinstance(callee, runtime.OpSchema) else expr.schema_of(callee)
     if not isinstance(schema, runtime.OpSchema):
-        return None
+        if not inspect.isfunction(callee):
+            return None
+        return dataclasses.replace(
+            matched,
+            pattern_id="call.python",
+            branch_id="python_call",
+            captures={**matched.captures, "callee": callee},
+            children=(
+                *(AstChild(f"arg_{index}", IndexEndpointPattern(), argument, "slice_endpoint")
+                  for index, argument in enumerate(node.args)),
+                *(AstChild(f"kw_{keyword.arg}", IndexEndpointPattern(), keyword.value, "slice_endpoint")
+                  for keyword in node.keywords),
+            ),
+        )
     children = schema_children(node, schema, context)
     if children is None or isinstance(children, MatchFailure):
         return children
@@ -3509,6 +3484,14 @@ class CallPattern(ElementPattern):
                 target=runtime.FunctionRef((), callee.name),
                 args=tuple(children.values()),
             )
+        elif match.branch_id == "python_call":
+            try:
+                return match.captures["callee"](
+                    *(value for name, value in children.items() if name.startswith("arg_")),
+                    **{name[3:]: value for name, value in children.items() if name.startswith("kw_")},
+                )
+            except (TypeError, ValueError) as error:
+                raise ParseError.from_node(match.node, context, str(error)) from error
         raise RuntimeError(f"no constructor branch for {match.branch_id!r}")
 
     RULES: ClassVar[tuple[AstRule[Any], ...]] = (
@@ -4102,17 +4085,13 @@ class MeshCoordinatePattern(ElementPattern):
         mesh = match.captures["mesh"]
         mesh_axis = match.captures["mesh_axis"]
         extent = mesh.shape[mesh_axis]
-        if isinstance(extent, bool) or not isinstance(extent, int):
-            raise ParseError.from_node(
-                match.node, context, "mesh coordinate requires a concrete mesh axis extent"
-            )
         cache_key = (id(mesh), mesh_axis)
         cached = context.function.state.mesh_coordinates.get(cache_key)
         if cached is not None:
             return cached
         index = constant(mesh_axis)
         coordinate = infer_call(runtime.MeshCoord(mesh=mesh), (index,), context)
-        coordinate.attach_metadata(expr.RangeMetadata(0, extent))
+        coordinate.attach_metadata(expr.RangeMetadata(0, services.dim_range(extent)[1] - 1))
         context.function.state.cache_mesh_coordinate(cache_key, coordinate)
         return coordinate
 
@@ -4123,7 +4102,6 @@ class ExpressionPattern(ElementPattern):
     element_name = "runtime_expression"
     syntax = LazyPattern(
         lambda: ChoicePattern(
-            CeildivExpressionPattern(),
             CallPattern(),
             LaunchPattern(),
             SubscriptExpressionPattern(),
@@ -5162,13 +5140,11 @@ class LoopHeaderPattern(ElementPattern):
             values = dict(match.captures["defaults"])
             values.update(children)
             bounds = [values[name] for name in ("start", "extent", "step")]
-            bounds = [constant(v) if isinstance(v, (bool, int, float)) else v for v in bounds]
             bounds = [
-                bound
-                if runtime.static_dim_value(bound) is not None
-                else runtime.normalize_dim(bound)
-                for bound in bounds
+                v if runtime.static_dim_value(v) is not None else runtime.normalize_dim(v)
+                for v in bounds
             ]
+            bounds = [constant(v) if isinstance(v, (bool, int, float)) else v for v in bounds]
             context.lexical_scope.push_frame()
             context.lexical_scope.define(match.captures["target"], iv)
             inference = context.lexical_scope.lookup(TYPE_INFER_CONTEXT)

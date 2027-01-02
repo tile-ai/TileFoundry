@@ -472,7 +472,7 @@ def inference_type(node: Expr | PrimFunction, ctx: TypeInferContext | None = Non
     `mesh_scope` and checks the resulting topology. It visits the body with a
     replaced context seeded from the region's entry bindings.
     The region result type is the body's type.
-  - `visit_leaf_ShapeOf` checks the referenced tensor axis and derives a rank-0 i32 type.
+  - `visit_leaf_ShapeOf` checks the referenced tensor axis and derives a rank-0 i64 type.
   - `inference_type` creates one visitor per invocation. With `owns_body=True`,
     it writes inferred expression types and the HIR function's return type.
     With `ranges=True`, it replaces or removes derived `RangeMetadata`.

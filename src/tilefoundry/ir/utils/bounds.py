@@ -4,19 +4,18 @@ from __future__ import annotations
 
 from math import prod
 
-from tilefoundry.ir import expr, types
+from tilefoundry import services
+from tilefoundry.ir import types
 
 __all__ = ["register_strides", "shape_numel_upper_bound", "shape_upper_bound", "upper_bound"]
 
 
 def upper_bound(dim) -> int:
     """Return a concrete int upper-bound element count for ``dim``."""
-    if isinstance(dim, expr.DimVar):
-        return int(dim.hi)
-    static = expr.static_dim_value(dim)
-    if static is not None:
-        return static
-    return int(dim)
+    bounds = services.dim_range(dim)
+    if bounds is None:
+        raise ValueError(f"dimension {dim!r} has no upper bound")
+    return bounds[1] - 1
 
 
 def shape_numel_upper_bound(shape) -> int:
@@ -45,6 +44,13 @@ def register_strides(sl: types.ShardLayout) -> tuple[int, ...]:
     split_axes = {int(a.axis) for a in sl.attrs if isinstance(a, types.Split)}
     physical = types.flatten(types.plain_layout(sl.layout))
     shape, strides = map(shape_upper_bound, (physical.shape, physical.strides))
+    local = types.shard_layout_local_shape(sl, require_static=False)
+    for axis in sorted(split_axes):
+        if strides[axis] != 0 and upper_bound(local[axis]) > 1:
+            raise ValueError(
+                f"register axis {axis}: each unit holds {local[axis]!r} elements of this "
+                "split axis in one register; split the axis into two layout modes"
+            )
     split_modes = tuple((strides[axis], shape[axis]) for axis in split_axes if strides[axis] != 0)
     steps = []
     for axis, (extent, stride) in enumerate(zip(shape, strides, strict=True)):

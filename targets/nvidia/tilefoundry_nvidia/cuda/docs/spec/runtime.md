@@ -149,6 +149,7 @@ CUTE_HOST_DEVICE constexpr auto make_mesh(Extents const &extents);
 
 - constraints:
   - A mesh is the topologies it names and a layout whose values are their ids. The IR `Mesh` carries the same two facts beside its mesh axis names ([shard §5](../../../../../../docs/spec/shard.md#5-mesh)). The unit count and shape of a mesh are `cute::size` and `cute::shape` of its layout. Both read through a slice on their own.
+  - An extent of a mesh can be a run-time value. A reader that needs a compile-time extent MUST refuse a run-time one at compile time, because the mesh type alone reads it as zero.
   - A mesh that names several topologies groups its mesh axes, one nest per topology. The layout maps a coord to the index of a unit over all topologies of the mesh. That index runs over `T`, the `topology_size` of each topology, row-major. The nest of one topology is `cute::get` of the layout at that topology. Its strides stay in that index. The unit id of a topology at an index is `cute::idx2crd` of the index over `T`, read at that topology. The outermost topology keeps the quotient, so its `topology_size` is not read. A mesh that names several topologies without that grouping is refused. No rule says which mesh axes belong to which topology. A slice of such a mesh counts each topology from the unit id of its first unit. `contains` and `mesh_coords` read such a slice. The CUDA mesh emission states it as that grouping at the index of its first unit, as it states a slice of one topology.
   - `mesh_coords` gives the coord of this unit in the mesh. It holds one `idx2crd` per topology. Each one takes the id of that topology less its id at the first unit. It multiplies that by the stride of the topology in `T` and reads it against the nest of that topology. The grouping is the grouping of the mesh. The result is congruent with `cute::shape` of the mesh layout, whether the mesh names one topology or several. A layout over that shape therefore indexes with it as it stands. It reads `unit_ids()`, one id for each topology that this program names. A coord of another length is refused by name.
   - `contains` and `mesh_coords` ask different questions. On a mesh narrower than its topology, they also give different answers. `idx2crd` is `(id / stride) % extent`. Thread 64 of a 128-thread block is therefore not in a 32-unit mesh. It does act as unit 0 of that mesh. The upper warps repeat what the lowest warp does. A slice does not repeat. A coord from outside a slice that reaches `mesh_coords` is a codegen fault. `contains` asks every topology that the mesh names, each against its own nest. A mesh with one nest per topology is one unit per topology together.
@@ -473,7 +474,8 @@ __device__ void copy_async(TSrc const &src, TDst &dst, TIndex const &index,
 For an RMEM `ShardLayout`, `ir.utils.register_strides` gives each Split mode and
 each extent-1 mode a register step of zero. For each other mode, the reader
 divides its stated physical stride by the product of the extents of Split modes
-with a smaller, nonzero stated stride. The division MUST be exact. Producers
+with a smaller, nonzero stated stride. The division MUST be exact. A Split mode
+with a nonzero stated stride MUST leave each unit one element. Producers
 supply concrete strides before codegen.
 
 **`tensor_view`.** Rebuilds the CuTe tensor engine that a TIR `TensorView`

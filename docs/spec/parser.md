@@ -270,14 +270,6 @@ type-annotation       ::= tensor
                           | scalar-type
 signature             ::= (name ':' type-annotation (',' name ':' type-annotation)*)?
 return-type           ::= type-annotation
-slice-endpoint-binary ::= index-endpoint dim-op index-endpoint
-index-endpoint        ::= literal
-                          | primary
-                          | slice-endpoint-binary
-                          | mesh-coordinate
-                          | runtime-expression
-                          | expression
-ceildiv-expression    ::= ceildiv '(' index-endpoint ',' index-endpoint ')'
 variadic-inputs       ::= '[' (runtime-expression (',' runtime-expression)*)? ']'
                           | '(' (runtime-expression (',' runtime-expression)*)? ')'
                           | listcomp
@@ -288,6 +280,13 @@ op-value              ::= primary '(' ((expression | keyword-name '=' expression
 op-call               ::= (primary | expression '[' expression ']') '(' ((expression | keyword-name
                           '=' expression) (',' (expression | keyword-name '=' expression))*)? ')'
 launch                ::= callee '(' ')'
+slice-endpoint-binary ::= index-endpoint dim-op index-endpoint
+index-endpoint        ::= literal
+                          | primary
+                          | slice-endpoint-binary
+                          | mesh-coordinate
+                          | runtime-expression
+                          | expression
 index-slice           ::= (index-endpoint)? ':' (index-endpoint)? (':' index-endpoint)?
 subscript-index       ::= '(' ((index-slice | index-endpoint) (',' (index-slice |
                             index-endpoint))*)? ')'
@@ -306,8 +305,7 @@ constant              ::= boolean-literal
 unary-expression      ::= unary-op runtime-expression
 name                  ::= identifier
 tuple-expression      ::= '(' (runtime-expression (',' runtime-expression)*)? ')'
-runtime-expression    ::= ceildiv-expression
-                          | op-call
+runtime-expression    ::= op-call
                           | launch
                           | subscript-expression
                           | matmul-expression

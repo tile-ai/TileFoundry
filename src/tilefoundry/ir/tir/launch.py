@@ -111,8 +111,8 @@ def launch_call(
     """Build a host ``Evaluate(Launch(...), args)`` for *callee*.
 
     Launch extents canonicalize to scalar expressions. Bare ``DimVar`` values
-    become ``ShapeOf`` calls only when exactly one forwarded tensor axis
-    provides their identity; missing or ambiguous runtime sources are rejected.
+    become ``ShapeOf`` of the first forwarded tensor axis that states them; a
+    ``DimVar`` that no forwarded axis states is rejected.
     A ``ShapeOf`` is kept as written.
 
     See [tir §2.3](docs/spec/tir.md#23-tir-ops).
@@ -128,15 +128,7 @@ def launch_call(
         for axis, dim in enumerate(pty.shape):
             if not isinstance(dim, expr.DimVar):
                 continue
-            src = (arg, axis)
-            prev = dimvar_src.get(id(dim))
-            if prev is not None and prev != src:
-                raise ValueError(
-                    f"launch_call: dimension variable {dim.name!r} is bound to "
-                    f"more than one forwarded tensor source; a host launch "
-                    f"extent cannot choose one without a runtime shape check"
-                )
-            dimvar_src.setdefault(id(dim), src)
+            dimvar_src.setdefault(id(dim), (arg, axis))
 
     mutator = LaunchExtentMutator(dimvar_src)
 

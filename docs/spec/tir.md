@@ -415,7 +415,8 @@ expression. The parser MUST accept it, and printing followed by re-import
 MUST preserve it. It is distinct from HIR `tf.shape_of`.
 
 - constraints:
-  - `type` is a rank-0 `i32` `TensorType` (scalar) in `rmem`: one runtime tensor extent.
+  - `type` is a rank-0 `i64` `TensorType` (scalar) in `rmem`: one runtime tensor extent.
+    Like every dimension, it is an operand of dimension arithmetic and comparisons.
   - it carries the `RangeMetadata` of the extent `param.type` states at `axis`,
     where `dim_range` gives that extent one.
   - Type inference resolves `param` as a visible tensor `Var`. The `axis`
@@ -920,7 +921,9 @@ block_y, block_z, *forwarded_args)`:
 - **grid / block**: `args[1:7]` are the grid then block extents in the fixed
   order `grid_x, grid_y, grid_z, block_x, block_y, block_z`. Type inference
   requires each extent to be an integer scalar. An extent can read a runtime
-  tensor size with `ShapeOf` ([§2.2](#22-shapeof)). These are
+  tensor size with `ShapeOf` ([§2.2](#22-shapeof)). A `DimVar` in an extent
+  reads the first forwarded tensor axis that the callee declares with it, and
+  the host does not compare the other axes that state it. These are
   launch configuration, not kernel parameters: the device observes geometry
   through the codegen `topology_size` / `topology_shape` accessors, never as
   arguments.

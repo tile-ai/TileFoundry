@@ -443,7 +443,7 @@ class TypeInferVisitor(core.StmtExprVisitor[types.Type]):
         type_ = self.visit(param, ctx)
         if not isinstance(type_, types.TensorType) or axis >= len(type_.shape):
             ctx.error(shape_of, f"ShapeOf axis {axis} is out of range for {param.name!r}")
-        return types.TensorType.from_scalar(expr.DType.i32, storage=expr.StorageKind.RMEM)
+        return types.TensorType.from_scalar(expr.DType.i64, storage=expr.StorageKind.RMEM)
 
     def visit_PrimFunction(self, fn: core.PrimFunction, ctx: TypeInferContext) -> types.Type:
         """Infer the body and variants under the primitive function's bindings."""
